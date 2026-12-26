@@ -18,16 +18,22 @@ const select='id,business_id,display_name,role,active,pin_lookup_hash,pin_hash,c
 const rows=await request(`business_employees?business_id=eq.${business}&active=eq.true&role=eq.OWNER&select=${select}`);
 const targetLookups=pins.map(lookup);
 const workers=await request(`business_employees?business_id=eq.${business}&active=eq.true&role=neq.OWNER&pin_lookup_hash=in.(${targetLookups.join(',')})&select=id,display_name,pin_lookup_hash`);
-if(workers.length){ console.error('Existing staff credential conflicts: '+workers.map(w=>w.display_name+' conflicts with '+names[targetLookups.indexOf(w.pin_lookup_hash)]).join('; ')); throw Error('maintenance_employee_collision'); }
-const existingAll=rows.length===5&&requested.owners.every((a,i)=>rows.some(r=>r.display_name===a.name&&r.pin_lookup_hash===targetLookups[i]&&matches(a.pin,r.pin_hash)));
-if(!existingAll){
-  if(rows.length!==1||rows[0].display_name!=='Ahmed'||Number(rows[0].credential_version)!==1)throw Error('maintenance_owner_state_changed');
-  const old=rows[0];
-  const target=requested.owners.map((a,i)=>({id:i===0?old.id:randomUUID(),business_id:business,display_name:a.name,role:'OWNER',active:true,pin_lookup_hash:targetLookups[i],pin_hash:encode(a.pin),credential_version:i===0?Number(old.credential_version)+1:1,profile_version:i===0?Number(old.profile_version)+1:1}));
+const conflicts=new Set(workers.map(w=>targetLookups.indexOf(w.pin_lookup_hash)));
+if(conflicts.has(0))throw Error('maintenance_primary_owner_collision');
+if(workers.length) console.log('Skipped conflicting owner profiles: '+[...conflicts].map(i=>names[i]).join(', '));
+const wanted=requested.owners.map((a,i)=>({...a,i})).filter(a=>!conflicts.has(a.i));
+const verified=(r,a)=>r.display_name===a.name&&r.pin_lookup_hash===targetLookups[a.i]&&matches(a.pin,r.pin_hash);
+const already=rows.filter(r=>wanted.some(a=>verified(r,a)));
+const unmatched=rows.filter(r=>!already.includes(r));
+const primaryOld=unmatched.length===1&&rows.length===1&&unmatched[0].display_name==='Ahmed'&&Number(unmatched[0].credential_version)===1?unmatched[0]:null;
+if(unmatched.length&&!primaryOld)throw Error('maintenance_owner_state_changed');
+const missing=wanted.filter(a=>!already.some(r=>verified(r,a)));
+if(missing.length){
+  const target=missing.map(a=>({id:a.i===0&&primaryOld?primaryOld.id:randomUUID(),business_id:business,display_name:a.name,role:'OWNER',active:true,pin_lookup_hash:targetLookups[a.i],pin_hash:encode(a.pin),credential_version:a.i===0&&primaryOld?Number(primaryOld.credential_version)+1:1,profile_version:a.i===0&&primaryOld?Number(primaryOld.profile_version)+1:1}));
   await request('business_employees?on_conflict=id',{method:'POST',headers:{prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(target)});
-  await request(`admin_sessions?employee_id=eq.${old.id}&revoked_at=is.null`,{method:'PATCH',headers:{prefer:'return=minimal'},body:JSON.stringify({revoked_at:new Date().toISOString()})});
+  if(primaryOld)await request(`admin_sessions?employee_id=eq.${primaryOld.id}&revoked_at=is.null`,{method:'PATCH',headers:{prefer:'return=minimal'},body:JSON.stringify({revoked_at:new Date().toISOString()})});
 }
 const after=await request(`business_employees?business_id=eq.${business}&active=eq.true&role=eq.OWNER&select=${select}`);
-if(after.length!==5||!requested.owners.every((a,i)=>after.some(r=>r.display_name===a.name&&r.pin_lookup_hash===targetLookups[i]&&matches(a.pin,r.pin_hash))))throw Error('maintenance_verification_failed');
+if(after.length!==wanted.length||!wanted.every(a=>after.some(r=>verified(r,a))))throw Error('maintenance_verification_failed');
 mkdirSync('dist',{recursive:true});writeFileSync('dist/index.html','<!doctype html><title>Maintenance completed</title><p>Maintenance completed.</p>');
-console.log('Verified five active owner credentials; no credential material logged.');
+console.log(`Verified ${after.length} active owner credentials; no credential material logged.`);
