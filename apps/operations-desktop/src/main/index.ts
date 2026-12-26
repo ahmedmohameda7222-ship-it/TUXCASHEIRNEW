@@ -9,6 +9,8 @@ import {
   OperationsOnlineOrderInboxService,
   OperationsOrdersBoardService,
   OperationsOrdersService,
+  OperationsPurchasesService,
+  type OperationsPurchaseScope,
   OperationsWhatsAppService,
   OperationsWorkerAuthenticationService,
   WhatsAppRemoteError,
@@ -78,6 +80,8 @@ import { WhatsAppNotifications } from './whatsappNotifications';
 import { WorkerMenuLayoutIpcRuntime } from './workerMenuLayoutIpc';
 import { WorkerUiPreferencesIpcRuntime } from './workerUiPreferencesIpc';
 
+const IPC_PURCHASES_LOAD = 'tux:purchases:load';
+const IPC_PURCHASES_RECORD = 'tux:purchases:record';
 const IPC_GET_APP_VERSION = 'tux:app:get-version';
 const IPC_SESSION_GET_STATE = 'tux:session:get-state';
 const IPC_SESSION_SUBMIT_PIN = 'tux:session:submit-pin';
@@ -94,6 +98,7 @@ const IPC_ORDERS_FIND_CUSTOMER = 'tux:orders:find-customer';
 const IPC_ORDERS_PLACE = 'tux:orders:place';
 const IPC_ORDERS_REPRINT = 'tux:orders:reprint';
 const IPC_BOARD_LOAD = 'tux:orders-board:load';
+const IPC_BOARD_DISPATCH_DELIVERY = 'tux:orders-board:dispatch-delivery';
 const IPC_BOARD_MARK_DONE = 'tux:orders-board:mark-done';
 const IPC_BOARD_UNDO_DONE = 'tux:orders-board:undo-done';
 const IPC_BOARD_CANCEL = 'tux:orders-board:cancel';
@@ -110,6 +115,7 @@ let workerAuthenticationService: OperationsWorkerAuthenticationService | null = 
 let ordersService: OperationsOrdersService | null = null;
 let ordersBoardService: OperationsOrdersBoardService | null = null;
 let expensesIpcRuntime: ExpensesIpcRuntime | null = null;
+let purchasesService: OperationsPurchasesService | null = null;
 let bulkStockIpcRuntime: BulkStockIpcRuntime | null = null;
 let endDayIpcRuntime: EndDayIpcRuntime | null = null;
 let onlineOrderInboxIpcRuntime: OnlineOrderInboxIpcRuntime | null = null;
@@ -478,13 +484,60 @@ async function initializeOperationsServices(): Promise<void> {
     runtime,
     coordinator,
   });
+  purchasesService = new OperationsPurchasesService(
+    async () => {
+      const state = await currentSessionService().getState();
+      if (!state.ok || state.value.status !== 'ACTIVE')
+        throw new Error('Sign in before recording purchases.');
+      const workerSession = await operatorReadModel?.getOpenWorkerSession(
+        state.value.businessDayId,
+      );
+      if (!workerSession || workerSession.workerId !== state.value.operator.id)
+        throw new Error('Worker session unavailable.');
+      return {
+        shopId: state.value.shopId,
+        sessionId: workerSession.id,
+        workerId: workerSession.workerId,
+        businessDayId: state.value.businessDayId,
+      };
+    },
+    async (method, query, body) => {
+      if (!remoteSessionManager || !supabaseUrl)
+        throw new Error('Purchases require a connected shop.');
+      const origin = new URL(supabaseUrl);
+      if (origin.protocol !== 'https:') throw new Error('Purchases require HTTPS.');
+      const headers = await remoteSessionManager.authorizationHeaders();
+      const response = await fetch(
+        origin.origin + '/functions/v1/operations-purchases' + (query ? '?' + query : ''),
+        {
+          method,
+          headers: {
+            ...headers,
+            accept: 'application/json',
+            ...(body ? { 'content-type': 'application/json' } : {}),
+          },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+          signal: AbortSignal.timeout(10000),
+          cache: 'no-store',
+        },
+      );
+      if (response.status >= 500) throw new Error('Purchase service did not confirm the response.');
+      return response.json();
+    },
+  );
   endDayIpcRuntime = await EndDayIpcRuntime.create({
+    ...(remoteSessionManager && supabaseUrl
+      ? { afterClose: async () => (await automaticSyncScheduler?.flush()) ?? null }
+      : {}),
     databasePath,
     database: operationsDatabase,
     readModel: operatorReadModel,
     draftStore: orderDraftStore,
     runtime,
     coordinator,
+    ...(remoteSessionManager && supabaseUrl
+      ? { purchasePaymentsProvider: (identity) => purchasesService!.paymentProjection(identity) }
+      : {}),
   });
 
   syncHasRun = false;
@@ -555,6 +608,8 @@ function currentOrdersBoardService(): OperationsOrdersBoardService {
 
 function registerIpcHandlers(window: BrowserWindow): void {
   for (const channel of [
+    IPC_PURCHASES_LOAD,
+    IPC_PURCHASES_RECORD,
     IPC_GET_APP_VERSION,
     IPC_SESSION_GET_STATE,
     IPC_SESSION_SUBMIT_PIN,
@@ -569,6 +624,7 @@ function registerIpcHandlers(window: BrowserWindow): void {
     IPC_ORDERS_PLACE,
     IPC_ORDERS_REPRINT,
     IPC_BOARD_LOAD,
+    IPC_BOARD_DISPATCH_DELIVERY,
     IPC_BOARD_MARK_DONE,
     IPC_BOARD_UNDO_DONE,
     IPC_BOARD_CANCEL,
@@ -578,6 +634,19 @@ function registerIpcHandlers(window: BrowserWindow): void {
     ipcMain.removeHandler(channel);
   }
 
+  ipcMain.handle(IPC_PURCHASES_LOAD, async (event, scope: OperationsPurchaseScope) => {
+    assertTrustedIpcSender(event, window.webContents.id);
+    if (!purchasesService) throw new Error('Purchases unavailable.');
+    return purchasesService.loadWorkspace(scope);
+  });
+  ipcMain.handle(
+    IPC_PURCHASES_RECORD,
+    async (event, input: unknown, scope: OperationsPurchaseScope) => {
+      assertTrustedIpcSender(event, window.webContents.id);
+      if (!purchasesService) throw new Error('Purchases unavailable.');
+      return purchasesService.recordPurchase(input, scope);
+    },
+  );
   ipcMain.handle(IPC_GET_APP_VERSION, (event) => {
     assertTrustedIpcSender(event, window.webContents.id);
     return app.getVersion();
@@ -730,6 +799,11 @@ function registerIpcHandlers(window: BrowserWindow): void {
   ipcMain.handle(IPC_BOARD_LOAD, async (event) => {
     assertTrustedIpcSender(event, window.webContents.id);
     return currentOrdersBoardService().loadBoard();
+  });
+  ipcMain.handle(IPC_BOARD_DISPATCH_DELIVERY, async (event, orderId: unknown) => {
+    assertTrustedIpcSender(event, window.webContents.id);
+    if (typeof orderId !== 'string') throw new TypeError('Order ID must be a string.');
+    return currentOrdersBoardService().dispatchDelivery(parseEntityId<OrderId>(orderId));
   });
   ipcMain.handle(IPC_BOARD_MARK_DONE, async (event, orderId: unknown) => {
     assertTrustedIpcSender(event, window.webContents.id);
@@ -923,6 +997,7 @@ app.on('before-quit', () => {
   whatsappIpcRuntime = null;
   whatsappStore = null;
   endDayIpcRuntime = null;
+  purchasesService = null;
   bulkStockIpcRuntime = null;
   expensesIpcRuntime = null;
   operatorReadModel = null;

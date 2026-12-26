@@ -64,6 +64,8 @@ export type AdminShopIdentitySummary = {
 
 export type AdminSessionPrincipal = {
   employeeId: string;
+  /** Authenticated identity from the business employee record, never from a client label. */
+  displayName?: string;
   businessId: string;
   role: AdminRole;
   permissions: AdminPermission[];

@@ -11,6 +11,10 @@
   },
   "rewrites": [
     {
+      "source": "/api/operations-purchases",
+      "destination": "/api/operations-inventory?route=purchases"
+    },
+    {
       "source": "/api/device-bootstrap",
       "destination": "/api/device?route=device-bootstrap"
     },

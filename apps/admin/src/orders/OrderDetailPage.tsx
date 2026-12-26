@@ -26,7 +26,6 @@ export function OrderDetailPage({
   order,
   canCancel,
   canRefund,
-  canViewDelivery,
   cancelling,
   refunding,
   returning,
@@ -37,7 +36,6 @@ export function OrderDetailPage({
   order: AdminOrderDetail;
   canCancel: boolean;
   canRefund: boolean;
-  canViewDelivery?: boolean;
   cancelling: boolean;
   refunding: boolean;
   returning: boolean;
@@ -93,7 +91,11 @@ export function OrderDetailPage({
     .filter((event) => event.kind === 'RETURN' && event.state === 'POSTED')
     .reduce((sum, event) => sum + event.amountMinor, 0);
   const netAfterPostedRefundsMinor = order.totalMinor - postedRefundMinor;
-  const outstandingSettlementMinor = order.totalMinor - recordedPaymentMinor;
+  const deliveryUncollected = order.deliverySettlementDeferred === true && order.status !== 'DONE';
+  const awaitingDeliverySettlement = deliveryUncollected && order.status === 'ACTIVE';
+  const outstandingSettlementMinor = awaitingDeliverySettlement
+    ? order.totalMinor
+    : order.totalMinor - recordedPaymentMinor;
   const cancellation =
     order.status === 'CANCELLED'
       ? order.statusHistory
@@ -109,8 +111,10 @@ export function OrderDetailPage({
       timeStyle: 'short',
       timeZone: 'Africa/Cairo',
     }).format(new Date(value));
-  const canCancelActive = order.status === 'ACTIVE' && canCancel && !hasRecordedPayment;
-  const canRefundOrReturn = ['DONE', 'RETURNED'].includes(order.status) && canRefund;
+  const canCancelActive =
+    order.status === 'ACTIVE' && canCancel && !order.delivery?.dispatchedAt && !hasRecordedPayment;
+  const canRefundOrReturn =
+    ['DONE', 'RETURNED'].includes(order.status) && canRefund && !deliveryUncollected;
 
   return (
     <article
@@ -124,8 +128,12 @@ export function OrderDetailPage({
             Order {order.displayOrderLabel ?? `#${order.displayOrderNo}`}
           </h2>
           <p>
-            {order.status === 'DONE' ? 'Completed' : friendly(order.status)} ·{' '}
-            {order.source === 'POS' ? 'In-store' : 'Online'}
+            {order.delivery?.state === 'OUT_FOR_DELIVERY'
+              ? 'Out for delivery'
+              : order.status === 'DONE'
+                ? 'Completed'
+                : friendly(order.status)}{' '}
+            · {order.source === 'POS' ? 'In-store' : 'Online'}
           </p>
           {cancellation?.reason ? (
             <small>
@@ -144,6 +152,16 @@ export function OrderDetailPage({
                 <time dateTime={order.createdAt}>{formatTime(order.createdAt)} (Cairo)</time>
               </dd>
             </div>
+            {order.delivery?.dispatchedAt ? (
+              <div>
+                <dt>Dispatched</dt>
+                <dd>
+                  <time dateTime={order.delivery.dispatchedAt}>
+                    {formatTime(order.delivery.dispatchedAt)}
+                  </time>
+                </dd>
+              </div>
+            ) : null}
             {completedAt ? (
               <div>
                 <dt>Completed</dt>
@@ -374,7 +392,18 @@ export function OrderDetailPage({
           className="admin-order-detail__card"
           aria-labelledby="admin-order-payments-title"
         >
-          <h3 id="admin-order-payments-title">Payments</h3>
+          <h3 id="admin-order-payments-title">
+            {awaitingDeliverySettlement
+              ? 'Expected payment'
+              : deliveryUncollected
+                ? order.delivery?.settledAt
+                  ? 'Settlement reversed'
+                  : 'Payment not collected'
+                : 'Payments'}
+          </h3>
+          {awaitingDeliverySettlement ? (
+            <p>Awaiting settlement from the delivery company. Manage this order in Operations.</p>
+          ) : null}
           {order.payments.length === 0 ? (
             <p>No payment records</p>
           ) : (
@@ -383,7 +412,7 @@ export function OrderDetailPage({
                 <li className="admin-order-detail__row" key={payment.id}>
                   <span>
                     {payment.methodLabel}
-                    {payment.receivedMinor !== null ? (
+                    {payment.receivedMinor !== null && !deliveryUncollected ? (
                       <small
                         className={
                           payment.receivedMinor === payment.allocatedMinor &&
@@ -402,7 +431,9 @@ export function OrderDetailPage({
                   </span>
                   {order.payments.length === 1 && payment.allocatedMinor === order.totalMinor ? (
                     <span>
-                      <strong>Recorded</strong>
+                      <strong>
+                        {deliveryUncollected ? money(payment.allocatedMinor) : 'Recorded'}
+                      </strong>
                       <small className="admin-order-detail__print-record">
                         {money(payment.allocatedMinor)}
                       </small>
@@ -466,56 +497,6 @@ export function OrderDetailPage({
           prove a completed external payout. Return valuation is not a refund.
         </small>
       </section>
-
-      {order.fulfillment?.behavior === 'DELIVERY' ? (
-        <section className="admin-order-detail__card" aria-label="Delivery tracking">
-          <h3>Delivery tracking</h3>
-          <p>
-            {order.delivery?.state ? friendly(order.delivery.state) : 'Delivery status unavailable'}
-            {order.delivery?.riderName
-              ? ` · ${order.delivery.riderName}`
-              : order.delivery?.state
-                ? ' · Rider not assigned'
-                : ''}
-          </p>
-          <p className="admin-order-detail__print-record">
-            Current delivery state:{' '}
-            {order.delivery?.state ? friendly(order.delivery.state) : 'Not recorded'}
-          </p>
-          <p className="admin-order-detail__print-record">
-            Assigned rider: {order.delivery?.riderName ?? 'Not assigned'}
-          </p>
-          {order.delivery?.timeline.length ? (
-            <ol className="admin-order-detail__list admin-order-detail__print-record">
-              {order.delivery.timeline.map((event) => (
-                <li key={event.id}>
-                  <strong>
-                    {event.fromState ? friendly(event.fromState) : 'New'} →{' '}
-                    {friendly(event.toState)}
-                  </strong>
-                  <small>
-                    {' '}
-                    ·{' '}
-                    {new Intl.DateTimeFormat('en-EG', {
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                      timeZone: 'Africa/Cairo',
-                    }).format(new Date(event.createdAt))}
-                  </small>
-                  {event.note ? <small> · {event.note}</small> : null}
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="admin-order-detail__print-record">No delivery transitions recorded.</p>
-          )}
-          {canViewDelivery ? (
-            <a href={`/delivery?orderId=${encodeURIComponent(order.id)}`}>
-              Open this order in Delivery workspace
-            </a>
-          ) : null}
-        </section>
-      ) : null}
 
       {order.financialEvents.length > 0 ? (
         <section className="admin-order-detail__card" aria-labelledby="admin-order-financial-title">
@@ -709,7 +690,7 @@ export function OrderDetailPage({
         ) : null}
       </section>
 
-      {order.status === 'ACTIVE' && hasRecordedPayment ? (
+      {order.status === 'ACTIVE' && hasRecordedPayment && !awaitingDeliverySettlement ? (
         <section
           className="admin-order-detail__card"
           role="status"

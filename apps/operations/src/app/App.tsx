@@ -5,6 +5,7 @@ import {
 } from '@tux/application';
 import { parseSystemAccentColor, type OrderId, type SystemAccentColor } from '@tux/domain';
 import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PurchasesWorkspace } from './PurchasesWorkspace';
 import { BulkStockWorkspace } from './BulkStockWorkspace';
 import { EndDayFlow } from './EndDayFlow';
 import { ExpensesWorkspace } from './ExpensesWorkspace';
@@ -22,6 +23,7 @@ import {
 import { formatUnreadBadge } from './whatsappView';
 import {
   createOperationsBulkStockClient,
+  createOperationsPurchasesClient,
   createOperationsEndDayClient,
   createOperationsExpensesClient,
   createOperationsOrdersBoardClient,
@@ -30,6 +32,7 @@ import {
   createOperationsWhatsAppClient,
   createWorkerUiPreferencesClient,
   type OperationsBulkStockClient,
+  type OperationsPurchasesClient,
   type OperationsEndDayClient,
   type OperationsExpensesClient,
   type OperationsOrdersBoardClient,
@@ -66,7 +69,8 @@ type AppProps = {
 };
 
 type ThemePreference = 'system' | 'light' | 'dark';
-type OperationsArea = 'ORDERS' | 'ORDERS_BOARD' | 'WHATSAPP' | 'EXPENSES' | 'BULK_STOCK';
+type OperationsArea =
+  'ORDERS' | 'ORDERS_BOARD' | 'WHATSAPP' | 'EXPENSES' | 'BULK_STOCK' | 'PURCHASES';
 
 interface OrdersPrefillIntent {
   readonly source: 'WHATSAPP_CHAT';
@@ -282,6 +286,7 @@ function ActiveShell({
   ordersBoardClient,
   expensesClient,
   bulkStockClient,
+  purchasesClient,
   endDayClient,
   busy,
   error,
@@ -294,6 +299,7 @@ function ActiveShell({
   readonly ordersBoardClient: OperationsOrdersBoardClient;
   readonly expensesClient: OperationsExpensesClient;
   readonly bulkStockClient: OperationsBulkStockClient;
+  readonly purchasesClient: OperationsPurchasesClient;
   readonly endDayClient: OperationsEndDayClient;
   readonly busy: boolean;
   readonly error: string | null;
@@ -585,6 +591,13 @@ function ActiveShell({
           </button>
           <button
             type="button"
+            className={area === 'PURCHASES' ? 'nav-item nav-item-active' : 'nav-item'}
+            onClick={() => requestProtectedTransition(() => setArea('PURCHASES'))}
+          >
+            Purchases
+          </button>
+          <button
+            type="button"
             className={area === 'BULK_STOCK' ? 'nav-item nav-item-active' : 'nav-item'}
             onClick={() => requestProtectedTransition(() => setArea('BULK_STOCK'))}
           >
@@ -750,6 +763,14 @@ function ActiveShell({
         />
       ) : area === 'EXPENSES' ? (
         <ExpensesWorkspace client={expensesClient} />
+      ) : area === 'PURCHASES' ? (
+        <PurchasesWorkspace
+          key={`${session.shopId}:${session.operator.id}`}
+          client={purchasesClient}
+          shopId={session.shopId}
+          workerId={session.operator.id}
+          workerName={session.operator.displayName}
+        />
       ) : (
         <BulkStockWorkspace client={bulkStockClient} />
       )}
@@ -874,6 +895,7 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
   const ordersBoardClient = useMemo(() => createOperationsOrdersBoardClient(), []);
   const expensesClient = useMemo(() => createOperationsExpensesClient(), []);
   const bulkStockClient = useMemo(() => createOperationsBulkStockClient(), []);
+  const purchasesClient = useMemo(() => createOperationsPurchasesClient(), []);
   const endDayClient = useMemo(() => createOperationsEndDayClient(), []);
   const initialGreeting = useMemo(() => {
     if (initialAuthenticatedSession === undefined) return null;
@@ -1047,6 +1069,7 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
       ordersBoardClient={ordersBoardClient}
       expensesClient={expensesClient}
       bulkStockClient={bulkStockClient}
+      purchasesClient={purchasesClient}
       endDayClient={endDayClient}
       busy={busy}
       error={error}

@@ -23,7 +23,6 @@ type HomeMetrics = {
   outOfStockCount: number | null;
   failedOnlineOrderCount: number;
   staffOnShiftCount: number | null;
-  deliveryOpenCount: number | null;
   salesTrend: readonly { date: string; netSalesMinor: number }[];
   topProducts: readonly { name: string; quantity: number; recordedSalesMinor: number }[];
   sourceMix: readonly { source: string; orderCount: number }[];
@@ -166,7 +165,7 @@ export function HomeDashboard() {
     { label: 'Inspect inventory', href: '/inventory', permitted: canInventory },
     { label: 'Open reports', href: '/reports', permitted: canReport },
     { label: 'Cash reconciliation', href: '/finance/end-day', permitted: canFinance },
-    { label: 'Delivery status', href: '/delivery', permitted: canDelivery },
+    { label: 'Delivery zones', href: '/delivery', permitted: canDelivery },
     { label: 'Staff overview', href: '/staff', permitted: canStaff },
   ].filter((action) => action.permitted);
 
@@ -312,7 +311,7 @@ export function HomeDashboard() {
                     ) : null}
                   </dl>
                 </section>
-                {canStaff || canDelivery ? (
+                {canStaff ? (
                   <section className="tux-home-operations" aria-label="Operations snapshot">
                     <div className="tux-home-section-heading">
                       <h2>Operations snapshot</h2>
@@ -323,13 +322,6 @@ export function HomeDashboard() {
                           label="Staff clocked in"
                           value={current.staffOnShiftCount}
                           description="Reported on shift"
-                        />
-                      ) : null}
-                      {canDelivery ? (
-                        <MetricCard
-                          label="Active deliveries"
-                          value={current.deliveryOpenCount}
-                          description="Reported open deliveries"
                         />
                       ) : null}
                     </dl>

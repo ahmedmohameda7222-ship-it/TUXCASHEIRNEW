@@ -6,12 +6,14 @@ import { EmptyState, ErrorState, LoadingState } from '../components/feedback/Adm
 import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
+import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminDialog } from '../components/overlay/AdminDialog';
 import { EDITABLE_ADMIN_PERMISSIONS } from './editableAdminPermissions';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { isPendingApprovalResult } from '../lib/retainedCommandIds';
 import { adminFetch } from '../lib/adminApi';
+import { OwnerProfiles } from './OwnerProfiles';
 import { EmployeeDetailPage, type StaffDetailSection } from './EmployeeDetailPage';
 import { staffSummaryMetrics } from './staffSummaryMetrics';
 import { parseStaffMoneyMinor } from './staffMoney';
@@ -167,6 +169,14 @@ export function StaffPage() {
   }, [rows, employeeSearch, roleFilter, statusFilter]);
   const hasMoreStaff = staff.workspaceQuery.data?.employees.nextCursor != null;
 
+  const detail = staff.detailQuery.data;
+  const staffPanel = useRecordPanelTabs(
+    shopId,
+    selectedId,
+    (detail?.id === selectedId ? detail : rows.find((employee) => employee.id === selectedId))
+      ?.displayName ?? null,
+    (id) => navigate(id ? detailPath('/staff', id) : '/staff'),
+  );
   if (!shopId) {
     return (
       <PageScaffold
@@ -181,7 +191,6 @@ export function StaffPage() {
   const canProvisionWorker =
     canManage && (principal.role === 'OWNER' || principal.role === 'ADMIN');
   const canPay = principal.permissions.includes('staff.payments');
-  const detail = staff.detailQuery.data;
   const actionError =
     readableError(staff.sensitiveCommand.error) ?? readableError(staff.command.error);
 
@@ -550,120 +559,130 @@ export function StaffPage() {
         }
       >
         <ResponsiveMasterDetail
+          {...staffPanel}
           listLabel="Employees"
           detailLabel="Employee detail"
           detailActive={selectedId !== null}
           backHref="/staff"
           list={
-            <div className="admin-record-list">
-              <div className="admin-staff-directory__toolbar">
-                <strong>Team directory</strong>
-                <span>Select an employee to view their workspace</span>
-                <input
-                  type="search"
-                  aria-label="Search employees (loaded results)"
-                  placeholder="Search name, role or phone..."
-                  value={employeeSearch}
-                  onChange={(event) => setEmployeeSearch(event.currentTarget.value)}
-                />
-                <div className="admin-staff-directory__filters">
-                  <label>
-                    <span>Role</span>
-                    <select
-                      aria-label="Role (loaded results)"
-                      value={roleFilter}
-                      onChange={(event) => setRoleFilter(event.currentTarget.value)}
-                    >
-                      <option value="all">All roles</option>
-                      <option value="OWNER">Owner</option>
-                      <option value="ADMIN">Administrator</option>
-                      <option value="MANAGER">Manager</option>
-                      <option value="STAFF">Staff</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>Status</span>
-                    <select
-                      aria-label="Status (loaded results)"
-                      value={statusFilter}
-                      onChange={(event) => setStatusFilter(event.currentTarget.value)}
-                    >
-                      <option value="all">All statuses</option>
-                      <option value="active">Active</option>
-                      <option value="suspended">Suspended</option>
-                    </select>
-                  </label>
-                </div>
-                {hasMoreStaff ? <p>Loaded results only</p> : null}
-              </div>
-              {staff.workspaceQuery.isLoading ? <LoadingState title="Loading staff" /> : null}
-              {staff.workspaceQuery.isError ? (
-                <ErrorState
-                  title="Staff could not be loaded"
-                  action={
-                    <button
-                      className="admin-secondary-button"
-                      type="button"
-                      onClick={() => void staff.workspaceQuery.refetch()}
-                    >
-                      Retry
-                    </button>
-                  }
+            <div className="admin-staff-list-stack">
+              {principal.role === 'OWNER' ? (
+                <OwnerProfiles
+                  key={`${principal.businessId}:${principal.employeeId}`}
+                  principal={principal}
+                  shopId={shopId}
                 />
               ) : null}
-              {rows.length === 0 &&
-              !staff.workspaceQuery.isLoading &&
-              !staff.workspaceQuery.isError ? (
-                <EmptyState
-                  title="No employees assigned to this shop"
-                  description="Add or assign a staff profile to begin."
-                />
-              ) : null}
-              {visibleRows.length === 0 && rows.length > 0 && !staff.workspaceQuery.isLoading ? (
-                <EmptyState
-                  title="No employees match search"
-                  description="Try another name, role or phone from the loaded staff."
-                />
-              ) : null}
-              {visibleRows.map((employee) => (
-                <button
-                  className={
-                    employee.id === selectedId
-                      ? 'admin-record-row admin-record-row--button is-selected'
-                      : 'admin-record-row admin-record-row--button'
-                  }
-                  aria-current={employee.id === selectedId ? 'true' : undefined}
-                  key={employee.id}
-                  type="button"
-                  onClick={() => navigate(detailPath('/staff', employee.id))}
-                >
-                  <span className="admin-staff-person">
-                    <span className="admin-staff-person__avatar" aria-hidden="true">
-                      {employeeInitials(employee.displayName)}
-                    </span>
-                    <span className="admin-staff-person__text">
-                      <strong>{employee.displayName}</strong>
-                      <small>
-                        {roleLabel(employee.role)} · {employee.shopIds.length} shop
-                        {employee.shopIds.length === 1 ? '' : 's'}
-                      </small>
-                    </span>
-                  </span>
-                  <span className="admin-staff-row__states">
-                    <span className="admin-staff-status-chip" data-active={employee.active}>
-                      {employee.active ? 'Active' : 'Suspended'}
-                    </span>
-                    {!employee.pinConfigured && employee.active ? (
-                      <span
-                        className="admin-staff-row__setup"
-                        title="Employee PIN is required for sign in"
+              <div className="admin-record-list">
+                <div className="admin-staff-directory__toolbar">
+                  <strong>Team directory</strong>
+                  <span>Select an employee to view their workspace</span>
+                  <input
+                    type="search"
+                    aria-label="Search employees (loaded results)"
+                    placeholder="Search name, role or phone..."
+                    value={employeeSearch}
+                    onChange={(event) => setEmployeeSearch(event.currentTarget.value)}
+                  />
+                  <div className="admin-staff-directory__filters">
+                    <label>
+                      <span>Role</span>
+                      <select
+                        aria-label="Role (loaded results)"
+                        value={roleFilter}
+                        onChange={(event) => setRoleFilter(event.currentTarget.value)}
                       >
-                        PIN required
+                        <option value="all">All roles</option>
+                        <option value="OWNER">Owner</option>
+                        <option value="ADMIN">Administrator</option>
+                        <option value="MANAGER">Manager</option>
+                        <option value="STAFF">Staff</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>Status</span>
+                      <select
+                        aria-label="Status (loaded results)"
+                        value={statusFilter}
+                        onChange={(event) => setStatusFilter(event.currentTarget.value)}
+                      >
+                        <option value="all">All statuses</option>
+                        <option value="active">Active</option>
+                        <option value="suspended">Suspended</option>
+                      </select>
+                    </label>
+                  </div>
+                  {hasMoreStaff ? <p>Loaded results only</p> : null}
+                </div>
+                {staff.workspaceQuery.isLoading ? <LoadingState title="Loading staff" /> : null}
+                {staff.workspaceQuery.isError ? (
+                  <ErrorState
+                    title="Staff could not be loaded"
+                    action={
+                      <button
+                        className="admin-secondary-button"
+                        type="button"
+                        onClick={() => void staff.workspaceQuery.refetch()}
+                      >
+                        Retry
+                      </button>
+                    }
+                  />
+                ) : null}
+                {rows.length === 0 &&
+                !staff.workspaceQuery.isLoading &&
+                !staff.workspaceQuery.isError ? (
+                  <EmptyState
+                    title="No employees assigned to this shop"
+                    description="Add or assign a staff profile to begin."
+                  />
+                ) : null}
+                {visibleRows.length === 0 && rows.length > 0 && !staff.workspaceQuery.isLoading ? (
+                  <EmptyState
+                    title="No employees match search"
+                    description="Try another name, role or phone from the loaded staff."
+                  />
+                ) : null}
+                {visibleRows.map((employee) => (
+                  <button
+                    className={
+                      employee.id === selectedId
+                        ? 'admin-record-row admin-record-row--button is-selected'
+                        : 'admin-record-row admin-record-row--button'
+                    }
+                    aria-current={employee.id === selectedId ? 'true' : undefined}
+                    key={employee.id}
+                    type="button"
+                    onClick={() => navigate(detailPath('/staff', employee.id))}
+                  >
+                    <span className="admin-staff-person">
+                      <span className="admin-staff-person__avatar" aria-hidden="true">
+                        {employeeInitials(employee.displayName)}
                       </span>
-                    ) : null}
-                  </span>
-                </button>
-              ))}
+                      <span className="admin-staff-person__text">
+                        <strong>{employee.displayName}</strong>
+                        <small>
+                          {roleLabel(employee.role)} · {employee.shopIds.length} shop
+                          {employee.shopIds.length === 1 ? '' : 's'}
+                        </small>
+                      </span>
+                    </span>
+                    <span className="admin-staff-row__states">
+                      <span className="admin-staff-status-chip" data-active={employee.active}>
+                        {employee.active ? 'Active' : 'Suspended'}
+                      </span>
+                      {!employee.pinConfigured && employee.active ? (
+                        <span
+                          className="admin-staff-row__setup"
+                          title="Employee PIN is required for sign in"
+                        >
+                          PIN required
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           }
           detail={

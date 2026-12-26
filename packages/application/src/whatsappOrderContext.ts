@@ -72,14 +72,12 @@ function summarizeMatchingOrder(
   shopId: ShopId,
   normalizedPhone: string,
 ): WhatsAppActiveOrderSummary | null {
-  if (
-    order.shopId !== shopId ||
-    order.status !== 'ACTIVE' ||
-    order.fulfillment.behavior !== 'DELIVERY'
-  ) {
-    return null;
-  }
-  const phone = normalizeEgyptianPhone(order.fulfillment.delivery.normalizedPhone);
+  if (order.shopId !== shopId || order.status !== 'ACTIVE') return null;
+  const phone = normalizeEgyptianPhone(
+    order.fulfillment.behavior === 'DELIVERY'
+      ? order.fulfillment.delivery.normalizedPhone
+      : (order.fulfillment.customerPhone ?? ''),
+  );
   if (!phone.valid || phone.normalizedPhone !== normalizedPhone) return null;
   return {
     id: order.id,
@@ -152,6 +150,18 @@ export async function resolveWhatsAppCustomerOrderContext(input: {
       return { contact, orders };
     });
 
+    const matchingPickupName = local.orders
+      .filter(
+        (order) =>
+          order.fulfillment.behavior !== 'DELIVERY' &&
+          summarizeMatchingOrder(order, shopId, canonicalPhone) !== null,
+      )
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      .flatMap((order) =>
+        order.fulfillment.behavior !== 'DELIVERY' && order.fulfillment.customerName?.trim()
+          ? [order.fulfillment.customerName.trim()]
+          : [],
+      )[0];
     const customer: WhatsAppCustomerContext = local.contact
       ? {
           normalizedPhone: canonicalPhone,
@@ -163,7 +173,8 @@ export async function resolveWhatsAppCustomerOrderContext(input: {
       : {
           normalizedPhone: canonicalPhone,
           displayPhone: conversation.displayPhone,
-          customerName: conversation.customerName?.trim() || conversation.displayPhone,
+          customerName:
+            matchingPickupName || conversation.customerName?.trim() || conversation.displayPhone,
           address: null,
           zoneId: null,
         };

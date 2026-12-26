@@ -38,6 +38,9 @@ describe('catalog browse regression', () => {
     expect(
       filterCatalogProducts([product, sold, archived], '', 'sold-out', 'cat-1').map((p) => p.id),
     ).toEqual(['p2']);
+    expect(
+      filterCatalogProducts([product, sold, archived], '', 'all', 'cat-1').map((p) => p.id),
+    ).toEqual(['p1', 'p2']);
   });
   it('search includes the authorized category label', () => {
     expect(filterCatalogProducts([product], 'Burgers', 'all', '', [category])).toEqual([product]);

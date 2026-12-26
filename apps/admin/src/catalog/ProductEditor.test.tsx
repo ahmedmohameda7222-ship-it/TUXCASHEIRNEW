@@ -180,7 +180,7 @@ describe('ProductEditor', () => {
     expect(html).toContain('15.50');
   });
 
-  it('uses one explicit availability control and publishes rather than deleting records', () => {
+  it('uses available/sold out status and an explicit, separate delete action', () => {
     const html = renderEditor(
       <ProductEditor
         product={fixtureProduct}
@@ -188,11 +188,12 @@ describe('ProductEditor', () => {
         canPrice
         advancedBundle={advancedBundle}
         onPublish={vi.fn()}
+        onDelete={vi.fn()}
       />,
     );
-    for (const text of ['Available', 'Sold out', 'Archived', 'Publish'])
+    for (const text of ['Available', 'Sold out', 'Delete product', 'Publish'])
       expect(html).toContain(text);
-    expect(html).not.toContain('Delete product');
+    expect(html).not.toContain('Archived');
     expect(html).not.toContain('Danger zone');
   });
 

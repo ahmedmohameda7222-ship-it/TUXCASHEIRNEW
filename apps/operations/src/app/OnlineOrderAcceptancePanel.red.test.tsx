@@ -96,7 +96,9 @@ describe('OnlineOrderInboxPanel Task 4 acceptance affordance', () => {
     expect(html).toContain('Open Business Day');
     expect(html).toContain('Fulfillment type');
     expect(html).toContain('Delivery zone');
-    expect(html).toContain('Final delivery fee');
+    expect(html).toContain('Delivery fee: <strong>Choose a zone</strong>');
+    expect(html).not.toContain('Final delivery fee');
+    expect(html).not.toContain('placeholder="EGP"');
     expect(html).toContain('Payment method');
     expect(html).toContain('Customer payment preference is advisory only');
     expect(html).toContain('Accept in POS');

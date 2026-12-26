@@ -7,6 +7,7 @@ import {
   type OpenBusinessDay,
   type OperationsConfigurationSnapshot,
   type OrderDraft,
+  type PaymentMethodId,
   type ParkedOrderDraft,
   type ShopId,
   type WorkerId,
@@ -19,7 +20,7 @@ import type {
   OperatorSessionReadModel,
   OrderDraftStore,
 } from '@tux/persistence';
-import { OperationsEndDayService } from './endDay';
+import { OperationsEndDayService, type EndDayPurchasePaymentsProvider } from './endDay';
 
 const shopId = parseEntityId<ShopId>('11111111-1111-4111-8111-111111111111');
 const dayId = parseEntityId<BusinessDayId>('22222222-2222-4222-8222-222222222222');
@@ -48,7 +49,17 @@ const configuration: OperationsConfigurationSnapshot = {
   comboBeverageOptions: [],
   recipeLines: [],
   orderTypes: [],
-  paymentMethods: [],
+  paymentMethods: [
+    {
+      id: parseEntityId<PaymentMethodId>('77777777-7777-4777-8777-777777777777'),
+      shopId,
+      displayName: 'Cash',
+      logicType: 'CASH',
+      requiresReconciliation: true,
+      active: true,
+      sortOrder: 0,
+    },
+  ],
   deliveryZones: [],
 };
 
@@ -89,7 +100,10 @@ const parked: ParkedOrderDraft = {
   resolvedByWorkerId: null,
 };
 
-function fixture(parkedDrafts: readonly ParkedOrderDraft[]) {
+function fixture(
+  parkedDrafts: readonly ParkedOrderDraft[],
+  purchasePaymentsProvider?: EndDayPurchasePaymentsProvider,
+) {
   let expenseReads = 0;
   let dayWrites = 0;
   const transaction = {
@@ -145,10 +159,18 @@ function fixture(parkedDrafts: readonly ParkedOrderDraft[]) {
       return [];
     },
   } as unknown as ExpenseLedgerStore;
-  const service = new OperationsEndDayService(database, readModel, draftStore, expenseStore, {
-    now: () => at,
-    createUuid: () => '66666666-6666-4666-8666-666666666666',
-  });
+  const service = new OperationsEndDayService(
+    database,
+    readModel,
+    draftStore,
+    expenseStore,
+    {
+      now: () => at,
+      createUuid: () => '66666666-6666-4666-8666-666666666666',
+    },
+    undefined,
+    purchasePaymentsProvider,
+  );
   return {
     service,
     stats: () => ({ expenseReads, dayWrites }),
@@ -194,6 +216,39 @@ describe('End Day parked draft authority', () => {
     expect(stats().dayWrites).toBe(0);
   });
 
+  it('configured shop fails closed before mutation if authoritative purchases cannot be verified', async () => {
+    const { service, stats } = fixture([], async () => {
+      throw new Error('offline');
+    });
+    const result = await service.closeDay({
+      businessDayId: dayId,
+      draftScopeId: 'orders-main',
+      actualPayments: [],
+      varianceReasons: [],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/Purchase payments could not be verified/);
+    expect(stats().dayWrites).toBe(0);
+  });
+
+  it('refuses local closure if authoritative purchase payments differ from the reviewed snapshot', async () => {
+    const { service, stats } = fixture([], async () => ({
+      totalMinor: moneyMinor(4000),
+      cashMinor: moneyMinor(0),
+    }));
+    const result = await service.closeDay({
+      businessDayId: dayId,
+      draftScopeId: 'orders-main',
+      actualPayments: [
+        { paymentMethodId: configuration.paymentMethods[0]!.id, actualMinor: moneyMinor(0) },
+      ],
+      varianceReasons: [],
+      purchaseProjection: { totalMinor: moneyMinor(2000), cashMinor: moneyMinor(0) },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/Purchase payments changed/);
+    expect(stats().dayWrites).toBe(0);
+  });
   it('READY is restored after parked history is explicitly resolved', async () => {
     const { service } = fixture([]);
     const result = await service.beginEndDay('orders-main');

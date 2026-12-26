@@ -1,13 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  handleOrderIntakeRequest,
+  handleOrderIntakeRequest as productionOrderIntake,
   type OnlineOrderCatalogAuthority,
   type OnlineOrderIntakeStore,
   type OnlineOrderPendingInsert,
   type OnlineOrderPublishedCheckoutAuthority,
   type OnlineOrderStoredRequest,
 } from './order-intake';
+
+// Legacy routing rules remain unit-tested but are disabled at the public endpoint.
+const handleOrderIntakeRequest = (
+  request: Request,
+  store: Parameters<typeof productionOrderIntake>[1],
+) => productionOrderIntake(request, store, { publicDeliveryEnabled: true });
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111191';
 const CATEGORY_ID = '22222222-2222-4222-8222-222222222191';
@@ -355,5 +361,18 @@ describe('order-intake trusted delivery routing authority', () => {
       request: expect.objectContaining({ shopId: SHOP_ID }),
     });
     expect(store.resolveDeliveryRoute).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('public delivery temporarily disabled', () => {
+  it('refuses a new delivery before catalog/routing lookup or any write', async () => {
+    const store = new MemoryStore();
+    const result = await productionOrderIntake(request(true), store);
+    expect(result.status).toBe(409);
+    expect(await result.json()).toMatchObject({
+      error: { code: 'public_delivery_temporarily_disabled' },
+    });
+    expect(store.resolveDeliveryRoute).not.toHaveBeenCalled();
+    expect(store.inserted).toHaveLength(0);
   });
 });

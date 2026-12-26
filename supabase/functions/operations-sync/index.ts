@@ -191,6 +191,12 @@ Deno.serve(async (request) => {
     ) {
       return jsonResponse(409, { error: 'business_day_identity_conflict' });
     }
+    if (message.includes('TUX_BUSINESS_DAY_PURCHASE_PROJECTION_STALE')) {
+      return jsonResponse(409, {
+        error: 'business_day_purchase_projection_stale',
+        recovery: 'owner_reconciliation_required',
+      });
+    }
     if (message.includes('TUX_DEVICE_NOT_AUTHORIZED')) {
       return jsonResponse(403, { error: 'device_not_authorized' });
     }
@@ -215,6 +221,15 @@ Deno.serve(async (request) => {
     }
     if (message.includes('TUX_DEPENDENCY_MISSING')) {
       return jsonResponse(425, { error: 'sync_dependency_not_ready' });
+    }
+    if (message.includes('TUX_POS_DELIVERY_ZONE_FEE_MISMATCH')) {
+      return jsonResponse(409, {
+        error: 'delivery_zone_fee_conflict',
+        recovery: 'refresh_delivery_zones',
+      });
+    }
+    if (/TUX_DELIVERY_(DISPATCH|RETURN|SETTLEMENT)/.test(message)) {
+      return jsonResponse(409, { error: 'delivery_transition_conflict' });
     }
     if (message.includes('TUX_INVENTORY_INSUFFICIENT_STOCK')) {
       return jsonResponse(422, { error: 'inventory_reservation_rejected' });

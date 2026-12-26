@@ -112,3 +112,31 @@
     grid-template-columns: 1fr;
   }
 }
+
+.admin-quick-replies-toolbar,
+.admin-quick-replies-status,
+.admin-quick-reply__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tux-space-2);
+  align-items: center;
+}
+.admin-quick-replies-toolbar {
+  justify-content: space-between;
+  margin-block-end: var(--tux-space-3);
+}
+.admin-quick-replies-status button[aria-pressed='true'] {
+  background: var(--tux-surface-selected);
+  color: var(--tux-text-primary);
+}
+.admin-quick-reply p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.admin-quick-reply small {
+  color: var(--tux-text-secondary);
+}
+.admin-quick-reply-editor {
+  margin: 0;
+}

@@ -1,3 +1,4 @@
+import { inventoryUnitOptions, type InventoryUnitOption } from '@tux/domain';
 import type { CatalogJsonObject, CatalogJsonValue } from '@tux/admin-contracts';
 
 export type ProductModifierLinkDraft = {
@@ -48,6 +49,7 @@ export type ProductAdvancedModel = {
     inventoryItemId: string;
     name: string;
     unitLabel: string;
+    unitOptions?: readonly InventoryUnitOption[];
     active: boolean;
     quantityMicros: number | null;
     weightedUnitCostMinor?: number | null;
@@ -213,10 +215,23 @@ export function readProductAdvancedModel(
       const id = stringField(item, 'id');
       const active = booleanField(item, 'active');
       const line = currentRecipeLines.get(id);
+      const unitLabel = stringField(item, 'unitLabel');
+      const options = Array.isArray(item.unitOptions)
+        ? item.unitOptions.map((raw) => {
+            const u = objectValue(raw);
+            return {
+              purchaseUnitLabel: stringField(u, 'label'),
+              baseMicrosPerPurchaseUnit: integerField(u, 'baseMicrosPerUnit', 1),
+              active: true,
+            };
+          })
+        : [];
+
       return {
         inventoryItemId: id,
         name: stringField(item, 'name'),
-        unitLabel: stringField(item, 'unitLabel'),
+        unitLabel,
+        unitOptions: inventoryUnitOptions(unitLabel, options),
         active,
         quantityMicros: line === undefined ? null : integerField(line, 'quantityMicros', 1),
         ...(typeof item.weightedUnitCostMinor === 'number'

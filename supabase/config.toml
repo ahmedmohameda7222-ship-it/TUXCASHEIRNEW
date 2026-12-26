@@ -53,3 +53,6 @@ verify_jwt = true
 
 [functions.worker-auth]
 verify_jwt = true
+
+[functions.operations-purchases]
+verify_jwt = true

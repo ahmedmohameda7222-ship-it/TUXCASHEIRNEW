@@ -55,10 +55,43 @@ describe('operations-sync deployment dependency provenance', () => {
       expect(imports[`${specifier}.js`]).toBe(target);
     }
 
-    const domainIndex = readFileSync(new URL('../../domain/src/index.ts', import.meta.url), 'utf8');
-    const exportedModules = [...domainIndex.matchAll(/from '\.\/([A-Za-z]+)\.js'/g)];
-    for (const match of exportedModules) {
-      const moduleName = match[1];
+    // Exact barrel export inventory from immutable reviewedDomainSha (verified via GitHub).
+    // Local client-only modules need not exist in the deployed pinned Edge barrel.
+    const pinnedModuleNames = [
+      'brand',
+      'bulkStock',
+      'businessDay',
+      'catalog',
+      'checkoutPolicy',
+      'configurationBundle',
+      'deliveryRouting',
+      'draftOperations',
+      'endDay',
+      'errors',
+      'expense',
+      'ids',
+      'json',
+      'models',
+      'money',
+      'order',
+      'orderLifecycle',
+      'orderDraft',
+      'parkedOrderDraft',
+      'orderDraftParser',
+      'payment',
+      'phone',
+      'pricing',
+      'orderValidation',
+      'quantity',
+      'settings',
+      'syncContract',
+      'tender',
+      'time',
+      'whatsapp',
+      'workerMenuLayout',
+      'workerUiPreferences',
+    ];
+    for (const moduleName of pinnedModuleNames) {
       expect(imports[`${domainPrefix}${moduleName}.js`]).toBe(`${domainPrefix}${moduleName}.ts`);
     }
 

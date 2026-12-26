@@ -4,13 +4,16 @@ import { describe, expect, it } from 'vitest';
 const source = readFileSync(new URL('./CartDrawer.tsx', import.meta.url), 'utf8');
 
 describe('CartDrawer published checkout policy integration', () => {
-  it('renders only published checkout choices and uses the public policy block reason', () => {
+  it('uses the public checkout policy, while explicitly showing disabled delivery', () => {
     expect(source).toContain('checkoutPolicy');
     expect(source).toContain('checkoutBlockReason');
     expect(source).toContain('calculatePublishedCheckoutEstimate');
     expect(source).toContain('Service charge');
     expect(source).toContain('Tax/VAT');
-    expect(source).toContain('checkoutPolicy.orderTypes');
+    expect(source).toContain("checkoutPolicy.orderTypes.includes('Pick up')");
+    expect(source).toContain('Delivery – Currently unavailable');
+    expect(source).toContain("fulfillmentPreference: 'PICKUP'");
+    expect(source).not.toContain('deliveryAddress');
     expect(source).toContain('checkoutPolicy.paymentMethods');
     expect(source).toContain("'minimum_order'");
     expect(source).toContain('Online ordering is temporarily unavailable.');
@@ -19,16 +22,14 @@ describe('CartDrawer published checkout policy integration', () => {
     expect(source).not.toContain("(['Cash', 'InstaPay', 'Mixed Payment'] as const)");
   });
 
-  it('clears a selected checkout choice when a newer published policy no longer allows it', () => {
-    expect(source).toContain('availableOrderTypes.includes(orderType)');
+  it('guards pickup with the current published policy and clears disallowed payment choices', () => {
+    expect(source).toContain('!hasAllowedPickup');
     expect(source).toContain('availablePaymentMethods.includes(paymentMethod)');
-    expect(source).toContain("setOrderType('');");
     expect(source).toContain("setPaymentMethod('');");
   });
 
   it('collects and submits pickup phone when the published policy requires it', () => {
-    expect(source).toContain('checkoutPolicy.requireCustomerPhone');
-    expect(source).toContain('isDelivery || checkoutPolicy.requireCustomerPhone');
+    expect(source).toContain('checkoutPolicy?.requireCustomerPhone');
     expect(source).toContain('phoneRequiredForCheckout ? customerPhone.trim() : null');
   });
 });

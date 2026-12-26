@@ -323,7 +323,7 @@ test('S1 selected desktop employee keeps directory and inspector adjacent at 144
   await page.goto('/staff');
   await selectEmployee(page, 'Mona Ali');
   const list = page.locator('.admin-staff-workspace .admin-master-detail__list');
-  const detail = page.locator('.admin-staff-workspace .admin-master-detail__detail');
+  const detail = page.getByRole('complementary', { name: 'Employee detail' });
   await expect(list).toBeVisible();
   await expect(detail).toBeVisible();
   const listBounds = await list.boundingBox();
@@ -331,7 +331,10 @@ test('S1 selected desktop employee keeps directory and inspector adjacent at 144
   expect(listBounds).not.toBeNull();
   expect(detailBounds).not.toBeNull();
   expect(listBounds!.x + listBounds!.width).toBeLessThan(detailBounds!.x + 32);
-  expect(Math.abs(listBounds!.y - detailBounds!.y)).toBeLessThan(32);
+  const header = (await page.locator('.admin-topbar').boundingBox())!;
+  expect(detailBounds!.y).toBeCloseTo(header.y + header.height, 0);
+  expect(detailBounds!.y + detailBounds!.height).toBeCloseTo(900, 0);
+  expect(detailBounds!.x + detailBounds!.width).toBeCloseTo(1440, 0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
 
@@ -1661,4 +1664,111 @@ test('S2 initial shift is included in Add employee before Operations-ready save'
     endsAt: '2026-10-29T14:00:00.000Z',
     plannedBreakMinutes: 30,
   });
+});
+
+test('Owner logins show authenticated names, add safely, and remove another owner without touching staff', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkforce(page);
+  const actorId = session.principal.employeeId;
+  const newId = '12345678-2222-4222-8222-222222222222';
+  const owners = [
+    {
+      employeeId: actorId,
+      displayName: 'Ahmed Owner',
+      active: true,
+      loginConfigured: true,
+      profileVersion: 1,
+    },
+  ];
+  const posted: Record<string, unknown>[] = [];
+  let confirmed = 0;
+  await page.route('**/api/admin/reauth', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ pin: '123456' });
+    confirmed++;
+    await route.fulfill({ json: { ok: true, reauthenticatedAt: '2026-12-26T14:00:00Z' } });
+  });
+  await page.route('**/api/admin/session', async (route) =>
+    route.fulfill({
+      json: { ...session, principal: { ...session.principal, displayName: 'Ahmed Owner' } },
+    }),
+  );
+  await page.route('**/api/admin/staff**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'GET' && url.searchParams.get('view') === 'owners') {
+      await route.fulfill({ json: { owners } });
+      return;
+    }
+    if (request.method() === 'POST') {
+      const command = request.postDataJSON() as Record<string, unknown>;
+      if (command.type === 'owner.create') {
+        expect(confirmed).toBe(1);
+        expect(command).toMatchObject({ displayName: 'Partner Owner', newPin: '482731', shopId });
+        expect(request.headers()['x-tux-admin-csrf']).toBe(csrfToken);
+        posted.push(command);
+        owners.push({
+          employeeId: newId,
+          displayName: 'Partner Owner',
+          active: true,
+          loginConfigured: true,
+          profileVersion: 1,
+        });
+        await route.fulfill({ json: { ok: true, employeeId: newId } });
+        return;
+      }
+      if (command.type === 'owner.remove') {
+        expect(confirmed).toBe(2);
+        expect(command).toMatchObject({ employeeId: newId, expectedVersion: 1, shopId });
+        posted.push(command);
+        owners[1] = { ...owners[1]!, active: false, profileVersion: 2 };
+        await route.fulfill({ json: { ok: true, employeeId: newId } });
+        return;
+      }
+    }
+    await route.fallback();
+  });
+  await page.goto('/staff');
+  const ownerPanel = page.getByRole('region', { name: 'Owner logins' });
+  await expect(ownerPanel.getByText('Ahmed Owner (You)')).toBeVisible();
+  await expect(ownerPanel.getByText('Signed in as')).toContainText('Ahmed Owner');
+  await expect(ownerPanel.getByRole('button', { name: 'Remove owner Ahmed Owner' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Mona Ali/ })).toBeVisible();
+  await ownerPanel.getByRole('button', { name: 'Add owner' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add owner' });
+  await dialog.getByLabel('Owner name').fill('Partner Owner');
+  await dialog.getByLabel('New owner PIN', { exact: true }).fill('482731');
+  await dialog.getByLabel('Repeat new owner PIN').fill('482732');
+  await dialog.getByLabel('Your Admin PIN').fill('123456');
+  await expect(dialog.getByRole('button', { name: 'Create owner login' })).toBeDisabled();
+  await dialog.getByLabel('Repeat new owner PIN').fill('482731');
+  await dialog.getByRole('button', { name: 'Create owner login' }).click();
+  await expect(ownerPanel.getByText('Partner Owner', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('owners-mobile.png') });
+  await ownerPanel.getByRole('button', { name: 'Remove owner Partner Owner' }).click();
+  const remove = page.getByRole('dialog', { name: 'Remove owner access' });
+  await expect(remove.getByText(/previous activity and purchases will stay/)).toBeVisible();
+  await remove.getByLabel('Your Admin PIN').fill('123456');
+  await remove.getByRole('button', { name: 'Remove access' }).click();
+  await expect(ownerPanel.getByText('Access removed', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Mona Ali/ })).toBeVisible();
+  expect(posted).toHaveLength(2);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('482731');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('Non-owner Staff access does not expose owner profile administration', async ({ page }) => {
+  await mockWorkforce(page);
+  await page.route('**/api/admin/session', async (route) =>
+    route.fulfill({ json: { ...session, principal: { ...session.principal, role: 'ADMIN' } } }),
+  );
+  let ownerReads = 0;
+  page.on('request', (request) => {
+    if (request.url().includes('view=owners')) ownerReads++;
+  });
+  await page.goto('/staff');
+  await expect(page.getByRole('button', { name: /Mona Ali/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Owner logins' })).toHaveCount(0);
+  expect(ownerReads).toBe(0);
 });

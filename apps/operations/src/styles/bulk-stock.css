@@ -142,7 +142,8 @@
   font-weight: 700;
 }
 
-.bulk-stock-quantity-field input {
+.bulk-stock-quantity-field input,
+.bulk-stock-quantity-field select {
   width: 100%;
   min-height: var(--tux-touch-target);
   border: 1px solid var(--tux-border-subtle);
@@ -280,7 +281,8 @@
   border-radius: 12px;
   box-shadow: none;
 }
-.bulk-stock-quantity-field input {
+.bulk-stock-quantity-field input,
+.bulk-stock-quantity-field select {
   min-height: 44px;
 }
 .bulk-stock-quantity-field span {

@@ -257,7 +257,7 @@ test.beforeEach(async ({ page }) => {
 async function openCustomer(page: Page) {
   await page.goto('/customers');
   await expect(page.getByRole('heading', { name: 'Customers' })).toBeVisible();
-  await page.getByRole('button', { name: /Mona/ }).click();
+  await page.locator('.admin-master-detail__list').getByRole('button', { name: /Mona/ }).click();
   await expect(page).toHaveURL(new RegExp(`/customers/${customerId}$`));
 }
 
@@ -426,7 +426,8 @@ test('CRM2 phone profile has factual metrics and signed loyalty history', async 
   await expect(detail.getByText('Customer segments')).toBeVisible();
   const activity = page.getByLabel('Recent loyalty activity');
   await expect(activity).toContainText('+20 pts');
-  await expect(detail.getByLabel('Recent loyalty activity')).toHaveCount(0);
+  await expect(detail.getByLabel('Recent loyalty activity')).toHaveCount(1);
+  await expect(activity).toHaveCount(1);
   await detail.getByRole('button', { name: 'Adjust points' }).click();
   await expect(detail.getByRole('tab', { name: 'Loyalty' })).toHaveAttribute(
     'aria-selected',
@@ -435,13 +436,17 @@ test('CRM2 phone profile has factual metrics and signed loyalty history', async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
 
-test('CRM2 desktop Close preserves intentional empty inspector', async ({ page }) => {
+test('CRM2 desktop Close returns to the full-width customer directory', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/customers');
-  const close = page.getByRole('button', { name: 'Close customer profile' });
+  const close = page.getByRole('button', { name: 'Close customer detail' });
   await expect(close).toBeVisible();
   await close.click();
-  await expect(page.getByLabel('Customer detail').getByText('Select a customer')).toHaveCount(1);
+  await expect(page.getByLabel('Customer detail')).toBeHidden();
+  await expect(
+    page.locator('.admin-customers-master-detail .admin-master-detail__list'),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/customers$/);
   await expect(close).toHaveCount(0);
 });
 
@@ -945,7 +950,10 @@ for (const viewport of premiumVisualViewports(ADMIN_CORE_VIEWPORTS)) {
     expect(await segmentTags.first().evaluate((node) => getComputedStyle(node).display)).toMatch(
       /^(inline-)?flex$/,
     );
-    if (viewport.width <= 480) {
+    if (
+      (await page.locator('.admin-customers-master-detail').getAttribute('data-panel-mode')) ===
+      'compact'
+    ) {
       await expect(list).toBeHidden();
       await expect(page.getByRole('link', { name: /back to customers/i })).toBeVisible();
     } else {

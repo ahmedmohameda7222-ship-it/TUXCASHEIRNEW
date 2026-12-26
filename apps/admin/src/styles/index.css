@@ -173,10 +173,14 @@ select {
 }
 
 .admin-shell {
+  --admin-topbar-height: calc(64px + env(safe-area-inset-top));
   min-height: 100vh;
   background: var(--tux-surface-canvas);
 }
 .admin-sidebar {
+  display: none;
+}
+.admin-shell__dock {
   display: none;
 }
 .admin-shell__workspace {
@@ -187,7 +191,7 @@ select {
   position: sticky;
   z-index: var(--tux-z-header);
   top: 0;
-  min-height: calc(64px + env(safe-area-inset-top));
+  min-height: var(--admin-topbar-height);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -249,7 +253,7 @@ select {
   width: 100%;
   min-width: 0;
   background: var(--tux-surface-panel);
-  min-height: calc(100dvh - 64px);
+  min-height: calc(100dvh - var(--admin-topbar-height));
   padding: 22px 16px calc(92px + env(safe-area-inset-bottom));
 }
 
@@ -599,5 +603,48 @@ select {
 @media (max-width: 359px) {
   .admin-topbar__mobile-brand .admin-brand-suffix {
     display: none;
+  }
+}
+
+@media (min-width: 1101px) {
+  /* A shared top bar spans the entire workspace. Content and inspector occupy
+     adjacent body columns beneath it, never a separate viewport-height rail. */
+  .admin-shell__body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-width: 0;
+    min-height: calc(100dvh - var(--admin-topbar-height));
+    align-items: start;
+    border-start-start-radius: 12px;
+    border-end-start-radius: 12px;
+    background: var(--tux-surface-panel);
+  }
+  .admin-shell__body:has(.admin-shell__dock:not(:empty)) .admin-shell__content {
+    padding-inline-end: 12px;
+  }
+  .admin-shell__dock:not(:empty) {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    position: sticky;
+    top: var(--admin-topbar-height);
+    height: calc(100dvh - var(--admin-topbar-height));
+  }
+  .admin-shell__dock > div {
+    height: 100%;
+  }
+}
+@media print {
+  .admin-shell__body {
+    display: block;
+  }
+  .admin-shell__dock > div {
+    height: auto;
+  }
+  .admin-shell__dock:not(:empty) {
+    display: block;
+    position: static;
+    height: auto;
   }
 }

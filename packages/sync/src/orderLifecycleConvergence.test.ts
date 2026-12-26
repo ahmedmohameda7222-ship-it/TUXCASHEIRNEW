@@ -80,8 +80,8 @@ function order(): OrderSnapshot {
   };
 }
 
-function fakeDatabase() {
-  let stored = order();
+function fakeDatabase(initial = order()) {
+  let stored = initial;
   let cursor: string | null = null;
   const transaction = {
     orders: {
@@ -139,6 +139,63 @@ describe('OrderLifecycleConvergenceService', () => {
     await expect(transport.pull(shopId, null)).resolves.toMatchObject({ shopId });
   });
 
+  it('converges a remote dispatch without recognizing DONE or modifying payment facts, then settles with preserved timestamp', async () => {
+    const initial: OrderSnapshot = {
+      ...order(),
+      fulfillment: {
+        ...order().fulfillment,
+        behavior: 'DELIVERY',
+        delivery: {
+          customerName: 'Customer',
+          customerContactId: null,
+          normalizedPhone: '01012345678',
+          address: 'Cairo',
+          zoneId: parseEntityId('44444444-4444-4444-8444-444444444444'),
+          zoneLabel: 'Zone',
+          configuredFeeMinor: moneyMinor(0),
+          finalFeeMinor: moneyMinor(0),
+        },
+      },
+    };
+    const state = fakeDatabase(initial);
+    const dispatchedAt = instant('2026-09-21T03:02:00.000Z');
+    const transport: OrderLifecycleFeedTransport = {
+      pull: async (_shop, cursor) => ({
+        shopId,
+        events: [
+          {
+            sequence: cursor === null ? 1 : 2,
+            orderId,
+            operationalRevision: cursor === null ? 1 : 2,
+            status: cursor === null ? 'ACTIVE' : 'DONE',
+            eventType: cursor === null ? 'DISPATCHED' : 'MARKED_DONE',
+            occurredAt: cursor === null ? dispatchedAt : instant('2026-09-21T03:15:00.000Z'),
+            workerId: state.order.operatorWorkerId,
+            workerName: 'Ahmed',
+            adminEmployeeId: null,
+            foodPrepared: null,
+            reason: null,
+            note: null,
+          },
+        ],
+        nextCursor: cursor === null ? '1' : '2',
+        hasMore: false,
+      }),
+    };
+    const service = new OrderLifecycleConvergenceService(state.database, transport);
+    await service.syncShop(shopId);
+    expect(state.order.status).toBe('ACTIVE');
+    expect(state.order.lifecycle).toMatchObject({ revision: 1, dispatchedAt, doneAt: null });
+    expect(state.order.payments).toEqual(initial.payments);
+    await service.syncShop(shopId);
+    expect(state.order.status).toBe('DONE');
+    expect(state.order.lifecycle).toMatchObject({
+      revision: 2,
+      dispatchedAt,
+      doneAt: '2026-09-21T03:15:00.000Z',
+    });
+    expect(state.order.payments).toEqual(initial.payments);
+  });
   it('applies an Admin cancellation and advances the durable cursor atomically', async () => {
     const state = fakeDatabase();
     const page: OrderLifecycleFeedPage = {

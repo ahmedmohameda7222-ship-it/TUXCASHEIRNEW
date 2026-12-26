@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { AvailabilityStatus } from './AvailabilityStatus';
 import { formatEgpMinor } from './ProductEditor';
 
-export type CatalogStatusFilter = 'all' | 'available' | 'sold-out' | 'archived';
+export type CatalogStatusFilter = 'all' | 'available' | 'sold-out';
 
 export function filterCatalogProducts(
   products: readonly CatalogProductDetail[],
@@ -16,10 +16,10 @@ export function filterCatalogProducts(
   const query = search.trim().toLocaleLowerCase();
   const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
   return products.filter((product) => {
+    if (!product.active) return false;
     if (categoryId && product.categoryId !== categoryId) return false;
     if (status === 'available' && (!product.active || product.soldOut)) return false;
     if (status === 'sold-out' && (!product.active || !product.soldOut)) return false;
-    if (status === 'archived' && product.active) return false;
     if (!query) return true;
     return [
       product.name,

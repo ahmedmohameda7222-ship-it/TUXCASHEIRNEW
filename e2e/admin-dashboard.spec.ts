@@ -205,7 +205,7 @@ test('manager Home prioritizes assigned shop operations and not owner profit', a
   await page.goto('/');
   await expect(page.getByText('Shop overview')).toBeVisible();
   await expect(page.getByText('Staff clocked in')).toBeVisible();
-  await expect(page.getByText('Active deliveries')).toBeVisible();
+  await expect(page.getByText('Active deliveries')).toHaveCount(0);
   await expect(page.getByText('Estimated operating profit')).toHaveCount(0);
 });
 

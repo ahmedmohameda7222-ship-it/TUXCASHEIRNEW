@@ -42,14 +42,6 @@
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
-@media (min-width: 48rem) {
-  .admin-customers-master-detail:not([data-detail-active='true']) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .admin-customers-master-detail:not([data-detail-active='true']) .admin-master-detail__detail {
-    display: none;
-  }
-}
 @media (max-width: 480px) {
   .admin-customer-row {
     flex-wrap: wrap;
@@ -253,13 +245,8 @@
 
 /* CRM1: approved compact customer directory. All labels reflect scoped server facts;
    local filters, sorting and pagination are intentionally limited to loaded results. */
-.admin-customers-master-detail {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-}
 .admin-customers-master-detail .admin-master-detail__list,
-.admin-customers-master-detail .admin-master-detail__detail {
+.admin-record-panel[data-panel-owner='admin-customers-master-detail'] .admin-master-detail__detail {
   min-width: 0;
 }
 .admin-customers-directory {
@@ -427,11 +414,6 @@
 }
 .admin-customers-directory__pager button:disabled {
   opacity: 0.4;
-}
-@media (max-width: 1100px) {
-  .admin-customers-master-detail {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 @media (max-width: 760px) {
   .admin-customers-directory__columns {
@@ -655,7 +637,7 @@
   }
 }
 
-/* Lower activity belongs to the selected customer and the full master/detail workspace. */
+/* Activity is part of the selected customer detail, including during panel collapse. */
 .admin-customers-activity-row {
   min-width: 0;
   margin-top: 12px;

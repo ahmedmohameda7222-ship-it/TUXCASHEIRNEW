@@ -1,3 +1,4 @@
+import type { OperationsPurchaseIdentity } from './operationsPurchases';
 import {
   DomainInvariantError,
   buildEndDayReconciliationProjection,
@@ -93,7 +94,13 @@ export interface EndDayPreviewLine {
   readonly varianceReasonCode?: EndDayCashVarianceReason;
 }
 
+export interface EndDayPurchaseProjection {
+  readonly totalMinor: MoneyMinor;
+  readonly cashMinor: MoneyMinor;
+}
+
 export interface EndDayPreview {
+  readonly purchaseProjection?: EndDayPurchaseProjection;
   readonly businessDayId: BusinessDayId;
   readonly completedCount: number;
   readonly cancelledCount: number;
@@ -110,6 +117,7 @@ export interface EndDayCloseResultValue {
   readonly businessDayId: BusinessDayId;
   readonly closedAt: Instant;
   readonly replayed: boolean;
+  readonly syncIssue?: string;
 }
 
 export type EndDayGateResult = Result<EndDayGate, ApplicationError>;
@@ -151,6 +159,10 @@ function normalizedDraftScopeId(value: string): string {
   return scope;
 }
 
+export type EndDayPurchasePaymentsProvider = (
+  identity: OperationsPurchaseIdentity,
+) => Promise<{ totalMinor: MoneyMinor; cashMinor: MoneyMinor }>;
+
 export class OperationsEndDayService {
   readonly #database: OperationsDatabase;
   readonly #readModel: OperatorSessionReadModel;
@@ -166,6 +178,7 @@ export class OperationsEndDayService {
     expenseStore: ExpenseLedgerStore,
     runtime: EndDayRuntime,
     coordinator = new ApplicationCommandCoordinator(),
+    private readonly purchasePaymentsProvider?: EndDayPurchasePaymentsProvider,
   ) {
     this.#database = database;
     this.#readModel = readModel;
@@ -233,6 +246,7 @@ export class OperationsEndDayService {
     readonly draftScopeId: string;
     readonly actualPayments: readonly EndDayActualPayment[];
     readonly varianceReasons: readonly EndDayVarianceInput[];
+    readonly purchaseProjection?: EndDayPurchaseProjection;
   }): Promise<EndDayCloseResult> {
     return this.#coordinator.runExclusive(async () => {
       try {
@@ -262,6 +276,16 @@ export class OperationsEndDayService {
           input.varianceReasons,
           true,
         );
+        if (
+          preview.purchaseProjection &&
+          (!input.purchaseProjection ||
+            preview.purchaseProjection.totalMinor !== input.purchaseProjection.totalMinor ||
+            preview.purchaseProjection.cashMinor !== input.purchaseProjection.cashMinor)
+        ) {
+          throw new DomainInvariantError(
+            'Purchase payments changed. Go back and review reconciliation before ending the day.',
+          );
+        }
         const closedAt = this.#runtime.now();
         const reconciliation = this.#buildReconciliation(context.value, preview, closedAt);
         const closedDay = closeBusinessDay(context.value.day, closedAt, context.value.operator.id);
@@ -273,6 +297,7 @@ export class OperationsEndDayService {
           closedDay,
           closedSession,
           closedAt,
+          preview.purchaseProjection,
         );
 
         await this.#database.transaction(async (transaction) => {
@@ -381,10 +406,24 @@ export class OperationsEndDayService {
     if (orders.some((order) => order.status === 'ACTIVE')) {
       throw new DomainInvariantError('Active orders must be resolved before End Day.');
     }
+    let purchasePayments;
+    try {
+      purchasePayments = await this.purchasePaymentsProvider?.({
+        shopId: context.shopId,
+        businessDayId: context.day.id,
+        sessionId: context.session.id,
+        workerId: context.operator.id,
+      });
+    } catch {
+      throw new DomainInvariantError(
+        'Purchase payments could not be verified. Reconnect before ending the day.',
+      );
+    }
     const financial = calculateEndDayFinancialProjection({
       orders,
       expenses,
       configuration: context.configuration,
+      ...(purchasePayments ? { purchasePayments } : {}),
     });
     const projected = buildEndDayReconciliationProjection(
       financial.expectedPayments,
@@ -402,6 +441,7 @@ export class OperationsEndDayService {
       recognizedSalesMinor: financial.recognizedSalesMinor,
       totalExpensesMinor: financial.totalExpensesMinor,
       cashExpensesMinor: financial.cashExpensesMinor,
+      ...(purchasePayments ? { purchaseProjection: purchasePayments } : {}),
       cashVarianceReasons: configuredCashVarianceReasons,
       lines: projected.map((line): EndDayPreviewLine => {
         const paymentMethod = {
@@ -617,6 +657,7 @@ export class OperationsEndDayService {
     closedDay: BusinessDay,
     closedSession: WorkerSession,
     createdAt: Instant,
+    purchaseProjection?: EndDayPurchaseProjection,
   ): readonly OutboxEvent[] {
     return [
       this.#outboxEvent(
@@ -634,7 +675,12 @@ export class OperationsEndDayService {
         'BUSINESS_DAY',
         'BUSINESS_DAY_CLOSED',
         `business-day-closed:${context.day.id}`,
-        { eventType: 'BUSINESS_DAY_CLOSED', version: 1, businessDay: closedDay },
+        {
+          eventType: 'BUSINESS_DAY_CLOSED',
+          version: 1,
+          businessDay: closedDay,
+          ...(purchaseProjection ? { purchaseProjection } : {}),
+        },
         createdAt,
       ),
       this.#outboxEvent(

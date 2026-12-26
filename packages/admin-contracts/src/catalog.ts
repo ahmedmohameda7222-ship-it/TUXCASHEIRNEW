@@ -414,6 +414,7 @@ export type CatalogDirectPatch =
         }>;
       };
     }
+  | { kind: 'delete'; entity: 'product' | 'category' | 'modifier'; id: string }
   | { kind: 'category'; create: boolean; definition: CatalogCategorySummary }
   | {
       kind: 'modifier';

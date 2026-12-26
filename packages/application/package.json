@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@tux/domain": "0.0.0",
-    "@tux/persistence": "0.0.0"
+    "@tux/persistence": "0.0.0",
+    "@tux/admin-contracts": "0.0.0"
   }
 }

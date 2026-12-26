@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CatalogCategorySummary, CatalogDirectPatch } from '@tux/admin-contracts';
+import { ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { formatEgpMinor, parseEgpToMinor } from './ProductEditor';
 
@@ -37,7 +38,7 @@ export function CatalogDefinitionsEditor({
     [price, setPrice] = useState(
       'priceMinor' in definition ? (isNew ? '' : formatEgpMinor(definition.priceMinor)) : '',
     ),
-    [active, setActive] = useState(definition.active),
+    [confirmDelete, setConfirmDelete] = useState(false),
     [error, setError] = useState<string | null>(null),
     [pending, setPending] = useState(false);
   const submitting = useRef(false);
@@ -45,7 +46,6 @@ export function CatalogDefinitionsEditor({
     isNew ||
     pending ||
     name !== definition.name ||
-    active !== definition.active ||
     ('description' in definition && description !== (definition.description ?? '')) ||
     ('priceMinor' in definition && price !== formatEgpMinor(definition.priceMinor));
   useUnsavedShopDraft(dirty);
@@ -60,7 +60,6 @@ export function CatalogDefinitionsEditor({
       setError('Enter a name.');
       return;
     }
-    if (!active && definition.active && !window.confirm(`Archive this ${label}?`)) return;
     submitting.current = true;
     setPending(true);
     try {
@@ -73,7 +72,7 @@ export function CatalogDefinitionsEditor({
                 ...definition,
                 name: name.trim(),
                 description: description.trim() || null,
-                active,
+                active: true,
               },
             }
           : {
@@ -84,7 +83,7 @@ export function CatalogDefinitionsEditor({
                 shopId: definition.shopId,
                 name: name.trim(),
                 sortOrder: definition.sortOrder,
-                active,
+                active: true,
                 priceMinor: parseEgpToMinor(price),
               },
             };
@@ -97,6 +96,25 @@ export function CatalogDefinitionsEditor({
             ? cause.message
             : 'Publish failed. Your edits are still here.',
       );
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+  }
+  async function remove() {
+    if (readOnly || submitting.current || isNew) return;
+    submitting.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      await onPublish({
+        kind: 'delete',
+        entity: collection === 'categories' ? 'category' : 'modifier',
+        id: definition.id,
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Delete could not be confirmed. Retry.');
+      setConfirmDelete(false);
     } finally {
       submitting.current = false;
       setPending(false);
@@ -145,17 +163,6 @@ export function CatalogDefinitionsEditor({
               />
             </label>
           )}
-          <label className="admin-field">
-            <span>Availability</span>
-            <select
-              value={active ? 'active' : 'archived'}
-              onChange={(e) => setActive(e.currentTarget.value === 'active')}
-              disabled={readOnly}
-            >
-              <option value="active">Available</option>
-              <option value="archived">Archived</option>
-            </select>
-          </label>
         </section>
         {error ? (
           <p className="admin-inline-error" role="alert">
@@ -164,6 +171,16 @@ export function CatalogDefinitionsEditor({
         ) : null}
       </div>
       <footer className="admin-catalog-editor__actions">
+        {!isNew && canEdit ? (
+          <button
+            type="button"
+            className="admin-destructive-button"
+            disabled={readOnly}
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete {label}
+          </button>
+        ) : null}
         <button
           type="button"
           className="admin-secondary-button"
@@ -176,6 +193,20 @@ export function CatalogDefinitionsEditor({
           {pending || busy ? 'Publishing…' : 'Publish'}
         </button>
       </footer>
+      {confirmDelete ? (
+        <ConfirmationDialog
+          open={confirmDelete}
+          title={`Delete ${definition.name}?`}
+          description={`Remove this ${label} from the live catalog. Previous sales and published history stay unchanged.${dirty ? ' Unsaved edits in this tab will be discarded.' : ''}`}
+          confirmLabel={`Delete ${label}`}
+          destructive
+          pending={pending || busy}
+          onConfirm={remove}
+          onOpenChange={(open) => {
+            if (!pending) setConfirmDelete(open);
+          }}
+        />
+      ) : null}
     </form>
   );
 }

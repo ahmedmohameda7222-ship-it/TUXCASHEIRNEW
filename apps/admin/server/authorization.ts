@@ -1,7 +1,13 @@
 import type { AdminPermission, AdminSessionPrincipal } from '@tux/admin-contracts';
 
 export class AdminAuthorizationError extends Error {
-  constructor(readonly code: 'permission_forbidden' | 'shop_forbidden') {
+  constructor(
+    readonly code:
+      | 'permission_forbidden'
+      | 'shop_forbidden'
+      | 'owner_access_forbidden'
+      | 'owner_self_removal_forbidden',
+  ) {
     super(code);
     this.name = 'AdminAuthorizationError';
   }

@@ -1,13 +1,91 @@
 import type { AdminInventoryItem, AdminStocktakeSnapshot } from '@tux/admin-contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  inventoryUnitOptions,
+  convertInventoryMicros,
+  convertBaseToInventoryMicros,
+} from '@tux/domain';
 
 import { formatInventoryQuantity } from './InventoryItemPage';
-import { formatPurchaseMicros } from '../purchasing/purchaseOrderDraft';
+import { formatPurchaseMicros } from '../purchasing/purchaseQuantity';
 import { parseStocktakeMicros } from './stocktakeQuantity';
 
 const formatQuantity = formatInventoryQuantity;
 
 type CountLine = { inventoryItemId: string; actualCountMicros: number | null };
+
+function CountQuantityInput({
+  item,
+  canonical,
+  onChange,
+}: {
+  item: AdminInventoryItem;
+  canonical: string;
+  onChange(value: string): void;
+}) {
+  const options = inventoryUnitOptions(item.unitLabel, item.conversions);
+  const [chosen, setChosen] = useState(item.unitLabel);
+  const selected = options.find((unit) => unit.label === chosen) ?? options[0]!;
+  const [edit, setEdit] = useState<{ raw: string; canonical: string; unit: string } | null>(null);
+  const base = parseStocktakeMicros(canonical);
+  const displayed =
+    base === null ? null : convertBaseToInventoryMicros(base, selected.baseMicrosPerUnit);
+  const value =
+    edit?.canonical === canonical && edit.unit === selected.label
+      ? edit.raw
+      : displayed === null
+        ? canonical
+        : formatPurchaseMicros(displayed);
+  return (
+    <div className="admin-inventory-count-input">
+      <label className="admin-field">
+        <span>Actual count</span>
+        <input
+          aria-label={`Actual count for ${item.name}`}
+          inputMode="decimal"
+          value={value}
+          onChange={(event) => {
+            const raw = event.currentTarget.value;
+            const parsed = parseStocktakeMicros(raw);
+            const converted =
+              parsed === null ? null : convertInventoryMicros(parsed, selected.baseMicrosPerUnit);
+            const next =
+              raw.trim() === ''
+                ? ''
+                : converted === null
+                  ? 'invalid'
+                  : formatPurchaseMicros(converted);
+            setEdit({ raw, canonical: next, unit: selected.label });
+            onChange(next);
+          }}
+        />
+      </label>
+      <label className="admin-field">
+        <span>Unit</span>
+        <select
+          aria-label={`Count unit for ${item.name}`}
+          value={selected.label}
+          onChange={(event) => {
+            setChosen(event.currentTarget.value);
+            setEdit(null);
+          }}
+        >
+          {options.map((unit) => (
+            <option
+              key={unit.label}
+              value={unit.label}
+              disabled={
+                base !== null && convertBaseToInventoryMicros(base, unit.baseMicrosPerUnit) === null
+              }
+            >
+              {unit.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
 
 export function StocktakePage({
   items,
@@ -258,18 +336,13 @@ export function StocktakePage({
                   <dd>{formatQuantity(line.snapshotReservedMicros, item.unitLabel)}</dd>
                 </div>
               </dl>
-              <label className="admin-field">
-                <span>Actual count</span>
-                <input
-                  aria-label={`Actual count for ${item.name}`}
-                  inputMode="decimal"
-                  value={actualByItem[line.inventoryItemId] ?? ''}
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    setActualByItem((current) => ({ ...current, [line.inventoryItemId]: value }));
-                  }}
-                />
-              </label>
+              <CountQuantityInput
+                item={item}
+                canonical={actualByItem[line.inventoryItemId] ?? ''}
+                onChange={(value) =>
+                  setActualByItem((current) => ({ ...current, [line.inventoryItemId]: value }))
+                }
+              />
               <div className="admin-inventory-variance">
                 <span>Difference</span>
                 <strong>

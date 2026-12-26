@@ -6,6 +6,8 @@ import {
   canUndoBulkMovement,
   finishedBulkUnitDelta,
   inventoryStatus,
+  inventoryUnitOptions,
+  type InventoryUnitOption,
   operationsSyncPayloadJson,
   parseEntityId,
   receivedBulkStockDelta,
@@ -48,6 +50,7 @@ export interface BulkStockBoardItem {
   readonly unitLabel: string;
   readonly balanceMicros: StockQuantityMicros;
   readonly currentWholeUnits: number;
+  readonly unitOptions?: readonly InventoryUnitOption[];
 }
 
 export interface BulkStockBoard {
@@ -341,6 +344,7 @@ export class OperationsBulkStockService {
       unitLabel: item.unitLabel,
       balanceMicros,
       currentWholeUnits: bulkStockWholeUnitCount(balanceMicros),
+      unitOptions: inventoryUnitOptions(item.unitLabel, item.unitConversions),
     };
   }
 

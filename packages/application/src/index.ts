@@ -32,6 +32,8 @@ export type {
   EndDayPreviewLine,
   EndDayPreviewResult,
   EndDayRuntime,
+  EndDayPurchasePaymentsProvider,
+  EndDayPurchaseProjection,
   EndDayVarianceInput,
 } from './endDay';
 export type { ApplicationError, ApplicationErrorCode } from './errors';
@@ -162,3 +164,5 @@ export type {
   WhatsAppOrderContextSessionSource,
 } from './whatsappOrderContext';
 export { resolveWhatsAppCustomerOrderContext } from './whatsappOrderContext';
+
+export * from './operationsPurchases';

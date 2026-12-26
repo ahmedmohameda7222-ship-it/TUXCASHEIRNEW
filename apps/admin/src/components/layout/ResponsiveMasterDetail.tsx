@@ -1,7 +1,18 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { AdminDockContext } from './AdminDockContext';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 import { SidebarToggleIcon } from '../ui/SidebarToggleIcon';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { clampPanelWidth, DETAIL_DEFAULT_WIDTH, panelBounds, panelDragWidth } from './panelSizing';
 import './ResponsiveMasterDetail.css';
 
@@ -31,7 +42,7 @@ export function ResponsiveMasterDetail({
   detailActive,
   backHref,
   emptyDetail,
-  anchoredPanel = false,
+  anchoredPanel = true,
   onClosePanel,
   tabs = [],
   activeTabId,
@@ -39,8 +50,42 @@ export function ResponsiveMasterDetail({
   onCloseTab,
 }: ResponsiveMasterDetailProps) {
   const [expanded, setExpanded] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [, navigate] = useLocation();
+  const previousActiveTab = useRef(activeTabId);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const inlineHost = useRef<HTMLDivElement>(null);
+  const dockHost = useContext(AdminDockContext);
+  // One stable portal mount: physically move it between the desktop shell and
+  // compact route, so editors, input focus and draft state are not remounted.
+  const [panelMount] = useState(() =>
+    typeof document === 'undefined' ? null : document.createElement('div'),
+  );
   const panelRef = useRef<HTMLElement>(null);
+  // CSS can hide the desktop dock before ResizeObserver moves the portal.
+  // Retain the last panel-owned focus through that transient browser blur,
+  // but never restore it after the person focuses/clicks an external control.
+  const lastPanelFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!panelMount) return;
+    function rememberFocus(event: FocusEvent) {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (panelMount!.contains(target)) lastPanelFocus.current = target;
+      else if (target !== document.body && target !== document.documentElement)
+        lastPanelFocus.current = null;
+    }
+    function clearOutsidePointer(event: PointerEvent) {
+      if (event.target instanceof Node && !panelMount!.contains(event.target))
+        lastPanelFocus.current = null;
+    }
+    document.addEventListener('focusin', rememberFocus);
+    document.addEventListener('pointerdown', clearOutsidePointer, true);
+    return () => {
+      document.removeEventListener('focusin', rememberFocus);
+      document.removeEventListener('pointerdown', clearOutsidePointer, true);
+    };
+  }, [panelMount]);
   const panelId = useId();
   const storageKey = `tux.admin.detail-width.${listLabel.toLowerCase()}`;
   const [preferredWidth, setPreferredWidth] = useState(() => {
@@ -63,7 +108,9 @@ export function ResponsiveMasterDetail({
   const widthRef = useRef(preferredWidth);
   const [dragging, setDragging] = useState(false);
   const bounds = panelBounds(workspaceWidth);
-  const split = anchoredPanel && detailActive && wideViewport && bounds !== null;
+  const split = anchoredPanel && detailActive && wideViewport && bounds !== null && !!dockHost;
+  const rail = split && collapsed;
+  const panelMode = rail ? 'rail' : split ? 'split' : 'compact';
   const panelWidth = bounds
     ? expanded
       ? bounds.max
@@ -82,44 +129,83 @@ export function ResponsiveMasterDetail({
       }
     }
   }
+  useLayoutEffect(() => {
+    if (!panelMount || !inlineHost.current) return;
+    const target = split && dockHost ? dockHost : inlineHost.current;
+    if (panelMount.parentElement !== target) {
+      // Moving the same DOM node preserves React and native input state. Restore
+      // keyboard focus only if the moved subtree previously owned it.
+      const focused = document.activeElement;
+      const ownedFocus = focused instanceof HTMLElement && panelMount.contains(focused);
+      const transientBlur = focused === document.body || focused === document.documentElement;
+      const candidate = ownedFocus ? focused : transientBlur ? lastPanelFocus.current : null;
+      target.appendChild(panelMount);
+      if (candidate instanceof HTMLElement && panelMount.contains(candidate))
+        candidate.focus({ preventScroll: true });
+    }
+  }, [panelMount, dockHost, split]);
+  useLayoutEffect(() => {
+    return () => panelMount?.remove();
+  }, [panelMount]);
   useEffect(() => {
     if (!anchoredPanel || !workspaceRef.current) return;
     const element = workspaceRef.current;
     const media = window.matchMedia('(min-width: 1101px)');
     function measure() {
-      setWorkspaceWidth(element.clientWidth);
+      // The panel is an independent grid track, so list width alone shrinks
+      // while dragging. Measure the combined usable width, not just the list.
+      const dockWidth =
+        dockHost && panelMount?.parentElement === dockHost ? dockHost.clientWidth : 0;
+      setWorkspaceWidth(Math.round(element.clientWidth + dockWidth));
       setWideViewport(media.matches);
     }
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    if (dockHost) observer.observe(dockHost);
     media.addEventListener('change', measure);
+    window.addEventListener('resize', measure);
     return () => {
       observer.disconnect();
       media.removeEventListener('change', measure);
+      window.removeEventListener('resize', measure);
     };
-  }, [anchoredPanel]);
+  }, [anchoredPanel, dockHost, panelMount]);
   useEffect(() => {
     if (!anchoredPanel) return;
     if (detailActive) panelRef.current?.focus({ preventScroll: true });
-    else setExpanded(false);
+    else {
+      setExpanded(false);
+      setCollapsed(false);
+    }
   }, [anchoredPanel, detailActive]);
-  return (
+  useEffect(() => {
+    if (previousActiveTab.current !== activeTabId) {
+      previousActiveTab.current = activeTabId;
+      // Selecting another record from the list opens its detail deliberately.
+      if (activeTabId) setCollapsed(false);
+    }
+  }, [activeTabId]);
+  function closePanel() {
+    // Let the owning route decide whether its dirty-form/progress guards permit closing.
+    if (onClosePanel) onClosePanel();
+    else navigate(backHref);
+  }
+  const tabsLabel =
+    listLabel === 'Orders' ? 'Open order tabs' : `Open ${listLabel.toLowerCase()} tabs`;
+  const panelLabel = detailLabel.toLocaleLowerCase();
+  const recordPanel = (
     <div
-      ref={workspaceRef}
-      style={split ? ({ '--admin-detail-width': `${panelWidth}px` } as CSSProperties) : undefined}
-      data-panel-mode={anchoredPanel ? (split ? 'split' : 'compact') : undefined}
-      data-panel-dragging={dragging ? 'true' : undefined}
-      className={className ? `admin-master-detail ${className}` : 'admin-master-detail'}
+      className="admin-record-panel"
+      data-panel-owner={className}
+      data-panel-mode={anchoredPanel ? panelMode : undefined}
       data-detail-active={detailActive ? 'true' : 'false'}
-      data-admin-master-detail
-      data-anchored-panel={anchoredPanel ? 'true' : undefined}
-      data-panel-expanded={anchoredPanel && detailActive && expanded ? 'true' : undefined}
+      data-panel-dragging={dragging ? 'true' : undefined}
+      style={
+        split ? ({ '--admin-detail-width': String(panelWidth) + 'px' } as CSSProperties) : undefined
+      }
     >
-      <section className="admin-master-detail__list" aria-label={listLabel}>
-        {list}
-      </section>
-      {split && bounds ? (
+      {split && !rail && bounds ? (
         <div
           className="admin-detail-panel__splitter"
           role="separator"
@@ -209,8 +295,7 @@ export function ResponsiveMasterDetail({
                   !(event.target as HTMLElement).closest('dialog,[role="dialog"]')
                 ) {
                   event.preventDefault();
-                  setExpanded(false);
-                  onClosePanel?.();
+                  closePanel();
                 }
               }
             : undefined
@@ -222,11 +307,10 @@ export function ResponsiveMasterDetail({
               className="admin-master-detail__back"
               href={backHref}
               onClick={
-                anchoredPanel
+                anchoredPanel && onClosePanel
                   ? (event) => {
                       event.preventDefault();
-                      setExpanded(false);
-                      onClosePanel?.();
+                      closePanel();
                     }
                   : undefined
               }
@@ -234,16 +318,16 @@ export function ResponsiveMasterDetail({
               ← Back to {listLabel.toLocaleLowerCase()}
             </Link>
             {anchoredPanel ? (
-              <div className="admin-detail-panel__toolbar">
+              <div
+                className="admin-detail-panel__toolbar"
+                data-multiple-tabs={tabs.length > 1 ? 'true' : undefined}
+              >
                 {tabs.length > 0 ? (
                   <div
                     className="admin-detail-panel__tabs"
                     role="tablist"
-                    aria-label={
-                      listLabel === 'Orders'
-                        ? 'Open order tabs'
-                        : `Open ${listLabel.toLowerCase()} tabs`
-                    }
+                    aria-label={tabsLabel}
+                    aria-orientation={rail ? 'vertical' : 'horizontal'}
                   >
                     {tabs.map((tab, index) => (
                       <div
@@ -257,12 +341,17 @@ export function ResponsiveMasterDetail({
                           aria-selected={tab.id === activeTabId}
                           tabIndex={tab.id === activeTabId ? 0 : -1}
                           aria-controls={`${panelId}-content`}
-                          onClick={() => onSelectTab?.(tab.id)}
+                          aria-label={tab.label}
+                          title={tab.label}
+                          onClick={() => {
+                            if (rail) setCollapsed(false);
+                            onSelectTab?.(tab.id);
+                          }}
                           onKeyDown={(event) => {
                             const next =
-                              event.key === 'ArrowRight'
+                              event.key === (rail ? 'ArrowDown' : 'ArrowRight')
                                 ? (index + 1) % tabs.length
-                                : event.key === 'ArrowLeft'
+                                : event.key === (rail ? 'ArrowUp' : 'ArrowLeft')
                                   ? (index + tabs.length - 1) % tabs.length
                                   : event.key === 'Home'
                                     ? 0
@@ -278,9 +367,15 @@ export function ResponsiveMasterDetail({
                             buttons?.item(next)?.focus();
                           }}
                         >
-                          {tab.label}
+                          <span className="admin-detail-panel__tab-label">{tab.label}</span>
+                          <span className="admin-detail-panel__tab-rail-label" aria-hidden="true">
+                            {/\d+$/.test(tab.label)
+                              ? tab.label.match(/\d+$/)?.[0]?.slice(-3)
+                              : tab.label.trim().slice(0, 2).toLocaleUpperCase()}
+                          </span>
                         </button>
                         <button
+                          className="admin-detail-panel__tab-close"
                           type="button"
                           aria-label={`Close ${tab.label} tab`}
                           onClick={(event) => {
@@ -308,10 +403,16 @@ export function ResponsiveMasterDetail({
                   <strong>{detailLabel}</strong>
                 )}
                 <div className="admin-detail-panel__controls">
+                  {tabs.length > 1 ? (
+                    <span className="admin-detail-panel__tab-count">
+                      {tabs.length} {rail ? 'tabs' : 'open tabs'}
+                    </span>
+                  ) : null}
                   <button
-                    className="admin-icon-button"
+                    className="admin-icon-button admin-detail-panel__expand"
                     type="button"
-                    aria-label={`${expanded ? 'Restore' : 'Expand'} ${detailLabel.toLocaleLowerCase()}`}
+                    aria-label={`${expanded ? 'Restore' : 'Expand'} ${panelLabel}`}
+                    title={`${expanded ? 'Restore' : 'Expand'} ${panelLabel}`}
                     onClick={() => setExpanded(!expanded)}
                   >
                     {expanded ? (
@@ -321,35 +422,64 @@ export function ResponsiveMasterDetail({
                     )}
                   </button>
                   <button
-                    className="admin-icon-button"
+                    className="admin-icon-button admin-detail-panel__collapse"
                     type="button"
-                    aria-label={`Close ${detailLabel.toLocaleLowerCase()}`}
-                    onClick={() => {
-                      setExpanded(false);
-                      onClosePanel?.();
-                    }}
+                    aria-label={`${rail ? 'Reopen' : 'Collapse'} ${panelLabel}`}
+                    title={`${rail ? 'Reopen' : 'Collapse'} ${panelLabel}`}
+                    aria-expanded={!rail}
+                    aria-controls={`${panelId}-content`}
+                    onClick={() => setCollapsed(!collapsed)}
                   >
                     <SidebarToggleIcon right />
+                  </button>
+                  <button
+                    className="admin-icon-button admin-detail-panel__close"
+                    type="button"
+                    aria-label={`Close ${panelLabel}`}
+                    title={`Close ${panelLabel}`}
+                    onClick={closePanel}
+                  >
+                    <X size={18} aria-hidden="true" />
                   </button>
                 </div>
               </div>
             ) : null}
-            {anchoredPanel && tabs.length > 0 ? (
-              <div
-                id={`${panelId}-content`}
-                role="tabpanel"
-                aria-label={tabs.find((tab) => tab.id === activeTabId)?.label ?? detailLabel}
-              >
-                {detail}
-              </div>
-            ) : (
-              detail
-            )}
+            <div
+              id={`${panelId}-content`}
+              className="admin-detail-panel__content"
+              role={anchoredPanel && tabs.length > 0 ? 'tabpanel' : undefined}
+              aria-label={
+                anchoredPanel && tabs.length > 0
+                  ? (tabs.find((tab) => tab.id === activeTabId)?.label ?? detailLabel)
+                  : undefined
+              }
+              hidden={rail}
+            >
+              {detail}
+            </div>
           </>
         ) : (
           emptyDetail
         )}
       </aside>
+    </div>
+  );
+  return (
+    <div
+      ref={workspaceRef}
+      data-panel-mode={anchoredPanel ? panelMode : undefined}
+      data-panel-dragging={dragging ? 'true' : undefined}
+      className={className ? `admin-master-detail ${className}` : 'admin-master-detail'}
+      data-detail-active={detailActive ? 'true' : 'false'}
+      data-admin-master-detail
+      data-anchored-panel={anchoredPanel ? 'true' : undefined}
+      data-panel-expanded={anchoredPanel && detailActive && expanded ? 'true' : undefined}
+    >
+      <section className="admin-master-detail__list" aria-label={listLabel}>
+        {list}
+      </section>
+      <div ref={inlineHost} className="admin-record-panel__inline" />
+      {panelMount ? createPortal(recordPanel, panelMount) : recordPanel}
     </div>
   );
 }

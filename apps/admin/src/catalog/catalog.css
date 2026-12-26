@@ -7,14 +7,6 @@
   align-items: center;
   margin-bottom: var(--tux-space-4);
 }
-.admin-catalog-master-detail .admin-page__primary-action .admin-primary-button,
-.admin-catalog-master-detail .admin-page__primary-action .admin-secondary-button,
-.admin-catalog-ingredient-picker .admin-secondary-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
 .admin-catalog-segments {
   display: flex;
   gap: 4px;
@@ -273,12 +265,13 @@
 .admin-catalog-notice button {
   margin-inline-start: 6px;
 }
-.admin-catalog-master-detail[data-panel-mode='split'] .admin-master-detail__detail {
+.admin-record-panel[data-panel-owner='admin-catalog-master-detail'][data-panel-mode='split']
+  .admin-master-detail__detail {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
-.admin-catalog-master-detail[data-panel-mode='split']
+.admin-record-panel[data-panel-owner='admin-catalog-master-detail'][data-panel-mode='split']
   .admin-master-detail__detail
   > [role='tabpanel'] {
   min-height: 0;
@@ -430,7 +423,7 @@
 }
 .admin-catalog-recipe-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 76px 24px 44px;
+  grid-template-columns: minmax(0, 1fr) minmax(55px, 0.7fr) minmax(78px, 0.8fr) 44px;
   gap: 6px;
   align-items: center;
   padding: 6px 0;
@@ -449,7 +442,8 @@
   color: var(--tux-text-secondary);
   font-size: var(--tux-font-size-xs);
 }
-.admin-catalog-recipe-row input {
+.admin-catalog-recipe-row input,
+.admin-catalog-recipe-row select {
   width: 100%;
   min-width: 0;
   min-height: 44px;
@@ -491,7 +485,7 @@
   z-index: 2;
   flex: none;
 }
-.admin-catalog-editor__actions .admin-primary-button {
+.admin-catalog-editor__actions > button[type='submit'] {
   flex: 1;
   min-height: 44px;
 }
@@ -606,7 +600,7 @@
     grid-template-columns: 1fr;
   }
   .admin-catalog-recipe-row {
-    grid-template-columns: minmax(0, 1fr) 64px 21px 44px;
+    grid-template-columns: minmax(0, 1fr) minmax(48px, 0.7fr) minmax(68px, 0.8fr) 44px;
   }
   .admin-catalog-product-row {
     font-size: 13px;

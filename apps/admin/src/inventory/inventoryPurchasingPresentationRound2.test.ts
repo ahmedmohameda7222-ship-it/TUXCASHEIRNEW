@@ -9,31 +9,28 @@ const purchasingDirectory = join(inventoryDirectory, '../purchasing');
 const read = (directory: string, file: string) => readFileSync(join(directory, file), 'utf8');
 
 describe('inventory and purchasing presentation', () => {
-  it('uses focused dialogs for adjustments, waste, and purchase-order creation', () => {
+  it('uses focused dialogs for adjustments, waste, and purchase corrections', () => {
     expect(read(inventoryDirectory, 'AdjustStockSheet.tsx')).toContain('<AdminDialog');
     expect(read(inventoryDirectory, 'RecordWasteSheet.tsx')).toContain('<AdminDialog');
-    expect(read(purchasingDirectory, 'PurchaseOrdersPage.tsx')).toContain('<AdminDialog');
+    expect(read(purchasingDirectory, 'DirectPurchaseDetail.tsx')).toContain('<AdminDialog');
   });
 
   it('keeps storage units, raw identifiers, and version metadata out of primary UI', () => {
     const visible = [
-      read(inventoryDirectory, 'ReorderSuggestionsPage.tsx'),
       read(inventoryDirectory, 'StocktakePage.tsx'),
       read(inventoryDirectory, 'VarianceReport.tsx'),
-      read(purchasingDirectory, 'PurchaseOrdersPage.tsx'),
-      read(purchasingDirectory, 'PurchaseOrderPage.tsx'),
+      read(purchasingDirectory, 'DirectPurchaseForm.tsx'),
+      read(purchasingDirectory, 'DirectPurchaseDetail.tsx'),
     ].join('\n');
     expect(visible).not.toMatch(
       /Par micros|Minimum order micros|minor units|<dt>Version<\/dt>|slice\(0, 8\)/,
     );
-    expect(read(inventoryDirectory, 'ReorderSuggestionsPage.tsx')).toContain(
-      'preferredSupplierName',
-    );
+    expect(read(purchasingDirectory, 'PurchasingPage.tsx')).not.toContain('Reorder suggestions');
   });
 
   it('supports search and progress in long stock counts and supplier lists', () => {
     expect(read(inventoryDirectory, 'StocktakePage.tsx')).toContain('Search items');
     expect(read(inventoryDirectory, 'StocktakePage.tsx')).toContain('counted');
-    expect(read(purchasingDirectory, 'SuppliersPage.tsx')).toContain('Search suppliers');
+    expect(read(purchasingDirectory, 'PurchaseContacts.tsx')).toContain('Search contacts');
   });
 });

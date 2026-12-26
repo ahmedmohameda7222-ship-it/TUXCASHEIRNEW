@@ -1,5 +1,6 @@
-import type { AdminInventoryItem, AdminInventoryReasonCode } from '@tux/admin-contracts';
-import { useMemo, useState } from 'react';
+import type { AdminInventoryItem } from '@tux/admin-contracts';
+import { useState } from 'react';
+import { convertInventoryMicros, inventoryUnitOptions } from '@tux/domain';
 
 import { AdminDialog } from '../components/overlay/AdminDialog';
 import { formatInventoryQuantity } from './InventoryItemPage';
@@ -7,34 +8,33 @@ import { parseInventoryMicros } from './inventoryQuantityInput';
 
 export function AdjustStockSheet({
   item,
-  reasons,
-  canOverrideNegative,
   pending,
   onCancel,
   onSubmit,
 }: {
   item: AdminInventoryItem;
-  reasons: readonly AdminInventoryReasonCode[];
-  canOverrideNegative: boolean;
   pending: boolean;
   onCancel(): void;
   onSubmit(input: {
     quantityDeltaMicros: number;
-    reasonCodeId: string;
+    reason: string;
     note: string | null;
-    emergencyNegativeOverride: boolean;
     requesterPin?: string;
   }): void;
 }) {
-  const options = useMemo(
-    () => reasons.filter((reason) => reason.family === 'STOCK_ADJUSTMENT'),
-    [reasons],
-  );
   const [quantity, setQuantity] = useState('');
-  const [reasonCodeId, setReasonCodeId] = useState(options[0]?.id ?? '');
+  const [reason, setReason] = useState('');
+  const [unitLabel, setUnitLabel] = useState(item.unitLabel.trim() || item.unitLabel);
+  const units = inventoryUnitOptions(item.unitLabel, item.conversions);
+  const unit = units.find((option) => option.label === unitLabel) ?? units[0];
   const [note, setNote] = useState('');
-  const [override, setOverride] = useState(false);
-  const micros = parseInventoryMicros(quantity, true);
+  const enteredMicros = parseInventoryMicros(quantity, true);
+  const micros =
+    enteredMicros === null || !unit
+      ? null
+      : convertInventoryMicros(enteredMicros, unit.baseMicrosPerUnit);
+  const validReason = reason.trim().length > 0 && reason.trim().length <= 160;
+  const exceedsAvailable = micros !== null && micros + item.availableMicros < 0;
 
   return (
     <AdminDialog
@@ -50,16 +50,13 @@ export function AdjustStockSheet({
           <button
             className="admin-primary-button"
             type="button"
-            disabled={
-              pending || micros === null || reasonCodeId.length === 0 || (override && !note.trim())
-            }
+            disabled={pending || micros === null || !validReason || exceedsAvailable}
             onClick={() => {
-              if (micros === null) return;
+              if (pending || micros === null || !validReason || exceedsAvailable) return;
               onSubmit({
                 quantityDeltaMicros: micros,
-                reasonCodeId,
+                reason: reason.trim(),
                 note: note.trim() || null,
-                emergencyNegativeOverride: override,
               });
             }}
           >
@@ -77,43 +74,62 @@ export function AdjustStockSheet({
       }
     >
       <label className="admin-field">
-        <span>Quantity change ({item.unitLabel})</span>
+        <span>Quantity change ({unit?.label ?? item.unitLabel})</span>
         <input
           aria-label="Quantity change"
           inputMode="decimal"
-          placeholder={`0.5 ${item.unitLabel}`}
+          placeholder={`0.5 ${unit?.label ?? item.unitLabel}`}
           value={quantity}
+          disabled={pending}
           onChange={(event) => setQuantity(event.target.value)}
         />
       </label>
-      <label className="admin-select-field">
+      {units.length > 1 ? (
+        <label className="admin-select-field">
+          <span>Unit</span>
+          <select
+            aria-label="Quantity unit"
+            value={unit?.label}
+            onChange={(event) => setUnitLabel(event.target.value)}
+            disabled={pending}
+          >
+            {units.map((option) => (
+              <option key={option.label} value={option.label}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {unit && unit.label !== item.unitLabel && enteredMicros !== null ? (
+        <p className="admin-inventory-note" role="status">
+          {micros === null
+            ? 'The quantity cannot be represented exactly in the stock unit.'
+            : `Stock change: ${formatInventoryQuantity(micros, item.unitLabel)}`}
+        </p>
+      ) : null}
+      {exceedsAvailable ? (
+        <p className="admin-inventory-note" role="alert">
+          Not enough available stock. Enter a quantity that leaves stock at zero or above.
+        </p>
+      ) : null}
+      <label className="admin-field">
         <span>Adjustment reason</span>
-        <select
+        <input
           aria-label="Adjustment reason"
-          value={reasonCodeId}
-          onChange={(event) => setReasonCodeId(event.target.value)}
-        >
-          {options.map((reason) => (
-            <option key={reason.id} value={reason.id}>
-              {reason.label}
-            </option>
-          ))}
-        </select>
+          type="text"
+          required
+          maxLength={160}
+          value={reason}
+          placeholder="Write what happened"
+          onChange={(event) => setReason(event.target.value)}
+          disabled={pending}
+        />
       </label>
       <label className="admin-field">
         <span>Note</span>
-        <textarea value={note} onChange={(event) => setNote(event.target.value)} />
+        <textarea maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
-      {canOverrideNegative ? (
-        <label className="admin-check-field">
-          <input
-            type="checkbox"
-            checked={override}
-            onChange={(event) => setOverride(event.target.checked)}
-          />
-          <span>Allow stock to go below zero</span>
-        </label>
-      ) : null}
     </AdminDialog>
   );
 }

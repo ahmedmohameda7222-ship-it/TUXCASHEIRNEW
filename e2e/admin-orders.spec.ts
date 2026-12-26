@@ -131,6 +131,9 @@ function summary(order: AdminOrderDetail): AdminOrderSummary {
     normalizedPhone: order.customer?.normalizedPhone ?? null,
     orderTypeLabel: order.fulfillment?.orderTypeLabel ?? 'Take away',
     paymentMethodLabels: [...new Set(order.payments.map((payment) => payment.methodLabel))],
+    deliveryState: order.delivery?.state ?? null,
+    dispatchedAt: order.delivery?.dispatchedAt ?? null,
+    deliverySettlementDeferred: order.deliverySettlementDeferred === true,
   };
 }
 
@@ -140,6 +143,7 @@ async function mockOrders(
     staleCancellation?: boolean;
     emptyOrders?: boolean;
     paidActive?: boolean;
+    dispatchedDelivery?: boolean;
     financeVisible?: boolean;
     paginate?: boolean;
   } = {},
@@ -163,6 +167,24 @@ async function mockOrders(
     itemId: doneItemId,
   });
   if (options.paidActive) active = { ...active, payments: done.payments };
+  if (options.dispatchedDelivery)
+    active = {
+      ...active,
+      fulfillment: {
+        orderTypeLabel: 'Delivery',
+        behavior: 'DELIVERY',
+        address: 'Road 9, Maadi',
+        deliveryZoneLabel: 'Maadi Core',
+        finalDeliveryFeeMinor: 2500,
+      },
+      payments: done.payments,
+      deliverySettlementDeferred: true,
+      delivery: {
+        state: 'OUT_FOR_DELIVERY',
+        dispatchedAt: '2026-09-21T03:30:00.000Z',
+        settledAt: null,
+      },
+    };
   const commands: Record<string, unknown>[] = [];
   const searches: URL[] = [];
   const kpiRequests: URL[] = [];
@@ -1763,4 +1785,111 @@ test('admin theme token pairs preserve readable selected text and essential cont
     expect(result.text).toBeGreaterThanOrEqual(4.5);
     expect(result.boundary).toBeGreaterThanOrEqual(3);
   }
+});
+
+test('collapsed inspector keeps the selected order, open tabs and width on a persistent rail', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await page.getByRole('button', { name: /Open order #101/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
+  const panel = page.getByRole('complementary', { name: 'Order detail' });
+  const list = page.locator('.admin-master-detail__list');
+  const splitter = page.getByRole('separator', { name: 'Resize order detail' });
+  await splitter.focus();
+  await splitter.press('ArrowLeft');
+  const width = (await panel.boundingBox())!.width;
+  const fullListWidth = (await list.boundingBox())!.width;
+  const selectedUrl = page.url();
+  await panel.getByRole('button', { name: 'Collapse order detail' }).click();
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Reopen order detail' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Reopen order detail' })).toBeFocused();
+  await expect(panel.getByRole('heading', { name: 'Order #102' })).toBeHidden();
+  await expect(panel.getByRole('tab', { name: 'Order #101' })).toBeVisible();
+  await expect(panel.getByRole('tab', { name: 'Order #102' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(page.url()).toBe(selectedUrl);
+  expect((await panel.boundingBox())!.width).toBeLessThan(80);
+  expect((await list.boundingBox())!.width).toBeGreaterThan(fullListWidth);
+  await page.screenshot({ path: testInfo.outputPath('orders-collapsed-rail.png') });
+  await panel.getByRole('button', { name: 'Reopen order detail' }).click();
+  await expect(panel.getByRole('heading', { name: 'Order #102' })).toBeVisible();
+  expect((await panel.boundingBox())!.width).toBeCloseTo(width, 0);
+  await page.screenshot({ path: testInfo.outputPath('orders-reopened-panel.png') });
+  await panel.getByRole('button', { name: 'Collapse order detail' }).click();
+  await panel.getByRole('tab', { name: 'Order #101', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: 'Order #101', exact: true })).toBeVisible();
+  await expect(panel.getByRole('tab', { name: 'Order #102', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('link', { name: /back to orders/i })).toBeVisible();
+  await expect(list).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('desktop inspector starts below the shared header, touches center content and releases its width', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  const main = page.locator('.admin-shell__content');
+  const header = page.locator('.admin-topbar');
+  const panel = page.getByRole('complementary', { name: 'Order detail' });
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
+  const closed = (await main.boundingBox())!;
+  const closedHeader = (await header.boundingBox())!;
+  await page.getByRole('button', { name: /Open order #101/ }).click();
+  await expect(panel).toBeVisible();
+  const bounds = (await panel.boundingBox())!;
+  const center = (await main.boundingBox())!;
+  const openHeader = (await header.boundingBox())!;
+  expect(bounds.y).toBeCloseTo(openHeader.y + openHeader.height, 0);
+  expect(bounds.y).toBeCloseTo(center.y, 0);
+  expect(openHeader.width).toBeCloseTo(closedHeader.width, 0);
+  expect(bounds.y + bounds.height).toBeCloseTo(900, 0);
+  expect(bounds.x + bounds.width).toBeCloseTo(1440, 0);
+  expect(bounds.x - (center.x + center.width)).toBeLessThanOrEqual(10);
+  expect(center.width).toBeLessThan(closed.width - 300);
+  expect(
+    await panel.evaluate((node) =>
+      node.closest('.admin-shell__dock')?.parentElement?.classList.contains('admin-shell__body'),
+    ),
+  ).toBe(true);
+  await page.screenshot({ path: info.outputPath('workspace-aligned-orders-panel.png') });
+  await panel.getByRole('button', { name: 'Collapse order detail' }).click();
+  const rail = (await panel.boundingBox())!;
+  expect(rail.y).toBeCloseTo(openHeader.y + openHeader.height, 0);
+  expect(rail.y + rail.height).toBeCloseTo(900, 0);
+  expect(rail.width).toBeLessThanOrEqual(60);
+  expect((await header.boundingBox())!.width).toBeCloseTo(closedHeader.width, 0);
+  await page.screenshot({ path: info.outputPath('workspace-aligned-orders-rail.png') });
+  await panel.getByRole('button', { name: 'Reopen order detail' }).click();
+  await expect(panel).toBeVisible();
+  await panel.getByRole('button', { name: /Close .* tab/ }).click();
+  await expect(panel).toBeHidden();
+  expect((await main.boundingBox())!.width).toBeCloseTo(closed.width, 0);
+  await page.screenshot({ path: info.outputPath('workspace-wide-orders-closed.png') });
+});
+
+test('dispatched Delivery appears in normal Orders history and cannot be mistaken for collected cash', async ({
+  page,
+}) => {
+  await mockOrders(page, { dispatchedDelivery: true });
+  await page.goto('/orders');
+  const row = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('button', { name: /Open order #101/ }) });
+  await expect(row.getByText('Out for delivery')).toBeVisible();
+  await expect(row.getByText('Awaiting payment')).toBeVisible();
+  await row.getByRole('button', { name: /Open order #101/ }).click();
+  await expect(page.getByText('Expected payment', { exact: true })).toBeVisible();
+  await expect(page.getByText('Dispatched', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Awaiting settlement from the delivery company/)).toBeVisible();
+  await expect(page.getByText('Paid active order', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Rider not assigned')).toHaveCount(0);
 });

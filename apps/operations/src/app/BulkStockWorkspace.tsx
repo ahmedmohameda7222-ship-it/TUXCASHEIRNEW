@@ -1,5 +1,9 @@
 import type { BulkStockBoard, BulkStockBoardItem, BulkStockMutation } from '@tux/application';
-import type { InventoryMovementId } from '@tux/domain';
+import {
+  inventoryUnitOptions,
+  convertInventoryMicros,
+  type InventoryMovementId,
+} from '@tux/domain';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { OperationsBulkStockClient } from './sessionClient';
 
@@ -28,7 +32,18 @@ function AddStockDialog({
   readonly onAdd: (units: number) => Promise<void>;
 }) {
   const [unitsText, setUnitsText] = useState('');
-  const units = /^\d+$/.test(unitsText) ? Number(unitsText) : 0;
+  const options = item.unitOptions ?? inventoryUnitOptions(item.unitLabel);
+  const [selectedUnit, setSelectedUnit] = useState(item.unitLabel);
+  const factor = options.find((unit) => unit.label === selectedUnit)?.baseMicrosPerUnit;
+  const entered = /^\d{1,15}(?:\.\d{1,6})?$/.test(unitsText) ? unitsText.split('.') : null;
+  const parsed =
+    entered === null
+      ? null
+      : Number(BigInt(entered[0]!) * 1000000n + BigInt((entered[1] ?? '').padEnd(6, '0')));
+  const canonical =
+    parsed === null || factor === undefined ? null : convertInventoryMicros(parsed, factor);
+  const units =
+    canonical !== null && canonical > 0 && canonical % 1_000_000 === 0 ? canonical / 1_000_000 : 0;
   const valid = Number.isSafeInteger(units) && units > 0;
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -59,14 +74,34 @@ function AddStockDialog({
           <input
             id="bulk-stock-add-units"
             type="text"
-            inputMode="numeric"
+            inputMode="decimal"
             autoComplete="off"
             autoFocus
             value={unitsText}
             disabled={busy}
-            onChange={(event) => setUnitsText(event.target.value.replace(/\D/g, ''))}
+            onChange={(event) => setUnitsText(event.target.value)}
           />
-          <span>{unitText(item)} only — this does not create a Purchase or Expense.</span>
+          <span>
+            {valid
+              ? `${units} ${unitText(item)} will be added.`
+              : `Must convert to whole ${unitText(item)}.`}{' '}
+            This does not create a Purchase or Expense.
+          </span>
+        </label>
+        <label className="bulk-stock-quantity-field">
+          Unit
+          <select
+            aria-label="Stock unit"
+            value={selectedUnit}
+            disabled={busy}
+            onChange={(event) => setSelectedUnit(event.target.value)}
+          >
+            {options.map((unit) => (
+              <option key={unit.label} value={unit.label}>
+                {unit.label}
+              </option>
+            ))}
+          </select>
         </label>
         {error === null ? null : (
           <p className="form-error" role="alert">

@@ -1,7 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PAGE_SIZE = 250;
 const PROJECTION_PAGE_SIZE = 10_000;
 
@@ -145,7 +144,25 @@ Deno.serve(async (request) => {
     }
   }
 
-  const [feedResult, itemsResult, costsResult] = await Promise.all([
+  async function loadAllInventoryUnits() {
+    const rows: Record<string, unknown>[] = [];
+    for (let offset = 0; ;) {
+      const { data, error } = await serviceClient
+        .from('inventory_unit_conversions')
+        .select('inventory_item_id,purchase_unit_label,base_micros_per_purchase_unit')
+        .eq('shop_id', shopId)
+        .eq('active', true)
+        .order('id', { ascending: true })
+        .range(offset, offset + PROJECTION_PAGE_SIZE - 1);
+      if (error) return { data: null, error };
+      const page = (data ?? []) as Record<string, unknown>[];
+      if (page.length === 0) return { data: rows, error: null };
+      rows.push(...page);
+      offset += page.length;
+    }
+  }
+
+  const [feedResult, itemsResult, costsResult, unitsResult] = await Promise.all([
     serviceClient.rpc('read_operations_inventory_feed_page_v1', {
       p_shop_id: shopId,
       p_cursor: cursor,
@@ -153,12 +170,13 @@ Deno.serve(async (request) => {
     }),
     loadAllInventoryItems(),
     loadAllInventoryCosts(),
+    loadAllInventoryUnits(),
   ]);
 
-  if (feedResult.error || itemsResult.error || costsResult.error) {
+  if (feedResult.error || itemsResult.error || costsResult.error || unitsResult.error) {
     console.error(
       'inventory feed lookup failed',
-      feedResult.error ?? itemsResult.error ?? costsResult.error,
+      feedResult.error ?? itemsResult.error ?? costsResult.error ?? unitsResult.error,
     );
     return jsonResponse(500, { error: 'inventory_feed_lookup_failed' });
   }
@@ -207,12 +225,27 @@ Deno.serve(async (request) => {
         orderId: row['order_id'] === null ? null : String(row['order_id']),
         createdAt: String(row['created_at']),
         compensatesMovementId:
-          row['compensates_movement_id'] === null
-            ? null
-            : String(row['compensates_movement_id']),
+          row['compensates_movement_id'] === null ? null : String(row['compensates_movement_id']),
       });
     }
 
+    const unitsByItem = new Map<
+      string,
+      { purchaseUnitLabel: string; baseMicrosPerPurchaseUnit: number; active: true }[]
+    >();
+    for (const row of unitsResult.data ?? []) {
+      const key = String(row.inventory_item_id);
+      const units = unitsByItem.get(key) ?? [];
+      units.push({
+        purchaseUnitLabel: String(row.purchase_unit_label),
+        baseMicrosPerPurchaseUnit: integer(
+          row.base_micros_per_purchase_unit,
+          'Inventory unit factor',
+        ),
+        active: true,
+      });
+      unitsByItem.set(key, units);
+    }
     const items = (itemsResult.data ?? []).map((row) => ({
       id: String(row.id),
       shopId: String(row.shop_id),
@@ -220,7 +253,11 @@ Deno.serve(async (request) => {
       unitLabel: String(row.unit_label),
       trackingMode: String(row.tracking_mode),
       active: row.active === true,
-      lowStockThresholdMicros: row.low_stock_threshold_micros === null ? null : integer(row.low_stock_threshold_micros, 'Inventory low-stock threshold'),
+      unitConversions: unitsByItem.get(String(row.id)) ?? [],
+      lowStockThresholdMicros:
+        row.low_stock_threshold_micros === null
+          ? null
+          : integer(row.low_stock_threshold_micros, 'Inventory low-stock threshold'),
     }));
     const costs = (costsResult.data ?? []).map((row) => ({
       itemId: String(row.inventory_item_id),
@@ -232,7 +269,8 @@ Deno.serve(async (request) => {
       items,
       movements,
       costs,
-      nextCursor: last === undefined ? (cursor === 0 ? null : String(cursor)) : String(last.sequence),
+      nextCursor:
+        last === undefined ? (cursor === 0 ? null : String(cursor)) : String(last.sequence),
       hasMore,
     });
   } catch (cause) {

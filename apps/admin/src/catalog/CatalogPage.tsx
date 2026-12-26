@@ -53,7 +53,7 @@ export function catalogGroups(
   categories: readonly CatalogCategorySummary[],
   products: readonly CatalogProductDetail[],
 ): Group[] {
-  return sortRows(categories).flatMap((category) => {
+  return sortRows(categories.filter((category) => category.active)).flatMap((category) => {
     if (category.slug !== 'burgers') return [{ id: category.id, category, label: category.name }];
     const group: Group[] = [
       { id: `${category.id}:TUX`, category, label: 'TUX Burger', family: 'TUX' },
@@ -61,7 +61,8 @@ export function catalogGroups(
     ];
     if (
       products.some(
-        (p) => p.categoryId === category.id && p.family !== 'TUX' && p.family !== 'TUXIFY',
+        (p) =>
+          p.active && p.categoryId === category.id && p.family !== 'TUX' && p.family !== 'TUXIFY',
       )
     )
       group.push({ id: `${category.id}:other`, category, label: 'Other Burgers', family: null });
@@ -80,6 +81,14 @@ function message(error: unknown): string {
       return 'The catalog changed in another session. Your edits are still here. Review the latest product before publishing again.';
     if (error.code === 'command_id_conflict')
       return 'The same publish request had different content. Refresh and retry.';
+    if (error.code === 'catalog_category_has_products')
+      return 'Move or delete its products before deleting this category.';
+    if (error.code === 'catalog_product_in_use')
+      return 'Remove this product from active combo options or linked extras before deleting it.';
+    if (error.code === 'catalog_extra_in_use')
+      return 'Remove this extra from active products before deleting it.';
+    if (error.code === 'catalog_identity_changed')
+      return 'This record is no longer available. Refresh the catalog.';
     if (error.code === 'image_reservation_required')
       return 'The photo reservation expired. Choose the photo again.';
   }
@@ -130,10 +139,12 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
     canEdit && fresh && !catalog.advancedQuery.isError && catalog.advancedBundle !== null;
   const dataReady = Boolean(workspace && catalog.advancedBundle);
   const pendingRouteProduct = !dataReady
-    ? workspace?.products.find((p) => p.id === detailIdFromPath(location, BASE))
+    ? workspace?.products.find((p) => p.active && p.id === detailIdFromPath(location, BASE))
     : undefined;
   const query = search.trim().toLocaleLowerCase();
-  const allProducts = sortRows(workspace?.products ?? []);
+  const allProducts = sortRows((workspace?.products ?? []).filter((p) => p.active));
+  const activeCategories = (workspace?.categories ?? []).filter((c) => c.active);
+  const activeModifiers = catalog.modifiers.filter((m) => m.active);
   const visibleProducts = group
     ? allProducts.filter((p) => belongs(p, group) && p.name.toLocaleLowerCase().includes(query))
     : [];
@@ -214,7 +225,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
     go(tab.kind === 'product' ? detailPath(BASE, tab.value.id) : BASE);
   }
   function openProduct(product: CatalogProductDetail, isNew = false, fromRoute = false) {
-    if (pendingRef.current || !workspace) return;
+    if (pendingRef.current || !workspace || (!isNew && !product.active)) return;
     if (!catalog.advancedBundle) {
       // The list may arrive before the relationships. Keep the requested route
       // and render a loading editor rather than dropping the user's click.
@@ -253,7 +264,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
       setActiveId(`product:${pid}`);
       return;
     }
-    const product = workspace?.products.find((p) => p.id === pid);
+    const product = workspace?.products.find((p) => p.active && p.id === pid);
     if (product) openProduct(product, false, true);
     else {
       setActionError('This product is not available in the selected shop.');
@@ -394,14 +405,14 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
     };
     let replacement: EditorTab | undefined;
     if (tab.kind === 'product') {
-      const current = workspace.products.find((p) => p.id === tab.value.id);
+      const current = workspace.products.find((p) => p.active && p.id === tab.value.id);
       if (current)
         replacement = { ...tab, ...common, value: current, bundle: catalog.advancedBundle };
     } else if (tab.kind === 'category') {
-      const current = workspace.categories.find((p) => p.id === tab.value.id);
+      const current = workspace.categories.find((p) => p.active && p.id === tab.value.id);
       if (current) replacement = { ...tab, ...common, value: current };
     } else {
-      const current = catalog.modifiers.find((p) => p.id === tab.value.id);
+      const current = activeModifiers.find((p) => p.id === tab.value.id);
       if (current) replacement = { ...tab, ...common, value: current };
     }
     if (!replacement) {
@@ -444,7 +455,19 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
         setGroupId(patch.definition.id);
         setSection('categories');
       }
-      setNotice('Published. The catalog is updating across Menu and Operations.');
+      if (
+        patch.kind === 'delete' &&
+        patch.entity === 'category' &&
+        group?.category.id === patch.id
+      ) {
+        setGroupId(null);
+        setSection('categories');
+      }
+      setNotice(
+        patch.kind === 'delete'
+          ? 'Deleted from the live catalog.'
+          : 'Published. The catalog is updating across Menu and Operations.',
+      );
     } catch (error) {
       if (error instanceof CatalogUiError && error.code === 'stale_version')
         void catalog.workspaceQuery.refetch();
@@ -472,17 +495,20 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
       if (index < 0 || target < 0 || target >= ordered.length) return;
       [ordered[index], ordered[target]] = [ordered[target]!, ordered[index]!];
       let offset = 0;
-      ids = allProducts
+      ids = sortRows(workspace.products)
         .filter((p) => p.categoryId === categoryId)
-        .map((p) => (belongs(p, group) ? ordered[offset++]! : p.id));
+        .map((p) => (p.active && belongs(p, group) ? ordered[offset++]! : p.id));
     } else {
-      ids = sortRows<{ id: string; sortOrder: number; name: string }>(
+      const rows = sortRows<{ id: string; name: string; sortOrder: number; active: boolean }>(
         scope === 'categories' ? workspace.categories : catalog.modifiers,
-      ).map((row) => row.id);
-      const index = ids.indexOf(id),
+      );
+      const ordered = rows.filter((row) => row.active).map((row) => row.id);
+      const index = ordered.indexOf(id),
         target = index + direction;
-      if (index < 0 || target < 0 || target >= ids.length) return;
-      [ids[index], ids[target]] = [ids[target]!, ids[index]!];
+      if (index < 0 || target < 0 || target >= ordered.length) return;
+      [ordered[index], ordered[target]] = [ordered[target]!, ordered[index]!];
+      let offset = 0;
+      ids = rows.map((row) => (row.active ? ordered[offset++]! : row.id));
     }
     pendingRef.current = true;
     setPendingId('reorder');
@@ -717,7 +743,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
         {canEdit &&
         fresh &&
         !group &&
-        (section === 'extras' ? catalog.modifiers.length > 1 : workspace.categories.length > 1) ? (
+        (section === 'extras' ? activeModifiers.length > 1 : activeCategories.length > 1) ? (
           <button
             type="button"
             className="admin-secondary-button"
@@ -739,7 +765,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
               <span>Status</span>
               <span />
             </div>
-            {sortRows(catalog.modifiers)
+            {sortRows(activeModifiers)
               .filter((m) => m.name.toLocaleLowerCase().includes(query))
               .map((m, index, rows) => (
                 <div className="admin-catalog-product-line" key={m.id}>
@@ -750,7 +776,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                   >
                     <strong>{m.name}</strong>
                     <strong>EGP {formatEgpMinor(m.priceMinor)}</strong>
-                    <span className="admin-status-pill">{m.active ? 'Available' : 'Archived'}</span>
+                    <span className="admin-status-pill">Available</span>
                     <ChevronRight size={18} aria-hidden="true" />
                   </button>
                   {reordering ? (
@@ -775,7 +801,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                   ) : null}
                 </div>
               ))}
-            {catalog.modifiers.filter((m) => m.name.toLocaleLowerCase().includes(query)).length ===
+            {activeModifiers.filter((m) => m.name.toLocaleLowerCase().includes(query)).length ===
             0 ? (
               <p className="admin-catalog-empty-recipe">No extras found.</p>
             ) : null}
@@ -806,7 +832,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
             )
             .map((g) => {
               const n = allProducts.filter((p) => belongs(p, g) && p.active).length;
-              const i = sortRows(workspace.categories).findIndex((c) => c.id === g.category.id);
+              const i = sortRows(activeCategories).findIndex((c) => c.id === g.category.id);
               return (
                 <div key={g.id} className="admin-catalog-category-wrap">
                   <button
@@ -825,7 +851,6 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                       <strong>{g.label}</strong>
                       <small>
                         {n} {n === 1 ? 'product' : 'products'}
-                        {!g.category.active ? ' · Archived' : ''}
                       </small>
                     </span>
                     <ChevronRight size={18} aria-hidden="true" />
@@ -842,7 +867,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                       </button>
                       <button
                         className="admin-icon-button"
-                        disabled={i === workspace.categories.length - 1 || pendingId !== null}
+                        disabled={i === activeCategories.length - 1 || pendingId !== null}
                         aria-label={`Move down ${g.category.name}`}
                         onClick={() => void reorder('categories', g.category.id, 1)}
                       >
@@ -930,7 +955,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                 {tab.kind === 'product' ? (
                   <ProductEditor
                     product={tab.value}
-                    categories={workspace.categories}
+                    categories={activeCategories}
                     canEdit={canEditProduct}
                     canPrice={canPrice}
                     busy={pendingId === tab.id || Boolean(pendingId && pendingId !== tab.id)}
@@ -938,6 +963,9 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                     advancedBundle={tab.bundle}
                     onDirtyChange={(value) => dirty(tab.id, value)}
                     onCancel={() => exitTab(tab.id)}
+                    onDelete={() =>
+                      publish(tab, { kind: 'delete', entity: 'product', id: tab.value.id })
+                    }
                     onUploadImage={(file) => uploadPhoto(tab, file)}
                     onPublish={(value) =>
                       publish(tab, {

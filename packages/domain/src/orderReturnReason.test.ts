@@ -15,7 +15,12 @@ import type {
 } from './ids';
 import { moneyMinor } from './money';
 import type { OrderReasonCodeSnapshot, OrderSnapshot } from './models';
-import { markOrderDone, orderLifecycle, returnFailedDelivery } from './orderLifecycle';
+import {
+  dispatchDeliveryOrder,
+  markOrderDone,
+  orderLifecycle,
+  returnFailedDelivery,
+} from './orderLifecycle';
 import { instant } from './time';
 
 const id = <T extends EntityId>(value: string) => parseEntityId<T>(value);
@@ -79,7 +84,10 @@ function doneDelivery(): OrderSnapshot {
       },
     ],
   };
-  return markOrderDone(original, instant('2026-09-14T03:05:00.000Z'));
+  return markOrderDone(
+    dispatchDeliveryOrder(original, instant('2026-09-14T03:02:00.000Z')),
+    instant('2026-09-14T03:05:00.000Z'),
+  );
 }
 
 const returnReason: OrderReasonCodeSnapshot = {

@@ -648,9 +648,16 @@ async function placeDeliveryInstapayOrder(page: Page, testInfo: TestInfo): Promi
   await cart.getByLabel('Customer name').fill('Mona Adel');
   await cart.getByLabel('Customer name').blur();
   await cart.getByLabel('Zone').selectOption({ value: uuid('90000000', 1) });
+  await expect(
+    cart.locator('.cart-totals').getByText('Delivery fee', { exact: true }),
+  ).toBeVisible();
+  await expect(cart.locator('.cart-totals').getByText('EGP 35.00', { exact: true })).toBeVisible();
+  await expect(cart.locator('.cart-totals').locator('input')).toHaveCount(0);
   await cart.getByLabel('Full address').fill('12 Nile Street, Cairo');
   await cart.getByLabel('Full address').blur();
   await cart.getByRole('button', { name: 'Instapay', exact: true }).click();
+  await cart.locator('.cart-totals').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('delivery-zone-price.png') });
   await cart.getByRole('button', { name: 'Place Order' }).click();
   await expectOrderPlaced(page);
   await closeMobileCartIfOpen(page, testInfo);
@@ -702,6 +709,12 @@ async function resolveBoardAndExerciseExceptions(page: Page): Promise<void> {
   await cancelledDetails.getByRole('button', { name: 'Close' }).click();
 
   await page.getByRole('tab', { name: /Active/ }).click();
+  // Dispatch deliveries before settlement; pickup/dine-in remains a direct Done.
+  for (const button of await page
+    .getByLabel('Active orders')
+    .getByRole('button', { name: 'Out for delivery', exact: true })
+    .all())
+    await button.click();
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const emptyState = page.getByText('No active orders', { exact: true });
     if (await emptyState.isVisible().catch(() => false)) break;
@@ -2385,10 +2398,10 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
   await cart.getByLabel('Customer name').fill('Evidence Customer');
   await cart.getByLabel('Zone').selectOption({ index: 1 });
   await cart.getByLabel('Full address').fill('Evidence address');
-  const deliveryTotal = cart.getByRole('textbox', { name: 'Delivery', exact: true });
-  await expect(deliveryTotal).toBeVisible();
-  await expect(deliveryTotal).toBeDisabled();
-  await expect(deliveryTotal).toHaveValue('35.00');
+  const deliveryTotal = cart.locator('.cart-totals');
+  await expect(deliveryTotal.getByText('Delivery fee', { exact: true })).toBeVisible();
+  await expect(deliveryTotal.getByText('EGP 35.00', { exact: true })).toBeVisible();
+  await expect(deliveryTotal.locator('input')).toHaveCount(0);
   await shot('followup-07-delivery-fee-totals-1440.png');
 
   await page.getByRole('button', { name: 'Expenses', exact: true }).click();
@@ -2709,6 +2722,17 @@ test('stock alerts show low and out stock in the till and recover on receipt', a
           for (const item of query.result) {
             items.put({
               ...item,
+              ...(item.name === 'Fries Bulk Bag'
+                ? {
+                    unitConversions: [
+                      {
+                        purchaseUnitLabel: 'carton',
+                        baseMicrosPerPurchaseUnit: 3_000_000,
+                        active: true,
+                      },
+                    ],
+                  }
+                : {}),
               lowStockThresholdMicros:
                 item.name === 'Fries Bulk Bag'
                   ? 3_000_000
@@ -2780,10 +2804,258 @@ test('stock alerts show low and out stock in the till and recover on receipt', a
   const card = page.locator('.bulk-stock-card').filter({ hasText: 'Fries Bulk Bag' });
   await card.getByRole('button', { name: 'Add Stock' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Whole units received').fill('3');
+  await dialog.getByLabel('Stock unit').selectOption('carton');
+  await dialog.getByLabel('Whole units received').fill('0.5');
+  await expect(dialog.getByRole('button', { name: 'Add Stock' })).toBeDisabled();
+  await dialog.getByLabel('Whole units received').fill('1');
+  await expect(dialog.getByText(/3 bag will be added/)).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath('stock-receipt-carton.png'),
+    animations: 'disabled',
+  });
   await dialog.getByRole('button', { name: 'Add Stock' }).click();
   await expect(indicator).toHaveAttribute('aria-label', '1 out of stock', { timeout: 15_000 });
   await indicator.click();
   await expect(panel.getByText('Fries Bulk Bag')).toHaveCount(0);
   await expect(panel.getByText('Packaging Box')).toBeVisible();
+});
+
+test('Purchases records fully paid multi-line purchases and retries an uncertain response with the same command', async ({
+  page,
+}, testInfo) => {
+  await enterActiveOrdersForCategoryTests(page);
+  const itemOne = uuid('60000000', 1),
+    itemTwo = uuid('60000000', 2);
+  const calls: Record<string, unknown>[] = [];
+  let saved = false;
+  await page.route('**/api/operations-purchases**', async (route) => {
+    if (route.request().method() === 'POST') {
+      const input = route.request().postDataJSON();
+      calls.push(input);
+      if (calls.length === 1) {
+        await route.fulfill({ status: 503, json: { error: 'unavailable' } });
+        return;
+      }
+      saved = true;
+      await route.fulfill({ json: { ok: true, purchaseId: uuid('90000000', 1) } });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        shopId: SHOP,
+        suppliers: [],
+        inventoryItems: [
+          {
+            id: itemOne,
+            name: 'Beef',
+            unitLabel: 'g',
+            purchaseUnits: [
+              { label: 'g', baseMicrosPerPurchaseUnit: 1000000 },
+              { label: 'kg', baseMicrosPerPurchaseUnit: 1000000000 },
+            ],
+          },
+          {
+            id: itemTwo,
+            name: 'Cans',
+            unitLabel: 'piece',
+            purchaseUnits: [
+              { label: 'piece', baseMicrosPerPurchaseUnit: 1000000 },
+              { label: 'dozen', baseMicrosPerPurchaseUnit: 12000000 },
+            ],
+          },
+        ],
+        purchases: saved
+          ? [
+              {
+                id: uuid('90000000', 1),
+                actorName: 'Demo Worker One',
+                createdAt: '2026-12-26T14:00:00Z',
+                status: 'RECORDED',
+                totalMinor: 15000,
+                lines: [{ itemName: 'Beef' }, { itemName: 'Cans' }],
+              },
+            ]
+          : [],
+      },
+    });
+  });
+  await page.getByRole('button', { name: 'Purchases', exact: true }).click();
+  await page.getByLabel('Item 1', { exact: true }).selectOption(itemOne);
+  await page.getByLabel('Unit 1', { exact: true }).selectOption('kg');
+  await page.getByLabel('Quantity 1', { exact: true }).fill('2');
+  await page.getByLabel('Price per unit 1 (EGP)', { exact: true }).fill('50');
+  await page.getByRole('button', { name: 'Add item' }).click();
+  await page.getByLabel('Item 2', { exact: true }).selectOption(itemTwo);
+  await page.getByLabel('Unit 2', { exact: true }).selectOption('dozen');
+  await page.getByLabel('Quantity 2', { exact: true }).fill('1');
+  await page.getByLabel('Price per unit 2 (EGP)', { exact: true }).fill('50');
+  await expect(page.getByLabel('Payment source')).toHaveValue('CASH');
+  await expect(page.getByRole('option', { name: /credit|debt/i })).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const formTotal = page.locator('.purchase-total strong');
+  await expect(formTotal).toHaveText('EGP 150.00');
+  const controls = await page.locator('.purchases-workspace').evaluate((el) => {
+    const field = el.querySelector('input')!;
+    const primary = el.querySelector('.purchase-total button')!;
+    const luminance = (color: string) => {
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const channels = Array.from(ctx.getImageData(0, 0, 1, 1).data)
+        .slice(0, 3)
+        .map((v) => {
+          const c = v / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+      return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+    };
+    const contrast = (a: string, b: string) => {
+      const x = luminance(a),
+        y = luminance(b);
+      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    };
+    const measures = () => ({
+      borderContrast: contrast(
+        getComputedStyle(field).borderColor,
+        getComputedStyle(field).backgroundColor,
+      ),
+      actionContrast: contrast(
+        getComputedStyle(primary).color,
+        getComputedStyle(primary).backgroundColor,
+      ),
+    });
+    const previous = document.documentElement.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-theme', 'light');
+    const light = measures();
+    document.documentElement.setAttribute('data-theme', 'dark');
+    const dark = measures();
+    if (previous === null) document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', previous);
+    return {
+      light,
+      dark,
+      fieldRadius: getComputedStyle(field).borderRadius,
+      buttonRadius: getComputedStyle(primary).borderRadius,
+    };
+  });
+  expect(controls.fieldRadius).toBe(controls.buttonRadius);
+  for (const mode of [controls.light, controls.dark]) {
+    expect(mode.borderContrast).toBeGreaterThanOrEqual(3);
+    expect(mode.actionContrast).toBeGreaterThanOrEqual(4.5);
+  }
+  if ((page.viewportSize()?.width ?? 0) <= 820) {
+    const save = page.getByRole('button', { name: 'Record purchase' });
+    await expect(save).toBeInViewport();
+    const old = page.viewportSize()!;
+    // Reduce the visual viewport while a numeric field remains focused. This
+    // exercises the keyboard-sized viewport, not a physical mobile keyboard.
+    await page.getByLabel('Price per unit 2 (EGP)', { exact: true }).focus();
+    await page.setViewportSize({ width: old.width, height: 430 });
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const field = document.activeElement!;
+          const footer = document.querySelector('.purchase-total')!;
+          return field.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top;
+        }),
+      )
+      .toBe(true);
+    await page.screenshot({
+      path: testInfo.outputPath('operations-purchase-keyboard-sized-viewport.png'),
+    });
+    await page.setViewportSize(old);
+  }
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: testInfo.outputPath('operations-purchase-form.png'),
+    fullPage: (page.viewportSize()?.width ?? 0) > 820,
+  });
+  if ((page.viewportSize()?.width ?? 0) <= 820) {
+    await page.getByLabel('Payment source').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('operations-purchase-payment.png') });
+  }
+  await page.getByRole('button', { name: 'Record purchase' }).click();
+  await expect(page.getByText('The purchase was not confirmed.', { exact: false })).toBeVisible();
+  await expect(page.getByLabel('Quantity 1', { exact: true })).toBeDisabled();
+  await expect(page.getByText('Purchase recorded. Inventory has been updated.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Retry purchase' }).click();
+  await expect(page.getByText('Purchase recorded. Inventory has been updated.')).toBeVisible();
+  await expect(page.getByText('Beef, Cans')).toBeVisible();
+  await expect(page.getByText('26 Dec 2026, 16:00')).toBeVisible();
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toEqual(calls[1]);
+  expect(calls[0]).toMatchObject({
+    workerId: WORKER,
+    shopId: SHOP,
+    paidFrom: 'CASH',
+    lines: [
+      {
+        inventoryItemId: itemOne,
+        purchaseUnitLabel: 'kg',
+        quantityMicros: 2000000,
+        unitCostMinor: 5000,
+      },
+      {
+        inventoryItemId: itemTwo,
+        purchaseUnitLabel: 'dozen',
+        quantityMicros: 1000000,
+        unitCostMinor: 5000,
+      },
+    ],
+  });
+  expect(calls[0]).not.toHaveProperty('actorName');
+  expect(calls[0]).not.toHaveProperty('paidAmountMinor');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: testInfo.outputPath('operations-purchase-recorded.png'),
+    fullPage: true,
+  });
+});
+
+test('manual Delivery uses zone fee and dispatches before settlement or failed return', async ({
+  page,
+}, testInfo) => {
+  await enterActiveOrdersForCategoryTests(page);
+  await placeDeliveryInstapayOrder(page, testInfo);
+  await page.getByRole('button', { name: 'Orders Board', exact: true }).click();
+  const card = page.locator('.active-order-card').filter({ hasText: 'Mona Adel' });
+  await expect(card.getByRole('button', { name: 'Out for delivery', exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Mark Done', exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath('delivery-pending.png'), fullPage: true });
+  await card.getByRole('button', { name: 'Out for delivery', exact: true }).click();
+  await expect(card.getByText('Out for delivery · awaiting settlement')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Mark Done', exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath('delivery-dispatched.png'), fullPage: true });
+  await card.getByRole('button', { name: 'Delivery Failed', exact: true }).click();
+  const failure = page.getByRole('dialog', { name: /Order #/ }).last();
+  await failure.getByLabel('Reason').fill('Courier returned with order');
+  await failure.getByRole('button', { name: 'Confirm Delivery Failed' }).click();
+  await expect(page.getByRole('tab', { name: /Returned/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.locator('.history-row').filter({ hasText: 'Delivery' }).first().click();
+  await expect(page.getByText('Recognized revenue', { exact: true })).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath('delivery-failed-history.png'),
+    fullPage: true,
+  });
+  await page
+    .getByRole('dialog', { name: /Order #/ })
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Orders', exact: true }).click();
+  await placeDeliveryInstapayOrder(page, testInfo);
+  await page.getByRole('button', { name: 'Orders Board', exact: true }).click();
+  const activeDelivery = page.locator('.active-order-card').filter({ hasText: 'Mona Adel' });
+  await activeDelivery.getByRole('button', { name: 'Out for delivery', exact: true }).click();
+  await activeDelivery.getByRole('button', { name: 'Mark Done', exact: true }).click();
+  await page.getByRole('tab', { name: /Done/ }).click();
+  await expect(page.locator('.history-row').filter({ hasText: 'Delivery' })).toHaveCount(1);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath('delivery-settled.png'), fullPage: true });
 });

@@ -5,6 +5,7 @@ import { useLocation, useSearch } from 'wouter';
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
 import { PageScaffold } from '../components/layout/PageScaffold';
+import { ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminApiError } from '../lib/adminApi';
@@ -41,8 +42,19 @@ function latestMutationError(
 function mutationErrorMessage(error: unknown): string | null {
   if (error === null || error === undefined) return null;
   const code = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  if (code.includes('inventory_delete_stock_conflict'))
+    return 'This item still has stock or reserved stock. Bring both balances to zero before deleting.';
+  if (code.includes('inventory_delete_recipe_conflict'))
+    return 'Remove this item from live recipes before deleting it.';
+  if (code.includes('inventory_delete_count_conflict'))
+    return 'Finish or cancel the open stock count before deleting this item.';
+  if (code.includes('inventory_delete_pending_conflict'))
+    return 'Finish or cancel incoming orders or stock transfers before deleting this item.';
+  if (code.includes('inventory_delete_owner_required'))
+    return 'Only a business owner may delete inventory items.';
+  if (code.includes('inventory_item_deleted')) return 'This item has already been deleted.';
   if (code.includes('inventory_name_conflict'))
-    return 'An inventory item with this name already exists. Select or restore it.';
+    return 'An inventory item with this name already exists. Use a different name.';
   if (code.includes('inventory_master_unit_locked'))
     return 'This ingredient has a business-wide recipe master binding. Its base unit and tracking mode cannot change.';
   if (code.includes('stocktake_snapshot_stale'))
@@ -51,10 +63,6 @@ function mutationErrorMessage(error: unknown): string | null {
     return 'Stocktake is blocked during live trading. End the shift before counting.';
   if (code.includes('unfinished_orders'))
     return 'Finalize all stock-affecting orders before starting or posting a physical count.';
-  if (code.includes('destination_inventory_master_mapping_required'))
-    return 'The destination item requires the same authorized recipe master binding, base unit and tracking mode. Configure master bindings before sending.';
-  if (code.includes('transfer_not_cancellable'))
-    return 'This transfer is already received or otherwise final and cannot be cancelled.';
   if (code.includes('insufficient_stock'))
     return 'There is not enough available stock for this action.';
   if (code.includes('conflict'))
@@ -65,7 +73,7 @@ function mutationErrorMessage(error: unknown): string | null {
 }
 
 type WorkspaceMode = 'detail' | 'stocktake-select' | 'stocktake-history' | 'stocktake';
-type ItemAction = 'adjust' | 'waste' | null;
+type ItemAction = 'adjust' | 'waste' | 'delete' | null;
 
 export function InventoryPage() {
   const { scope, principal } = useShopScope();
@@ -80,6 +88,7 @@ export function InventoryPage() {
   const [adjustmentApprovalPending, setAdjustmentApprovalPending] = useState(false);
   const [definitionItemId, setDefinitionItemId] = useState<string | null>(null);
   const [definitionOpen, setDefinitionOpen] = useState(false);
+  const [definitionDirty, setDefinitionDirty] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<InventoryFilter>('all');
   const [sort, setSort] = useState<InventorySort>('name');
@@ -137,6 +146,71 @@ export function InventoryPage() {
       );
     }
   }, [items, selectedItemId]);
+
+  // The detail panel keeps its form mounted while collapsed. Navigation away
+  // is different: never silently discard a dirty edit or a pending write.
+  useEffect(() => {
+    if (!definitionOpen) return;
+    const pending = inventory.manageDefinition.isPending;
+    const currentPath = window.location.pathname + window.location.search + window.location.hash;
+    const mayLeave = () =>
+      !pending && (!definitionDirty || window.confirm('Discard unsaved inventory changes?'));
+    const close = () => {
+      setDefinitionOpen(false);
+      setDefinitionDirty(false);
+    };
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (!definitionDirty && !pending) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    const onNavigate = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      )
+        return;
+      const link = event.target.closest('a[href]');
+      if (
+        !link ||
+        link.closest('.admin-master-detail__detail') ||
+        link.hasAttribute('download') ||
+        link.getAttribute('target')
+      )
+        return;
+      const url = new URL(link.getAttribute('href') ?? '', window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (!mayLeave()) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else {
+        close();
+      }
+    };
+    const onPopstate = (event: PopStateEvent) => {
+      if (window.location.pathname + window.location.search + window.location.hash === currentPath)
+        return;
+      if (!mayLeave()) {
+        event.stopImmediatePropagation();
+        window.history.pushState(window.history.state, '', currentPath);
+      } else {
+        close();
+      }
+    };
+    window.addEventListener('beforeunload', onUnload);
+    document.addEventListener('click', onNavigate, true);
+    window.addEventListener('popstate', onPopstate, true);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      document.removeEventListener('click', onNavigate, true);
+      window.removeEventListener('popstate', onPopstate, true);
+    };
+  }, [definitionOpen, definitionDirty, inventory.manageDefinition.isPending]);
 
   const stocktakeItems = useMemo(() => items.filter((item) => item.active), [items]);
 
@@ -221,8 +295,7 @@ export function InventoryPage() {
           ? 'Checking shift and order eligibility; stock count is unavailable until confirmed.'
           : null;
   const canManageDefinitions = principal.permissions.includes('purchasing.manage');
-  const canOverrideNegative =
-    principal.role === 'OWNER' && principal.permissions.includes('inventory.override_negative');
+  const canDeleteItem = canManageDefinitions && principal.role === 'OWNER';
 
   if (inventory.workspaceQuery.isLoading) {
     return (
@@ -267,7 +340,25 @@ export function InventoryPage() {
     );
   }
 
+  function mayLeaveDefinition() {
+    return (
+      !definitionOpen ||
+      (!inventory.manageDefinition.isPending &&
+        (!definitionDirty || window.confirm('Discard unsaved inventory changes?')))
+    );
+  }
+  function closeDefinition() {
+    if (!mayLeaveDefinition()) return;
+    setDefinitionDirty(false);
+    setDefinitionOpen(false);
+    if (definitionItemId === null && openItemIds.length > 0) {
+      navigate(detailPath('/inventory', openItemIds[openItemIds.length - 1]!));
+    }
+  }
   function openWorkflow(nextMode: WorkspaceMode) {
+    if (!mayLeaveDefinition()) return;
+    setDefinitionOpen(false);
+    setDefinitionDirty(false);
     navigate('/inventory');
     setMode(nextMode);
     setItemAction(null);
@@ -279,7 +370,7 @@ export function InventoryPage() {
       title="Inventory"
       description="Manage ingredients, stock levels and physical counts."
       primaryAction={
-        mode === 'detail' && !definitionOpen ? (
+        mode === 'detail' ? (
           <div className="admin-inventory-page-actions">
             {canStocktake ? (
               <button
@@ -295,6 +386,8 @@ export function InventoryPage() {
                 className="admin-primary-button admin-inventory-add-item"
                 type="button"
                 onClick={() => {
+                  if (!mayLeaveDefinition()) return;
+                  setDefinitionDirty(false);
                   setDefinitionItemId(null);
                   setDefinitionOpen(true);
                   setMode('detail');
@@ -335,7 +428,7 @@ export function InventoryPage() {
           {mutationErrorText}
         </p>
       ) : null}
-      {mode === 'detail' && !definitionOpen ? (
+      {mode === 'detail' ? (
         <AdminMetricStrip
           label="Inventory summary"
           className="admin-inventory-summary"
@@ -375,43 +468,7 @@ export function InventoryPage() {
           ]}
         />
       ) : null}
-      {definitionOpen && canManageDefinitions ? (
-        definitionItemId !== null && !items.some((item) => item.id === definitionItemId) ? (
-          <ErrorState
-            title="Saved item unavailable"
-            description="Retry loading the confirmed item rather than creating it again."
-            action={
-              <button
-                type="button"
-                className="admin-secondary-button"
-                onClick={() => void inventory.workspaceQuery.refetch()}
-              >
-                Retry
-              </button>
-            }
-          />
-        ) : (
-          <InventoryDefinitionEditor
-            key={definitionItemId ?? 'new'}
-            existingItems={items}
-            item={items.find((item) => item.id === definitionItemId) ?? null}
-            pending={inventory.manageDefinition.isPending}
-            onClose={() => setDefinitionOpen(false)}
-            onCreated={(id) => {
-              setDefinitionItemId(id);
-              navigate(detailPath('/inventory', id));
-            }}
-            onCommand={(input, onSuccess) =>
-              inventory.manageDefinition.mutate(input, {
-                onSuccess: (result) => {
-                  if (!result.ok) return;
-                  onSuccess(result.entityId, result.version);
-                },
-              })
-            }
-          />
-        )
-      ) : mode === 'stocktake-history' && canStocktake ? (
+      {mode === 'stocktake-history' && canStocktake ? (
         <section className="admin-inventory-workflow" aria-labelledby="stocktake-history-title">
           <div className="admin-inventory-workflow__header">
             <div>
@@ -622,31 +679,48 @@ export function InventoryPage() {
           className="admin-inventory-master-detail"
           listLabel="Inventory items"
           detailLabel="Inventory item detail"
-          detailActive={selectedItemId !== null}
+          detailActive={selectedItemId !== null || definitionOpen}
           anchoredPanel
           backHref="/inventory"
           onClosePanel={() => {
+            if (!mayLeaveDefinition()) return;
+            setDefinitionOpen(false);
+            setDefinitionDirty(false);
             setItemAction(null);
             setOpenItemIds([]);
             navigate('/inventory');
           }}
-          tabs={
-            openItemIds.length > 1
-              ? openItemIds.flatMap((id) => {
-                  const item = items.find((entry) => entry.id === id);
-                  return item ? [{ id, label: item.name }] : [];
-                })
-              : []
+          tabs={[
+            ...openItemIds.flatMap((id) => {
+              const item = items.find((entry) => entry.id === id);
+              return item ? [{ id, label: item.name }] : [];
+            }),
+            ...(definitionOpen && definitionItemId === null
+              ? [{ id: '__new_inventory_item', label: 'New item' }]
+              : []),
+          ]}
+          activeTabId={
+            definitionOpen && definitionItemId === null ? '__new_inventory_item' : selectedItemId
           }
-          activeTabId={selectedItemId}
           onSelectTab={(id) => {
+            if (id === '__new_inventory_item') return;
+            if (!mayLeaveDefinition()) return;
+            setDefinitionOpen(false);
+            setDefinitionDirty(false);
             setItemAction(null);
             navigate(detailPath('/inventory', id));
           }}
           onCloseTab={(id) => {
+            if (id === '__new_inventory_item') {
+              closeDefinition();
+              return;
+            }
+            if (id === selectedItemId && !mayLeaveDefinition()) return;
             const remaining = openItemIds.filter((entry) => entry !== id);
             setOpenItemIds(remaining);
             if (selectedItemId === id) {
+              setDefinitionOpen(false);
+              setDefinitionDirty(false);
               setItemAction(null);
               navigate(
                 remaining.length
@@ -712,7 +786,7 @@ export function InventoryPage() {
                       : status === 'LOW_STOCK'
                         ? 'Low stock'
                         : status === 'ARCHIVED'
-                          ? 'Archived'
+                          ? 'Unavailable'
                           : status === 'UNCONFIGURED'
                             ? 'Threshold not set'
                             : 'In stock';
@@ -728,6 +802,9 @@ export function InventoryPage() {
                       key={item.id}
                       type="button"
                       onClick={() => {
+                        if (!mayLeaveDefinition()) return;
+                        setDefinitionOpen(false);
+                        setDefinitionDirty(false);
                         navigate(detailPath('/inventory', item.id));
                         setItemAction(null);
                       }}
@@ -792,7 +869,45 @@ export function InventoryPage() {
             </div>
           }
           detail={
-            inventory.itemHistoryQuery.isLoading ? (
+            definitionOpen && canManageDefinitions ? (
+              definitionItemId !== null && !items.some((item) => item.id === definitionItemId) ? (
+                <ErrorState
+                  title="Saved item unavailable"
+                  description="Retry loading the confirmed item rather than creating it again."
+                  action={
+                    <button
+                      type="button"
+                      className="admin-secondary-button"
+                      onClick={() => void inventory.workspaceQuery.refetch()}
+                    >
+                      Retry
+                    </button>
+                  }
+                />
+              ) : (
+                <InventoryDefinitionEditor
+                  key={definitionItemId ?? 'new'}
+                  existingItems={items}
+                  item={items.find((item) => item.id === definitionItemId) ?? null}
+                  pending={inventory.manageDefinition.isPending}
+                  onClose={closeDefinition}
+                  onDirtyChange={setDefinitionDirty}
+                  onCreated={(id) => {
+                    setDefinitionDirty(false);
+                    setDefinitionItemId(id);
+                    navigate(detailPath('/inventory', id));
+                  }}
+                  onCommand={(input, onSuccess) =>
+                    inventory.manageDefinition.mutate(input, {
+                      onSuccess: (result) => {
+                        if (!result.ok) return;
+                        onSuccess(result.entityId, result.version);
+                      },
+                    })
+                  }
+                />
+              )
+            ) : inventory.itemHistoryQuery.isLoading ? (
               <LoadingState title="Loading item detail" />
             ) : inventory.itemHistoryQuery.isError ? (
               <ErrorState
@@ -803,6 +918,9 @@ export function InventoryPage() {
               <>
                 <InventoryItemPage
                   item={selectedItem}
+                  purchaseHistoryShopId={
+                    principal.permissions.includes('purchasing.view') ? shopId : undefined
+                  }
                   actions={
                     canManageDefinitions || (canAdjust && selectedItem.active) ? (
                       <>
@@ -811,6 +929,7 @@ export function InventoryPage() {
                             className="admin-secondary-button"
                             type="button"
                             onClick={() => {
+                              setDefinitionDirty(false);
                               setDefinitionItemId(selectedItem.id);
                               setDefinitionOpen(true);
                             }}
@@ -836,15 +955,56 @@ export function InventoryPage() {
                             Record waste
                           </button>
                         ) : null}
+                        {canDeleteItem && selectedItem.active ? (
+                          <button
+                            className="admin-destructive-button"
+                            type="button"
+                            disabled={inventory.manageDefinition.isPending}
+                            onClick={() => setItemAction('delete')}
+                          >
+                            Delete item
+                          </button>
+                        ) : null}
                       </>
                     ) : undefined
                   }
                 />
+                {itemAction === 'delete' && canDeleteItem && selectedItem.active ? (
+                  <ConfirmationDialog
+                    open
+                    title={`Delete ${selectedItem.name}?`}
+                    description="Remove this item from current stock and purchasing. Both stock and reservations must be zero, and no active recipe or pending order may use it. Previous movements and purchases are preserved."
+                    confirmLabel="Delete item"
+                    destructive
+                    pending={inventory.manageDefinition.isPending}
+                    onOpenChange={(open) => {
+                      if (!open && !inventory.manageDefinition.isPending) setItemAction(null);
+                    }}
+                    onConfirm={() => {
+                      if (inventory.manageDefinition.isPending) return;
+                      const id = selectedItem.id;
+                      inventory.manageDefinition.mutate(
+                        {
+                          type: 'item.delete',
+                          entityId: id,
+                          expectedVersion: selectedItem.definitionVersion,
+                          payload: {},
+                        },
+                        {
+                          onSuccess: () => {
+                            setItemAction(null);
+                            setOpenItemIds((current) => current.filter((value) => value !== id));
+                            navigate('/inventory');
+                          },
+                          onError: () => setItemAction(null),
+                        },
+                      );
+                    }}
+                  />
+                ) : null}
                 {itemAction === 'adjust' && selectedItem.active ? (
                   <AdjustStockSheet
                     item={selectedItem}
-                    reasons={workspace.reasonCodes}
-                    canOverrideNegative={canOverrideNegative}
                     pending={inventory.adjustStock.isPending}
                     onCancel={() => setItemAction(null)}
                     onSubmit={(input) =>
@@ -865,8 +1025,6 @@ export function InventoryPage() {
                 {itemAction === 'waste' && selectedItem.active ? (
                   <RecordWasteSheet
                     item={selectedItem}
-                    reasons={workspace.reasonCodes}
-                    canOverrideNegative={canOverrideNegative}
                     pending={inventory.recordWaste.isPending}
                     onCancel={() => setItemAction(null)}
                     onSubmit={(input) =>

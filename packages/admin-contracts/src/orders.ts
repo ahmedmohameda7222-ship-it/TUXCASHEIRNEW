@@ -71,6 +71,9 @@ export type AdminOrderSummary = {
   customerName: string | null;
   normalizedPhone: string | null;
   orderTypeLabel: string;
+  deliveryState?: string | null;
+  dispatchedAt?: string | null;
+  deliverySettlementDeferred?: boolean;
   /** Immutable recorded payment labels, empty if no payment is recorded. */
   paymentMethodLabels?: readonly string[];
 };
@@ -202,18 +205,11 @@ export type AdminOrderDetail = {
     finalDeliveryFeeMinor: number;
   } | null;
   delivery?: {
-    state: string | null;
-    riderName: string | null;
-    timeline: readonly {
-      id: string;
-      fromState: string | null;
-      toState: string;
-      employeeId: string | null;
-      riderId: string | null;
-      note: string | null;
-      createdAt: string;
-    }[];
+    state: 'PENDING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'RETURNED' | 'CANCELLED';
+    dispatchedAt: string | null;
+    settledAt: string | null;
   } | null;
+  deliverySettlementDeferred?: boolean;
   payments: readonly AdminOrderPayment[];
   items: readonly AdminOrderItem[];
   statusHistory: readonly AdminOrderStatusEvent[];

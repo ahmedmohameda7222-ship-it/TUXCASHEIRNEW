@@ -6,10 +6,9 @@ const onlineInbox = readFileSync(new URL('./OnlineOrderInboxPanel.tsx', import.m
 
 describe('published checkout policy UI authority', () => {
   it('fails closed for POS manual delivery-fee editing', () => {
-    expect(ordersCart).toContain(
-      "configuration.settings?.values['checkout.allowDeliveryFeeOverride'] === true",
-    );
-    expect(ordersCart).toContain('disabled={busy || !allowDeliveryFeeOverride}');
+    expect(ordersCart).not.toContain('allowDeliveryFeeOverride');
+    expect(ordersCart).toContain('Use current zone price');
+    expect(ordersCart).toContain('applyDeliveryZone(current, selectedZone)');
     expect(ordersCart).toContain("'delivery.fee'");
   });
 
@@ -28,13 +27,9 @@ describe('published checkout policy UI authority', () => {
     expect(ordersCart).toContain('pricing.totalMinor');
   });
 
-  it('defaults online acceptance to the selected zone fee and disables manual editing unless allowed', () => {
-    expect(onlineInbox).toContain(
-      "workspace.configuration.settings?.values['checkout.allowDeliveryFeeOverride'] === true",
-    );
-    expect(onlineInbox).toContain(
-      "setFinalDeliveryFee(nextZone === undefined ? '' : minorInput(nextZone.feeMinor))",
-    );
-    expect(onlineInbox).toContain('disabled={busy || !allowDeliveryFeeOverride}');
+  it('uses the selected active zone price for existing online delivery requests without override', () => {
+    expect(onlineInbox).not.toContain('allowDeliveryFeeOverride');
+    expect(onlineInbox).not.toContain('setFinalDeliveryFee');
+    expect(onlineInbox).toContain('selectedZone?.feeMinor');
   });
 });

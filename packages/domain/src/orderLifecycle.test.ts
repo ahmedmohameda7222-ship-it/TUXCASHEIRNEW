@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cancelActiveOrder,
+  dispatchDeliveryOrder,
   canUndoOrderDone,
   markOrderDone,
   orderLifecycle,
@@ -124,8 +125,34 @@ describe('order lifecycle', () => {
     expect(orderLifecycle(cancelled).cancellation?.stockRestored).toBe(true);
   });
 
-  it('allows Delivery Failed only from a DONE Delivery order', () => {
-    const delivery = markOrderDone(order('DELIVERY'), instant('2026-08-18T10:02:00.000Z'));
+  it('requires dispatch before cash recognition and retains ACTIVE and dispatch timestamp', () => {
+    const original = order('DELIVERY');
+    const dispatchedAt = instant('2026-08-18T10:02:00.000Z');
+    expect(() => markOrderDone(original, dispatchedAt)).toThrow(/Out for delivery/);
+    const dispatched = dispatchDeliveryOrder(original, dispatchedAt);
+    expect(dispatched.status).toBe('ACTIVE');
+    expect(orderLifecycle(dispatched)).toMatchObject({ revision: 1, dispatchedAt, doneAt: null });
+    expect(() => dispatchDeliveryOrder(dispatched, dispatchedAt)).toThrow();
+    expect(() => dispatchDeliveryOrder(order(), dispatchedAt)).toThrow();
+    expect(markOrderDone(dispatched, instant('2026-08-18T10:04:00.000Z')).status).toBe('DONE');
+  });
+  it('allows Delivery Failed directly from dispatched ACTIVE without fake DONE', () => {
+    const active = dispatchDeliveryOrder(order('DELIVERY'), instant('2026-08-18T10:02:00.000Z'));
+    const returned = returnFailedDelivery(active, {
+      at: instant('2026-08-18T10:20:00.000Z'),
+      workerId: active.operatorWorkerId,
+      workerName: 'Ahmed',
+      reason: 'Customer unreachable',
+    });
+    expect(returned.status).toBe('RETURNED');
+    expect(orderLifecycle(returned).doneAt).toBeNull();
+    expect(orderLifecycle(returned).dispatchedAt).not.toBeNull();
+  });
+  it('continues supporting Delivery Failed from a DONE Delivery order', () => {
+    const delivery = markOrderDone(
+      dispatchDeliveryOrder(order('DELIVERY'), instant('2026-08-18T10:01:00.000Z')),
+      instant('2026-08-18T10:02:00.000Z'),
+    );
     const returned = returnFailedDelivery(delivery, {
       at: instant('2026-08-18T10:20:00.000Z'),
       workerId: delivery.operatorWorkerId,

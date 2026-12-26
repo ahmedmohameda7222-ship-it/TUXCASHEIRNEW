@@ -55,6 +55,7 @@ export function endDayReconciliationMethods(
 export function calculateEndDayFinancialProjection(input: {
   readonly orders: readonly OrderSnapshot[];
   readonly expenses: readonly ExpenseLedgerRecord[];
+  readonly purchasePayments?: { readonly totalMinor: MoneyMinor; readonly cashMinor: MoneyMinor };
   readonly configuration: OperationsConfigurationSnapshot;
 }): EndDayFinancialProjection {
   const methods = endDayReconciliationMethods(input.configuration);
@@ -80,7 +81,17 @@ export function calculateEndDayFinancialProjection(input: {
     }
   }
 
-  const expenses = calculateExpenseTotals(input.expenses);
+  const localExpenses = calculateExpenseTotals(input.expenses);
+  const expenses = {
+    totalExpensesMinor: addMoney(
+      localExpenses.totalExpensesMinor,
+      input.purchasePayments?.totalMinor ?? ZERO_MONEY,
+    ),
+    cashExpensesMinor: addMoney(
+      localExpenses.cashExpensesMinor,
+      input.purchasePayments?.cashMinor ?? ZERO_MONEY,
+    ),
+  };
   if (expenses.cashExpensesMinor !== ZERO_MONEY) {
     const cashMethods = methods.filter((method) => method.logicType === 'CASH');
     if (cashMethods.length !== 1) {

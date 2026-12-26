@@ -669,3 +669,29 @@ test('approved Finance navigation has three primary sections and reconciliation 
   );
   expect(commands).toHaveLength(0);
 });
+
+test('Finance accounts use the shared persistent detail tabs and collapse rail', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const commands = await mockFinance(page);
+  await page.goto('/finance');
+  await page.getByRole('button', { name: /Till cash/ }).click();
+  await page.getByRole('button', { name: /Branch bank/ }).click();
+  const panel = page.getByRole('complementary', { name: 'Account activity' });
+  await expect(panel.getByRole('tab', { name: 'Branch bank' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await panel.getByRole('button', { name: 'Collapse account activity' }).click();
+  await expect(panel.getByRole('tab', { name: 'Till cash' })).toBeVisible();
+  expect((await panel.boundingBox())!.width).toBeLessThan(80);
+  await panel.getByRole('tab', { name: 'Till cash' }).click();
+  await expect(panel.getByRole('tab', { name: 'Till cash' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await panel.getByRole('button', { name: 'Close Branch bank tab' }).click();
+  await expect(panel.getByRole('tab', { name: 'Branch bank' })).toHaveCount(0);
+  expect(commands).toHaveLength(0);
+});

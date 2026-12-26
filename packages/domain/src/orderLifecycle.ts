@@ -24,11 +24,26 @@ function nextRevision(order: OrderSnapshot): number {
   return next;
 }
 
+export function dispatchDeliveryOrder(order: OrderSnapshot, at: Instant): OrderSnapshot {
+  if (
+    order.status !== 'ACTIVE' ||
+    order.fulfillment.behavior !== 'DELIVERY' ||
+    orderLifecycle(order).dispatchedAt != null
+  ) {
+    throw new DomainInvariantError('Only a pending active Delivery order can go Out for delivery.');
+  }
+  return {
+    ...order,
+    lifecycle: { ...orderLifecycle(order), revision: nextRevision(order), dispatchedAt: at },
+  };
+}
 export function markOrderDone(order: OrderSnapshot, at: Instant): OrderSnapshot {
   if (order.status !== 'ACTIVE') {
     throw new DomainInvariantError('Only an ACTIVE order can be marked Done.');
   }
   const current = orderLifecycle(order);
+  if (order.fulfillment.behavior === 'DELIVERY' && current.dispatchedAt == null)
+    throw new DomainInvariantError('Mark the order Out for delivery before recording settlement.');
   return {
     ...order,
     status: 'DONE',
@@ -79,6 +94,10 @@ export function cancelActiveOrder(
   if (order.status !== 'ACTIVE') {
     throw new DomainInvariantError('Only an ACTIVE order can be cancelled.');
   }
+  if (orderLifecycle(order).dispatchedAt != null)
+    throw new DomainInvariantError(
+      'An out-for-delivery order must be marked Delivery Failed if unsuccessful.',
+    );
   if (input.reasonCode !== undefined && input.reasonCode.family !== 'CANCELLATION') {
     throw new DomainInvariantError('Configured cancellation reason must belong to CANCELLATION.');
   }
@@ -120,8 +139,14 @@ export function returnFailedDelivery(
     readonly note?: string;
   },
 ): OrderSnapshot {
-  if (order.status !== 'DONE' || order.fulfillment.behavior !== 'DELIVERY') {
-    throw new DomainInvariantError('Only a DONE Delivery order can be marked Delivery Failed.');
+  if (
+    order.fulfillment.behavior !== 'DELIVERY' ||
+    (order.status !== 'DONE' &&
+      !(order.status === 'ACTIVE' && orderLifecycle(order).dispatchedAt != null))
+  ) {
+    throw new DomainInvariantError(
+      'Only an Out for delivery or DONE Delivery order can be marked Delivery Failed.',
+    );
   }
   if (input.reasonCode !== undefined && input.reasonCode.family !== 'REFUND_RETURN') {
     throw new DomainInvariantError('Configured return reason must belong to REFUND_RETURN.');

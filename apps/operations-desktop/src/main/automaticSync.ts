@@ -318,6 +318,7 @@ export function createDesktopSupabaseDeviceSessionManager(): SupabaseDeviceSessi
 }
 
 export interface DesktopAutomaticSyncHandle {
+  flush(): Promise<string | null>;
   stop(): void;
 }
 
@@ -422,6 +423,16 @@ export function startDesktopAutomaticSync(input: {
   input.onConfigured?.();
   scheduler.start();
   return {
+    async flush(): Promise<string | null> {
+      let issue: string | null = null;
+      for (let batch = 0; batch < 4; batch++) {
+        const result = await service.syncOnce(50);
+        input.onResult?.(result);
+        issue = result.lastError;
+        if (result.failed > 0 || result.delivered < 50) break;
+      }
+      return issue;
+    },
     stop(): void {
       scheduler.stop();
       if (inventoryTimer !== null) clearInterval(inventoryTimer);

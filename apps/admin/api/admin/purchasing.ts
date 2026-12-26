@@ -4,8 +4,11 @@ import type {
   AdminPurchasingWorkspace,
   AdminSupplier,
   PurchasingCommandResult,
+  DirectPurchaseWorkspace,
+  DirectPurchaseCommandResult,
 } from '@tux/admin-contracts';
 import { z } from 'zod';
+import { inventoryUnitOptions } from '@tux/domain';
 
 import {
   AdminAuthError,
@@ -33,36 +36,70 @@ import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAd
 const uuidSchema = z.string().uuid();
 const nullableText = z.string().trim().max(240).nullable();
 const commandIdSchema = z.string().trim().min(1).max(160);
-const dateSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .nullable();
 const microsSchema = z.number().int().safe().positive();
 const moneySchema = z.number().int().safe().nonnegative();
 
-const commandSchema = z.discriminatedUnion('type', [
+const directCommandSchema = z.discriminatedUnion('type', [
   z
     .object({
-      type: z.literal('po.lines.replace'),
+      type: z.literal('purchase.create'),
       shopId: uuidSchema,
-      purchaseOrderId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
       commandId: commandIdSchema,
+      supplierId: uuidSchema.nullable(),
+      note: z.string().trim().max(500).nullable(),
       lines: z
         .array(
           z
             .object({
               inventoryItemId: uuidSchema,
               purchaseUnitLabel: z.string().trim().min(1).max(120),
-              orderedPurchaseUnitsMicros: microsSchema,
-              expectedPurchaseUnitCostMinor: moneySchema,
+              quantityMicros: microsSchema,
+              unitCostMinor: moneySchema,
             })
             .strict(),
         )
         .min(1)
-        .max(500),
+        .max(100),
+      paidAmountMinor: moneySchema,
+      paidFrom: z.enum(['CASH', 'OTHER']).nullable(),
     })
     .strict(),
+  z
+    .object({
+      type: z.literal('purchase.pay'),
+      shopId: uuidSchema,
+      commandId: commandIdSchema,
+      purchaseId: uuidSchema,
+      amountMinor: moneySchema.positive(),
+      paidFrom: z.enum(['CASH', 'OTHER']),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('purchase.return'),
+      shopId: uuidSchema,
+      commandId: commandIdSchema,
+      purchaseId: uuidSchema,
+      reason: z.string().trim().min(1).max(500),
+      lines: z
+        .array(z.object({ lineId: uuidSchema, quantityMicros: microsSchema }).strict())
+        .min(1)
+        .max(100),
+      refundFrom: z.enum(['CASH', 'OTHER']).nullable(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('purchase.cancel'),
+      shopId: uuidSchema,
+      commandId: commandIdSchema,
+      purchaseId: uuidSchema,
+      reason: z.string().trim().min(1).max(500),
+    })
+    .strict(),
+]);
+
+const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('supplier.update'),
@@ -102,15 +139,6 @@ const commandSchema = z.discriminatedUnion('type', [
     .strict(),
   z
     .object({
-      type: z.literal('po.cancel'),
-      shopId: uuidSchema,
-      purchaseOrderId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
       type: z.literal('supplier.create'),
       shopId: uuidSchema,
       name: z.string().trim().min(1).max(160),
@@ -118,89 +146,6 @@ const commandSchema = z.discriminatedUnion('type', [
       phone: nullableText,
       email: z.string().trim().email().max(240).nullable(),
       commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('po.create'),
-      shopId: uuidSchema,
-      supplierId: uuidSchema,
-      reference: nullableText,
-      expectedDeliveryDate: dateSchema,
-      lines: z
-        .array(
-          z
-            .object({
-              inventoryItemId: uuidSchema,
-              purchaseUnitLabel: z.string().trim().min(1).max(120),
-              orderedPurchaseUnitsMicros: microsSchema,
-              expectedPurchaseUnitCostMinor: moneySchema,
-            })
-            .strict(),
-        )
-        .min(1)
-        .max(500),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('po.update'),
-      shopId: uuidSchema,
-      purchaseOrderId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      reference: nullableText,
-      expectedDeliveryDate: dateSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('po.order'),
-      shopId: uuidSchema,
-      purchaseOrderId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('po.receive'),
-      shopId: uuidSchema,
-      purchaseOrderId: uuidSchema,
-      commandId: commandIdSchema,
-      supplierReference: nullableText,
-      lines: z
-        .array(
-          z
-            .object({
-              lineId: uuidSchema,
-              receivedPurchaseUnitsMicros: microsSchema,
-              purchaseUnitCostMinor: moneySchema,
-            })
-            .strict(),
-        )
-        .min(1)
-        .max(500),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('po.return'),
-      shopId: uuidSchema,
-      purchaseOrderId: uuidSchema,
-      commandId: commandIdSchema,
-      supplierReference: nullableText,
-      lines: z
-        .array(
-          z
-            .object({
-              lineId: uuidSchema,
-              returnedPurchaseUnitsMicros: microsSchema,
-            })
-            .strict(),
-        )
-        .min(1)
-        .max(500),
     })
     .strict(),
 ]);
@@ -582,25 +527,24 @@ export function createPurchasingStore(client: AdminSupabaseClient): PurchasingSt
         shopId,
         suppliers,
         inventoryItems: inventoryRows.map((row) => {
-          const units = new Map<string, { label: string; baseMicrosPerPurchaseUnit: number }>();
-          units.set(row.unit_label.trim().toLowerCase(), {
-            label: row.unit_label,
-            baseMicrosPerPurchaseUnit: 1_000_000,
-          });
-          for (const conversion of conversionRows) {
-            if (conversion.inventory_item_id !== row.id) continue;
-            const key = conversion.purchase_unit_label.trim().toLowerCase();
-            if (!units.has(key))
-              units.set(key, {
-                label: conversion.purchase_unit_label,
+          const units = inventoryUnitOptions(
+            row.unit_label,
+            conversionRows
+              .filter((conversion) => conversion.inventory_item_id === row.id)
+              .map((conversion) => ({
+                purchaseUnitLabel: conversion.purchase_unit_label,
                 baseMicrosPerPurchaseUnit: safeInteger(conversion.base_micros_per_purchase_unit),
-              });
-          }
+                active: true,
+              })),
+          );
           return {
             id: row.id,
             name: row.name,
             unitLabel: row.unit_label,
-            purchaseUnits: [...units.values()],
+            purchaseUnits: units.map((unit) => ({
+              label: unit.label,
+              baseMicrosPerPurchaseUnit: unit.baseMicrosPerUnit,
+            })),
           };
         }),
         purchaseOrders: purchaseOrderRows.map((row) => ({
@@ -859,17 +803,24 @@ export function createPurchasingStore(client: AdminSupabaseClient): PurchasingSt
   };
 }
 
-function failureStatus(result: PurchasingCommandResult): number {
+function failureStatus(result: PurchasingCommandResult | DirectPurchaseCommandResult): number {
   if (result.ok) return 200;
   if (
     result.code === 'stale_version' ||
     result.code.includes('exceeds') ||
     result.code.includes('conflict') ||
-    result.code === 'insufficient_stock'
+    result.code === 'insufficient_stock' ||
+    result.code === 'business_day_not_open' ||
+    result.code === 'cash_account_required'
   ) {
     return 409;
   }
-  if (result.code.includes('forbidden') || result.code.includes('permission')) return 403;
+  if (
+    result.code === 'owner_required' ||
+    result.code.includes('forbidden') ||
+    result.code.includes('permission')
+  )
+    return 403;
   if (result.code.includes('not_found')) return 404;
   return 400;
 }
@@ -888,6 +839,10 @@ function handleFailure(response: AdminResponse, error: unknown): void {
     return;
   }
   if (error instanceof AdminSupabaseError) {
+    if (error.responseBody.includes('TUX_SUPPLIER_HAS_OUTSTANDING_PURCHASES')) {
+      sendJson(response, 409, { ok: false, code: 'supplier_has_outstanding_purchases' });
+      return;
+    }
     if (error.responseBody.includes('TUX_ADMIN_PURCHASING_PERMISSION_REQUIRED')) {
       sendJson(response, 403, { error: 'permission_forbidden' });
       return;
@@ -918,6 +873,29 @@ export default async function handler(
       const query = new URL(request.url ?? '/', 'http://admin.local').searchParams;
       const shopId = uuidSchema.parse(query.get('shopId'));
       const context = await loadContext(request, client, false);
+      if (query.get('view') === 'direct') {
+        const workspace = await client.rpc<DirectPurchaseWorkspace>(
+          'admin_direct_purchase_workspace_v1',
+          {
+            p_employee_id: context.principal.employeeId,
+            p_shop_id: shopId,
+            p_inventory_item_id: query.has('inventoryItemId')
+              ? uuidSchema.parse(query.get('inventoryItemId'))
+              : null,
+            p_offset: z.coerce
+              .number()
+              .int()
+              .min(0)
+              .max(2147482647)
+              .parse(query.get('offset') ?? '0'),
+            p_purchase_id: query.has('purchaseId')
+              ? uuidSchema.parse(query.get('purchaseId'))
+              : null,
+          },
+        );
+        sendJson(response, 200, workspace);
+        return;
+      }
       if (query.has('purchaseOrderId')) {
         const purchaseOrderId = uuidSchema.parse(query.get('purchaseOrderId'));
         const history = await service.loadHistory(shopId, purchaseOrderId, context.principal);
@@ -933,8 +911,26 @@ export default async function handler(
     }
 
     if (!requireSameOrigin(request, response)) return;
-    const command = commandSchema.parse(await readJsonObject(request));
+    const payload = await readJsonObject(request);
     const context = await loadContext(request, client, true);
+    if (typeof payload.type === 'string' && payload.type.startsWith('purchase.')) {
+      const command = directCommandSchema.parse(payload);
+      const result = await client.rpc<DirectPurchaseCommandResult>(
+        'admin_direct_purchase_command_v1',
+        {
+          p_employee_id: context.principal.employeeId,
+          p_shop_id: command.shopId,
+          p_payload: command,
+        },
+      );
+      sendJson(response, failureStatus(result), result);
+      return;
+    }
+    if (typeof payload.type === 'string' && payload.type.startsWith('po.')) {
+      sendJson(response, 410, { ok: false, code: 'purchase_order_workflow_retired' });
+      return;
+    }
+    const command = commandSchema.parse(payload);
     let result: PurchasingCommandResult;
 
     switch (command.type) {
@@ -945,27 +941,6 @@ export default async function handler(
       case 'supplier.archive':
       case 'supplier.restore':
         result = await service.manageSupplier(command, context.principal);
-        break;
-      case 'po.create':
-        result = await service.createPurchaseOrder(command, context.principal);
-        break;
-      case 'po.update':
-        result = await service.updatePurchaseOrder(command, context.principal);
-        break;
-      case 'po.lines.replace':
-        result = await service.replaceDraftPurchaseOrderLines(command, context.principal);
-        break;
-      case 'po.cancel':
-        result = await service.cancelPurchaseOrder(command, context.principal);
-        break;
-      case 'po.order':
-        result = await service.orderPurchaseOrder(command, context.principal);
-        break;
-      case 'po.receive':
-        result = await service.receivePurchase(command, context.principal);
-        break;
-      case 'po.return':
-        result = await service.returnPurchase(command, context.principal);
         break;
     }
 

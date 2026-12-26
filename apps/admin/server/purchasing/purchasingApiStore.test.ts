@@ -30,8 +30,13 @@ describe('Admin purchasing workspace pagination', () => {
     const workspace = await createPurchasingStore({
       select,
     } as unknown as AdminSupabaseClient).loadWorkspace('shop-a', 'business-1');
-    expect(workspace.inventoryItems[0]?.purchaseUnits).toHaveLength(1_206);
+    expect(workspace.inventoryItems[0]?.purchaseUnits).toHaveLength(1_208);
     expect(offsets).toEqual(['0', '1000', '1205']);
+    expect(workspace.inventoryItems[0]?.purchaseUnits.slice(0, 3)).toEqual([
+      { label: 'piece', baseMicrosPerPurchaseUnit: 1_000_000 },
+      { label: 'half dozen', baseMicrosPerPurchaseUnit: 6_000_000 },
+      { label: 'dozen', baseMicrosPerPurchaseUnit: 12_000_000 },
+    ]);
   });
 
   it('keeps actionable purchase orders accessible beyond the 500-row history window', async () => {

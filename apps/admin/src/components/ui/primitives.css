@@ -1,4 +1,11 @@
 /* Admin-wide component styles: imported by main.tsx before any lazy route. */
+.admin-primary-button,
+.admin-secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
 .admin-secondary-button {
   min-height: var(--tux-touch-target);
   border: 1px solid var(--tux-border-subtle);

@@ -68,234 +68,258 @@ function requireInventoryMasterAuthority(context: AdminSessionContext, shopId: s
   }
 }
 
-const commandSchema = z.discriminatedUnion('type', [
-  z
-    .object({
-      type: z.literal('item.create'),
-      shopId: uuidSchema,
-      entityId: z.null(),
-      expectedVersion: z.null(),
-      payload: z
-        .object({
-          name: z.string().trim().min(1).max(160),
-          unitLabel: z.string().trim().min(1).max(80),
-          trackingMode: z.enum(['RECIPE_TRACKED', 'BULK_MANUAL']),
-          lowStockThresholdMicros: microsSchema.nonnegative().nullable(),
-        })
-        .strict(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('item.update'),
-      shopId: uuidSchema,
-      entityId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      payload: z
-        .object({
-          name: z.string().trim().min(1).max(160),
-          unitLabel: z.string().trim().min(1).max(80),
-          trackingMode: z.enum(['RECIPE_TRACKED', 'BULK_MANUAL']),
-          lowStockThresholdMicros: microsSchema.nonnegative().nullable(),
-        })
-        .strict(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('item.archive'),
-      shopId: uuidSchema,
-      entityId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      payload: z.object({}).strict(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('item.restore'),
-      shopId: uuidSchema,
-      entityId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      payload: z.object({}).strict(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('conversion.create'),
-      shopId: uuidSchema,
-      entityId: z.null(),
-      expectedVersion: z.null(),
-      payload: z
-        .object({
-          inventoryItemId: uuidSchema,
-          purchaseUnitLabel: z.string().trim().min(1).max(120),
-          baseMicrosPerPurchaseUnit: positiveMicrosSchema,
-        })
-        .strict(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('conversion.update'),
-      shopId: uuidSchema,
-      entityId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      payload: z
-        .object({
-          purchaseUnitLabel: z.string().trim().min(1).max(120),
-          baseMicrosPerPurchaseUnit: positiveMicrosSchema,
-        })
-        .strict(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('conversion.archive'),
-      shopId: uuidSchema,
-      entityId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      payload: z.object({}).strict(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('conversion.restore'),
-      shopId: uuidSchema,
-      entityId: uuidSchema,
-      expectedVersion: z.number().int().positive(),
-      payload: z.object({}).strict(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('adjust'),
-      shopId: uuidSchema,
-      inventoryItemId: uuidSchema,
-      quantityDeltaMicros: microsSchema.refine((value) => value !== 0),
-      reasonCodeId: uuidSchema,
-      note: noteSchema,
-      emergencyNegativeOverride: z.boolean(),
-      requesterPin: z.string().min(1).max(128).optional(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('waste'),
-      shopId: uuidSchema,
-      inventoryItemId: uuidSchema,
-      quantityMicros: positiveMicrosSchema,
-      reasonCodeId: uuidSchema,
-      note: noteSchema,
-      emergencyNegativeOverride: z.boolean(),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('stocktake.begin'),
-      shopId: uuidSchema,
-      inventoryItemIds: z.array(uuidSchema).min(1).max(500),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('stocktake.save'),
-      shopId: uuidSchema,
-      stocktakeId: uuidSchema,
-      expectedRevision: microsSchema.nonnegative(),
-      lines: z
-        .array(
-          z
-            .object({
-              inventoryItemId: uuidSchema,
-              actualCountMicros: microsSchema.nonnegative().nullable(),
-            })
-            .strict(),
-        )
-        .min(1)
-        .max(500),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('stocktake.cancel'),
-      shopId: uuidSchema,
-      stocktakeId: uuidSchema,
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('stocktake.post'),
-      shopId: uuidSchema,
-      stocktakeId: uuidSchema,
-      lines: z
-        .array(
-          z
-            .object({
-              inventoryItemId: uuidSchema,
-              actualCountMicros: microsSchema.nonnegative(),
-            })
-            .strict(),
-        )
-        .min(1)
-        .max(500),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('transfer.send'),
-      shopId: uuidSchema,
-      destinationShopId: uuidSchema,
-      lines: z
-        .array(
-          z
-            .object({
-              inventoryItemId: uuidSchema,
-              quantityMicros: positiveMicrosSchema,
-            })
-            .strict(),
-        )
-        .min(1)
-        .max(500),
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('replenishment.update'),
-      shopId: uuidSchema,
-      inventoryItemId: uuidSchema,
-      expectedVersion: microsSchema.nonnegative(),
-      parLevelMicros: microsSchema.nonnegative(),
-      reorderPointMicros: microsSchema.nonnegative(),
-      preferredPurchaseUnit: z.string().trim().min(1).max(120).nullable(),
-      leadTimeDays: z.number().int().min(0).max(3650),
-      minimumOrderMicros: positiveMicrosSchema.nullable(),
-      orderMultipleMicros: positiveMicrosSchema.nullable(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.enum(['transfer.receive', 'transfer.cancel']),
-      shopId: uuidSchema,
-      transferId: uuidSchema,
-      commandId: commandIdSchema,
-    })
-    .strict(),
-]);
+export const inventoryCommandSchema = z
+  .discriminatedUnion('type', [
+    z
+      .object({
+        type: z.literal('item.create'),
+        shopId: uuidSchema,
+        entityId: z.null(),
+        expectedVersion: z.null(),
+        payload: z
+          .object({
+            name: z.string().trim().min(1).max(160),
+            unitLabel: z.string().trim().min(1).max(80),
+            trackingMode: z.enum(['RECIPE_TRACKED', 'BULK_MANUAL']),
+            lowStockThresholdMicros: microsSchema.nonnegative().nullable(),
+          })
+          .strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('item.update'),
+        shopId: uuidSchema,
+        entityId: uuidSchema,
+        expectedVersion: z.number().int().positive(),
+        payload: z
+          .object({
+            name: z.string().trim().min(1).max(160),
+            unitLabel: z.string().trim().min(1).max(80),
+            trackingMode: z.enum(['RECIPE_TRACKED', 'BULK_MANUAL']),
+            lowStockThresholdMicros: microsSchema.nonnegative().nullable(),
+          })
+          .strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('item.delete'),
+        shopId: uuidSchema,
+        entityId: uuidSchema,
+        expectedVersion: z.number().int().positive(),
+        payload: z.object({}).strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('item.archive'),
+        shopId: uuidSchema,
+        entityId: uuidSchema,
+        expectedVersion: z.number().int().positive(),
+        payload: z.object({}).strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('item.restore'),
+        shopId: uuidSchema,
+        entityId: uuidSchema,
+        expectedVersion: z.number().int().positive(),
+        payload: z.object({}).strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('conversion.create'),
+        shopId: uuidSchema,
+        entityId: z.null(),
+        expectedVersion: z.null(),
+        payload: z
+          .object({
+            inventoryItemId: uuidSchema,
+            purchaseUnitLabel: z.string().trim().min(1).max(120),
+            baseMicrosPerPurchaseUnit: positiveMicrosSchema,
+          })
+          .strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('conversion.update'),
+        shopId: uuidSchema,
+        entityId: uuidSchema,
+        expectedVersion: z.number().int().positive(),
+        payload: z
+          .object({
+            purchaseUnitLabel: z.string().trim().min(1).max(120),
+            baseMicrosPerPurchaseUnit: positiveMicrosSchema,
+          })
+          .strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('conversion.archive'),
+        shopId: uuidSchema,
+        entityId: uuidSchema,
+        expectedVersion: z.number().int().positive(),
+        payload: z.object({}).strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('conversion.restore'),
+        shopId: uuidSchema,
+        entityId: uuidSchema,
+        expectedVersion: z.number().int().positive(),
+        payload: z.object({}).strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('adjust'),
+        shopId: uuidSchema,
+        inventoryItemId: uuidSchema,
+        quantityDeltaMicros: microsSchema.refine((value) => value !== 0),
+        reasonCodeId: uuidSchema.optional(),
+        reason: z.string().trim().min(1).max(160).optional(),
+        note: noteSchema,
+        emergencyNegativeOverride: z.literal(false).default(false),
+        requesterPin: z.string().min(1).max(128).optional(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('waste'),
+        shopId: uuidSchema,
+        inventoryItemId: uuidSchema,
+        quantityMicros: positiveMicrosSchema,
+        reasonCodeId: uuidSchema.optional(),
+        reason: z.string().trim().min(1).max(160).optional(),
+        note: noteSchema,
+        emergencyNegativeOverride: z.literal(false).default(false),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('stocktake.begin'),
+        shopId: uuidSchema,
+        inventoryItemIds: z.array(uuidSchema).min(1).max(500),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('stocktake.save'),
+        shopId: uuidSchema,
+        stocktakeId: uuidSchema,
+        expectedRevision: microsSchema.nonnegative(),
+        lines: z
+          .array(
+            z
+              .object({
+                inventoryItemId: uuidSchema,
+                actualCountMicros: microsSchema.nonnegative().nullable(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(500),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('stocktake.cancel'),
+        shopId: uuidSchema,
+        stocktakeId: uuidSchema,
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('stocktake.post'),
+        shopId: uuidSchema,
+        stocktakeId: uuidSchema,
+        lines: z
+          .array(
+            z
+              .object({
+                inventoryItemId: uuidSchema,
+                actualCountMicros: microsSchema.nonnegative(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(500),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('transfer.send'),
+        shopId: uuidSchema,
+        destinationShopId: uuidSchema,
+        lines: z
+          .array(
+            z
+              .object({
+                inventoryItemId: uuidSchema,
+                quantityMicros: positiveMicrosSchema,
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(500),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('replenishment.update'),
+        shopId: uuidSchema,
+        inventoryItemId: uuidSchema,
+        expectedVersion: microsSchema.nonnegative(),
+        parLevelMicros: microsSchema.nonnegative(),
+        reorderPointMicros: microsSchema.nonnegative(),
+        preferredPurchaseUnit: z.string().trim().min(1).max(120).nullable(),
+        leadTimeDays: z.number().int().min(0).max(3650),
+        minimumOrderMicros: positiveMicrosSchema.nullable(),
+        orderMultipleMicros: positiveMicrosSchema.nullable(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.enum(['transfer.receive', 'transfer.cancel']),
+        shopId: uuidSchema,
+        transferId: uuidSchema,
+        commandId: commandIdSchema,
+      })
+      .strict(),
+  ])
+  .superRefine((command, context) => {
+    if (command.type !== 'adjust' && command.type !== 'waste') return;
+    if ((command.reason === undefined) === (command.reasonCodeId === undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['reason'],
+        message: 'A single written reason or legacy reason code is required',
+      });
+    }
+  })
+  .transform((command) => command as AdminInventoryCommand);
 
 export type InventoryItemRow = {
   id: string;
@@ -466,6 +490,7 @@ export async function loadInventoryItemRows(
       new URLSearchParams({
         select:
           'id,shop_id,name,unit_label,tracking_mode,active,definition_version,low_stock_threshold_micros',
+        deleted_at: 'is.null',
         shop_id: `eq.${shopId}`,
         order: 'name.asc,id.asc',
         limit: String(INVENTORY_ITEM_PAGE_SIZE),
@@ -888,12 +913,17 @@ function commandFailureStatus(result: AdminInventoryCommandResult): number {
     result.code.includes('conflict')
   )
     return 409;
-  if (result.code.includes('forbidden') || result.code.includes('permission')) return 403;
+  if (
+    result.code === 'inventory_delete_owner_required' ||
+    result.code.includes('forbidden') ||
+    result.code.includes('permission')
+  )
+    return 403;
   if (result.code.includes('not_found')) return 404;
   return 400;
 }
 
-async function executeCommand(
+export async function executeInventoryCommand(
   client: AdminSupabaseClient,
   context: AdminSessionContext,
   command: AdminInventoryCommand,
@@ -901,6 +931,7 @@ async function executeCommand(
   switch (command.type) {
     case 'item.create':
     case 'item.update':
+    case 'item.delete':
     case 'item.archive':
     case 'item.restore':
     case 'conversion.create':
@@ -908,6 +939,12 @@ async function executeCommand(
     case 'conversion.archive':
     case 'conversion.restore':
       requirePermission(context.principal, 'purchasing.manage', command.shopId);
+      if (
+        (command.type === 'item.delete' || command.type === 'item.archive') &&
+        context.principal.role !== 'OWNER'
+      ) {
+        throw new AdminAuthorizationError('owner_access_forbidden');
+      }
       return client.rpc<AdminInventoryCommandResult>('manage_inventory_definition_v1', {
         p_employee_id: context.principal.employeeId,
         p_shop_id: command.shopId,
@@ -919,35 +956,41 @@ async function executeCommand(
       });
     case 'adjust': {
       requirePermission(context.principal, 'inventory.adjust', command.shopId);
-      if (command.emergencyNegativeOverride) {
-        requirePermission(context.principal, 'inventory.override_negative', command.shopId);
-      }
-      return client.rpc<AdminInventoryCommandResult>('post_inventory_adjustment_v1', {
-        p_employee_id: context.principal.employeeId,
-        p_shop_id: command.shopId,
-        p_inventory_item_id: command.inventoryItemId,
-        p_quantity_delta_micros: command.quantityDeltaMicros,
-        p_reason_code_id: command.reasonCodeId,
-        p_note: command.note,
-        p_command_id: command.commandId,
-        p_emergency_negative_override: command.emergencyNegativeOverride,
-      });
+      return client.rpc<AdminInventoryCommandResult>(
+        command.reason !== undefined
+          ? 'post_inventory_adjustment_v2'
+          : 'post_inventory_adjustment_v1',
+        {
+          p_employee_id: context.principal.employeeId,
+          p_shop_id: command.shopId,
+          p_inventory_item_id: command.inventoryItemId,
+          p_quantity_delta_micros: command.quantityDeltaMicros,
+          ...(command.reason !== undefined
+            ? { p_reason_text: command.reason }
+            : { p_reason_code_id: command.reasonCodeId }),
+          p_note: command.note,
+          p_command_id: command.commandId,
+          p_emergency_negative_override: false,
+        },
+      );
     }
     case 'waste': {
       requirePermission(context.principal, 'inventory.adjust', command.shopId);
-      if (command.emergencyNegativeOverride) {
-        requirePermission(context.principal, 'inventory.override_negative', command.shopId);
-      }
-      return client.rpc<AdminInventoryCommandResult>('post_inventory_waste_v1', {
-        p_employee_id: context.principal.employeeId,
-        p_shop_id: command.shopId,
-        p_inventory_item_id: command.inventoryItemId,
-        p_quantity_micros: command.quantityMicros,
-        p_reason_code_id: command.reasonCodeId,
-        p_note: command.note,
-        p_command_id: command.commandId,
-        p_emergency_negative_override: command.emergencyNegativeOverride,
-      });
+      return client.rpc<AdminInventoryCommandResult>(
+        command.reason !== undefined ? 'post_inventory_waste_v2' : 'post_inventory_waste_v1',
+        {
+          p_employee_id: context.principal.employeeId,
+          p_shop_id: command.shopId,
+          p_inventory_item_id: command.inventoryItemId,
+          p_quantity_micros: command.quantityMicros,
+          ...(command.reason !== undefined
+            ? { p_reason_text: command.reason }
+            : { p_reason_code_id: command.reasonCodeId }),
+          p_note: command.note,
+          p_command_id: command.commandId,
+          p_emergency_negative_override: false,
+        },
+      );
     }
     case 'stocktake.begin': {
       const eligibility = await loadStocktakeEligibility(client, context, command.shopId);
@@ -1202,9 +1245,9 @@ export default async function handler(
       sendJson(response, status, result);
       return;
     }
-    const command = commandSchema.parse(body) as AdminInventoryCommand;
+    const command = inventoryCommandSchema.parse(body);
     const context = await loadContext(request, client, true);
-    const result = await executeCommand(client, context, command);
+    const result = await executeInventoryCommand(client, context, command);
     sendJson(response, commandFailureStatus(result), result);
   } catch (error) {
     handleFailure(response, error, request);

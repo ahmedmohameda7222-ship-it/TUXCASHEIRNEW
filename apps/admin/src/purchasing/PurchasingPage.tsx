@@ -1,151 +1,232 @@
-import './purchasing.css';
-import '../inventory/inventory.css';
-import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import './directPurchasing.css';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
-
-import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
+import { Plus, SlidersHorizontal } from 'lucide-react';
+import type { DirectPurchase } from '@tux/admin-contracts';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
-import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminTabs } from '../components/navigation/AdminTabs';
+import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
+import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
+import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { useShopScope } from '../shops/ShopScopeProvider';
-import { ReorderSuggestionsPage } from '../inventory/ReorderSuggestionsPage';
-import { useInventory } from '../inventory/useInventory';
-import { PurchaseInventoryItemEditor } from './PurchaseInventoryItemEditor';
-import { PurchaseOrderPage } from './PurchaseOrderPage';
-import { PurchaseOrdersPage } from './PurchaseOrdersPage';
-import { ReceivePurchasePage } from './ReceivePurchasePage';
-import { SuppliersPage } from './SuppliersPage';
-import { usePurchasing } from './usePurchasing';
-import { purchaseHistoryKey, usePurchaseHistory } from './usePurchaseHistory';
+import { DirectPurchaseForm } from './DirectPurchaseForm';
+import { DirectPurchaseDetail } from './DirectPurchaseDetail';
+import { DirectItemPurchaseHistory } from './DirectItemPurchaseHistory';
+import { PurchaseContacts } from './PurchaseContacts';
+import {
+  appliedPurchaseFilterCount,
+  paymentLabel,
+  purchaseDate,
+  purchaseMoney,
+  purchaseReference,
+} from './directPurchasePresentation';
+import {
+  directPurchaseError,
+  useDirectPurchasing,
+  useDirectPurchaseWorkspace,
+} from './useDirectPurchasing';
 
-type ActionMode = 'receive' | 'return' | null;
-type PurchasingSection = 'orders' | 'suppliers' | 'reorder';
-
-function latestMutationError(
-  mutations: readonly { error: unknown; submittedAt: number }[],
-): unknown {
-  let latest: { error: unknown; submittedAt: number } | null = null;
-  for (const mutation of mutations) {
-    if (mutation.submittedAt <= 0) continue;
-    if (latest === null || mutation.submittedAt >= latest.submittedAt) latest = mutation;
-  }
-  return latest?.error ?? null;
+const BASE = '/purchasing';
+const NEW = 'new';
+const ITEM_PREFIX = 'item:';
+function cairoDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  return ['year', 'month', 'day']
+    .map((k) => parts.find((p) => p.type === k)?.value ?? '')
+    .join('-');
 }
-
-function mutationErrorMessage(error: unknown): string | null {
-  if (error === null || error === undefined) return null;
-  const code = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  if (code.includes('duplicate_supplier') || code.includes('supplier_name_conflict'))
-    return 'A supplier with these details already exists.';
-  if (code.includes('conflict') || code.includes('stale_purchase_order_version'))
-    return 'This purchase order changed. Reload and try again.';
-  if (code.includes('forbidden') || code.includes('permission'))
-    return 'You do not have permission to complete this purchasing action.';
-  return 'The purchasing action could not be completed. Reload and try again.';
+function sumKnown(
+  purchases: readonly DirectPurchase[],
+  field: 'totalMinor' | 'paidMinor' | 'outstandingMinor',
+) {
+  return purchases.reduce((sum, p) => {
+    if (p.status !== 'RECORDED' || p[field] === null) return sum;
+    const next = sum + p[field]! - (field === 'totalMinor' ? (p.returnedMinor ?? 0) : 0);
+    return Number.isSafeInteger(next) ? next : NaN;
+  }, 0);
 }
 
 export function PurchasingPage() {
   const { scope, principal } = useShopScope();
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
-  const [location, navigate] = useLocation();
-  const selectedId = detailIdFromPath(location, '/purchasing');
-  const purchasing = usePurchasing(shopId);
-  const history = usePurchaseHistory(shopId, selectedId);
-  const queryClient = useQueryClient();
-  const workspace = purchasing.workspace.data;
-  const mutationError = latestMutationError([
-    purchasing.createSupplier,
-    purchasing.manageSupplier,
-    purchasing.createPurchaseOrder,
-    purchasing.updatePurchaseOrder,
-    purchasing.replaceDraftPurchaseOrderLines,
-    purchasing.cancelPurchaseOrder,
-    purchasing.orderPurchaseOrder,
-    purchasing.receivePurchase,
-    purchasing.returnPurchase,
-  ]);
-  const mutationErrorText = mutationErrorMessage(mutationError);
-  const supplierErrorText = mutationErrorMessage(
-    latestMutationError([purchasing.createSupplier, purchasing.manageSupplier]),
+  const [route, navigate] = useLocation();
+  const selectedId = detailIdFromPath(route, BASE);
+  const [section, setSection] = useState<'purchases' | 'contacts'>('purchases');
+  const [search, setSearch] = useState(''),
+    [status, setStatus] = useState('all'),
+    [supplier, setSupplier] = useState('all'),
+    [item, setItem] = useState('all'),
+    [from, setFrom] = useState(''),
+    [to, setTo] = useState('');
+  const [page, setPage] = useState(1);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterId = useId();
+  const filterCount = appliedPurchaseFilterCount({ status, supplier, item, from, to });
+  const [dirty, setDirty] = useState(false);
+  const { workspace, mutation } = useDirectPurchasing(shopId);
+  const data = workspace.data;
+  const listedSelection = data?.purchases.find((p) => p.id === selectedId) ?? null;
+  const needsExact =
+    !!selectedId &&
+    selectedId !== NEW &&
+    !selectedId.startsWith(ITEM_PREFIX) &&
+    !listedSelection &&
+    !!data;
+  const exact = useDirectPurchaseWorkspace(
+    shopId,
+    null,
+    needsExact,
+    needsExact ? selectedId : null,
   );
-  const [action, setAction] = useState<ActionMode>(null);
-  const [section, setSection] = useState<PurchasingSection>('orders');
-  const canViewInventory = principal.permissions.includes('inventory.view');
-  const reorder = useInventory(shopId, null, {
-    directory: false,
-    stocktake: false,
-    intelligence: canViewInventory && section === 'reorder' ? 'reorder' : false,
-  });
-
-  const selected = useMemo(
-    () => workspace?.purchaseOrders.find((order) => order.id === selectedId) ?? null,
-    [selectedId, workspace?.purchaseOrders],
+  const selected =
+    listedSelection ?? exact.data?.purchases.find((p) => p.id === selectedId) ?? null;
+  const selectedItem = selectedId?.startsWith(ITEM_PREFIX)
+    ? data?.inventoryItems.find((i) => i.id === selectedId.slice(ITEM_PREFIX.length))
+    : null;
+  const selectedLabel =
+    selectedId === NEW
+      ? 'New purchase'
+      : (selectedItem?.name ?? (selected ? purchaseReference(selected) : null));
+  const owner = principal.role === 'OWNER';
+  const canCreate =
+    principal.permissions.includes('purchasing.manage') ||
+    principal.permissions.includes('purchasing.receive');
+  const canSeeInventory = principal.permissions.includes('inventory.view');
+  const error = directPurchaseError(mutation.error);
+  function mayLeave() {
+    return !mutation.isPending && (!dirty || window.confirm('Discard unsaved changes?'));
+  }
+  function navigateTo(id: string | null) {
+    setDirty(false);
+    mutation.reset();
+    navigate(id ? detailPath(BASE, id) : BASE);
+  }
+  function chooseRecord(id: string | null) {
+    if (id === selectedId) return;
+    if (mayLeave()) navigateTo(id);
+  }
+  const panel = useRecordPanelTabs(
+    section === 'purchases' ? shopId : undefined,
+    selectedId,
+    selectedLabel,
+    navigateTo,
   );
-
-  // Match the approved desktop list + selected inspector. Keep phones/tablets
-  // on the list until the operator explicitly chooses a purchase order.
   useEffect(() => {
-    if (
-      section !== 'orders' ||
-      location !== '/purchasing' ||
-      selectedId !== null ||
-      !workspace?.purchaseOrders.length ||
-      window.innerWidth <= 1150
-    ) {
-      return;
-    }
-    const first = [...workspace.purchaseOrders].sort(
-      (left, right) =>
-        right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
-    )[0];
-    if (first) navigate(detailPath('/purchasing', first.id), { replace: true });
-  }, [location, navigate, section, selectedId, workspace?.purchaseOrders]);
-
-  function closeActionAndRefreshHistory() {
-    if (shopId && selectedId) {
-      void queryClient.invalidateQueries({
-        queryKey: purchaseHistoryKey(shopId, selectedId),
-      });
-    }
-    setAction(null);
-  }
-
-  if (!shopId) {
+    setDirty(false);
+    setSection('purchases');
+    setSupplier('all');
+    setItem('all');
+    setSearch('');
+    setFrom('');
+    setTo('');
+    setStatus('all');
+    setPage(1);
+    setFiltersOpen(false);
+  }, [shopId]);
+  useEffect(() => {
+    setPage(1);
+  }, [search, status, supplier, item, from, to]);
+  useEffect(() => {
+    if (!dirty && !mutation.isPending) return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const path = window.location.pathname + window.location.search + window.location.hash;
+    const onClick = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      )
+        return;
+      const link = event.target.closest('a[href]');
+      if (
+        !link ||
+        link.hasAttribute('download') ||
+        link.getAttribute('target') ||
+        link.closest('.admin-master-detail__back')
+      )
+        return;
+      const url = new URL(link.getAttribute('href') ?? '', window.location.href);
+      if (url.origin !== window.location.origin || url.pathname + url.search + url.hash === path)
+        return;
+      if (mutation.isPending || !window.confirm('Discard unsaved changes?')) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else setDirty(false);
+    };
+    const onPop = (event: PopStateEvent) => {
+      if (window.location.pathname + window.location.search + window.location.hash === path) return;
+      if (mutation.isPending || !window.confirm('Discard unsaved changes?')) {
+        event.stopImmediatePropagation();
+        window.history.pushState(window.history.state, '', path);
+      } else setDirty(false);
+    };
+    window.addEventListener('beforeunload', guard);
+    document.addEventListener('click', onClick, true);
+    window.addEventListener('popstate', onPop, true);
+    return () => {
+      window.removeEventListener('beforeunload', guard);
+      document.removeEventListener('click', onClick, true);
+      window.removeEventListener('popstate', onPop, true);
+    };
+  }, [dirty, mutation.isPending]);
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return [...(data?.purchases ?? [])]
+      .filter((p) => {
+        if (status === 'due' && (p.status === 'CANCELLED' || (p.outstandingMinor ?? 0) <= 0))
+          return false;
+        if (status === 'paid' && (p.status === 'CANCELLED' || p.outstandingMinor !== 0))
+          return false;
+        if (status === 'cancelled' && p.status !== 'CANCELLED') return false;
+        if (supplier !== 'all' && p.supplierId !== supplier) return false;
+        if (item !== 'all' && !p.lines.some((l) => l.inventoryItemId === item)) return false;
+        const day = cairoDate(p.createdAt);
+        if ((from && day < from) || (to && day > to)) return false;
+        if (!q) return true;
+        return [
+          purchaseReference(p),
+          p.supplierName,
+          p.actorName,
+          ...p.lines.map((l) => l.itemName),
+        ].some((x) => x?.toLowerCase().includes(q));
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+  }, [data?.purchases, search, status, supplier, item, from, to]);
+  if (!shopId)
     return (
-      <PageScaffold
-        eyebrow="Purchasing"
-        title="Purchasing"
-        description="Select a shop to manage suppliers and purchase orders."
-      />
+      <PageScaffold title="Purchasing" description="Select the shop to review actual purchases." />
     );
-  }
-  if (purchasing.workspace.isLoading) {
+  if (workspace.isLoading)
     return (
-      <PageScaffold
-        eyebrow="Purchasing"
-        title="Purchasing"
-        description="Manage supplier purchasing for this shop."
-      >
-        <LoadingState title="Loading purchasing" />
+      <PageScaffold title="Purchasing">
+        <LoadingState title="Loading purchases" />
       </PageScaffold>
     );
-  }
-  if (purchasing.workspace.isError || !workspace) {
+  if (!data)
     return (
-      <PageScaffold
-        eyebrow="Purchasing"
-        title="Purchasing"
-        description="Manage supplier purchasing for this shop."
-      >
+      <PageScaffold title="Purchasing">
         <ErrorState
-          title="Purchasing could not be loaded"
+          title="Purchases unavailable"
           action={
             <button
               className="admin-secondary-button"
               type="button"
-              onClick={() => void purchasing.workspace.refetch()}
+              onClick={() => void workspace.refetch()}
             >
               Retry
             </button>
@@ -153,239 +234,378 @@ export function PurchasingPage() {
         />
       </PageScaffold>
     );
-  }
-
-  const canManage = principal.permissions.includes('purchasing.manage');
-  const canManageLifecycle =
-    canManage && (principal.role === 'OWNER' || principal.role === 'ADMIN');
-  const canReceive = principal.permissions.includes('purchasing.receive');
-
-  return (
-    <PageScaffold
-      eyebrow="Supplier purchasing"
-      title="Purchasing"
-      description="Create purchase orders, receive deliveries and record supplier returns."
-    >
-      {mutationErrorText && !(section === 'suppliers' && supplierErrorText) ? (
-        <p className="admin-inventory-note" role="alert">
-          {mutationErrorText}
-        </p>
-      ) : null}
-      <ResponsiveMasterDetail
-        className={
-          section !== 'orders' ? 'admin-purchasing-master is-suppliers' : 'admin-purchasing-master'
-        }
-        listLabel="Purchasing"
-        detailLabel="Purchase order detail"
-        detailActive={section === 'orders' && selectedId !== null}
-        backHref="/purchasing"
-        list={
-          <AdminTabs<PurchasingSection>
-            label="Purchasing sections"
-            value={section}
-            onChange={(nextSection) => {
-              setSection(nextSection);
-              if (nextSection !== 'orders') {
-                navigate('/purchasing');
-                setAction(null);
-              }
-            }}
-            tabs={[
-              {
-                id: 'orders',
-                label: 'Purchase orders',
-                content: (
-                  <PurchaseOrdersPage
-                    purchaseOrders={workspace.purchaseOrders}
-                    suppliers={workspace.suppliers}
-                    inventoryItems={workspace.inventoryItems}
-                    selectedId={selectedId}
-                    canManage={canManage}
-                    pending={purchasing.createPurchaseOrder.isPending}
-                    {...(canManage && principal.permissions.includes('inventory.view')
-                      ? {
-                          renderAddItem: (
-                            onUse: (id: string, baseUnit: string) => void,
-                            onBack: () => void,
-                          ) => (
-                            <PurchaseInventoryItemEditor
-                              shopId={shopId}
-                              onUse={onUse}
-                              onBack={onBack}
-                              purchasingItems={workspace.inventoryItems}
-                              onRefreshPurchasing={() => void purchasing.workspace.refetch()}
-                            />
-                          ),
-                        }
-                      : {})}
-                    onSelect={(id) => {
-                      navigate(detailPath('/purchasing', id));
-                      setAction(null);
-                    }}
-                    onCreate={(input, onSuccess) =>
-                      purchasing.createPurchaseOrder.mutate(input, { onSuccess })
-                    }
-                  />
-                ),
-              },
-              {
-                id: 'suppliers',
-                label: 'Suppliers',
-                content: (
-                  <SuppliersPage
-                    supplierError={supplierErrorText}
-                    onClearSupplierError={() => {
-                      purchasing.createSupplier.reset();
-                      purchasing.manageSupplier.reset();
-                    }}
-                    suppliers={workspace.suppliers}
-                    canManage={canManage}
-                    canManageLifecycle={canManageLifecycle}
-                    pending={
-                      purchasing.createSupplier.isPending || purchasing.manageSupplier.isPending
-                    }
-                    onCreate={(input, onSuccess) =>
-                      purchasing.createSupplier.mutate(input, { onSuccess })
-                    }
-                    onManage={(input, onSuccess) =>
-                      purchasing.manageSupplier.mutate(input, { onSuccess })
-                    }
-                  />
-                ),
-              },
-              ...(canViewInventory
-                ? [
-                    {
-                      id: 'reorder' as const,
-                      label: 'Reorder suggestions',
-                      content: reorder.intelligenceQuery.isLoading ? (
-                        <LoadingState title="Loading reorder suggestions" />
-                      ) : reorder.intelligenceQuery.isError || !reorder.intelligenceQuery.data ? (
-                        <ErrorState
-                          title="Reorder suggestions unavailable"
-                          action={
-                            <button
-                              type="button"
-                              className="admin-secondary-button"
-                              onClick={() => void reorder.intelligenceQuery.refetch()}
-                            >
-                              Retry
-                            </button>
-                          }
-                        />
-                      ) : (
-                        <>
-                          {reorder.updateReplenishment.isError ? (
-                            <p role="alert" className="admin-inline-error">
-                              {mutationErrorMessage(reorder.updateReplenishment.error)}
-                            </p>
-                          ) : null}
-                          <ReorderSuggestionsPage
-                            suggestions={reorder.intelligenceQuery.data.reorderSuggestions}
-                            canManage={canManage}
-                            saving={reorder.updateReplenishment.isPending}
-                            onBack={() => setSection('orders')}
-                            onSave={(inventoryItemId, input) =>
-                              reorder.updateReplenishment.mutate({ inventoryItemId, ...input })
-                            }
-                          />
-                        </>
-                      ),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        }
-        detail={
-          selected ? (
-            <>
-              <PurchaseOrderPage
-                order={selected}
-                history={history.data?.purchaseOrderId === selected.id ? history.data : null}
-                historyPending={history.isLoading}
-                historyError={history.isError}
-                onRetryHistory={() => void history.refetch()}
-                canManage={canManage}
-                canReceive={canReceive}
-                cancelling={purchasing.cancelPurchaseOrder.isPending}
-                onCancel={() =>
-                  purchasing.cancelPurchaseOrder.mutate({
-                    purchaseOrderId: selected.id,
-                    expectedVersion: selected.version,
-                  })
-                }
-                ordering={purchasing.orderPurchaseOrder.isPending}
-                updating={purchasing.updatePurchaseOrder.isPending}
-                inventoryItems={workspace.inventoryItems}
-                replacing={purchasing.replaceDraftPurchaseOrderLines.isPending}
-                onReplaceLines={(lines, onSuccess) =>
-                  purchasing.replaceDraftPurchaseOrderLines.mutate(
-                    {
-                      purchaseOrderId: selected.id,
-                      expectedVersion: selected.version,
-                      lines,
-                    },
-                    { onSuccess },
-                  )
-                }
-                onUpdate={(input, onSuccess) =>
-                  purchasing.updatePurchaseOrder.mutate(
-                    {
-                      purchaseOrderId: selected.id,
-                      expectedVersion: selected.version,
-                      ...input,
-                    },
-                    { onSuccess },
-                  )
-                }
-                onOrder={() =>
-                  purchasing.orderPurchaseOrder.mutate({
-                    purchaseOrderId: selected.id,
-                    expectedVersion: selected.version,
-                  })
-                }
-                onReceive={() => setAction('receive')}
-                onReturn={() => setAction('return')}
-              />
-              {action ? (
-                <ReceivePurchasePage
-                  order={selected}
-                  mode={action}
-                  pending={
-                    action === 'receive'
-                      ? purchasing.receivePurchase.isPending
-                      : purchasing.returnPurchase.isPending
-                  }
-                  onCancel={() => setAction(null)}
-                  onReceive={(input) =>
-                    purchasing.receivePurchase.mutate(
-                      { purchaseOrderId: selected.id, ...input },
-                      { onSuccess: closeActionAndRefreshHistory },
-                    )
-                  }
-                  onReturn={(input) =>
-                    purchasing.returnPurchase.mutate(
-                      { purchaseOrderId: selected.id, ...input },
-                      { onSuccess: closeActionAndRefreshHistory },
-                    )
-                  }
-                />
-              ) : null}
-            </>
-          ) : (
-            <ErrorState
-              title="Purchase order unavailable"
-              description="This purchase order may not exist or may not be available in your current shop scope."
+  const pageSize = 20;
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const current = Math.min(page, pages);
+  const display = filtered.slice((current - 1) * pageSize, current * pageSize);
+  const toggleSection = (next: 'purchases' | 'contacts') => {
+    if (next === section || !mayLeave()) return;
+    setSection(next);
+    navigateTo(null);
+  };
+  const list = (
+    <section className="direct-purchasing-list" aria-label="Purchases">
+      <dl className="direct-purchase-metrics">
+        <div>
+          <dt>Recorded purchases {data.truncated ? '(loaded)' : ''}</dt>
+          <dd>{filtered.filter((p) => p.status === 'RECORDED').length}</dd>
+        </div>
+        <div>
+          <dt>Purchase value {data.truncated ? '(loaded)' : ''}</dt>
+          <dd>{purchaseMoney(sumKnown(filtered, 'totalMinor'))}</dd>
+        </div>
+        <div>
+          <dt>Outstanding {data.truncated ? '(loaded)' : ''}</dt>
+          <dd>{purchaseMoney(sumKnown(filtered, 'outstandingMinor'))}</dd>
+        </div>
+      </dl>
+      <div className="direct-purchase-directory">
+        <div className="direct-purchase-search">
+          <label className="admin-field">
+            <input
+              type="search"
+              aria-label="Search purchases"
+              value={search}
+              onChange={(e) => setSearch(e.currentTarget.value)}
+              placeholder="Search purchases"
             />
+          </label>
+          <button
+            type="button"
+            className={`admin-secondary-button direct-filter-button${filterCount ? ' is-selected' : ''}`}
+            aria-expanded={filtersOpen}
+            aria-controls={filterId}
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" /> Filters
+            {filterCount ? ` (${filterCount})` : ''}
+          </button>
+        </div>
+        <div id={filterId} className="direct-purchase-filters" hidden={!filtersOpen}>
+          <label className="admin-field">
+            <span>Payment status</span>
+            <select value={status} onChange={(e) => setStatus(e.currentTarget.value)}>
+              <option value="all">All records</option>
+              <option value="paid">Paid</option>
+              <option value="due">Outstanding</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </label>
+          <label className="admin-field">
+            <span>Supplier</span>
+            <select value={supplier} onChange={(e) => setSupplier(e.currentTarget.value)}>
+              <option value="all">All suppliers</option>
+              {data.suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="admin-field">
+            <span>Inventory item</span>
+            <select value={item} onChange={(e) => setItem(e.currentTarget.value)}>
+              <option value="all">All items</option>
+              {data.inventoryItems.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="admin-field">
+            <span>From</span>
+            <input type="date" value={from} onChange={(e) => setFrom(e.currentTarget.value)} />
+          </label>
+          <label className="admin-field">
+            <span>To</span>
+            <input
+              type="date"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => setTo(e.currentTarget.value)}
+            />
+          </label>
+        </div>
+        <div className="direct-list-toolbar">
+          <span>
+            {filtered.length} matching records{data.truncated ? ' (recent records)' : ''}
+          </span>
+          {item !== 'all' && (
+            <button
+              className="admin-secondary-button"
+              type="button"
+              onClick={() => chooseRecord(ITEM_PREFIX + item)}
+            >
+              Item price history
+            </button>
+          )}
+          {(filterCount > 0 || search.trim()) && (
+            <button
+              className="admin-secondary-button"
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setStatus('all');
+                setSupplier('all');
+                setItem('all');
+                setFrom('');
+                setTo('');
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+        <div className="direct-list-header" aria-hidden="true">
+          <span>Purchase</span>
+          <span>Supplier</span>
+          <span>Recorded by</span>
+          <span>Total</span>
+          <span>Status</span>
+        </div>
+        {display.map((p) => (
+          <button
+            type="button"
+            key={p.id}
+            className={`direct-purchase-row ${selectedId === p.id ? 'is-selected' : ''}`}
+            aria-current={selectedId === p.id ? 'true' : undefined}
+            onClick={() => chooseRecord(p.id)}
+          >
+            <span className="direct-purchase-row__record">
+              <strong>{purchaseReference(p)}</strong>
+              <small>{purchaseDate(p.createdAt)}</small>
+            </span>
+            <span className="direct-purchase-row__parties">
+              <span className="direct-purchase-row__supplier">
+                {p.supplierName ?? 'No supplier'}
+              </span>
+              <span className="direct-purchase-row__actor">
+                {p.actorName}
+                <small>{p.actorKind === 'OPERATIONS' ? 'Operations' : 'Admin'}</small>
+              </span>
+            </span>
+            <strong className="direct-purchase-row__amount">{purchaseMoney(p.totalMinor)}</strong>
+            <span
+              className={`direct-status ${p.status === 'CANCELLED' ? 'is-cancelled' : (p.outstandingMinor ?? 0) > 0 ? 'is-due' : p.paymentKnown === false ? '' : 'is-paid'}`}
+            >
+              {paymentLabel(p)}
+            </span>
+          </button>
+        ))}
+        {!display.length && (
+          <EmptyState
+            title="No matching purchases"
+            description="Record an actual purchase or adjust the filters."
+          />
+        )}
+        {pages > 1 && (
+          <div className="direct-pager">
+            <button
+              type="button"
+              className="admin-secondary-button"
+              disabled={current === 1}
+              onClick={() => setPage(current - 1)}
+            >
+              Previous
+            </button>
+            <span>
+              Page {current} of {pages}
+            </span>
+            <button
+              type="button"
+              className="admin-secondary-button"
+              disabled={current === pages}
+              onClick={() => setPage(current + 1)}
+            >
+              Next
+            </button>
+          </div>
+        )}
+        {workspace.isFetchNextPageError && (
+          <p role="alert" className="admin-inline-error">
+            Earlier purchases could not load. Retry below.
+          </p>
+        )}
+        {workspace.hasNextPage && (
+          <div className="direct-pager">
+            <button
+              type="button"
+              className="admin-secondary-button"
+              disabled={workspace.isFetchingNextPage}
+              onClick={() => void workspace.fetchNextPage()}
+            >
+              {workspace.isFetchingNextPage ? 'Loading…' : 'Load earlier purchases'}
+            </button>
+          </div>
+        )}
+        {data.truncated && !workspace.hasNextPage && (
+          <p className="direct-muted direct-list-footer">
+            Showing recent records. Earlier records remain stored.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+  const detail =
+    selectedId === NEW && canCreate ? (
+      <DirectPurchaseForm
+        shopId={shopId}
+        items={data.inventoryItems}
+        suppliers={data.suppliers}
+        owner={owner}
+        canAddItem={canSeeInventory && principal.permissions.includes('purchasing.manage')}
+        pending={mutation.isPending}
+        error={error}
+        onDirty={setDirty}
+        onCancel={() => chooseRecord(null)}
+        onRefreshItems={() => void workspace.refetch()}
+        onSave={(input) =>
+          mutation.mutate(
+            { type: 'purchase.create', input },
+            {
+              onSuccess: (r) => {
+                setDirty(false);
+                navigateTo('purchaseId' in r && r.purchaseId ? r.purchaseId : null);
+              },
+            },
           )
         }
-        emptyDetail={
-          <EmptyState
-            title="Select a purchase order"
-            description="Review supplier, quantities, receiving progress and returns."
-          />
+      />
+    ) : selectedItem ? (
+      <section className="direct-purchase-detail">
+        <h2>{selectedItem.name}</h2>
+        <DirectItemPurchaseHistory shopId={shopId} itemId={selectedItem.id} />
+      </section>
+    ) : selected ? (
+      <DirectPurchaseDetail
+        key={selected.id}
+        purchase={selected}
+        owner={owner}
+        pending={mutation.isPending}
+        error={error}
+        onResetError={mutation.reset}
+        onPay={(amount, source, done) =>
+          mutation.mutate(
+            {
+              type: 'purchase.pay',
+              input: { purchaseId: selected.id, amountMinor: amount, paidFrom: source },
+            },
+            { onSuccess: done },
+          )
         }
+        onReturn={(input, done) =>
+          mutation.mutate({ type: 'purchase.return', input }, { onSuccess: done })
+        }
+        onCancel={(reason, done) =>
+          mutation.mutate(
+            { type: 'purchase.cancel', input: { purchaseId: selected.id, reason } },
+            { onSuccess: done },
+          )
+        }
+      />
+    ) : needsExact && exact.isLoading ? (
+      <LoadingState title="Loading purchase" />
+    ) : (
+      <EmptyState title="Purchase unavailable" description="Select a record from the list." />
+    );
+  return (
+    <PageScaffold
+      title="Purchasing"
+      description="Record purchases, track prices and settle supplier balances."
+      className="direct-purchasing-page"
+      primaryAction={
+        section === 'purchases' && canCreate && selectedId !== NEW ? (
+          <button
+            className="admin-primary-button direct-record-button"
+            type="button"
+            onClick={() => chooseRecord(NEW)}
+          >
+            <Plus size={18} /> Record purchase
+          </button>
+        ) : null
+      }
+    >
+      <AdminTabs
+        label="Purchasing sections"
+        value={section}
+        onChange={toggleSection}
+        tabs={[
+          {
+            id: 'purchases',
+            label: 'Purchases',
+            content: (
+              <ResponsiveMasterDetail
+                {...panel}
+                className="direct-purchasing-master"
+                listLabel="Purchases"
+                detailLabel="Purchase details"
+                list={list}
+                detail={detail}
+                detailActive={selectedId !== null}
+                backHref={BASE}
+                onClosePanel={() => {
+                  if (mayLeave()) panel.onClosePanel();
+                }}
+                onSelectTab={(id) => {
+                  if (id === selectedId || mayLeave()) panel.onSelectTab(id);
+                }}
+                onCloseTab={(id) => {
+                  if (id !== selectedId || mayLeave()) panel.onCloseTab(id);
+                }}
+              />
+            ),
+          },
+          {
+            id: 'contacts',
+            label: 'Contacts',
+            content: (
+              <PurchaseContacts
+                suppliers={data.suppliers}
+                purchases={data.purchases}
+                {...(data.supplierBalances ? { supplierBalances: data.supplierBalances } : {})}
+                owner={owner}
+                {...(data.truncated === undefined ? {} : { truncated: data.truncated })}
+                pending={mutation.isPending}
+                error={error}
+                onResetError={mutation.reset}
+                onDirty={setDirty}
+                onViewPurchases={(id) => {
+                  setSupplier(id);
+                  toggleSection('purchases');
+                }}
+                onSave={(existing, input, done) => {
+                  if (existing) {
+                    mutation.mutate(
+                      {
+                        type: 'supplier.update',
+                        input: {
+                          supplierId: existing.id,
+                          expectedVersion: existing.version ?? 1,
+                          payload: input,
+                        },
+                      },
+                      { onSuccess: done },
+                    );
+                  } else mutation.mutate({ type: 'supplier.create', input }, { onSuccess: done });
+                }}
+                onDelete={(existing, done) =>
+                  mutation.mutate(
+                    {
+                      type: 'supplier.archive',
+                      input: {
+                        supplierId: existing.id,
+                        expectedVersion: existing.version ?? 1,
+                        payload: {},
+                      },
+                    },
+                    { onSuccess: done },
+                  )
+                }
+              />
+            ),
+          },
+        ]}
       />
     </PageScaffold>
   );

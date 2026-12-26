@@ -1,11 +1,16 @@
 import {
-  handleOrderIntakeRequest,
+  handleOrderIntakeRequest as productionOrderIntake,
   type OnlineOrderCatalogAuthority,
   type OnlineOrderPendingInsert,
   type OnlineOrderPublishedCheckoutAuthority,
   type OnlineOrderStoredRequest,
   type OnlineOrderIntakeStore,
 } from '../supabase/functions/order-intake/order-intake.ts';
+
+const handleOrderIntakeRequest = (
+  request: Request,
+  store: Parameters<typeof productionOrderIntake>[1],
+) => productionOrderIntake(request, store, { publicDeliveryEnabled: true });
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
 const IDEMPOTENCY_KEY = '22222222-2222-4222-8222-222222222222';
@@ -150,10 +155,7 @@ class MemoryStore implements OnlineOrderIntakeStore {
     return shopId === SHOP_ID ? publishedCheckoutAuthority() : null;
   }
 
-  async resolveDeliveryRoute(input: {
-    requestedShopId: string;
-    subtotalMinor: number;
-  }) {
+  async resolveDeliveryRoute(input: { requestedShopId: string; subtotalMinor: number }) {
     return {
       ok: true as const,
       shopId: input.requestedShopId,

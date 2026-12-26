@@ -50,7 +50,11 @@ import type {
 export const OPERATIONS_SYNC_PAYLOAD_VERSION = 1 as const;
 
 export type OrderTransitionSyncEventType =
-  'ORDER_MARKED_DONE' | 'ORDER_DONE_UNDONE' | 'ORDER_CANCELLED' | 'DELIVERY_RETURNED';
+  | 'ORDER_DISPATCHED'
+  | 'ORDER_MARKED_DONE'
+  | 'ORDER_DONE_UNDONE'
+  | 'ORDER_CANCELLED'
+  | 'DELIVERY_RETURNED';
 
 export interface OrderTransitionSyncSnapshotV1 {
   readonly eventType: OrderTransitionSyncEventType;
@@ -116,6 +120,10 @@ export type OperationsSyncPayloadV1 =
       readonly eventType: 'BUSINESS_DAY_CLOSED';
       readonly version: 1;
       readonly businessDay: BusinessDay;
+      readonly purchaseProjection?: {
+        readonly totalMinor: MoneyMinor;
+        readonly cashMinor: MoneyMinor;
+      };
     };
 
 export interface OperationsSyncEnvelopeV1 {
@@ -383,6 +391,11 @@ function parseLifecycle(value: unknown): OrderLifecycleSnapshot {
   return {
     revision: safeInteger(source['revision'], 'order lifecycle revision', 0),
     doneAt: nullableTimestamp(source['doneAt'], 'order lifecycle doneAt'),
+    ...(source['dispatchedAt'] === undefined
+      ? {}
+      : {
+          dispatchedAt: nullableTimestamp(source['dispatchedAt'], 'order lifecycle dispatchedAt'),
+        }),
     cancellation,
     returned,
   };
@@ -406,6 +419,15 @@ function parseFulfillment(value: unknown): OrderFulfillmentSnapshot {
       orderTypeLabel,
       behavior,
       ...(customerPhone === undefined ? {} : { customerPhone }),
+      ...(source['customerName'] === undefined
+        ? {}
+        : {
+            customerName: stringValue(
+              source['customerName'],
+              'order fulfillment customerName',
+              true,
+            ),
+          }),
       delivery: null,
     };
   }
@@ -760,6 +782,8 @@ function parseOrder(value: unknown): OrderSnapshot {
     totalMinor: money(source['totalMinor'], 'order totalMinor'),
     payments: arrayValue(source['payments'], 'order payments').map(parsePayment),
   };
+  if (lifecycle.dispatchedAt != null && order.fulfillment.behavior !== 'DELIVERY')
+    throw new TypeError('Only a Delivery order can have a dispatch timestamp.');
   if (order.status === 'CANCELLED' && lifecycle.cancellation === null) {
     throw new TypeError('Operations sync CANCELLED order requires cancellation lifecycle data.');
   }
@@ -1074,6 +1098,25 @@ function validateTransitionSemantics(
     throw new TypeError('Operations sync order transition requires lifecycle data.');
   }
 
+  if (eventType === 'ORDER_DISPATCHED') {
+    if (
+      order.fulfillment.behavior !== 'DELIVERY' ||
+      transition.fromStatus !== 'ACTIVE' ||
+      transition.toStatus !== 'ACTIVE' ||
+      lifecycle.dispatchedAt !== transition.at ||
+      lifecycle.doneAt !== null ||
+      lifecycle.cancellation !== null ||
+      lifecycle.returned !== null ||
+      transition.reason !== null ||
+      transition.foodPrepared !== null ||
+      transition.stockRestored !== null
+    ) {
+      throw new TypeError(
+        'Operations sync ORDER_DISPATCHED requires ACTIVE Delivery with matching dispatch lifecycle and no terminal effects.',
+      );
+    }
+    return;
+  }
   if (eventType === 'ORDER_MARKED_DONE') {
     if (
       transition.fromStatus !== 'ACTIVE' ||
@@ -1138,9 +1181,12 @@ function validateTransitionSemantics(
 
   const returned = lifecycle.returned;
   if (
-    transition.fromStatus !== 'DONE' ||
+    (transition.fromStatus !== 'DONE' && transition.fromStatus !== 'ACTIVE') ||
     transition.toStatus !== 'RETURNED' ||
-    lifecycle.doneAt === null ||
+    order.fulfillment.behavior !== 'DELIVERY' ||
+    (transition.fromStatus === 'DONE'
+      ? lifecycle.doneAt === null
+      : lifecycle.doneAt !== null || lifecycle.dispatchedAt == null) ||
     lifecycle.cancellation !== null ||
     returned === null ||
     returned.at !== transition.at ||
@@ -1151,13 +1197,14 @@ function validateTransitionSemantics(
     transition.stockRestored !== null
   ) {
     throw new TypeError(
-      'Operations sync DELIVERY_RETURNED transition must be DONE -> RETURNED with matching return lifecycle data.',
+      'Operations sync DELIVERY_RETURNED transition must be dispatched ACTIVE or DONE -> RETURNED with matching return lifecycle data.',
     );
   }
 }
 
 const SUPPORTED_EVENT_TYPES = new Set<OperationsSyncPayloadV1['eventType']>([
   'ORDER_PLACED',
+  'ORDER_DISPATCHED',
   'ORDER_MARKED_DONE',
   'ORDER_DONE_UNDONE',
   'ORDER_CANCELLED',
@@ -1251,7 +1298,9 @@ function validateTransitionMovement(
     movement.compensatesMovementId !== null;
 
   const valid =
-    (eventType === 'ORDER_MARKED_DONE' && matchedConsumption) ||
+    ((eventType === 'ORDER_MARKED_DONE' ||
+      (eventType === 'DELIVERY_RETURNED' && transition.fromStatus === 'ACTIVE')) &&
+      matchedConsumption) ||
     (eventType === 'ORDER_DONE_UNDONE' && matchedReversal) ||
     (eventType === 'ORDER_CANCELLED' &&
       transition.foodPrepared === true &&
@@ -1310,7 +1359,11 @@ export function parseOperationsSyncPayloadV1(value: unknown): OperationsSyncPayl
 
   if (eventType === 'ORDER_PLACED') {
     const order = parseOrder(source['order']);
-    if (order.lifecycle?.revision !== 0 || order.status !== 'ACTIVE') {
+    if (
+      order.lifecycle?.revision !== 0 ||
+      order.lifecycle?.dispatchedAt != null ||
+      order.status !== 'ACTIVE'
+    ) {
       throw new TypeError('Operations sync ORDER_PLACED requires ACTIVE order revision 0.');
     }
     const customerContactUpsert =
@@ -1350,6 +1403,7 @@ export function parseOperationsSyncPayloadV1(value: unknown): OperationsSyncPayl
   }
 
   if (
+    eventType === 'ORDER_DISPATCHED' ||
     eventType === 'ORDER_MARKED_DONE' ||
     eventType === 'ORDER_DONE_UNDONE' ||
     eventType === 'ORDER_CANCELLED' ||
@@ -1371,13 +1425,23 @@ export function parseOperationsSyncPayloadV1(value: unknown): OperationsSyncPayl
       validateMovementContext(movement, order.shopId, order.businessDayId, order.id);
       validateTransitionMovement(eventType, transition, movement);
     });
-    if (eventType === 'DELIVERY_RETURNED' && inventoryMovements.length > 0) {
-      throw new TypeError('Operations sync DELIVERY_RETURNED cannot mutate inventory.');
+    if (
+      eventType === 'DELIVERY_RETURNED' &&
+      transition.fromStatus === 'DONE' &&
+      inventoryMovements.length > 0
+    ) {
+      throw new TypeError('Operations sync DELIVERY_RETURNED from DONE cannot mutate inventory.');
     }
     const deliveryFailedExpense =
       source['deliveryFailedExpense'] === null
         ? null
         : parseDeliveryFailedExpense(source['deliveryFailedExpense']);
+    if (
+      eventType === 'DELIVERY_RETURNED' &&
+      transition.fromStatus === 'ACTIVE' &&
+      deliveryFailedExpense === null
+    )
+      throw new TypeError('Dispatched Delivery Failed requires a locked failed-delivery expense.');
     if (deliveryFailedExpense !== null) {
       if (eventType !== 'DELIVERY_RETURNED') {
         throw new TypeError(
@@ -1433,6 +1497,18 @@ export function parseOperationsSyncPayloadV1(value: unknown): OperationsSyncPayl
     const businessDay = parseBusinessDay(source['businessDay']);
     if ((eventType === 'BUSINESS_DAY_STARTED') !== (businessDay.status === 'OPEN')) {
       throw new TypeError('Operations sync Business Day event does not match Business Day status.');
+    }
+    if (eventType === 'BUSINESS_DAY_CLOSED' && source['purchaseProjection'] !== undefined) {
+      const projection = record(source['purchaseProjection'], 'Business Day purchase projection');
+      return {
+        eventType,
+        version: 1,
+        businessDay,
+        purchaseProjection: {
+          totalMinor: money(projection['totalMinor'], 'purchase total', false),
+          cashMinor: money(projection['cashMinor'], 'purchase cash', false),
+        },
+      };
     }
     return { eventType, version: 1, businessDay };
   }
@@ -1491,6 +1567,7 @@ function expectedEnvelopeIdentity(payload: OperationsSyncPayloadV1): {
         aggregateId: payload.order.id,
         aggregateRevision: 0,
       };
+    case 'ORDER_DISPATCHED':
     case 'ORDER_MARKED_DONE':
     case 'ORDER_DONE_UNDONE':
     case 'ORDER_CANCELLED':

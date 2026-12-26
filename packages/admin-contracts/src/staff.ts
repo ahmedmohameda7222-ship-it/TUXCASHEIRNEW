@@ -409,3 +409,12 @@ export type RecordStaffPaymentInput = {
   readonly reference: string | null;
   readonly commandId: string;
 };
+
+/** Business-wide Admin login identity, independent of Operations worker assignment. */
+export type OwnerProfile = {
+  readonly employeeId: string;
+  readonly displayName: string;
+  readonly active: boolean;
+  readonly loginConfigured: boolean;
+  readonly profileVersion: number;
+};

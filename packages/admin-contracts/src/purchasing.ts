@@ -200,3 +200,103 @@ export type AdminPurchaseOrderHistory = {
     }[];
   }[];
 };
+
+/** Actual posted purchasing records. Legacy receipts never pretend payment evidence exists. */
+export type DirectPurchaseLine = {
+  readonly id: string;
+  readonly inventoryItemId: string;
+  readonly itemName: string;
+  readonly unitLabel: string;
+  readonly purchaseUnitLabel: string;
+  readonly baseMicrosPerPurchaseUnit: number;
+  readonly quantityMicros: number;
+  readonly baseQuantityMicros: number;
+  readonly unitCostMinor: number;
+  readonly baseUnitCostMinor: number;
+  readonly totalMinor: number;
+  readonly returnedQuantityMicros?: number;
+};
+
+export type DirectPurchasePayment = {
+  readonly id: string;
+  readonly amountMinor: number;
+  readonly paidFrom: 'CASH' | 'OTHER';
+  readonly actorName: string;
+  readonly createdAt: string;
+};
+
+export type DirectPurchaseReturn = {
+  readonly id: string;
+  readonly reason: string;
+  readonly createdAt: string;
+  readonly actorName: string;
+  readonly totalMinor: number;
+  readonly refundMinor: number;
+  readonly refundFrom: 'CASH' | 'OTHER' | null;
+  readonly lines: readonly { lineId: string; quantityMicros: number; totalMinor: number }[];
+};
+
+export type ReturnDirectPurchaseInput = {
+  readonly purchaseId: string;
+  readonly reason: string;
+  readonly lines: readonly { lineId: string; quantityMicros: number }[];
+  readonly refundFrom: 'CASH' | 'OTHER' | null;
+};
+
+export type DirectPurchase = {
+  readonly id: string;
+  readonly shopId: string;
+  readonly supplierId: string | null;
+  readonly supplierName: string | null;
+  readonly actorId: string;
+  readonly actorName: string;
+  readonly actorKind: 'ADMIN' | 'OPERATIONS';
+  readonly createdAt: string;
+  readonly reference: string | null;
+  readonly note: string | null;
+  readonly status: 'RECORDED' | 'CANCELLED';
+  readonly totalMinor: number;
+  readonly paidMinor: number | null;
+  readonly outstandingMinor: number | null;
+  readonly cancelledAt: string | null;
+  readonly cancelledByName: string | null;
+  readonly cancelReason: string | null;
+  readonly legacy?: boolean;
+  readonly paymentKnown?: boolean;
+  readonly lines: readonly DirectPurchaseLine[];
+  readonly payments: readonly DirectPurchasePayment[];
+  readonly returnedMinor?: number;
+  readonly returns?: readonly DirectPurchaseReturn[];
+};
+
+export type DirectPurchaseWorkspace = {
+  readonly shopId: string;
+  readonly suppliers: readonly AdminSupplier[];
+  readonly inventoryItems: readonly AdminPurchasingInventoryItem[];
+  readonly purchases: readonly DirectPurchase[];
+  readonly businessDayId?: string | null;
+  readonly purchasePaymentsMinor?: number;
+  readonly purchaseCashPaymentsMinor?: number;
+  readonly truncated?: boolean;
+  readonly nextOffset?: number | null;
+  readonly supplierBalances?: readonly { supplierId: string; outstandingMinor: number }[];
+};
+
+export type DirectPurchaseLineInput = {
+  readonly inventoryItemId: string;
+  readonly purchaseUnitLabel: string;
+  readonly quantityMicros: number;
+  readonly unitCostMinor: number;
+};
+
+export type CreateDirectPurchaseInput = {
+  readonly supplierId: string | null;
+  readonly note: string | null;
+  readonly lines: readonly DirectPurchaseLineInput[];
+  readonly paidAmountMinor: number;
+  readonly paidFrom: 'CASH' | 'OTHER' | null;
+};
+
+export type DirectPurchaseCommandResult =
+  | { readonly ok: true; readonly purchaseId: string; readonly idempotentReplay?: boolean }
+  | { readonly ok: false; readonly code: string };

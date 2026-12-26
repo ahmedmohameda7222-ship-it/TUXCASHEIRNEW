@@ -34,6 +34,8 @@ describe('simple definition editor', () => {
     expect(html).toContain('Category name');
     expect(html).toContain('Burgers');
     expect(html).toContain('Publish');
+    expect(html).toContain('Delete category');
+    expect(html).not.toContain('Archived');
     expect(html).not.toContain('Sort order');
     expect(html).not.toContain('Draft');
   });
@@ -52,7 +54,8 @@ describe('simple definition editor', () => {
     expect(html).toContain('Extra name');
     expect(html).toContain('Price (EGP)');
     expect(html).toContain('2.00');
-    expect(html).toContain('Archived');
+    expect(html).toContain('Delete extra');
+    expect(html).not.toContain('Archived');
   });
   it('disables publication for a read-only viewer', () => {
     const html = renderToStaticMarkup(

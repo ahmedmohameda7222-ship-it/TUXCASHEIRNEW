@@ -49,7 +49,7 @@ export function PurchaseInventoryItemEditor({
               Retry
             </button>
             <button type="button" className="admin-secondary-button" onClick={onBack}>
-              Back to purchase order
+              Back to purchase
             </button>
           </>
         }
@@ -66,7 +66,7 @@ export function PurchaseInventoryItemEditor({
             Refresh purchase items
           </button>{' '}
           <button type="button" className="admin-secondary-button" onClick={onBack}>
-            Back to purchase order
+            Back to purchase
           </button>
         </p>
       ) : null}
@@ -77,11 +77,7 @@ export function PurchaseInventoryItemEditor({
         existingItems={directory.items}
         pending={inventory.manageDefinition.isPending}
         closeLabel={
-          item
-            ? availableInPurchase
-              ? 'Use item'
-              : 'Refresh purchase items'
-            : 'Back to purchase order'
+          item ? (availableInPurchase ? 'Use item' : 'Refresh purchase items') : 'Back to purchase'
         }
         onClose={() =>
           item
@@ -102,7 +98,7 @@ export function PurchaseInventoryItemEditor({
       {inventory.manageDefinition.isError ? (
         <p role="alert" className="admin-inline-error">
           {String(inventory.manageDefinition.error).includes('inventory_name_conflict')
-            ? 'This item already exists. Return to the purchase order and select it.'
+            ? 'This item already exists. Return to the purchase and select it.'
             : 'Inventory change could not be confirmed. Retry without recreating a saved item.'}
         </p>
       ) : null}

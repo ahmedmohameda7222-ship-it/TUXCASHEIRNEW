@@ -1,4 +1,9 @@
 import { useState } from 'react';
+import {
+  inventoryUnitOptions,
+  convertInventoryMicros,
+  convertBaseToInventoryMicros,
+} from '@tux/domain';
 import { X, Plus } from 'lucide-react';
 import { estimateRecipeCostMinor } from './catalogRecipeCost';
 import {
@@ -6,6 +11,97 @@ import {
   parseQuantityToMicros,
   type ProductAdvancedModel,
 } from './catalogAdvancedDraft';
+
+type Ingredient = ProductAdvancedModel['inventoryItems'][number];
+function RecipeQuantityInput({
+  item,
+  quantity,
+  readOnly,
+  onChange,
+}: {
+  item: Ingredient;
+  quantity: string;
+  readOnly: boolean;
+  onChange(value: string): void;
+}) {
+  const options = item.unitOptions ?? inventoryUnitOptions(item.unitLabel);
+  const [chosen, setChosen] = useState(item.unitLabel);
+  const selected = options.find((option) => option.label === chosen) ?? options[0]!;
+  const [edit, setEdit] = useState<{ raw: string; canonical: string; unit: string } | null>(null);
+  let baseMicros: number | null = null;
+  if (/^0(?:\.0{1,6})?$/.test(quantity.trim())) baseMicros = 0;
+  else
+    try {
+      baseMicros = parseQuantityToMicros(quantity);
+    } catch {
+      /* invalid input is intentionally unsaved */
+    }
+  const shown =
+    baseMicros === null
+      ? null
+      : convertBaseToInventoryMicros(baseMicros, selected.baseMicrosPerUnit);
+  const display =
+    edit?.canonical === quantity && edit.unit === selected.label
+      ? edit.raw
+      : shown === null
+        ? quantity
+        : shown === 0
+          ? '0'
+          : formatQuantityMicrosForInput(shown);
+  const invalid =
+    (quantity.trim() !== '' && baseMicros === null) || (shown === null && baseMicros !== null);
+  return (
+    <>
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={`${item.name} quantity in ${selected.label}`}
+        aria-invalid={invalid || undefined}
+        disabled={readOnly || !item.active}
+        value={display}
+        onChange={(e) => {
+          const raw = e.currentTarget.value;
+          let canonical = raw.trim() === '' ? '' : 'invalid';
+          if (/^0(?:\.0{1,6})?$/.test(raw.trim())) canonical = '0';
+          else
+            try {
+              const base = convertInventoryMicros(
+                parseQuantityToMicros(raw),
+                selected.baseMicrosPerUnit,
+              );
+              if (base !== null && base > 0) canonical = formatQuantityMicrosForInput(base);
+            } catch {
+              /* keep invalid input and block Publish */
+            }
+          setEdit({ raw, canonical, unit: selected.label });
+          onChange(canonical);
+        }}
+      />
+      <select
+        aria-label={`${item.name} unit`}
+        value={selected.label}
+        disabled={readOnly || !item.active}
+        onChange={(e) => {
+          setChosen(e.currentTarget.value);
+          setEdit(null);
+        }}
+      >
+        {options.map((option) => (
+          <option
+            key={option.label}
+            value={option.label}
+            disabled={
+              baseMicros !== null &&
+              convertBaseToInventoryMicros(baseMicros, option.baseMicrosPerUnit) === null
+            }
+          >
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
 
 export function ProductInventoryUsage({
   inventoryItems,
@@ -50,35 +146,25 @@ export function ProductInventoryUsage({
       ) : (
         <div className="admin-catalog-recipe-list">
           {linked.map((item) => {
-            let invalid = false;
-            try {
-              parseQuantityToMicros(item.quantity);
-            } catch {
-              invalid = true;
-            }
             return (
               <div key={item.inventoryItemId} className="admin-catalog-recipe-row">
                 <span>
                   {item.name}
-                  {!item.active ? <small>Archived</small> : null}
+                  {!item.active ? <small>Unavailable</small> : null}
                 </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  aria-label={`${item.name} quantity in ${item.unitLabel}`}
-                  aria-invalid={invalid || undefined}
-                  disabled={readOnly || !item.active}
-                  value={item.quantity}
-                  onChange={(e) => {
+                <RecipeQuantityInput
+                  item={item}
+                  quantity={item.quantity}
+                  readOnly={readOnly}
+                  onChange={(value) => {
                     setNewRows((current) =>
                       current.includes(item.inventoryItemId)
                         ? current
                         : [...current, item.inventoryItemId],
                     );
-                    onQuantityChange(item.inventoryItemId, e.currentTarget.value);
+                    onQuantityChange(item.inventoryItemId, value);
                   }}
                 />
-                <small>{item.unitLabel}</small>
                 <button
                   type="button"
                   className="admin-icon-button"

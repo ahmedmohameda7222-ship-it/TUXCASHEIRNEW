@@ -58,6 +58,8 @@ export function requiresEndDayOnWorkerExit(openWorkerCount: number): boolean {
 /** Never overwrite a locally completed, possibly still queued, End Day. */
 export function assertCanonicalDayNotLocallyClosed(previouslyStored: BusinessDay | null): void {
   if (previouslyStored?.status === 'CLOSED') {
-    throw new Error('Business Day ended locally. Synchronize End Day before rejoining.');
+    throw new Error(
+      'Business Day ended locally. Synchronize End Day before rejoining. If purchase totals changed, preserve all local events and ask an owner to reconcile the original day.',
+    );
   }
 }

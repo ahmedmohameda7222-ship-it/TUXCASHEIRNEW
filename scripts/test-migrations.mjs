@@ -30,7 +30,17 @@ function psql(args, label) {
   }
   const command = dockerContainer ? 'docker' : 'psql';
   const commandArgs = dockerContainer
-    ? ['exec', '-i', dockerContainer, 'psql', 'postgresql://postgres:postgres@127.0.0.1:5432/tux_daily', '-X', '-v', 'ON_ERROR_STOP=1', ...normalizedArgs]
+    ? [
+        'exec',
+        '-i',
+        dockerContainer,
+        'psql',
+        'postgresql://postgres:postgres@127.0.0.1:5432/tux_daily',
+        '-X',
+        '-v',
+        'ON_ERROR_STOP=1',
+        ...normalizedArgs,
+      ]
     : [databaseUrl, '-X', '-v', 'ON_ERROR_STOP=1', ...normalizedArgs];
   const result = spawnSync(command, commandArgs, {
     encoding: 'utf8',
@@ -571,5 +581,21 @@ psql(
   ],
   'Employee PIN sign-in and cross-shop isolation regression',
 );
+
+// Current cross-domain transactional regression fixtures run on the freshly
+// applied schema, before legacy suites reset their isolated test schemas.
+for (const fixture of [
+  'admin_delivery_zones_v2.sql',
+  'admin_direct_purchases.sql',
+  'admin_inventory_delete.sql',
+  'admin_catalog_delete.sql',
+  'admin_owner_profiles.sql',
+  'admin_inventory_units.sql',
+  'admin_inventory_free_text_reasons.sql',
+  'admin_client_table_grants.sql',
+]) {
+  psql(['-f', resolve('supabase/tests', fixture)], `Current SQL fixture ${fixture}`);
+  process.stdout.write(`Current SQL fixture passed: ${fixture}\n`);
+}
 
 process.stdout.write(`Migration smoke passed: ${migrations.join(' -> ')}\n`);

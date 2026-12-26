@@ -68,12 +68,6 @@ function parseMinorInput(value: string): MoneyMinor | null {
   return Number.isSafeInteger(minor) ? moneyMinor(minor) : null;
 }
 
-function minorInput(minor: MoneyMinor): string {
-  const whole = Math.floor(minor / 100);
-  const fraction = String(minor % 100).padStart(2, '0');
-  return fraction === '00' ? String(whole) : `${whole}.${fraction}`;
-}
-
 function fulfillmentLabel(request: CachedOnlineOrderRequest): string {
   return request.fulfillmentPreference === 'DELIVERY' ? 'Delivery' : 'Pickup';
 }
@@ -252,7 +246,6 @@ function OnlineOrderAcceptanceForm({
 }) {
   const [orderTypeId, setOrderTypeId] = useState('');
   const [deliveryZoneId, setDeliveryZoneId] = useState('');
-  const [finalDeliveryFee, setFinalDeliveryFee] = useState('');
   const [paymentMethodId, setPaymentMethodId] = useState('');
   const [cashReceived, setCashReceived] = useState('');
   const [paymentReference, setPaymentReference] = useState('');
@@ -275,10 +268,8 @@ function OnlineOrderAcceptanceForm({
       paymentMethodAllowedForDeliveryZone(method, paymentDeliveryZoneId, paymentMethodZoneRules),
   );
   const selectedPayment = paymentMethods.find((method) => method.id === paymentMethodId) ?? null;
-  const allowDeliveryFeeOverride =
-    workspace.configuration.settings?.values['checkout.allowDeliveryFeeOverride'] === true;
   const finalFeeMinor =
-    request.fulfillmentPreference === 'DELIVERY' ? parseMinorInput(finalDeliveryFee) : null;
+    request.fulfillmentPreference === 'DELIVERY' ? (selectedZone?.feeMinor ?? null) : null;
   const cashReceivedMinor =
     selectedPayment?.logicType === 'CASH' ? parseMinorInput(cashReceived) : null;
 
@@ -344,8 +335,6 @@ function OnlineOrderAcceptanceForm({
                 onChange={(event) => {
                   const nextZoneId = event.target.value;
                   setDeliveryZoneId(nextZoneId);
-                  const nextZone = deliveryZones.find((zone) => zone.id === nextZoneId);
-                  setFinalDeliveryFee(nextZone === undefined ? '' : minorInput(nextZone.feeMinor));
                 }}
               >
                 <option value="">Select current zone</option>
@@ -356,16 +345,10 @@ function OnlineOrderAcceptanceForm({
                 ))}
               </select>
             </label>
-            <label>
-              Final delivery fee
-              <input
-                inputMode="decimal"
-                placeholder="EGP"
-                value={finalDeliveryFee}
-                disabled={busy || !allowDeliveryFeeOverride}
-                onChange={(event) => setFinalDeliveryFee(event.target.value)}
-              />
-            </label>
+            <p>
+              Delivery fee:{' '}
+              <strong>{finalFeeMinor === null ? 'Choose a zone' : money(finalFeeMinor)}</strong>
+            </p>
           </>
         ) : null}
         <label>

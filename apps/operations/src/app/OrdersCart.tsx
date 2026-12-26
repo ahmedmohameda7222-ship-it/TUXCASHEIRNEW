@@ -20,7 +20,7 @@ import {
   type PaymentMethod,
   type PaymentMethodId,
 } from '@tux/domain';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EditPencilIcon, MessageIcon, PlusCircleIcon, TagIcon } from './icons';
 import { MoneyInput, OptionalMoneyInput } from './MoneyInput';
 import { formatMoneyMinor } from './ordersView';
@@ -45,9 +45,12 @@ function DraftTextField({
   readonly onCommit: (value: string) => void;
 }) {
   const [raw, setRaw] = useState(value);
-
+  const focused = useRef(false);
+  const dirty = useRef(false);
   useEffect(() => {
-    setRaw(value);
+    // A customer lookup or another saved draft field may finish while the
+    // operator types; don't replace uncommitted text with a previous snapshot.
+    if (!focused.current || !dirty.current) setRaw(value);
   }, [value]);
 
   const common = {
@@ -55,9 +58,20 @@ function DraftTextField({
     value: raw,
     placeholder,
     disabled,
-    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      setRaw(event.target.value),
-    onBlur: () => onCommit(raw),
+    onFocus: () => {
+      focused.current = true;
+    },
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      dirty.current = true;
+      setRaw(event.target.value);
+    },
+    onBlur: () => {
+      focused.current = false;
+      if (dirty.current) {
+        dirty.current = false;
+        onCommit(raw);
+      } else setRaw(value);
+    },
   };
 
   return (
@@ -209,8 +223,9 @@ export function OrdersCart({
   const delivery = selectedOrderType?.behavior === 'DELIVERY';
   const requireCustomerPhone =
     configuration.settings?.values['checkout.requireCustomerPhone'] === true;
-  const allowDeliveryFeeOverride =
-    configuration.settings?.values['checkout.allowDeliveryFeeOverride'] === true;
+  const selectedZone = configuration.deliveryZones.find(
+    (zone) => zone.active && zone.id === draft.delivery.zoneId,
+  );
   const methods = activePaymentMethods(configuration, delivery ? draft.delivery.zoneId : null);
   const itemsSubtotalMinor = useMemo(
     () => addMoney(...draft.lines.map(calculateDraftLineTotal)),
@@ -917,26 +932,21 @@ export function OrdersCart({
             </dd>
           </div>
           {delivery ? (
-            <div className="delivery-total-editor">
-              <MoneyInput
-                id={controlId('delivery-fee')}
-                label="Delivery"
-                value={draft.delivery.finalFeeMinor}
-                disabled={busy || !allowDeliveryFeeOverride}
-                compact
-                onCommit={(finalFeeMinor) =>
-                  onMutate((current) => ({
-                    ...current,
-                    delivery: { ...current.delivery, finalFeeMinor },
-                  }))
-                }
-              />
-              {draft.delivery.zoneId === null ||
-              draft.delivery.configuredFeeMinor === draft.delivery.finalFeeMinor ? null : (
-                <span className="delivery-zone-reference">
-                  Zone reference: {formatMoneyMinor(draft.delivery.configuredFeeMinor)}
-                </span>
-              )}
+            <div>
+              <dt>Delivery fee</dt>
+              <dd>{formatMoneyMinor(draft.delivery.finalFeeMinor)}</dd>
+              {selectedZone &&
+              (selectedZone.feeMinor !== draft.delivery.finalFeeMinor ||
+                selectedZone.feeMinor !== draft.delivery.configuredFeeMinor) ? (
+                <button
+                  type="button"
+                  className="secondary-action"
+                  disabled={busy}
+                  onClick={() => onMutate((current) => applyDeliveryZone(current, selectedZone))}
+                >
+                  Use current zone price · {formatMoneyMinor(selectedZone.feeMinor)}
+                </button>
+              ) : null}
             </div>
           ) : null}
           {pricing !== null && pricing.serviceChargeMinor > ZERO_MONEY ? (

@@ -32,6 +32,24 @@ const TABS: readonly { status: BoardTab; label: string }[] = [
   { status: 'RETURNED', label: 'Returned' },
 ];
 
+function isOutForDelivery(order: OrderSnapshot): boolean {
+  return (
+    order.status === 'ACTIVE' &&
+    order.fulfillment.behavior === 'DELIVERY' &&
+    orderLifecycle(order).dispatchedAt != null
+  );
+}
+function needsDispatch(order: OrderSnapshot): boolean {
+  return (
+    order.status === 'ACTIVE' &&
+    order.fulfillment.behavior === 'DELIVERY' &&
+    !isOutForDelivery(order)
+  );
+}
+function displayStatus(order: OrderSnapshot): string {
+  return isOutForDelivery(order) ? 'Out for delivery' : order.status;
+}
+
 function money(minor: number): string {
   const sign = minor < 0 ? '-' : '';
   const value = Math.abs(minor);
@@ -82,6 +100,7 @@ function DetailsDrawer({
   busy,
   onClose,
   onMarkDone,
+  onDispatch,
   onCancel,
   onReturn,
   onReprint,
@@ -91,6 +110,7 @@ function DetailsDrawer({
   readonly busy: boolean;
   readonly onClose: () => void;
   readonly onMarkDone: (order: OrderSnapshot) => Promise<void>;
+  readonly onDispatch: (order: OrderSnapshot) => Promise<void>;
   readonly onCancel: (order: OrderSnapshot) => void;
   readonly onReturn: (order: OrderSnapshot) => void;
   readonly onReprint: (orderId: OrderId) => Promise<void>;
@@ -114,7 +134,7 @@ function DetailsDrawer({
       >
         <header className="board-drawer-heading">
           <div>
-            <p className="eyebrow">{order.status}</p>
+            <p className="eyebrow">{displayStatus(order)}</p>
             <h2 id="board-details-title">Order #{order.displayOrderNo}</h2>
             <p>
               {order.fulfillment.orderTypeLabel} · {timeLabel(order.createdAt)}
@@ -147,12 +167,18 @@ function DetailsDrawer({
               <dd>{order.fulfillment.delivery.address}</dd>
               <dt>Delivery fee</dt>
               <dd>{money(order.deliveryFeeMinor)}</dd>
+              {lifecycle.dispatchedAt == null ? null : (
+                <>
+                  <dt>Dispatched</dt>
+                  <dd>{timeLabel(lifecycle.dispatchedAt)}</dd>
+                </>
+              )}
             </dl>
           </section>
         ) : null}
 
         <section className="board-detail-section">
-          <h3>Payment</h3>
+          <h3>{order.status === 'ACTIVE' && delivery !== null ? 'Expected payment' : 'Payment'}</h3>
           <dl className="board-detail-grid">
             {order.payments.map((payment) => (
               <div className="board-detail-pair" key={payment.id}>
@@ -242,21 +268,28 @@ function DetailsDrawer({
                 type="button"
                 className="board-primary-button"
                 disabled={busy}
-                onClick={() => void onMarkDone(order)}
+                onClick={() => void (needsDispatch(order) ? onDispatch(order) : onMarkDone(order))}
               >
-                Mark Done
+                {needsDispatch(order) ? 'Out for delivery' : 'Mark Done'}
               </button>
-              <button
-                type="button"
-                className="board-danger-button"
-                disabled={busy}
-                onClick={() => onCancel(order)}
-              >
-                Cancel
-              </button>
+              {isOutForDelivery(order) ? (
+                <p className="board-note">
+                  Mark Done only when the courier has returned and settled payment.
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  className="board-danger-button"
+                  disabled={busy}
+                  onClick={() => onCancel(order)}
+                >
+                  Cancel
+                </button>
+              )}
             </>
           ) : null}
-          {order.status === 'DONE' && order.fulfillment.behavior === 'DELIVERY' ? (
+          {isOutForDelivery(order) ||
+          (order.status === 'DONE' && order.fulfillment.behavior === 'DELIVERY') ? (
             <button
               type="button"
               className="board-danger-button"
@@ -645,6 +678,13 @@ export function OrdersBoardWorkspace({
     return true;
   }
 
+  async function dispatch(order: OrderSnapshot): Promise<void> {
+    await mutate(
+      () => client.dispatchDelivery(order.id),
+      `Order #${order.displayOrderNo} out for delivery. Awaiting payment settlement.`,
+    );
+  }
+
   async function markDone(order: OrderSnapshot): Promise<void> {
     const changed = await mutate(
       () => client.markDone(order.id),
@@ -753,6 +793,11 @@ export function OrdersBoardWorkspace({
                   <div className="delivery-card-meta">
                     <strong>{order.fulfillment.delivery.customerName}</strong>
                     <span>{order.fulfillment.delivery.zoneLabel}</span>
+                    {isOutForDelivery(order) ? (
+                      <strong className="board-dispatch-status">
+                        Out for delivery · awaiting settlement
+                      </strong>
+                    ) : null}
                   </div>
                 ) : null}
                 <ul className="board-items">{productConfiguration(order)}</ul>
@@ -765,17 +810,19 @@ export function OrdersBoardWorkspace({
                   type="button"
                   className="board-primary-button"
                   disabled={busy}
-                  onClick={() => void markDone(order)}
+                  onClick={() => void (needsDispatch(order) ? dispatch(order) : markDone(order))}
                 >
-                  Mark Done
+                  {needsDispatch(order) ? 'Out for delivery' : 'Mark Done'}
                 </button>
                 <button
                   type="button"
-                  className="board-quiet-button"
+                  className={isOutForDelivery(order) ? 'board-danger-button' : 'board-quiet-button'}
                   disabled={busy}
-                  onClick={() => setCancelTarget(order)}
+                  onClick={() =>
+                    isOutForDelivery(order) ? setReturnTarget(order) : setCancelTarget(order)
+                  }
                 >
-                  Cancel
+                  {isOutForDelivery(order) ? 'Delivery Failed' : 'Cancel'}
                 </button>
               </div>
             </article>
@@ -793,7 +840,7 @@ export function OrdersBoardWorkspace({
               <strong>#{order.displayOrderNo}</strong>
               <span>
                 {searching
-                  ? `${order.status} · ${order.fulfillment.orderTypeLabel}`
+                  ? `${displayStatus(order)} · ${order.fulfillment.orderTypeLabel}`
                   : order.fulfillment.orderTypeLabel}
               </span>
               <span>{money(order.totalMinor)}</span>
@@ -819,6 +866,7 @@ export function OrdersBoardWorkspace({
           busy={busy}
           onClose={() => setSelected(null)}
           onMarkDone={markDone}
+          onDispatch={dispatch}
           onCancel={(order) => setCancelTarget(order)}
           onReturn={(order) => setReturnTarget(order)}
           onReprint={reprint}

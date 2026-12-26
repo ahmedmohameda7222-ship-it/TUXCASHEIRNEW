@@ -1,7 +1,6 @@
 import {
   capturePremiumScreenshot,
   premiumVisualViewports,
-  PREMIUM_EVIDENCE_VIEWPORTS,
   captureTargetedAcceptance,
   verifyTargetedVisualLayout,
 } from './premiumVisualEvidence';
@@ -54,24 +53,31 @@ async function mockInventory(
     includeSecondTrackedItem?: boolean;
     allowStaleItemHistory?: boolean;
     pendingAdjustment?: boolean;
+    noReasonCodes?: boolean;
+    role?: 'OWNER' | 'ADMIN';
+    emptyStock?: boolean;
   } = {},
 ) {
   const commands: InventoryCommand[] = [];
-  let onHandMicros = 3_200_000;
-  const reservedMicros = 1_100_000;
+  let onHandMicros = options.emptyStock ? 0 : 3_200_000;
+  const reservedMicros = options.emptyStock ? 0 : 1_100_000;
+  let deleted = false;
 
   await page.route('**/api/admin/session', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(ownerSession),
+      body: JSON.stringify({
+        ...ownerSession,
+        principal: { ...ownerSession.principal, role: options.role ?? 'OWNER' },
+      }),
     });
   });
 
   await page.route('**/api/admin/purchasing**', async (route) => {
     await route.fulfill({
       status: 200,
-      json: { shopId, suppliers: [], inventoryItems: [], purchaseOrders: [] },
+      json: { shopId, suppliers: [], inventoryItems: [], purchases: [] },
     });
   });
   await page.route('**/api/admin/inventory**', async (route: Route) => {
@@ -148,6 +154,7 @@ async function mockInventory(
             weightedUnitCostMinor: 12000,
             history: [],
             lowStockThresholdMicros: options.exactThresholdMicros ?? 1_000_000,
+            definitionVersion: 1,
             ...(options.includePurchaseConversion
               ? {
                   definitionVersion: 7,
@@ -198,20 +205,22 @@ async function mockInventory(
               ]
             : []),
         ],
-        reasonCodes: [
-          {
-            id: adjustmentReasonId,
-            key: 'COUNT_CORRECTION',
-            family: 'STOCK_ADJUSTMENT',
-            label: 'Count correction',
-          },
-          {
-            id: wasteReasonId,
-            key: 'SPOILAGE',
-            family: 'WASTE',
-            label: 'Spoilage',
-          },
-        ],
+        reasonCodes: options.noReasonCodes
+          ? []
+          : [
+              {
+                id: adjustmentReasonId,
+                key: 'COUNT_CORRECTION',
+                family: 'STOCK_ADJUSTMENT',
+                label: 'Count correction',
+              },
+              {
+                id: wasteReasonId,
+                key: 'SPOILAGE',
+                family: 'WASTE',
+                label: 'Spoilage',
+              },
+            ],
         transfers: [
           {
             id: '77777777-7777-4777-8777-777777777777',
@@ -254,6 +263,7 @@ async function mockInventory(
           marginAlerts: [],
         },
       };
+      if (deleted) workspace.items = workspace.items.filter((item) => item.id !== itemId);
       await route.fulfill({
         status: 200,
         json:
@@ -286,6 +296,18 @@ async function mockInventory(
       return;
     }
 
+    if (command.type === 'item.delete') {
+      if (onHandMicros !== 0 || reservedMicros !== 0) {
+        await route.fulfill({ status: 409, json: { error: 'inventory_delete_stock_conflict' } });
+        return;
+      }
+      deleted = true;
+      await route.fulfill({
+        status: 200,
+        json: { ok: true, entityId: itemId, version: 2, active: false },
+      });
+      return;
+    }
     if (command.type === 'adjust' && options.pendingAdjustment) {
       await route.fulfill({
         status: 200,
@@ -507,10 +529,10 @@ test('I2 rejects case-insensitive duplicate purchase-unit labels before any comm
 
   const editor = page.getByRole('region', { name: 'Edit inventory item' });
   await expect(editor).toContainText('case');
-  await editor.getByRole('button', { name: 'Add purchase unit' }).click();
-  await editor.getByLabel('Purchase unit label').fill('CASE');
-  await editor.getByLabel('Base units per purchase unit').fill('12');
-  await editor.getByRole('button', { name: 'Save purchase unit' }).click();
+  await editor.getByRole('button', { name: 'Add packaging' }).click();
+  await editor.getByLabel('Packaging name').fill('CASE');
+  await editor.getByLabel('Quantity in one package', { exact: true }).fill('12');
+  await editor.getByRole('button', { name: 'Save packaging' }).click();
 
   await expect(editor.getByRole('alert')).toContainText(/already exists/i);
   expect(commands).toHaveLength(0);
@@ -542,7 +564,7 @@ test('I2 create submits accurate zero threshold and tracking selection without s
   await page.getByRole('button', { name: 'Add item', exact: true }).click();
   const editor = page.getByRole('region', { name: 'Add inventory item' });
   await editor.getByLabel('Item name').fill('Minced beef');
-  await editor.getByLabel('Base unit', { exact: true }).fill('kg');
+  await editor.getByLabel('Inventory unit', { exact: true }).selectOption('kg');
   await editor.getByLabel('Tracking mode').selectOption('BULK_MANUAL');
   await editor.getByLabel(/Low-stock limit/).fill('0');
   await editor.getByRole('button', { name: 'Create inventory item' }).click();
@@ -562,7 +584,7 @@ test('I2 create submits accurate zero threshold and tracking selection without s
   expect(JSON.stringify(commands[0])).not.toContain('onHandMicros');
 });
 
-test('I2 edit archive and conversion commands keep independent optimistic versions', async ({
+test('I2 edit and packaging commands retain independent versions without archive controls', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -586,9 +608,9 @@ test('I2 edit archive and conversion commands keep independent optimistic versio
   });
 
   await editor.getByRole('button', { name: 'Edit', exact: true }).click();
-  await editor.getByLabel('Purchase unit label').fill('carton');
-  await editor.getByLabel('Base units per purchase unit').fill('12.5');
-  await editor.getByRole('button', { name: 'Save purchase unit' }).click();
+  await editor.getByLabel('Packaging name').fill('carton');
+  await editor.getByLabel('Quantity in one package', { exact: true }).fill('12.5');
+  await editor.getByRole('button', { name: 'Save packaging' }).click();
   await expect.poll(() => commands.length).toBe(2);
   expect(commands[1]).toMatchObject({
     type: 'conversion.update',
@@ -597,14 +619,10 @@ test('I2 edit archive and conversion commands keep independent optimistic versio
     payload: { purchaseUnitLabel: 'carton', baseMicrosPerPurchaseUnit: 12_500_000 },
   });
 
-  await editor.getByRole('button', { name: 'Archive inventory item' }).click();
-  await expect.poll(() => commands.length).toBe(3);
-  expect(commands[2]).toMatchObject({
-    type: 'item.archive',
-    entityId: itemId,
-    expectedVersion: 7,
-    payload: {},
-  });
+  await expect(
+    editor.getByRole('button', { name: /archive inventory item|restore inventory item/i }),
+  ).toHaveCount(0);
+  expect(commands).toHaveLength(2);
 });
 
 test('inventory renders on-hand, reserved, available, history, and action entry points', async ({
@@ -656,8 +674,8 @@ test('inventory surfaces ordinary mutation conflicts to the operator', async ({ 
   await page.getByRole('button', { name: /Beef/ }).click();
 
   await page.getByRole('button', { name: 'Adjust stock' }).click();
-  await page.getByLabel('Quantity change').fill('-5');
-  await page.getByLabel('Adjustment reason').selectOption(adjustmentReasonId);
+  await page.getByLabel('Quantity change').fill('-1');
+  await page.getByLabel('Adjustment reason').fill('Count correction');
   await page.getByRole('button', { name: 'Post adjustment' }).click();
 
   await expect(page.getByRole('alert')).toContainText(/not enough available stock/i);
@@ -676,15 +694,15 @@ test('inventory replaces an older mutation error with the most recent failure', 
   await page.getByRole('button', { name: /Beef/ }).click();
 
   await page.getByRole('button', { name: 'Adjust stock' }).click();
-  await page.getByLabel('Quantity change').fill('-5');
-  await page.getByLabel('Adjustment reason').selectOption(adjustmentReasonId);
+  await page.getByLabel('Quantity change').fill('-1');
+  await page.getByLabel('Adjustment reason').fill('Count correction');
   await page.getByRole('button', { name: 'Post adjustment' }).click();
   await expect(page.getByRole('alert')).toContainText(/not enough available stock/i);
 
   await page.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'Record waste' }).click();
   await page.getByLabel('Waste quantity').fill('0.25');
-  await page.getByLabel('Waste reason').selectOption(wasteReasonId);
+  await page.getByLabel('Waste reason').fill('Spoilage');
   await page.getByRole('button', { name: 'Post waste' }).click();
   await expect(page.getByRole('alert')).toContainText(/inventory changed/i);
 });
@@ -698,79 +716,40 @@ test('inventory clears an older mutation error after a later action succeeds', a
   await page.getByRole('button', { name: /Beef/ }).click();
 
   await page.getByRole('button', { name: 'Adjust stock' }).click();
-  await page.getByLabel('Quantity change').fill('-5');
-  await page.getByLabel('Adjustment reason').selectOption(adjustmentReasonId);
+  await page.getByLabel('Quantity change').fill('-1');
+  await page.getByLabel('Adjustment reason').fill('Count correction');
   await page.getByRole('button', { name: 'Post adjustment' }).click();
   await expect(page.getByRole('alert')).toContainText(/not enough available stock/i);
 
   await page.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'Record waste' }).click();
   await page.getByLabel('Waste quantity').fill('0.25');
-  await page.getByLabel('Waste reason').selectOption(wasteReasonId);
+  await page.getByLabel('Waste reason').fill('Spoilage');
   await page.getByRole('button', { name: 'Post waste' }).click();
 
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('I4 mobile replenishment rejects sub-micro policy values instead of silently rounding', async ({
+test('inventory adjustment and waste use typed reasons even with no configured reasons through the trusted BFF', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const { commands } = await mockInventory(page);
-  await page.goto('/purchasing');
-  await page.getByRole('tab', { name: 'Reorder suggestions' }).click();
-  await page.getByRole('button', { name: 'Edit policy for Beef' }).click();
-
-  await page.getByLabel('Par level (kg)').fill('0.0000004');
-  await page.getByRole('button', { name: 'Save policy' }).click();
-  await expect(page.getByRole('alert')).toContainText('valid non-negative quantities');
-  expect(commands).toHaveLength(0);
-
-  await page.getByLabel('Par level (kg)').fill('0.000001');
-  await page.getByRole('button', { name: 'Save policy' }).click();
-  await expect.poll(() => commands.length).toBe(1);
-  expect(commands[0]).toMatchObject({
-    type: 'replenishment.update',
-    inventoryItemId: itemId,
-    parLevelMicros: 1,
-  });
-});
-
-test('replenishment save submits the workspace version the admin actually edited', async ({
-  page,
-}) => {
-  const fixture = await mockInventory(page);
-  await page.goto('/purchasing');
-  await page.getByRole('tab', { name: 'Reorder suggestions' }).click();
-  await page.getByRole('button', { name: 'Edit policy for Beef' }).click();
-  await page.getByLabel('Par level (kg)').fill('3.5');
-  await page.getByRole('button', { name: 'Save policy' }).click();
-
-  await expect.poll(() => fixture.commands.length).toBe(1);
-  expect(fixture.commands[0]).toMatchObject({
-    type: 'replenishment.update',
-    shopId,
-    inventoryItemId: itemId,
-    expectedVersion: 4,
-    parLevelMicros: 3_500_000,
-  });
-});
-
-test('inventory adjustment and waste use structured reasons through the trusted BFF', async ({
-  page,
-}) => {
-  const fixture = await mockInventory(page);
+  const fixture = await mockInventory(page, { noReasonCodes: true });
   await page.goto('/inventory');
   await page.getByRole('button', { name: /Beef/ }).click();
 
   await page.getByRole('button', { name: 'Adjust stock' }).click();
-  await page.getByLabel('Quantity change').fill('0.5');
-  await page.getByLabel('Adjustment reason').selectOption(adjustmentReasonId);
+  await page.getByLabel('Quantity unit').selectOption('g');
+  await page.getByLabel('Quantity change').fill('500');
+  await expect(page.getByRole('button', { name: 'Post adjustment' })).toBeDisabled();
+  await page.getByLabel('Adjustment reason').fill('Count correction');
+  await page.getByLabel('Note').fill('Separate context');
   await page.getByRole('button', { name: 'Post adjustment' }).click();
 
   await page.getByRole('button', { name: 'Record waste' }).click();
-  await page.getByLabel('Waste quantity').fill('0.25');
-  await page.getByLabel('Waste reason').selectOption(wasteReasonId);
+  await page.getByLabel('Quantity unit').selectOption('g');
+  await page.getByLabel('Waste quantity').fill('250');
+  await expect(page.getByRole('button', { name: 'Post waste' })).toBeDisabled();
+  await page.getByLabel('Waste reason').fill('Spoilage');
   await page.getByRole('button', { name: 'Post waste' }).click();
 
   await expect.poll(() => fixture.commands.length).toBe(2);
@@ -779,7 +758,8 @@ test('inventory adjustment and waste use structured reasons through the trusted 
     shopId,
     inventoryItemId: itemId,
     quantityDeltaMicros: 500_000,
-    reasonCodeId: adjustmentReasonId,
+    reason: 'Count correction',
+    note: 'Separate context',
     emergencyNegativeOverride: false,
   });
   expect(fixture.commands[1]).toMatchObject({
@@ -787,7 +767,8 @@ test('inventory adjustment and waste use structured reasons through the trusted 
     shopId,
     inventoryItemId: itemId,
     quantityMicros: 250_000,
-    reasonCodeId: wasteReasonId,
+    reason: 'Spoilage',
+    note: null,
     emergencyNegativeOverride: false,
   });
 });
@@ -828,6 +809,7 @@ test('I3 adjust and waste reject fractional micros instead of rounding a stock m
 
   await page.getByRole('button', { name: 'Adjust stock' }).click();
   const adjustment = page.getByLabel('Quantity change');
+  await page.getByLabel('Adjustment reason').fill('Count correction');
   await adjustment.fill('0.0000005');
   await expect(page.getByRole('button', { name: 'Post adjustment' })).toBeDisabled();
   await adjustment.fill('-0.0000005');
@@ -840,11 +822,12 @@ test('I3 adjust and waste reject fractional micros instead of rounding a stock m
     type: 'adjust',
     quantityDeltaMicros: -1,
     inventoryItemId: itemId,
-    reasonCodeId: adjustmentReasonId,
+    reason: 'Count correction',
   });
 
   await page.getByRole('button', { name: 'Record waste' }).click();
   const waste = page.getByLabel('Waste quantity');
+  await page.getByLabel('Waste reason').fill('Spoilage');
   await waste.fill('0.0000005');
   await expect(page.getByRole('button', { name: 'Post waste' })).toBeDisabled();
   await waste.fill('0.0000001');
@@ -857,7 +840,7 @@ test('I3 adjust and waste reject fractional micros instead of rounding a stock m
     type: 'waste',
     quantityMicros: 1,
     inventoryItemId: itemId,
-    reasonCodeId: wasteReasonId,
+    reason: 'Spoilage',
   });
 });
 
@@ -876,7 +859,7 @@ test('I3 mobile adjustment pending approval does not post stock or change shown 
   await expect(page.getByRole('dialog', { name: 'Adjust stock' })).toBeVisible();
   await page.screenshot({ path: 'test-results/inventory-i3-adjust-mobile-390.png' });
   await page.getByLabel('Quantity change').fill('0.25');
-  await page.getByLabel('Adjustment reason').selectOption(adjustmentReasonId);
+  await page.getByLabel('Adjustment reason').fill('Count correction');
   await page.getByRole('button', { name: 'Post adjustment' }).click();
 
   await expect(
@@ -889,7 +872,7 @@ test('I3 mobile adjustment pending approval does not post stock or change shown 
   expect(commands[0]).toMatchObject({
     type: 'adjust',
     quantityDeltaMicros: 250_000,
-    reasonCodeId: adjustmentReasonId,
+    reason: 'Count correction',
   });
 });
 
@@ -908,13 +891,14 @@ test('I3 rejected adjustment retains command ID for exact retry but changes it f
     .click();
   await page.getByRole('button', { name: 'Adjust stock' }).click();
   await page.getByLabel('Quantity change').fill('0.5');
+  await page.getByLabel('Adjustment reason').fill('Count correction');
   const submit = page.getByRole('button', { name: 'Post adjustment' });
   await submit.click();
   await expect.poll(() => commands.length).toBe(1);
   await submit.click();
   await expect.poll(() => commands.length).toBe(2);
   expect(commands[0]?.commandId).toBe(commands[1]?.commandId);
-  await page.getByLabel('Quantity change').fill('0.6');
+  await page.getByLabel('Adjustment reason').fill('New reason');
   await submit.click();
   await expect.poll(() => commands.length).toBe(3);
   expect(commands[2]?.commandId).not.toBe(commands[1]?.commandId);
@@ -923,7 +907,7 @@ test('I3 rejected adjustment retains command ID for exact retry but changes it f
   ).toBeVisible();
 });
 
-test('I3 390px adjustment and waste dialogs keep labeled selects and action footers accessible', async ({
+test('I3 390px adjustment and waste dialogs keep labeled inputs and action footers accessible', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -982,8 +966,11 @@ test('inventory stocktake shows business quantities and preserves count authorit
   await expect(page.getByText('0 / 1 counted')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Post stock count' })).toBeDisabled();
 
-  await page.getByLabel('Actual count for Beef').fill('3.0');
+  await page.getByLabel('Count unit for Beef').selectOption('g');
+  await page.getByLabel('Actual count for Beef').fill('3000');
   await expect(page.getByText('1 / 1 counted')).toBeVisible();
+  await page.getByLabel('Count unit for Beef').selectOption('kg');
+  await expect(page.getByLabel('Actual count for Beef')).toHaveValue('3');
   await expect(page.getByText('-0.2 kg')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Post stock count' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Save draft' })).toHaveCount(0);
@@ -1024,7 +1011,7 @@ test('single-shop inventory has no transfer or manual master management controls
   expect(fixture.commands).toHaveLength(0);
 });
 
-test('I2 restores an archived definition through the trusted versioned command', async ({
+test('I2 existing inactive definition preserves history without archive or restore affordances', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1037,15 +1024,16 @@ test('I2 restores an archived definition through the trusted versioned command',
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await expect(page.getByRole('complementary', { name: 'Inventory item detail' })).toContainText(
+    'Unavailable',
+  );
   await page.getByRole('button', { name: 'Edit item' }).click();
-  await page.getByRole('button', { name: 'Restore inventory item' }).click();
-  await expect.poll(() => commands.length).toBe(1);
-  expect(commands[0]).toMatchObject({
-    type: 'item.restore',
-    entityId: itemId,
-    expectedVersion: 7,
-    payload: {},
-  });
+  await expect(
+    page
+      .getByRole('region', { name: 'Edit inventory item' })
+      .getByRole('button', { name: /archive|restore/i }),
+  ).toHaveCount(0);
+  expect(commands).toHaveLength(0);
 });
 
 test('I2 creates exact micro conversion through trusted inventory definition command', async ({
@@ -1060,10 +1048,10 @@ test('I2 creates exact micro conversion through trusted inventory definition com
     .click();
   await page.getByRole('button', { name: 'Edit item' }).click();
   const editor = page.getByRole('region', { name: 'Edit inventory item' });
-  await editor.getByRole('button', { name: 'Add purchase unit' }).click();
-  await editor.getByLabel('Purchase unit label').fill('box');
-  await editor.getByLabel('Base units per purchase unit').fill('12.000001');
-  await editor.getByRole('button', { name: 'Save purchase unit' }).click();
+  await editor.getByRole('button', { name: 'Add packaging' }).click();
+  await editor.getByLabel('Packaging name').fill('box');
+  await editor.getByLabel('Quantity in one package', { exact: true }).fill('12.000001');
+  await editor.getByRole('button', { name: 'Save packaging' }).click();
   await expect.poll(() => commands.length).toBe(1);
   expect(commands[0]).toMatchObject({
     type: 'conversion.create',
@@ -1150,53 +1138,6 @@ test('inventory phone has two visible primary actions, no overflowing disclosure
   await expect(page.getByText('More actions', { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
-
-if (process.env['P04_P07_CAPTURE'] === '1') {
-  for (const viewport of PREMIUM_EVIDENCE_VIEWPORTS) {
-    test(`reorder policy editor scene at ${viewport.width}x${viewport.height}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize(viewport);
-      const fixture = await mockInventory(page);
-      await page.goto('/purchasing');
-      await page.getByRole('tab', { name: 'Reorder suggestions' }).click();
-      await page.getByRole('button', { name: 'Edit policy for Beef' }).click();
-      await expect(page.getByLabel('Par level (kg)')).toBeVisible();
-      const policyForm = page.locator('.admin-inventory-policy-form');
-      await expect(policyForm).toBeVisible();
-      expect(await policyForm.evaluate((node) => getComputedStyle(node).display)).toBe('grid');
-      const parField = policyForm.getByLabel('Par level (kg)');
-      expect(await parField.evaluate((node) => getComputedStyle(node).width)).not.toBe('auto');
-      const savePolicy = policyForm.getByRole('button', { name: 'Save policy' });
-      await savePolicy.scrollIntoViewIfNeeded();
-      if (viewport.width <= 390) {
-        const occluded = await page.evaluate(() => {
-          const action = document.querySelector(
-            '.admin-inventory-policy-form button[type="submit"]',
-          );
-          const nav = document.querySelector('.admin-mobile-tabs');
-          if (!action || !nav) return true;
-          const rect = action.getBoundingClientRect();
-          const navRect = nav.getBoundingClientRect();
-          return rect.bottom > navRect.top || rect.top < 0 || rect.right > window.innerWidth;
-        });
-        expect(occluded).toBe(false);
-      }
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-      ).toBe(true);
-      expect(fixture.commands).toHaveLength(0);
-      // Capture from the top after checking that the last action is accessible.
-      // Fixed shell chrome would otherwise appear halfway down full-page PNGs.
-      await page.evaluate(() => {
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-        window.scrollTo(0, 0);
-      });
-      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-      await capturePremiumScreenshot(page, 'reorder-policy');
-    });
-  }
-}
 
 if (process.env['P04_P07_TARGETED_CAPTURE'] === '1') {
   for (const width of [390, 1440] as const) {
@@ -1342,6 +1283,15 @@ test('inventory lazy directory and draggable inspector retain multiple selected 
     window.scrollTo(0, 0);
   });
   await page.screenshot({ path: 'test-results/inventory-i1-panel-desktop-1600.png' });
+  const resized = (await panel.boundingBox())!.width;
+  await panel.getByRole('button', { name: 'Collapse inventory item detail' }).click();
+  await expect(tabs.getByRole('tab')).toHaveCount(2);
+  await expect(panel.getByRole('heading', { name: 'Apple', exact: true })).toBeHidden();
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(80);
+  await page.screenshot({ path: 'test-results/inventory-i1-panel-collapsed-1600.png' });
+  await panel.getByRole('button', { name: 'Reopen inventory item detail' }).click();
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(resized);
+  await expect(panel.getByRole('heading', { name: 'Apple', exact: true })).toBeVisible();
   await tabs.getByRole('button', { name: 'Close Apple tab' }).click();
   await expect(panel.getByRole('heading', { name: 'Beef', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Close inventory item detail' }).click();
@@ -1406,10 +1356,262 @@ test('stock limit is editable in the original item and visible in the add form',
   await page.getByRole('button', { name: 'Add item', exact: true }).click();
   const add = page.getByRole('region', { name: 'Add inventory item' });
   await add.getByLabel('Item name').fill('Garlic Sauce');
-  await add.getByLabel('Base unit', { exact: true }).fill('g');
+  await add.getByLabel('Inventory unit', { exact: true }).selectOption('g');
   await add.getByLabel(/Low-stock limit \(g\)/).fill('500');
   await page.screenshot({
     path: testInfo.outputPath('stock-threshold-add.png'),
     animations: 'disabled',
   });
+});
+
+test('unit selector applies grams to KG low-stock thresholds and packaging without rewriting the base', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 960 });
+  const { commands } = await mockInventory(page);
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  await page.getByRole('button', { name: 'Edit item' }).click();
+  const editor = page.getByRole('region', { name: 'Edit inventory item' });
+  await expect(page.getByRole('region', { name: 'Inventory items' })).toBeVisible();
+  await editor.getByLabel('Threshold unit').selectOption('g');
+  await editor.getByLabel(/Low-stock limit/).fill('500');
+  await editor.getByRole('button', { name: 'Save item' }).click();
+  await expect.poll(() => commands.length).toBe(1);
+  expect(commands[0]).toMatchObject({
+    type: 'item.update',
+    payload: { unitLabel: 'kg', lowStockThresholdMicros: 500000 },
+  });
+  await editor.getByRole('button', { name: 'Add packaging' }).click();
+  await editor.getByLabel('Packaging name').fill('box');
+  await editor.getByLabel('Contents unit').selectOption('g');
+  await editor.getByLabel('Quantity in one package', { exact: true }).fill('750');
+  await editor.locator('.admin-inventory-package-form').scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: testInfo.outputPath('inventory-packaging-750g.png'),
+    animations: 'disabled',
+  });
+  await editor.getByRole('button', { name: 'Save packaging' }).click();
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[1]).toMatchObject({
+    type: 'conversion.create',
+    payload: { purchaseUnitLabel: 'box', baseMicrosPerPurchaseUnit: 750000 },
+  });
+});
+
+test('dirty item editor stays safe when collapsed or navigating away, and closing a new tab restores the last record', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await mockInventory(page);
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Add inventory item' });
+  await editor.getByLabel('Item name').fill('Unsaved sauce');
+  const panel = page.getByRole('complementary', { name: 'Inventory item detail' });
+  await panel.getByRole('button', { name: 'Collapse inventory item detail' }).click();
+  await panel.getByRole('button', { name: 'Reopen inventory item detail' }).click();
+  await expect(editor.getByLabel('Item name')).toHaveValue('Unsaved sauce');
+  page.once('dialog', async (dialog) => {
+    expect(dialog.message()).toContain('Discard unsaved inventory changes');
+    await dialog.dismiss();
+  });
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await expect(editor.getByLabel('Item name')).toHaveValue('Unsaved sauce');
+  page.once('dialog', async (dialog) => {
+    await dialog.accept();
+  });
+  await editor.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: 'Beef', exact: true })).toBeVisible();
+});
+
+test('owner cannot adjust or waste more than available stock, including converted quantities', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await mockInventory(page);
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  await page.getByRole('button', { name: 'Adjust stock' }).click();
+  const adjust = page.getByRole('dialog', { name: 'Adjust stock' });
+  await expect(adjust.getByText('Allow stock to go below zero')).toHaveCount(0);
+  await adjust.getByLabel('Quantity unit').selectOption('g');
+  await adjust.getByLabel('Quantity change').fill('-2101');
+  await adjust.getByLabel('Adjustment reason').fill('Count correction');
+  await expect(adjust.getByRole('alert')).toContainText('Not enough available stock');
+  await expect(adjust.getByRole('button', { name: 'Post adjustment' })).toBeDisabled();
+  await page.screenshot({
+    path: testInfo.outputPath('adjust-no-negative-mobile.png'),
+    animations: 'disabled',
+  });
+  await adjust.getByLabel('Quantity change').fill('-2100');
+  await expect(adjust.getByRole('button', { name: 'Post adjustment' })).toBeEnabled();
+  await adjust.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Record waste' }).click();
+  const waste = page.getByRole('dialog', { name: 'Record waste for Beef' });
+  await expect(waste.getByText('Allow stock to go below zero')).toHaveCount(0);
+  await waste.getByLabel('Quantity unit').selectOption('g');
+  await waste.getByLabel('Waste quantity').fill('2101');
+  await waste.getByLabel('Waste reason').fill('Spoilage');
+  await expect(waste.getByText('Stock removed: 2.101 kg')).toBeVisible();
+  await expect(waste.getByRole('alert')).toContainText('Not enough available stock');
+  await expect(waste.getByRole('button', { name: 'Post waste' })).toBeDisabled();
+  await page.screenshot({
+    path: testInfo.outputPath('waste-no-negative-mobile.png'),
+    animations: 'disabled',
+  });
+  expect(fixture.commands).toHaveLength(0);
+  await waste.getByLabel('Waste quantity').fill('2100');
+  await expect(waste.getByRole('button', { name: 'Post waste' })).toBeEnabled();
+  await waste.getByRole('button', { name: 'Post waste' }).click();
+  await expect.poll(() => fixture.commands.length).toBe(1);
+  expect(fixture.commands[0]).toMatchObject({
+    type: 'waste',
+    quantityMicros: 2100000,
+    emergencyNegativeOverride: false,
+  });
+});
+
+test('inventory item purchase history uses the same canonical filtered purchase endpoint', async ({
+  page,
+}, info) => {
+  await mockInventory(page);
+  const seen: string[] = [];
+  await page.route('**/api/admin/purchasing?**', async (r) => {
+    const params = new URL(r.request().url()).searchParams;
+    expect(params.get('view')).toBe('direct');
+    expect(params.get('inventoryItemId')).toBe(itemId);
+    seen.push(params.get('inventoryItemId')!);
+    const record = (id: string, date: string, cost: number) => ({
+      id,
+      shopId,
+      supplierId: null,
+      supplierName: 'Prime Foods',
+      actorId: 'staff',
+      actorName: 'Ahmed Owner',
+      actorKind: 'ADMIN',
+      createdAt: date,
+      reference: 'PUR-' + id,
+      note: null,
+      status: 'RECORDED',
+      totalMinor: cost,
+      paidMinor: cost,
+      outstandingMinor: 0,
+      cancelledAt: null,
+      cancelledByName: null,
+      cancelReason: null,
+      payments: [],
+      lines: [
+        {
+          id: id + '-line',
+          inventoryItemId: itemId,
+          itemName: 'Beef',
+          unitLabel: 'kg',
+          purchaseUnitLabel: 'kg',
+          baseMicrosPerPurchaseUnit: 1000000,
+          quantityMicros: 1000000,
+          baseQuantityMicros: 1000000,
+          unitCostMinor: cost,
+          baseUnitCostMinor: cost,
+          totalMinor: cost,
+        },
+      ],
+    });
+    await r.fulfill({
+      json: {
+        shopId,
+        suppliers: [],
+        inventoryItems: [],
+        purchases: [
+          record('recent', '2026-12-26T10:00:00Z', 33000),
+          record('prior', '2026-12-25T10:00:00Z', 30000),
+        ],
+        nextOffset: null,
+        truncated: false,
+      },
+    });
+  });
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  expect(seen).toHaveLength(0);
+  await page.getByRole('tab', { name: 'Purchase history' }).click();
+  const history = page.getByRole('region', { name: 'Purchase history' });
+  await expect(history.getByText('+10%', { exact: true })).toBeVisible();
+  await expect(history.getByText('Prime Foods · Ahmed Owner').first()).toBeVisible();
+  expect(seen).toEqual([itemId]);
+  await page.screenshot({ path: info.outputPath('inventory-item-purchase-history.png') });
+});
+
+test('owner can cancel a deletion then confirm removal of an empty inventory item', async ({
+  page,
+}) => {
+  const { commands } = await mockInventory(page, { emptyStock: true });
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  const panel = page.getByRole('complementary', { name: 'Inventory item detail' });
+  await panel.getByRole('button', { name: 'Delete item' }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete Beef?' })
+    .getByRole('button', { name: 'Cancel' })
+    .click();
+  expect(commands).toHaveLength(0);
+  await panel.getByRole('button', { name: 'Delete item' }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete Beef?' })
+    .getByRole('button', { name: 'Delete item' })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'Inventory items' }).getByRole('button', { name: /Beef/ }),
+  ).toHaveCount(0);
+  expect(commands).toHaveLength(1);
+  expect(commands[0]).toMatchObject({
+    type: 'item.delete',
+    entityId: itemId,
+    expectedVersion: 1,
+    payload: {},
+  });
+});
+test('Inventory delete is owner-only and refuses stock-bearing items', async ({ page }) => {
+  const f = await mockInventory(page);
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  await page.getByRole('button', { name: 'Delete item' }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete Beef?' })
+    .getByRole('button', { name: 'Delete item' })
+    .click();
+  await expect(page.getByRole('alert')).toContainText('Bring both balances to zero');
+  expect(f.commands).toHaveLength(1);
+  await expect(
+    page.getByRole('region', { name: 'Inventory items' }).getByRole('button', { name: /Beef/ }),
+  ).toBeVisible();
+});
+test('admin with purchasing permission cannot access Inventory delete', async ({ page }) => {
+  await mockInventory(page, { role: 'ADMIN', emptyStock: true });
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  await expect(page.getByRole('button', { name: 'Edit item' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete item' })).toHaveCount(0);
 });

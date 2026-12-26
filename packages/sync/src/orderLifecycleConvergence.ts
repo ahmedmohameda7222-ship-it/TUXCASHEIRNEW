@@ -16,7 +16,8 @@ export interface OrderLifecycleFeedEvent {
   readonly orderId: OrderId;
   readonly operationalRevision: number;
   readonly status: OrderStatus;
-  readonly eventType: 'MARKED_DONE' | 'DONE_UNDONE' | 'CANCELLED' | 'DELIVERY_RETURNED' | 'PLACED';
+  readonly eventType:
+    'DISPATCHED' | 'MARKED_DONE' | 'DONE_UNDONE' | 'CANCELLED' | 'DELIVERY_RETURNED' | 'PLACED';
   readonly occurredAt: Instant;
   readonly workerId: WorkerId | null;
   readonly workerName: string | null;
@@ -80,6 +81,7 @@ function parseStatus(value: unknown): OrderStatus {
 
 function parseEventType(value: unknown): OrderLifecycleFeedEvent['eventType'] {
   if (
+    value === 'DISPATCHED' ||
     value === 'MARKED_DONE' ||
     value === 'DONE_UNDONE' ||
     value === 'CANCELLED' ||
@@ -238,6 +240,23 @@ function applyCanonicalEvent(order: OrderSnapshot, event: OrderLifecycleFeedEven
   switch (event.eventType) {
     case 'PLACED':
       return order;
+    case 'DISPATCHED':
+      if (
+        order.fulfillment.behavior !== 'DELIVERY' ||
+        order.status !== 'ACTIVE' ||
+        event.status !== 'ACTIVE' ||
+        current.dispatchedAt != null
+      )
+        throw new Error('Canonical dispatch is inconsistent with the order lifecycle.');
+      return {
+        ...order,
+        status: event.status,
+        lifecycle: {
+          ...current,
+          revision: event.operationalRevision,
+          dispatchedAt: event.occurredAt,
+        },
+      };
     case 'MARKED_DONE':
       return {
         ...order,

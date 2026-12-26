@@ -1,5 +1,7 @@
 import type { AdminInventoryMovement } from '@tux/admin-contracts';
 import { useEffect, useState, type ReactNode } from 'react';
+import { DirectItemPurchaseHistory } from '../purchasing/DirectItemPurchaseHistory';
+import '../purchasing/directPurchasing.css';
 
 export type InventoryItemPageItem = {
   id: string;
@@ -46,17 +48,19 @@ function movementDate(value: string): string {
   });
 }
 
-type InspectorTab = 'overview' | 'movements';
+type InspectorTab = 'overview' | 'movements' | 'purchases';
 
 export function InventoryItemPage({
   item,
   actions,
   shopName,
+  purchaseHistoryShopId,
   initialTab = 'overview',
 }: {
   item: InventoryItemPageItem;
   actions?: ReactNode;
   shopName?: string | undefined;
+  purchaseHistoryShopId?: string | undefined;
   initialTab?: InspectorTab;
 }) {
   const [tab, setTab] = useState<InspectorTab>(initialTab);
@@ -65,6 +69,7 @@ export function InventoryItemPage({
   const tabs: readonly { key: InspectorTab; label: string }[] = [
     { key: 'overview', label: 'Overview' },
     { key: 'movements', label: 'Stock & movements' },
+    ...(purchaseHistoryShopId ? [{ key: 'purchases' as const, label: 'Purchase history' }] : []),
   ];
 
   const threshold = item.lowStockThresholdMicros;
@@ -74,14 +79,7 @@ export function InventoryItemPage({
         <div>
           <h2 id="inventory-item-title">{item.name}</h2>
           <span className="admin-inventory-inspector-meta">
-            <span
-              className={
-                item.active ? 'admin-inventory-item-active' : 'admin-inventory-item-inactive'
-              }
-            >
-              {item.active ? 'Active' : 'Archived'}
-            </span>
-            {' · '}
+            {!item.active ? 'Unavailable · ' : ''}
             {item.unitLabel} ·{' '}
             {item.trackingMode === 'RECIPE_TRACKED' ? 'Recipe tracked' : 'Bulk / manual'}
             {shopName ? ` · ${shopName}` : ''}
@@ -171,6 +169,16 @@ export function InventoryItemPage({
             </div>
           </dl>
         </div>
+      ) : null}
+      {tab === 'purchases' && purchaseHistoryShopId ? (
+        <section
+          role="tabpanel"
+          id="inventory-panel-purchases"
+          aria-labelledby="inventory-tab-purchases"
+          className="admin-inventory-inspector-panel"
+        >
+          <DirectItemPurchaseHistory shopId={purchaseHistoryShopId} itemId={item.id} />
+        </section>
       ) : null}
       {tab === 'movements' ? (
         <section

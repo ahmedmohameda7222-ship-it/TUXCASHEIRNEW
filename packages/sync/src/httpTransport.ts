@@ -194,6 +194,13 @@ export class HttpOutboxTransport implements OutboxTransport {
           };
           try {
             const body = (await response.json()) as Record<string, unknown>;
+            if (body['error'] === 'business_day_purchase_projection_stale') {
+              throw new OutboxDeliveryError(
+                'End Day purchase totals changed on another device. Business Day is closed locally but not accepted remotely. Preserve the outbox and ask an owner to reconcile the original day before continuing.',
+                'PERMANENT',
+                response.status,
+              );
+            }
             if (body['error'] === 'business_day_identity_conflict') {
               throw new OutboxDeliveryError(
                 'Canonical Business Day identity is incompatible with this event. Preserve the local queue and inspect the original day and shop before an explicit, audited recovery.',

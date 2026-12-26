@@ -6,6 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { OperationsOrdersBoardService } from '@tux/application';
 import {
   closeBusinessDay,
+  calculateEndDayFinancialProjection,
+  toOperationsSyncEnvelopeV1,
+  type OperationsConfigurationSnapshot,
   createOpenBusinessDay,
   instant,
   moneyMinor,
@@ -27,6 +30,7 @@ import {
   type WorkerId,
   type WorkerSessionId,
 } from '@tux/domain';
+import { buildRemoteMaterializationPlanV1 } from '@tux/sync';
 import { SqliteOperationsDatabase, SqliteOperatorSessionReadModel } from '@tux/persistence/sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -432,6 +436,142 @@ describe('Operations Orders Board SQLite integration', () => {
       transaction.inventory.listMovementsForOrder(original.id),
     );
     expect(movements).toHaveLength(1);
+  });
+
+  it('dispatches ACTIVE delivery once, settles only on Done, and records failed dispatch without a fabricated payment or duplicate stock', async () => {
+    const fx = await fixture();
+    const first = order({ id: 'c6000000-0000-4000-8000-000000000003', no: 9, delivery: true });
+    const second = order({ id: 'c6000000-0000-4000-8000-000000000004', no: 10, delivery: true });
+    for (const original of [first, second]) {
+      await fx.database.transaction(async (tx) => {
+        await tx.orders.insert(original);
+        await tx.inventory.appendMovement({
+          id: parseEntityId<InventoryMovementId>(randomUUID()),
+          shopId: SHOP_ID,
+          businessDayId: DAY_ID,
+          itemId: INVENTORY_ID,
+          movementType: 'ORDER_RESERVATION',
+          quantityDeltaMicros: stockQuantityMicros(0),
+          reservedDeltaMicros: stockQuantityMicros(500_000),
+          idempotencyKey: `reservation:${original.id}`,
+          workerId: WORKER_ID,
+          orderId: original.id,
+          createdAt: original.createdAt,
+          compensatesMovementId: null,
+        });
+      });
+      expect((await fx.service.markDone(original.id)).ok).toBe(false);
+      const dispatched = await fx.service.dispatchDelivery(original.id);
+      expect(dispatched.ok).toBe(true);
+      if (!dispatched.ok) return;
+      expect(dispatched.value.status).toBe('ACTIVE');
+      expect(orderLifecycle(dispatched.value)).toMatchObject({
+        revision: 1,
+        doneAt: null,
+        dispatchedAt: expect.any(String),
+      });
+      expect((await fx.service.dispatchDelivery(original.id)).ok).toBe(false);
+      expect(
+        (
+          await fx.service.cancelOrder({
+            orderId: original.id,
+            foodPrepared: false,
+            reason: 'invalid restore',
+          })
+        ).ok,
+      ).toBe(false);
+      const moves = await fx.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(original.id),
+      );
+      expect(moves).toHaveLength(1);
+      const config = {
+        shopId: SHOP_ID,
+        version: 1,
+        updatedAt: original.createdAt,
+        categories: [],
+        products: [],
+        modifiers: [],
+        productModifierLinks: [],
+        comboBeverageOptions: [],
+        recipeLines: [],
+        orderTypes: [],
+        paymentMethods: [
+          {
+            id: PAYMENT_METHOD_ID,
+            shopId: SHOP_ID,
+            displayName: 'Instapay',
+            logicType: 'DIGITAL',
+            requiresReconciliation: true,
+            active: true,
+            sortOrder: 0,
+          },
+        ],
+        deliveryZones: [],
+      } satisfies OperationsConfigurationSnapshot;
+      expect(
+        calculateEndDayFinancialProjection({
+          orders: [dispatched.value],
+          expenses: [],
+          configuration: config,
+        }).recognizedSalesMinor,
+      ).toBe(0);
+    }
+    const done = await fx.service.markDone(first.id);
+    expect(done.ok).toBe(true);
+    expect((await fx.service.markDone(first.id)).ok).toBe(false);
+    const failed = await fx.service.returnDelivery({
+      orderId: second.id,
+      reason: 'Courier returned with order',
+    });
+    expect(failed.ok).toBe(true);
+    if (!failed.ok) return;
+    expect(failed.value.status).toBe('RETURNED');
+    expect(orderLifecycle(failed.value).doneAt).toBeNull();
+    expect(failed.value.payments).toEqual(second.payments);
+    expect((await fx.service.returnDelivery({ orderId: second.id, reason: 'Duplicate' })).ok).toBe(
+      false,
+    );
+    expect(
+      sqlRows(fx.databasePath, 'SELECT kind FROM expenses WHERE order_id = ?', second.id),
+    ).toEqual([{ kind: 'DELIVERY_FAILED' }]);
+    for (const original of [first, second]) {
+      const moves = await fx.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(original.id),
+      );
+      expect(moves.map((move) => move.movementType)).toEqual([
+        'ORDER_RESERVATION',
+        'ORDER_CONSUMPTION',
+      ]);
+      expect(moves[1]).toMatchObject({
+        quantityDeltaMicros: -500_000,
+        reservedDeltaMicros: -500_000,
+      });
+    }
+    const pending = await fx.database.transaction((tx) =>
+      tx.outbox.listPending(instant('2026-08-18T18:00:00.000Z'), 50, SHOP_ID),
+    );
+    const dispatch = pending.find((event) => event.eventType === 'ORDER_DISPATCHED');
+    expect(dispatch).toBeDefined();
+    if (dispatch) {
+      const plan = buildRemoteMaterializationPlanV1(toOperationsSyncEnvelopeV1(dispatch));
+      expect(plan.mutations.find((m) => m.table === 'orders')?.row).toMatchObject({
+        status: 'ACTIVE',
+        operational_revision: 1,
+        dispatched_at: expect.any(String),
+      });
+      expect(plan.mutations.find((m) => m.table === 'order_status_events')?.row).toMatchObject({
+        event_type: 'DISPATCHED',
+      });
+      expect(plan.mutations.map((m) => m.table)).toEqual(['orders', 'order_status_events']);
+    }
+    const returned = pending.find((event) => event.eventType === 'DELIVERY_RETURNED');
+    expect(returned).toBeDefined();
+    if (returned)
+      expect(
+        buildRemoteMaterializationPlanV1(toOperationsSyncEnvelopeV1(returned)).mutations.map(
+          (m) => m.table,
+        ),
+      ).toEqual(['orders', 'order_status_events', 'inventory_movements', 'expenses']);
   });
 
   it('records DONE Delivery as RETURNED with null-amount Delivery Failed expense and no stock restore', async () => {

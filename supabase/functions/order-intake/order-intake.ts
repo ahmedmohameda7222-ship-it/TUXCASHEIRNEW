@@ -733,6 +733,7 @@ function publishedCheckoutPolicyError(
 export async function handleOrderIntakeRequest(
   httpRequest: Request,
   store: OnlineOrderIntakeStore,
+  options: { readonly publicDeliveryEnabled?: boolean } = {},
 ): Promise<Response> {
   if (httpRequest.method === 'OPTIONS') {
     return new Response(null, {
@@ -791,6 +792,10 @@ export async function handleOrderIntakeRequest(
         return errorResponse(409, 'request_resolved');
       }
       return successResponse(200, existing.id);
+    }
+
+    if (parsed.fulfillmentPreference === 'DELIVERY' && options.publicDeliveryEnabled !== true) {
+      return errorResponse(409, 'public_delivery_temporarily_disabled');
     }
 
     const requestedShopId = parsed.shopId;
@@ -935,6 +940,14 @@ export async function handleOrderIntakeRequest(
     try {
       await store.insertPending(record);
     } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'message' in error &&
+        String(error.message).includes('TUX_PUBLIC_DELIVERY_TEMPORARILY_DISABLED')
+      ) {
+        return errorResponse(409, 'public_delivery_temporarily_disabled');
+      }
       if (isIntakeRateLimitError(error)) {
         return errorResponse(429, 'intake_rate_limited');
       }

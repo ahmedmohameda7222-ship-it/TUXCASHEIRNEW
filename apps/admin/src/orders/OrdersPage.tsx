@@ -539,16 +539,20 @@ export function OrdersPage() {
                       </small>
                     </td>
                     <td className="admin-order-row__payment">
-                      {row.paymentMethodLabels === undefined
-                        ? 'Not available'
-                        : row.paymentMethodLabels.length
-                          ? row.paymentMethodLabels.join(' + ')
-                          : 'Not paid'}
+                      {row.deliverySettlementDeferred && row.status === 'ACTIVE'
+                        ? 'Awaiting payment'
+                        : row.paymentMethodLabels === undefined
+                          ? 'Not available'
+                          : row.paymentMethodLabels.length
+                            ? row.paymentMethodLabels.join(' + ')
+                            : 'Not paid'}
                     </td>
                     <td className="admin-order-row__amount">{formatEgp(row.totalMinor)}</td>
                     <td>
                       <span className="admin-order-row__status" data-status={row.status}>
-                        {orderStatusLabel(row.status)}
+                        {row.status === 'ACTIVE' && row.deliveryState === 'OUT_FOR_DELIVERY'
+                          ? 'Out for delivery'
+                          : orderStatusLabel(row.status)}
                       </span>
                     </td>
                     <td className="admin-order-row__time">
@@ -659,7 +663,6 @@ export function OrdersPage() {
               order={detail}
               canCancel={canCancel}
               canRefund={canRefund}
-              canViewDelivery={principal.permissions.includes('delivery.view')}
               cancelling={ordersApi.cancelOrder.isPending}
               refunding={ordersApi.refundOrder.isPending}
               returning={ordersApi.returnOrderItems.isPending}
