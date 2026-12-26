@@ -18,7 +18,7 @@ describe('Admin Round 2 presentation sanitization', () => {
   it('keeps engineering authority vocabulary out of normal task copy', () => {
     expect(read('catalog/PublishReviewPage.tsx')).not.toContain('canonical catalog');
     expect(read('catalog/CatalogPage.tsx')).not.toContain('concrete shop');
-    expect(read('settings/SettingsPage.tsx')).not.toContain('concrete shop scope');
+    expect(read('dashboard/RestaurantControl.tsx')).not.toContain('concrete shop scope');
     expect(read('catalog/ProductEditor.tsx')).not.toContain(
       'Published versions are immutable. Restore creates a new version.',
     );

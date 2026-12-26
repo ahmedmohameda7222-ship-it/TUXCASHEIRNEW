@@ -1,7 +1,7 @@
 // Canonical CSS ownership regression: run with node scripts/test-admin-ui-css-ownership.mjs.
 // A lazy-loaded feature stylesheet must never be the only owner of cross-route components.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = resolve('apps/admin/src');
@@ -29,13 +29,16 @@ for (const selector of [
 }
 for (const [owner, regex] of [
   ['catalog/catalog.css', /\.admin-(?:secondary-button|primary-button|field(?:__help)?)\b/],
-  ['settings/settings.css', /\.admin-record-row\b/],
+  [
+    'dashboard/homeDashboard.css',
+    /(?:^|\n)\s*\.admin-(?:record-row|record-list|field|secondary-button)\b\s*\{/,
+  ],
   ['inventory/inventory.css', /\.admin-record-list\b/],
 ]) {
   assert.doesNotMatch(read(owner), regex, owner + ' must not duplicate shared CSS ownership');
 }
 for (const [foreign, forbidden] of [
-  ['settings/SettingsPage.tsx', /admin-catalog-editor__section\b/],
+  ['dashboard/RestaurantControl.tsx', /admin-(?:catalog-editor__|inventory-|settings-)/],
   ['staff/StaffPage.tsx', /admin-inventory-(?:list|row|page-actions)\b/],
   ['purchasing/PurchaseContacts.tsx', /admin-(?:catalog-editor__|inventory-)/],
   ['purchasing/DirectPurchaseForm.tsx', /admin-(?:catalog-editor__|inventory-)/],
@@ -54,4 +57,34 @@ for (const route of ['FinancePage', 'ExpensesPage', 'FinanceReconciliationPage']
   );
 }
 
+assert.equal(
+  existsSync(resolve(root, 'settings/SettingsPage.tsx')),
+  false,
+  'Retired Settings page must not return',
+);
+assert.equal(
+  existsSync(resolve(root, 'settings/settings.css')),
+  false,
+  'Retired Settings stylesheet must not remain',
+);
+assert.doesNotMatch(
+  read('app/routes.tsx'),
+  /label:\s*['"]Settings['"]/,
+  'Settings must not be a primary destination',
+);
+assert.match(
+  read('app/routes.tsx'),
+  /import\(['"]\.\.\/dashboard\/HomeDashboard['"]\)/,
+  'Home direct route must own Restaurant controls',
+);
+assert.match(
+  read('dashboard/HomeDashboard.tsx'),
+  /import ['"]\.\/homeDashboard\.css['"]/,
+  'Home must load its own Restaurant styles',
+);
+assert.match(
+  read('dashboard/homeDashboard.css'),
+  /\.tux-restaurant-section\s*\{/,
+  'Restaurant styles must be owned by Home',
+);
 console.log('Admin CSS ownership and direct-route import guard passed.');

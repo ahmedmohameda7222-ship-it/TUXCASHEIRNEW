@@ -23,10 +23,10 @@ describe('Cron-free scheduler safety', () => {
     expect(settings).toContain("error: 'scheduler_unavailable'");
   });
 
-  it('exposes stored settings history without offering an unattended change', () => {
-    const panel = file('apps/admin/src/settings/SettingsSchedulePanel.tsx');
-    expect(panel).toContain('Automatic scheduling is unavailable');
-    expect(panel).not.toContain('Schedule change');
+  it('offers no unattended Settings change in Restaurant controls', () => {
+    const restaurant = file('apps/admin/src/dashboard/RestaurantControl.tsx');
+    expect(restaurant).not.toContain('Schedule change');
+    expect(restaurant).not.toContain('settings-schedule');
   });
 
   it('does not depend on a Cron-specific HTTP bearer secret', () => {

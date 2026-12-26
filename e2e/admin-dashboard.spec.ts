@@ -508,8 +508,9 @@ for (const role of ['OWNER', 'MANAGER'] as const) {
           await expect(nav.getByText(group, { exact: true })).toBeVisible();
         }
         if (role === 'OWNER') {
-          await expect(nav.getByText('Administration', { exact: true })).toBeVisible();
-          await expect(nav.getByRole('link', { name: 'Settings' })).toBeVisible();
+          await expect(nav.getByText('Administration', { exact: true })).toHaveCount(0);
+          await expect(nav.getByRole('link', { name: 'Settings' })).toHaveCount(0);
+          await expect(page.getByRole('button', { name: 'Manage restaurant' })).toBeVisible();
           for (const label of [
             'Audit Log',
             'Alerts',
@@ -556,7 +557,7 @@ for (const role of ['OWNER', 'MANAGER'] as const) {
             await page.screenshot({ path: 'test-results/retired-pages-more-top.png' });
             await page
               .locator('main')
-              .getByRole('link', { name: 'Settings' })
+              .getByRole('link', { name: 'WhatsApp' })
               .scrollIntoViewIfNeeded();
             await page.screenshot({ path: 'test-results/retired-pages-more-bottom.png' });
           }

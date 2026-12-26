@@ -72,7 +72,7 @@ export function PublishReviewChanges({
                   </span>
                 </div>
                 {change.changedFields.map((field) => (
-                  <div className="admin-settings-row" key={field}>
+                  <div className="admin-publish-field-change" key={field}>
                     <strong>{fieldLabels[field] ?? field}</strong>
                     <span>
                       {field === 'imageKey' ? (

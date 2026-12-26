@@ -71,7 +71,7 @@ for (const viewport of ADMIN_CORE_VIEWPORTS) {
       await expect(desktop).toBeVisible();
       if (viewport.name === 'tablet') {
         await expect(desktop.getByText('Home', { exact: true })).toBeVisible();
-        await expect(desktop.getByText('Settings', { exact: true })).toBeVisible();
+        await expect(desktop.getByText('Settings', { exact: true })).toHaveCount(0);
         const sidebarWidth = await desktop.evaluate(
           (element) => element.getBoundingClientRect().width,
         );

@@ -56,9 +56,6 @@ export function OwnerProfiles({
       ),
   });
   const [dialog, setDialog] = useState<'add' | OwnerProfile | null>(null);
-  const [ownPinOpen, setOwnPinOpen] = useState(false);
-  const [ownPinBusy, setOwnPinBusy] = useState(false);
-  const [ownPinError, setOwnPinError] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [newPin, setNewPin] = useState('');
   const [repeatPin, setRepeatPin] = useState('');
@@ -192,19 +189,6 @@ export function OwnerProfiles({
                     : 'Access removed'}
                 </small>
               </div>
-              {owner.employeeId === principal.employeeId ? (
-                <button
-                  type="button"
-                  className="admin-secondary-button"
-                  onClick={() => {
-                    clearDialog();
-                    setOwnPinError(null);
-                    setOwnPinOpen(true);
-                  }}
-                >
-                  My profile
-                </button>
-              ) : null}
               {mayRemoveOwner(owners, principal.employeeId, owner) ? (
                 <button
                   type="button"
@@ -219,105 +203,6 @@ export function OwnerProfiles({
           ))}
         </ul>
       )}
-      <AdminDialog
-        open={ownPinOpen}
-        title="My profile"
-        onOpenChange={(open) => {
-          if (!open && !ownPinBusy) {
-            setOwnPinOpen(false);
-            clearDialog();
-          }
-        }}
-      >
-        <p>
-          <strong>
-            {principal.displayName ??
-              owners.find((o) => o.employeeId === principal.employeeId)?.displayName ??
-              'Owner'}
-          </strong>
-        </p>
-        <form
-          className="admin-staff-employee-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (
-              ownPinBusy ||
-              !PIN_PATTERN.test(newPin) ||
-              newPin !== repeatPin ||
-              session.state.status !== 'authenticated'
-            )
-              return;
-            setOwnPinBusy(true);
-            setOwnPinError(null);
-            try {
-              await adminFetch<{ ok: true }>(
-                '/api/admin/session',
-                { method: 'POST', body: JSON.stringify({ newPin }) },
-                session.state.session.csrfToken,
-              );
-              clearDialog();
-              setOwnPinOpen(false);
-              await session.refresh();
-            } catch (failure) {
-              setOwnPinError(
-                failure instanceof Error
-                  ? failure.message.replaceAll('_', ' ')
-                  : 'Could not change PIN.',
-              );
-            } finally {
-              setOwnPinBusy(false);
-            }
-          }}
-        >
-          <label className="admin-field">
-            <span>New PIN</span>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="new-password"
-              maxLength={12}
-              value={newPin}
-              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-              required
-              disabled={ownPinBusy}
-            />
-          </label>
-          <label className="admin-field">
-            <span>Confirm new PIN</span>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="new-password"
-              maxLength={12}
-              value={repeatPin}
-              onChange={(e) => setRepeatPin(e.target.value.replace(/\D/g, ''))}
-              required
-              disabled={ownPinBusy}
-            />
-          </label>
-          {ownPinError ? <p role="alert">{ownPinError}</p> : null}
-          <div className="admin-dialog__actions">
-            <button
-              className="admin-secondary-button"
-              type="button"
-              disabled={ownPinBusy}
-              onClick={() => {
-                clearDialog();
-                setOwnPinOpen(false);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="admin-primary-button"
-              disabled={ownPinBusy || !PIN_PATTERN.test(newPin) || repeatPin !== newPin}
-            >
-              {ownPinBusy ? 'Saving…' : 'Change PIN'}
-            </button>
-          </div>
-        </form>
-      </AdminDialog>
       <AdminDialog
         open={dialog !== null}
         title={dialog === 'add' ? 'Add owner' : 'Remove owner access'}

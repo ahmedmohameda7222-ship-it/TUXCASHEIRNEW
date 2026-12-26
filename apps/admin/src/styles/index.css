@@ -226,9 +226,55 @@ select {
   max-width: 100%;
   text-overflow: ellipsis;
 }
-.admin-topbar__logout {
+.admin-user-control {
+  position: relative;
   flex-shrink: 0;
-  white-space: nowrap;
+}
+.admin-icon-button.admin-user-toggle {
+  width: var(--tux-touch-target);
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+}
+.admin-user-menu {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 8px);
+  width: min(240px, calc(100vw - 24px));
+  display: grid;
+  padding: 6px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: 16px;
+  background: var(--tux-surface-panel);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 14%);
+}
+.admin-user-menu__name {
+  display: grid;
+  gap: 4px;
+  padding: 11px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-user-menu__name small {
+  color: var(--tux-text-secondary);
+}
+.admin-user-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: start;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--tux-text-primary);
+  cursor: pointer;
+  font: inherit;
+}
+.admin-user-menu button:hover,
+.admin-user-menu button:focus-visible {
+  background: var(--tux-surface-subtle);
 }
 
 .shop-switcher select,
@@ -245,9 +291,6 @@ select {
   align-items: center;
   gap: 7px;
   cursor: pointer;
-}
-.admin-topbar__logout span {
-  display: none;
 }
 .admin-shell__content {
   width: 100%;
@@ -348,7 +391,8 @@ select {
       :is(
         .admin-orders-master-detail,
         .admin-staff-master-detail,
-        .admin-customers-master-detail
+        .admin-customers-master-detail,
+        .home-restaurant
       )[data-detail-active='true']
     )
     .admin-mobile-tabs {
@@ -358,7 +402,8 @@ select {
       :is(
         .admin-orders-master-detail,
         .admin-staff-master-detail,
-        .admin-customers-master-detail
+        .admin-customers-master-detail,
+        .home-restaurant
       )[data-detail-active='true']
     )
     .admin-shell__content {
@@ -459,9 +504,6 @@ select {
   }
   .admin-topbar__mobile-brand {
     display: none;
-  }
-  .admin-topbar__logout span {
-    display: inline;
   }
   .admin-mobile-tabs {
     display: none;
@@ -585,7 +627,7 @@ select {
   font-size: var(--tux-font-size-sm);
 }
 
-/* Narrow viewports: keep scope selection and logout in the visible header. */
+/* Narrow viewports: keep scope selection and account menu in the visible header. */
 @media (max-width: 420px) {
   .admin-topbar {
     gap: 8px;
@@ -607,11 +649,6 @@ select {
     max-width: 100%;
     padding-inline: 8px;
     text-overflow: ellipsis;
-  }
-  .admin-topbar__logout {
-    flex: 0 0 var(--tux-touch-target);
-    justify-content: center;
-    padding-inline: 0;
   }
 }
 @media (max-width: 359px) {

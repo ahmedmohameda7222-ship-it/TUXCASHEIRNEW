@@ -134,10 +134,8 @@ test('archived owner branches remain historically authorized but are excluded fr
     }),
   );
   await page.goto('/');
-  const shop = page.getByLabel('Shop');
-  await expect(shop).toHaveValue('maadi');
-  await expect(shop.locator('option')).toHaveCount(1);
-  await expect(shop.locator('option')).toHaveText('TUX Maadi');
+  await expect(page.getByLabel('Shop')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'TUX Maadi' })).toBeVisible();
   await expect(page.getByText('Old branch A')).toHaveCount(0);
   await expect(page.getByText('All Shops', { exact: true })).toHaveCount(0);
 });

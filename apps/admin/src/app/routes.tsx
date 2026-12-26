@@ -1,6 +1,6 @@
 import { lazy } from 'react';
 import type { AdminPermission, AdminSessionPrincipal } from '@tux/admin-contracts';
-import { Link, useLocation } from 'wouter';
+import { Link, Redirect, useLocation } from 'wouter';
 
 const WhatsAppPage = lazy(() =>
   import('../whatsapp/WhatsAppPage').then((module) => ({ default: module.WhatsAppPage })),
@@ -74,9 +74,6 @@ const PurchasingPage = lazy(() =>
 const ReportsPage = lazy(() =>
   import('../reports/ReportsPage').then((module) => ({ default: module.ReportsPage })),
 );
-const SettingsPage = lazy(() =>
-  import('../settings/SettingsPage').then((module) => ({ default: module.SettingsPage })),
-);
 const StaffPage = lazy(() =>
   import('../staff/StaffPage').then((module) => ({ default: module.StaffPage })),
 );
@@ -99,7 +96,6 @@ export const ADMIN_ROUTES: readonly AdminRouteDefinition[] = [
   { path: '/finance', label: 'Finance', permission: 'finance.view' },
   { path: '/reports', label: 'Reports', permission: 'reports.view' },
   { path: '/whatsapp', label: 'WhatsApp', permission: 'whatsapp.view' },
-  { path: '/settings', label: 'Settings', permission: 'settings.manage' },
   { path: '/more', label: 'More' },
 ] as const;
 
@@ -113,7 +109,6 @@ export const ADMIN_NAV_GROUPS = [
   { label: 'People', paths: ['/staff', '/customers'] },
   { label: 'Business', paths: ['/finance', '/reports'] },
   { label: 'Messaging', paths: ['/whatsapp'] },
-  { label: 'Administration', paths: ['/settings'] },
 ] as const;
 
 function routeForLocation(location: string): AdminRouteDefinition | undefined {
@@ -134,6 +129,8 @@ export function routeIsPermitted(principal: AdminSessionPrincipal, location: str
 
 export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal }) {
   const [location, navigate] = useLocation();
+  if (location === '/settings' || location.startsWith('/settings/'))
+    return <Redirect to="/" replace />;
   const route = routeForLocation(location);
   if (!route || !routeIsPermitted(principal, location)) {
     return (
@@ -153,7 +150,6 @@ export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal })
   if (location === '/catalog/products/publishing') return <PublishReviewPage />;
   if (route.path === '/') return <HomeDashboard />;
   if (route.path === '/catalog/products') return <CatalogPage />;
-  if (route.path === '/settings') return <SettingsPage />;
   if (route.path === '/whatsapp') {
     if (location === '/whatsapp') return <WhatsAppPage />;
     if (location === '/whatsapp/conversations') return <ConversationsPage />;

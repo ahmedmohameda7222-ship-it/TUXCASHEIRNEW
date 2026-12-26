@@ -235,6 +235,7 @@ export type ShopOperationalStateUpdateInput = {
 };
 
 export type ShopIdentityUpdateInput = {
+  publishRestaurant?: true;
   shopId: string;
   name: string;
   address: string | null;
@@ -260,6 +261,7 @@ export type WeeklyHoursExpectedRow = {
 };
 
 export type ShopWeeklyHoursUpsertInput = {
+  publishRestaurant?: true;
   shopId: string;
   hoursId: string | null;
   serviceKind: ShopHoursServiceKind;
@@ -281,6 +283,7 @@ export type SpecialHoursExpectedRow = {
 };
 
 export type ShopSpecialHoursUpsertInput = {
+  publishRestaurant?: true;
   shopId: string;
   hoursId: string | null;
   serviceDate: string;
@@ -379,3 +382,17 @@ export type SettingsCommand =
   | ({ type: 'order-type.update' } & OrderTypeEditInput)
   | ({ type: 'payment-method.create' } & PaymentMethodCreateInput)
   | ({ type: 'payment-method.update' } & PaymentMethodEditInput);
+
+/** Narrow live/edited restaurant control projection; absence of publication is explicit. */
+export type RestaurantControlWorkspace = Pick<
+  AdminSettingsWorkspace,
+  'shop' | 'settingsVersion' | 'weeklyHours' | 'specialHours'
+> & {
+  publishedRestaurant: {
+    name: string | null;
+    address: string | null;
+    contactPhone: string | null;
+    weeklyHours: AdminWeeklyHoursConfiguration[];
+    specialHours: AdminSpecialHoursConfiguration[];
+  } | null;
+};

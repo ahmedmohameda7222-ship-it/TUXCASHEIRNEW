@@ -473,3 +473,169 @@
   padding: 12px;
   margin-bottom: 0;
 }
+
+.tux-home-restaurant-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--tux-space-3);
+  padding: 16px 20px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
+  background: var(--tux-surface-panel);
+  min-width: 0;
+}
+.tux-home-restaurant-card h2,
+.tux-home-restaurant-card p {
+  margin: 0;
+}
+.tux-home-restaurant-card h2 {
+  font-size: 18px;
+}
+.tux-home-restaurant-card p {
+  margin-top: 4px;
+  color: var(--tux-text-secondary);
+  font-size: 14px;
+}
+.tux-restaurant {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  min-width: 0;
+}
+.tux-restaurant h2,
+.tux-restaurant h3,
+.tux-restaurant p {
+  margin: 0;
+}
+.tux-restaurant-section {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
+  background: var(--tux-surface-panel);
+  min-width: 0;
+}
+.tux-restaurant-section h3 {
+  font-size: 16px;
+}
+.tux-restaurant-section p,
+.tux-restaurant-section small,
+.tux-restaurant-section dt {
+  color: var(--tux-text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tux-restaurant-heading,
+.tux-restaurant-switch,
+.tux-restaurant-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tux-restaurant-switch {
+  min-height: 44px;
+}
+.tux-restaurant-switch input {
+  appearance: none;
+  flex: 0 0 46px;
+  width: 46px;
+  height: 28px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--tux-border-strong);
+  border-radius: 999px;
+  background: var(--tux-surface-subtle);
+  cursor: pointer;
+}
+.tux-restaurant-switch input::before {
+  content: '';
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--tux-text-secondary);
+}
+.tux-restaurant-switch input:checked {
+  background: var(--tux-accent);
+  border-color: var(--tux-accent);
+}
+.tux-restaurant-switch input:checked::before {
+  margin-inline-start: 18px;
+  background: var(--tux-surface-panel);
+}
+.tux-restaurant-switch input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.tux-restaurant-switch input:focus-visible {
+  outline: 2px solid var(--tux-focus-ring);
+  outline-offset: 3px;
+}
+.tux-restaurant-section dl,
+.tux-restaurant-section ul {
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.tux-restaurant-section dd {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+.tux-restaurant-row {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 48px;
+  text-align: start;
+  border: 0;
+  background: var(--tux-surface-subtle);
+  border-radius: 10px;
+  padding: 10px 12px;
+  width: 100%;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tux-restaurant-row > span:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.tux-restaurant-row > span:last-child {
+  white-space: nowrap;
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  .tux-restaurant {
+    padding: 12px;
+    gap: 12px;
+  }
+  .tux-restaurant-section {
+    padding: 12px;
+  }
+  .tux-home-restaurant-card {
+    padding: 14px;
+  }
+}
+/* Compact restaurant drill-in replaces Home chrome rather than sitting beneath it. */
+.tux-home-page:has(.home-restaurant[data-panel-mode='compact'][data-detail-active='true'])
+  > .admin-page__header {
+  display: none;
+}
+.tux-restaurant > div:first-child h2 {
+  font-size: clamp(20px, 4vw, 25px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.tux-restaurant-section h3 {
+  font-weight: 650;
+}

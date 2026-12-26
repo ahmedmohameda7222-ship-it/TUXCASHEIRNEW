@@ -56,7 +56,7 @@ export function AdminShell({
           onToggle={toggleSidebar}
         />
         <div className="admin-shell__workspace">
-          <AdminTopBar shopControl={shopControl} onLogout={onLogout} />
+          <AdminTopBar principal={principal} shopControl={shopControl} onLogout={onLogout} />
           <div className="admin-shell__body">
             <main id="main-content" tabIndex={-1} className="admin-shell__content">
               {children}

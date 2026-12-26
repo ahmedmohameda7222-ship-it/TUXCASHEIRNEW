@@ -23,7 +23,10 @@ describe('TUX staff-only presentation', () => {
     expect(detail).toContain('Reset employee PIN');
     expect(detail).toContain("employee.role !== 'OWNER'");
     expect(owners).toContain('owner.employeeId === principal.employeeId');
-    expect(owners).toContain('Change PIN');
+    expect(owners).not.toContain('Change PIN');
+    const profile = readFileSync('apps/admin/src/auth/MyProfileDialog.tsx', 'utf8');
+    expect(profile).toContain('Change PIN');
+    expect(profile).toContain('JSON.stringify({ newPin })');
     expect(owners).not.toContain('Reset owner PIN');
   });
 });

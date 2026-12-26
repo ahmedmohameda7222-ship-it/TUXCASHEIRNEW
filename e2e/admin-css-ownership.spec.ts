@@ -76,7 +76,7 @@ const coldRoutes = [
   '/finance/expenses',
   '/finance/reconciliation',
   '/finance/end-day',
-  '/settings/shop',
+  '/',
 ] as const;
 
 for (const width of [390, 1440]) {
