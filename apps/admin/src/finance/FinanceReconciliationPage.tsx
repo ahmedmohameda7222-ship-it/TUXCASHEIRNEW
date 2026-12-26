@@ -8,7 +8,7 @@ import type {
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
-import { ChevronRight } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, ChevronRight, Minus } from 'lucide-react';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
@@ -19,12 +19,37 @@ import { FinanceSectionNav } from './FinanceSectionNav';
 import { formatEgp } from './money';
 import { cairoToday, rangeForPeriod, type FinanceRange } from './financeDates';
 
-export function varianceValue(
-  variance: DailyCloseVariance | undefined,
-  metric: 'signedMinor' | 'shortfallMinor' | 'surplusMinor',
-): string | null {
-  if (!variance) return null;
-  return variance.count === 0 ? 'Not counted' : formatEgp(variance[metric]);
+type VarianceMetric = 'signedMinor' | 'shortfallMinor' | 'surplusMinor';
+
+function signedVariance(variance: DailyCloseVariance | undefined, metric: VarianceMetric) {
+  if (!variance) return undefined;
+  if (variance.count === 0) return null;
+  // The SQL contract stores shortfall as an unsigned magnitude.
+  return metric === 'shortfallMinor' ? -variance[metric] : variance[metric];
+}
+function signedMoney(value: number) {
+  return value > 0 ? formatEgp(value).replace('EGP ', 'EGP +') : formatEgp(value);
+}
+export function varianceValue(variance: DailyCloseVariance | undefined, metric: VarianceMetric) {
+  const value = signedVariance(variance, metric);
+  return value === undefined ? null : value === null ? 'Not counted' : signedMoney(value);
+}
+
+function VarianceAmount({ value }: { value: number | null | undefined }) {
+  const tone =
+    value == null ? 'pending' : value < 0 ? 'negative' : value > 0 ? 'positive' : 'neutral';
+  const Icon = tone === 'negative' ? ArrowDownRight : tone === 'positive' ? ArrowUpRight : Minus;
+  return (
+    <span className="tux-finance-variance" data-variance={tone}>
+      {value == null ? null : <Icon size="0.9em" strokeWidth={2} aria-hidden="true" />}
+      {value === undefined ? 'Unavailable' : value === null ? 'Not counted' : signedMoney(value)}
+    </span>
+  );
+}
+function metricVariance(variance: DailyCloseVariance | undefined, metric: VarianceMetric) {
+  return variance === undefined ? null : (
+    <VarianceAmount value={signedVariance(variance, metric)} />
+  );
 }
 const money = (value: number | null) => (value === null ? 'Not counted' : formatEgp(value));
 const dateLabel = (date: string) =>
@@ -51,7 +76,9 @@ export function DailyCashFacts({ day }: { day: DailyCloseDay }) {
         </div>
         <div>
           <dt>Cash variance</dt>
-          <dd>{money(closed ? day.cashVarianceMinor : null)}</dd>
+          <dd>
+            <VarianceAmount value={closed ? day.cashVarianceMinor : null} />
+          </dd>
         </div>
       </dl>
       {closed && day.reconciliation ? (
@@ -70,7 +97,9 @@ export function DailyCashFacts({ day }: { day: DailyCloseDay }) {
               </div>
               <div>
                 <span>Variance</span>
-                <strong>{formatEgp(line.varianceMinor)}</strong>
+                <strong>
+                  <VarianceAmount value={line.varianceMinor} />
+                </strong>
               </div>
               {line.reason ? <small>{line.reason}</small> : null}
             </div>
@@ -186,16 +215,10 @@ export function FinanceReconciliationPage() {
         </div>
         <div className="tux-finance-cash">
           <span>Cash variance</span>
-          <strong
-            data-variance={
-              day.cashVarianceMinor === null
-                ? 'pending'
-                : day.cashVarianceMinor === 0
-                  ? 'balanced'
-                  : 'difference'
-            }
-          >
-            {money(day.cashVarianceMinor)}
+          <strong>
+            <VarianceAmount
+              value={day.businessDayStatus === 'CLOSED' ? day.cashVarianceMinor : null}
+            />
           </strong>
         </div>
       </article>
@@ -256,22 +279,22 @@ export function FinanceReconciliationPage() {
                   {
                     id: 'short',
                     label: 'Shortfall',
-                    value: varianceValue(variance, 'shortfallMinor'),
+                    value: metricVariance(variance, 'shortfallMinor'),
                   },
                   {
                     id: 'surplus',
                     label: 'Surplus',
-                    value: varianceValue(variance, 'surplusMinor'),
+                    value: metricVariance(variance, 'surplusMinor'),
                   },
                   {
                     id: 'net',
                     label: 'Net variance',
-                    value: varianceValue(variance, 'signedMinor'),
+                    value: metricVariance(variance, 'signedMinor'),
                   },
                   {
                     id: 'lifetime',
                     label: 'Lifetime variance',
-                    value: varianceValue(query.data?.variance.lifetime, 'signedMinor'),
+                    value: metricVariance(query.data?.variance.lifetime, 'signedMinor'),
                     onSelect: () => setPeriod('lifetime'),
                     selected: period === 'lifetime',
                   },
@@ -279,7 +302,9 @@ export function FinanceReconciliationPage() {
               />
               <div className="tux-finance-cash tux-finance-period-cash">
                 <span>Cash variance only</span>
-                <strong>{varianceValue(cashVariance, 'signedMinor') ?? 'Unavailable'}</strong>
+                <strong>
+                  <VarianceAmount value={signedVariance(cashVariance, 'signedMinor')} />
+                </strong>
               </div>
               {query.isLoading ? <LoadingState title="Loading business days" /> : null}
               {query.isError ? (

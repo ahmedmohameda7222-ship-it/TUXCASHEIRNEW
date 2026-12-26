@@ -773,15 +773,27 @@ async function exerciseBulkStock(page: Page): Promise<void> {
   await expect(card.locator('.bulk-stock-balance')).toContainText('0');
 }
 
-async function closeBusinessDay(page: Page): Promise<void> {
+async function closeBusinessDay(page: Page, testInfo: TestInfo): Promise<void> {
   await page.getByRole('button', { name: /Demo Worker One/ }).click();
   await page.getByRole('menuitem', { name: 'End Day' }).click();
   const dialog = page.getByRole('dialog', { name: 'End Day' });
   await expect(dialog.getByRole('heading', { name: 'Enter actual Cash' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Next' }).click();
   await expect(dialog.getByRole('heading', { name: 'Enter actual Instapay' })).toBeVisible();
+  await dialog.getByLabel('Actual Instapay').fill('9999');
+  await dialog.getByLabel('Actual Instapay').blur();
   await dialog.getByRole('button', { name: 'Reveal Reconciliation' }).click();
   await expect(dialog.getByText('Final Closing Summary')).toBeVisible();
+  await expect(dialog.locator('.end-day-variance-label[data-variance="positive"]')).toHaveText(
+    'Surplus',
+  );
+  await expect(dialog.locator('.end-day-variance-label[data-variance="negative"]')).toHaveText(
+    'Shortfall',
+  );
+  await page.screenshot({
+    path: testInfo.outputPath('operations-end-day-signed-variance.png'),
+    fullPage: true,
+  });
   const reasons = dialog.locator('textarea[id^="end-day-reason-"]');
   const count = await reasons.count();
   for (let index = 0; index < count; index += 1)
@@ -827,7 +839,7 @@ test('Operations V2 full browser-fallback workflow stays durable and responsive'
   await resolveBoardAndExerciseExceptions(page);
   await exerciseExpenses(page);
   await exerciseBulkStock(page);
-  await closeBusinessDay(page);
+  await closeBusinessDay(page, testInfo);
   await expectNoHorizontalOverflow(page);
 
   expect(pageErrors).toEqual([]);

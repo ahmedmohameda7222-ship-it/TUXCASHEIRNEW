@@ -47,7 +47,7 @@
   background: var(--tux-surface-subtle);
 }
 .admin-staff-employee-row:focus-visible {
-  outline: 2px solid var(--tux-accent);
+  outline: 2px solid var(--tux-focus-ring);
   outline-offset: -2px;
 }
 .admin-staff-avatar {

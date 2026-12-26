@@ -28,6 +28,15 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .admin-primary-button,
+  .admin-secondary-button {
+    transition:
+      background-color 120ms ease-out,
+      border-color 120ms ease-out,
+      color 120ms ease-out;
+  }
+}
 .admin-field {
   min-width: 0;
   display: grid;

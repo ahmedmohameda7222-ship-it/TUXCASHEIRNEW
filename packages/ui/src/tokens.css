@@ -24,7 +24,7 @@
   --tux-warning: #a86400;
   --tux-warning-text: #854c06;
   --tux-destructive: #b42318;
-  --tux-focus-ring: var(--tux-accent);
+  --tux-focus-ring: var(--tux-text-primary);
   --tux-action-foreground: #ffffff;
 
   --tux-space-1: 0.25rem;
@@ -102,7 +102,7 @@
     --tux-warning: #e3a23a;
     --tux-warning-text: #f4bf72;
     --tux-destructive: #f06b61;
-    --tux-focus-ring: var(--tux-accent);
+    --tux-focus-ring: var(--tux-text-primary);
     --tux-action-foreground: #07110c;
     --tux-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.2), 0 6px 18px rgb(0 0 0 / 0.12);
     --tux-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.26), 0 10px 30px rgb(0 0 0 / 0.18);
@@ -134,7 +134,7 @@
   --tux-warning: #a86400;
   --tux-warning-text: #854c06;
   --tux-destructive: #b42318;
-  --tux-focus-ring: var(--tux-accent);
+  --tux-focus-ring: var(--tux-text-primary);
   --tux-action-foreground: #ffffff;
   --tux-shadow-xs: 0 1px 2px rgb(24 26 25 / 0.04), 0 6px 18px rgb(24 26 25 / 0.035);
   --tux-shadow-sm: 0 1px 2px rgb(24 26 25 / 0.05), 0 8px 28px rgb(24 26 25 / 0.055);
@@ -165,7 +165,7 @@
   --tux-warning: #e3a23a;
   --tux-warning-text: #f4bf72;
   --tux-destructive: #f06b61;
-  --tux-focus-ring: var(--tux-accent);
+  --tux-focus-ring: var(--tux-text-primary);
   --tux-action-foreground: #07110c;
   --tux-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.2), 0 6px 18px rgb(0 0 0 / 0.12);
   --tux-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.26), 0 10px 30px rgb(0 0 0 / 0.18);
@@ -180,7 +180,7 @@
       var(--tux-surface-canvas)
     );
     --tux-border-subtle: color-mix(in srgb, var(--tux-text-primary) 32%, var(--tux-surface-panel));
-    --tux-focus-ring: var(--tux-accent);
+    --tux-focus-ring: var(--tux-text-primary);
     --tux-accent-text: var(--tux-accent);
   }
 }

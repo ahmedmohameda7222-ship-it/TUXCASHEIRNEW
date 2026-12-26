@@ -197,12 +197,12 @@
   overflow-wrap: anywhere;
 }
 .direct-status.is-paid {
-  color: var(--tux-text-primary);
-  background: var(--tux-surface-selected);
+  color: var(--tux-positive-text);
+  background: var(--tux-positive-soft);
 }
 .direct-status.is-due {
-  color: var(--tux-text-primary);
-  border: 1px solid var(--tux-border-subtle);
+  color: var(--tux-warning-text);
+  background: color-mix(in srgb, var(--tux-warning) 11%, var(--tux-surface-panel));
 }
 .direct-status.is-cancelled,
 .direct-cancelled {
@@ -448,6 +448,12 @@
 .direct-price-increase,
 .direct-price-decrease {
   font-variant-numeric: tabular-nums;
+}
+.direct-price-increase {
+  color: var(--tux-destructive);
+}
+.direct-price-decrease {
+  color: var(--tux-positive-text);
 }
 @container direct-purchases (max-width:720px) {
   .direct-list-header {

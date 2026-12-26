@@ -21,11 +21,18 @@
   margin-bottom: 14px;
 }
 .tux-home-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 20px;
   font-weight: 650;
   line-height: 1.25;
   letter-spacing: -0.02em;
+}
+.tux-home-heading h2 svg {
+  flex: none;
+  color: var(--tux-text-secondary);
 }
 .tux-home-heading p {
   color: var(--tux-text-secondary);
@@ -449,5 +456,14 @@
   .tux-home-page > .admin-page__header > .admin-page__primary-action {
     width: auto;
     align-self: center;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a.tux-home-fact,
+  a.tux-home-payment-row,
+  a.tux-home-attention-row,
+  a.tux-home-staff-link {
+    transition: background-color 120ms ease-out;
   }
 }

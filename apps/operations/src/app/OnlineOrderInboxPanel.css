@@ -52,7 +52,7 @@
   margin-bottom: var(--tux-space-4);
   padding: var(--tux-space-3);
   border: 1px solid var(--tux-border-subtle);
-  border-left: 3px solid var(--tux-accent);
+  border-left: 3px solid var(--tux-warning);
   background: var(--tux-surface-panel);
   color: var(--tux-text-secondary);
 }
@@ -69,7 +69,6 @@
   min-width: 0;
   padding: var(--tux-space-4);
   border: 1px solid var(--tux-border-subtle);
-  border-top: 3px solid var(--tux-accent);
   border-radius: var(--tux-radius-sm);
   background: var(--tux-surface-panel);
 }
@@ -120,7 +119,7 @@
 
 .online-order-authority-note {
   padding: var(--tux-space-3);
-  border-left: 3px solid var(--tux-accent);
+  border-left: 3px solid var(--tux-warning);
   background: var(--tux-surface-raised);
 }
 

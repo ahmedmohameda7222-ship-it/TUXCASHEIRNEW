@@ -60,7 +60,8 @@ button:not(:disabled) {
 
 .entry-card {
   padding: var(--tux-space-10) var(--tux-space-8);
-  border-top: 3px solid var(--tux-accent);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
   background: var(--tux-surface-panel);
   box-shadow: var(--tux-shadow-sm);
 }

@@ -287,8 +287,26 @@
   font-size: 0.85rem;
   padding: 6px 10px;
 }
-.tux-finance-cash strong[data-variance='difference'] {
+.tux-finance-variance {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.tux-finance-variance svg {
+  flex: none;
+  align-self: center;
+}
+.tux-finance-variance[data-variance='negative'] {
   color: var(--tux-destructive);
+}
+.tux-finance-variance[data-variance='positive'] {
+  color: var(--tux-positive-text);
+}
+.tux-finance-variance[data-variance='pending'] {
+  color: var(--tux-text-secondary);
 }
 .tux-finance-cash-detail {
   display: grid;

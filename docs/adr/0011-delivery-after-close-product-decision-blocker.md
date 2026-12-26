@@ -2,7 +2,7 @@
 
 ## Status
 
-Blocked pending explicit product decision — 2026-08-20
+Historical decision dated 2026-08-20; superseded for newly configured delivery orders by the current dispatch/settlement contract (see `../OPERATIONS_SYNC_HTTP_V1.md`). Legacy already-closed-day corrections remain outside this decision.
 
 ## Context
 

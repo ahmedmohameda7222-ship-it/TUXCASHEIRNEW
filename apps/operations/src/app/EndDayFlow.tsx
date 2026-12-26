@@ -27,6 +27,19 @@ function actualPayments(
   }));
 }
 
+export function EndDayVariance({ value, amount = false }: { value: MoneyMinor; amount?: boolean }) {
+  const tone = value < ZERO_MONEY ? 'negative' : value > ZERO_MONEY ? 'positive' : 'neutral';
+  const label = tone === 'negative' ? 'Shortfall' : tone === 'positive' ? 'Surplus' : 'Matched';
+  return (
+    <span
+      className={amount ? 'end-day-variance-amount' : 'end-day-variance-label'}
+      data-variance={tone}
+    >
+      {amount ? `${tone === 'positive' ? '+' : ''}${formatMoneyMinor(value)}` : label}
+    </span>
+  );
+}
+
 export function EndDayFlow({
   client,
   onCancel,
@@ -337,13 +350,7 @@ export function EndDayFlow({
                   <article className="end-day-reconciliation-line" key={line.paymentMethod.id}>
                     <header>
                       <strong>{line.paymentMethod.label}</strong>
-                      <span
-                        className={
-                          line.differenceMinor === ZERO_MONEY ? 'end-day-match' : 'end-day-variance'
-                        }
-                      >
-                        {line.differenceMinor === ZERO_MONEY ? 'Matched' : 'Variance'}
-                      </span>
+                      <EndDayVariance value={line.differenceMinor} />
                     </header>
                     <dl>
                       <div>
@@ -356,7 +363,9 @@ export function EndDayFlow({
                       </div>
                       <div>
                         <dt>Difference</dt>
-                        <dd>{formatMoneyMinor(line.differenceMinor)}</dd>
+                        <dd>
+                          <EndDayVariance value={line.differenceMinor} amount />
+                        </dd>
                       </div>
                     </dl>
                     {line.differenceMinor === ZERO_MONEY ? null : stage.preview.cashVarianceReasons

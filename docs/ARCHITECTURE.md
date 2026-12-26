@@ -138,6 +138,6 @@ No remote Supabase migration or Edge Function deployment is performed as part of
 
 `electron-builder.yml` packages the built renderer/main/preload into an x64 Windows NSIS target. Packaging does not depend on a Vite dev server and excludes the development provisioning tool. CI validates an unsigned Windows artifact. Production code signing remains an explicit external release-credential step.
 
-## Unresolved product invariant
+## Delivery and Business Day invariant
 
-The approved product contract still permits Delivery to become DONE when it leaves the restaurant and later become RETURNED for Delivery Failed. End Day may close while that DONE order is still considered final. The repository does **not** invent a new state or alter End Day semantics; see `docs/adr/0011-delivery-after-close-product-decision-blocker.md`.
+New configured delivery orders remain ACTIVE when dispatched and recognize revenue only when marked DONE after settlement. An unresolved ACTIVE delivery prevents End Day; a failed dispatch uses the recorded return/failure workflow. A closed day is never implicitly reopened or changed. Legacy already-settled orders retain their earlier accounting contract; see `docs/OPERATIONS_SYNC_HTTP_V1.md` and ADR 0011 for historical context.

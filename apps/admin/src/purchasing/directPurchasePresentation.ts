@@ -138,6 +138,20 @@ export function paymentLabel(purchase: DirectPurchase): string {
   return purchase.paidMinor > 0 ? 'Partially paid' : 'Unpaid';
 }
 
+export function paymentStatusClass(purchase: DirectPurchase): string {
+  switch (paymentLabel(purchase)) {
+    case 'Cancelled':
+      return 'is-cancelled';
+    case 'Paid':
+      return 'is-paid';
+    case 'Unpaid':
+    case 'Partially paid':
+      return 'is-due';
+    default:
+      return '';
+  }
+}
+
 export function purchaseMoney(minor: number | null): string {
   if (minor === null || !Number.isFinite(minor)) return '—';
   if (Number.isSafeInteger(minor))

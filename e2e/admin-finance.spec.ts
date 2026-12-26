@@ -1,5 +1,6 @@
 import { capturePremiumScreenshot, premiumVisualViewports } from './premiumVisualEvidence';
 import { expect, test, type Page } from '@playwright/test';
+import { contrast, resolvedColor } from './worker-system-color-assertions';
 
 const fixtureDate = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Africa/Cairo',
@@ -98,6 +99,8 @@ async function mockFinance(
     physicalCount?: boolean;
     pendingMoney?: boolean;
     retryTransfer?: boolean;
+    cashVarianceMinor?: number;
+    digitalVarianceMinor?: number;
   } = {},
 ) {
   const postedCommands: Array<Record<string, unknown>> = [];
@@ -272,11 +275,19 @@ async function mockFinance(
     } else if (view === 'owner-summary') {
       data = { summaries: [] };
     } else if (view === 'daily-close') {
+      const cashDelta = dayStatus === 'CLOSED' ? (options.cashVarianceMinor ?? -500) : 0;
+      const digitalDelta = dayStatus === 'CLOSED' ? (options.digitalVarianceMinor ?? 0) : 0;
       const variance = {
         count: dayStatus === 'CLOSED' ? 1 : 0,
-        shortfallMinor: dayStatus === 'CLOSED' ? 500 : 0,
-        surplusMinor: 0,
-        signedMinor: dayStatus === 'CLOSED' ? -500 : 0,
+        shortfallMinor: Math.max(-cashDelta, 0) + Math.max(-digitalDelta, 0),
+        surplusMinor: Math.max(cashDelta, 0) + Math.max(digitalDelta, 0),
+        signedMinor: cashDelta + digitalDelta,
+      };
+      const cashVariance = {
+        count: variance.count,
+        shortfallMinor: Math.max(-cashDelta, 0),
+        surplusMinor: Math.max(cashDelta, 0),
+        signedMinor: cashDelta,
       };
       data = {
         ok: true,
@@ -313,18 +324,43 @@ async function mockFinance(
               },
             ],
             cashExpectedMinor: dayStatus === 'CLOSED' ? 73000 : null,
-            cashActualMinor: dayStatus === 'CLOSED' ? 72500 : null,
-            cashVarianceMinor: dayStatus === 'CLOSED' ? -500 : null,
-            reconciliation: null,
+            cashActualMinor: dayStatus === 'CLOSED' ? 73000 + cashDelta : null,
+            cashVarianceMinor: dayStatus === 'CLOSED' ? cashDelta : null,
+            reconciliation:
+              dayStatus === 'CLOSED'
+                ? {
+                    countedAt: fixtureDate + 'T16:00:00Z',
+                    lines: [
+                      {
+                        paymentMethodId: cashAccountId,
+                        label: 'Cash',
+                        logicType: 'CASH',
+                        expectedMinor: 73000,
+                        actualMinor: 73000 + cashDelta,
+                        varianceMinor: cashDelta,
+                        reason: cashDelta ? 'Physical count difference' : null,
+                      },
+                      {
+                        paymentMethodId: bankAccountId,
+                        label: 'InstaPay',
+                        logicType: 'DIGITAL',
+                        expectedMinor: 47000,
+                        actualMinor: 47000 + digitalDelta,
+                        varianceMinor: digitalDelta,
+                        reason: digitalDelta ? 'Transfer count difference' : null,
+                      },
+                    ],
+                  }
+                : null,
             financialFinalized: false,
           },
         ],
         variance: { lifetime: variance, selectedRange: variance, today: variance, week: variance },
         cashVariance: {
-          lifetime: variance,
-          selectedRange: variance,
-          today: variance,
-          week: variance,
+          lifetime: cashVariance,
+          selectedRange: cashVariance,
+          today: cashVariance,
+          week: cashVariance,
         },
       };
     } else if (view === 'daily-close-orders') {
@@ -549,9 +585,65 @@ test('Daily Close uses exact split-payment method counts, opens linked orders, n
   await expect(page.getByRole('navigation', { name: 'Finance sections' })).toBeHidden();
   await expect(page.locator('.admin-mobile-tabs')).toBeHidden();
   await expect(page.getByText('Counted cash')).toBeVisible();
-  await expect(page.getByText('EGP 725.00')).toBeVisible();
+  await expect(page.getByText('EGP 725.00').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Close Business Day' })).toHaveCount(0);
   expect(posts).toHaveLength(0);
+});
+for (const theme of ['light', 'dark'] as const) {
+  test(`Daily Close signed variance colors and labels ${theme}`, async ({ page }) => {
+    const viewport = theme === 'light' ? { width: 390, height: 844 } : { width: 1440, height: 900 };
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await mockFinance(page, 'CLOSED', { cashVarianceMinor: 500, digitalVarianceMinor: -500 });
+    await page.goto('/finance/reconciliation');
+    const grid = page.getByLabel('All payment method variances');
+    const negative = grid.locator('[data-variance="negative"]');
+    const positive = grid.locator('[data-variance="positive"]');
+    await expect(negative).toHaveText('EGP -5.00');
+    await expect(positive).toHaveText('EGP +5.00');
+    await expect(grid.locator('[data-variance="neutral"]')).toHaveCount(2);
+    await expect(negative).toHaveCSS(
+      'color',
+      theme === 'light' ? 'rgb(180, 35, 24)' : 'rgb(240, 107, 97)',
+    );
+    await expect(positive).toHaveCSS(
+      'color',
+      theme === 'light' ? 'rgb(29, 104, 69)' : 'rgb(131, 208, 166)',
+    );
+    await expect(grid.locator('[data-variance="neutral"]').first()).toHaveCSS(
+      'color',
+      theme === 'light' ? 'rgb(24, 26, 25)' : 'rgb(244, 247, 245)',
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    const surface = await resolvedColor(page, 'var(--tux-surface-panel)');
+    for (const locator of [negative, positive, grid.locator('[data-variance="neutral"]').first()]) {
+      const color = await locator.evaluate((node) => getComputedStyle(node).color);
+      expect(contrast(color, surface)).toBeGreaterThanOrEqual(4.5);
+    }
+    await capturePremiumScreenshot(page, `finance-variance-${theme}`);
+    await page.screenshot({ path: `test-results/finance-variance-${theme}.png`, fullPage: true });
+    await page.getByRole('button', { name: /InstaPay 2 orders/ }).click();
+    const facts = page.locator('.tux-finance-cash-detail');
+    await expect(facts.locator('[data-variance="positive"]').first()).toHaveText('EGP +5.00');
+    await expect(facts.locator('[data-variance="negative"]')).toHaveText('EGP -5.00');
+    await expect(page.locator('.admin-detail-panel__content')).toHaveCSS('animation-name', 'none');
+    await capturePremiumScreenshot(page, `finance-variance-detail-${theme}`);
+    await page.screenshot({
+      path: `test-results/finance-variance-detail-${theme}.png`,
+      fullPage: true,
+    });
+  });
+}
+test('Daily Close remains signed and distinguishable in forced colors', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  await mockFinance(page, 'CLOSED', { cashVarianceMinor: 500, digitalVarianceMinor: -500 });
+  await page.goto('/finance/reconciliation');
+  const grid = page.getByLabel('All payment method variances');
+  await expect(grid.locator('[data-variance="negative"]')).toHaveText('EGP -5.00');
+  await expect(grid.locator('[data-variance="positive"]')).toHaveText('EGP +5.00');
+  await expect(grid.locator('[data-variance="neutral"]')).toHaveCount(2);
 });
 test('expense history includes linked purchases and salaries without reposting', async ({
   page,

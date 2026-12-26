@@ -41,6 +41,16 @@ describe('Admin Round 2 shared visual contract', () => {
     );
   });
 
+  it('keeps panel and dialog arrival motion short and conditional on reduced-motion preference', () => {
+    const overlay = source('apps/admin/src/styles/hardening.css');
+    const panel = source('apps/admin/src/components/layout/ResponsiveMasterDetail.css');
+    expect(overlay).toMatch(
+      /@media \(prefers-reduced-motion: no-preference\)[\s\S]*?\.admin-dialog\[open\] \.admin-dialog__surface\s*\{[^}]*animation:[^;]*200ms/,
+    );
+    expect(panel).toMatch(
+      /@media \(prefers-reduced-motion: no-preference\)[\s\S]*?\.admin-detail-panel__content[^}]*animation:[^;]*180ms/,
+    );
+  });
   it('uses vertical phone lists and one inset shared dialog surface', () => {
     const hardening = source('apps/admin/src/styles/hardening.css');
 

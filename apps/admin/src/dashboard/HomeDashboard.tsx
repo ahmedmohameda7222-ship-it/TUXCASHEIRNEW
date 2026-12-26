@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { AdminHomeSnapshot } from '@tux/admin-contracts';
-import { ChevronRight, RefreshCw } from 'lucide-react';
+import { ChartNoAxesColumn, ChevronRight, RefreshCw, Store, TriangleAlert } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { EmptyState, ErrorState } from '../components/feedback/AdminStates';
@@ -213,7 +213,10 @@ export function HomeDashboard() {
                 aria-busy="true"
                 aria-label="Loading Home"
               >
-                <h2>Sales today</h2>
+                <h2>
+                  <ChartNoAxesColumn size={20} aria-hidden="true" />
+                  Sales today
+                </h2>
                 <p role="status">Loading today's activity…</p>
                 <div className="tux-home-facts" aria-hidden="true">
                   <div className="tux-home-skeleton" />
@@ -227,6 +230,7 @@ export function HomeDashboard() {
                   <div className="tux-home-heading">
                     <div>
                       <h2>
+                        <ChartNoAxesColumn size={20} aria-hidden="true" />
                         {data.day && data.day.date !== data.today
                           ? 'Current business day'
                           : 'Sales today'}
@@ -306,7 +310,10 @@ export function HomeDashboard() {
                 </section>
                 <section className="tux-home-card tux-home-attention" aria-label="Needs attention">
                   <div className="tux-home-heading">
-                    <h2>Needs attention</h2>
+                    <h2>
+                      <TriangleAlert size={20} aria-hidden="true" />
+                      Needs attention
+                    </h2>
                     {actionable.length + Number(previousOpen) > 0 ? (
                       <span className="tux-home-attention-count">
                         {actionable.length + Number(previousOpen)}
@@ -347,7 +354,10 @@ export function HomeDashboard() {
             {(canRestaurant || canStaff) && shopId ? (
               <section className="tux-home-card tux-home-restaurant" aria-label="Restaurant">
                 <div className="tux-home-heading">
-                  <h2>Restaurant</h2>
+                  <h2>
+                    <Store size={20} aria-hidden="true" />
+                    Restaurant
+                  </h2>
                   {canRestaurant ? (
                     <button
                       type="button"

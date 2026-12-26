@@ -129,6 +129,7 @@ for (const viewport of [
     await page.goto('/');
     const sales = page.getByRole('region', { name: 'Sales today' });
     await expect(sales).toBeVisible();
+    await expect(sales.locator('h2 svg[aria-hidden=true]')).toHaveCount(1);
     await expect(sales.getByText('EGP 1,550.00')).toBeVisible();
     await expect(sales.getByText('Cash', { exact: true })).toBeVisible();
     await expect(sales.getByText('InstaPay', { exact: true })).toBeVisible();
