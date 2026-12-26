@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { shouldApplyRemoteMutation, type RemoteTableMutation } from './remoteMaterializer';
 
-const reviewedDomainSha = 'f26b4eb040050226412668d84461dd4697d1069b';
-const reviewedMaterializerSha = 'cccefb47726a11b61aafae0092cd4d1b0f374a67';
+const reviewedDomainSha = '61c6c03c83973b153f36736fde76b5a91723b6a5';
+const reviewedMaterializerSha = '61c6c03c83973b153f36736fde76b5a91723b6a5';
 const rawBase = 'https://raw.githubusercontent.com/ahmedmohameda7222-ship-it/TUXCASHEIRNEW/';
 
 describe('operations-sync deployment dependency provenance', () => {
