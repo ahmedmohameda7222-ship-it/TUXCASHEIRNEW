@@ -65,17 +65,18 @@ describe('configured receipt rendering', () => {
 
     const html = renderOrderReceiptHtml(configured);
     expect(html).toContain('TUX Maadi');
-    expect(html).toContain('Order MD-42');
+    expect(html).toContain('Order No: <strong>MD-42</strong>');
     expect(html).toContain('Road 9');
     expect(html).toContain('+201000000000');
     expect(html).toContain('Thank you');
-    expect(html).not.toContain('Order #42');
+    expect(html).not.toContain('Order No: <strong>#42</strong>');
   });
 
   it('keeps explicit legacy fallback for orders created before receipt snapshots existed', () => {
     const html = renderOrderReceiptHtml(baseOrder);
-    expect(html).toContain('<h1>TUX</h1>');
-    expect(html).toContain('Order #42');
-    expect(html).toContain('Saved locally before printing');
+    expect(html).toContain('TUX — Burger Truck');
+    expect(html).toContain('Order No: <strong>#42</strong>');
+    expect(html).not.toContain('Saved locally before printing');
+    expect(html).toContain('El-Saada St – Zahraa El-Maadi');
   });
 });

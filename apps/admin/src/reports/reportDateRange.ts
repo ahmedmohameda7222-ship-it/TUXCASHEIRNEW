@@ -26,15 +26,17 @@ export function cairoReportToday(now: Date = new Date()): string {
   return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
-/** Calendar date arithmetic, inclusive of the selected Cairo day. */
-export function reportDatePreset(
-  toDate: string,
-  inclusiveDays: 1 | 7 | 30,
-): { fromDate: string; toDate: string } {
-  const end = exactIsoDate(toDate);
+export type SimpleReportPeriod = 'today' | 'week' | 'month' | 'year' | 'custom';
+/** Current Cairo calendar period, never future dates. */
+export function simpleReportPeriod(
+  period: Exclude<SimpleReportPeriod, 'custom'>,
+  today = cairoReportToday(),
+) {
+  const end = exactIsoDate(today);
   if (end === null) throw new Error('invalid_report_date_preset');
-  return {
-    fromDate: new Date(end - (inclusiveDays - 1) * DAY_MS).toISOString().slice(0, 10),
-    toDate,
-  };
+  const start = new Date(end);
+  if (period === 'week') start.setUTCDate(start.getUTCDate() - start.getUTCDay());
+  if (period === 'month') start.setUTCDate(1);
+  if (period === 'year') start.setUTCMonth(0, 1);
+  return { fromDate: start.toISOString().slice(0, 10), toDate: today };
 }

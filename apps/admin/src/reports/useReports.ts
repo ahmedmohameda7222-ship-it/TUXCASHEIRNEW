@@ -1,10 +1,8 @@
 import type { AdminReportArea, ReportDrilldown } from '@tux/admin-contracts';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 
 import { useAdminSession } from '../auth/useAdminSession';
-import { AdminApiError, adminFetch } from '../lib/adminApi';
-import { createRetainedCommandIds } from '../lib/retainedCommandIds';
+import { adminFetch } from '../lib/adminApi';
 import { validReportDateRange } from './reportDateRange';
 
 export type ReportFact = {
@@ -85,33 +83,6 @@ export type ReportFilters = {
   readonly context?: ReportContext;
   readonly offset: number;
 };
-export type ReportConfigDraft =
-  | {
-      readonly type: 'report.view.save';
-      readonly shopId: string;
-      readonly id: string | null;
-      readonly expectedVersion: number;
-      readonly name: string;
-      readonly reportArea: AdminReportArea;
-      readonly filters: Readonly<Record<string, unknown>>;
-      readonly layout: Readonly<Record<string, unknown>>;
-    }
-  | {
-      readonly type: 'report.view.delete';
-      readonly shopId: string;
-      readonly id: string;
-      readonly expectedVersion: number;
-    }
-  | {
-      readonly type: 'report.target.set';
-      readonly shopId: string;
-      readonly metric: ReportTargetRow['metric'];
-      readonly periodStart: string;
-      readonly periodEnd: string;
-      readonly targetValue: number;
-      readonly expectedVersion: number;
-    };
-
 export const REPORT_CONFIG_STALE_TIME_MS = 5 * 60_000;
 export const REPORT_FILTER_OPTIONS_STALE_TIME_MS = 15 * 60_000;
 
@@ -122,12 +93,10 @@ export function useReports(
   configEnabled = true,
 ) {
   const session = useAdminSession();
-  const cache = useQueryClient();
   const namespace =
     session.state.status === 'authenticated'
       ? `${session.state.session.principal.businessId}:${session.state.session.principal.employeeId}`
       : 'unauthenticated';
-  const commandIds = useMemo(() => createRetainedCommandIds(namespace), [namespace]);
   const reportQuery = useQuery({
     queryKey: ['admin', 'reports', namespace, 'report', shopId, filters],
     enabled:
@@ -169,30 +138,5 @@ export function useReports(
         options: Readonly<Record<string, readonly { id: string; label: string }[]>>;
       }>(`/api/admin/reports?view=filter-options&shopId=${encodeURIComponent(shopId!)}`),
   });
-  const command = useMutation({
-    mutationFn: async (draft: ReportConfigDraft) => {
-      if (session.state.status !== 'authenticated') throw new Error('session_required');
-      const scope = draft.type;
-      const commandId = commandIds.forIntent(scope, draft);
-      try {
-        const result = await adminFetch<{ ok: true; id: string; version: number }>(
-          '/api/admin/reports',
-          { method: 'POST', body: JSON.stringify({ ...draft, commandId }) },
-          session.state.session.csrfToken,
-        );
-        commandIds.complete(scope, draft);
-        return result;
-      } catch (error) {
-        if (error instanceof AdminApiError && error.status < 500) {
-          commandIds.complete(scope, draft);
-        }
-        throw error;
-      }
-    },
-    onSuccess: async () =>
-      cache.invalidateQueries({
-        queryKey: ['admin', 'reports', namespace, 'config', shopId],
-      }),
-  });
-  return { reportQuery, configQuery, optionsQuery, command };
+  return { reportQuery, configQuery, optionsQuery };
 }

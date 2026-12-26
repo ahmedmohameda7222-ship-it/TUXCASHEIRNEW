@@ -1,117 +1,166 @@
-import type { AdminReportArea } from '@tux/admin-contracts';
-import { ADMIN_REPORT_AREAS } from '@tux/admin-contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-
-import { ReportFilters } from './ReportFilters';
-import { ReportView } from './ReportView';
-import type { ReportFilters as ReportQueryFilters } from './useReports';
-
-const filters: ReportQueryFilters = {
-  area: 'sales',
-  fromDate: '2026-10-19',
-  toDate: '2026-10-25',
-  source: null,
-  shopIds: ['11111111-1111-4111-8111-111111111111'],
-  comparePrevious: false,
-  context: {},
-  offset: 0,
-};
-
-function renderPicker(area: AdminReportArea = 'sales') {
-  return renderToStaticMarkup(
-    <ReportFilters
-      value={{ ...filters, area }}
-      onChange={() => undefined}
-      onExpand={() => undefined}
-      canCompareShops={false}
-      allShopIds={filters.shopIds}
-      options={{}}
-    />,
-  );
-}
-
-describe('R1 selected report evidence presentation', () => {
-  it('titles the selected report above its canonical summary and source events', () => {
+import type {
+  SimpleSalesReport,
+  SimpleProfitReport,
+  SimpleInventoryReport,
+} from '@tux/admin-contracts';
+import { Router } from 'wouter';
+import { ReportNavigation, ReportPeriodPicker } from './ReportsPage';
+import { SimpleReportContent, quantity } from './SimpleReportContent';
+const range = { shopId: 'shop', fromDate: '2026-12-26', toDate: '2026-12-26' };
+describe('Four selected reports', () => {
+  it('exposes precisely four choices and five calendar periods', () => {
+    const nav = renderToStaticMarkup(<ReportNavigation area="sales" onChange={() => {}} />);
+    expect(nav.match(/<button /g)).toHaveLength(4);
+    for (const label of [
+      'Sales',
+      'Product Performance',
+      'Profit &amp; Costs',
+      'Inventory &amp; Purchasing',
+    ])
+      expect(nav).toContain(label);
+    expect(nav).not.toContain('Saved views');
+    expect(nav).not.toContain('Targets');
+    const controls = renderToStaticMarkup(
+      <ReportPeriodPicker period="custom" range={range} onPeriod={() => {}} onRange={() => {}} />,
+    );
+    for (const label of ['Today', 'Week', 'Month', 'Year', 'Custom'])
+      expect(controls).toContain(label);
+    expect(controls.match(/type="date"/g)).toHaveLength(2);
+  });
+  it('renders independent canonical sales groups and four authoritative summary figures', () => {
+    const group = { key: 'one', label: 'One', paidOrderCount: 2, netSalesMinor: 12345 };
+    const data: SimpleSalesReport = {
+      ...range,
+      ok: true,
+      area: 'sales',
+      netSalesMinor: 12345,
+      paidOrderCount: 2,
+      totalOrderCount: 3,
+      averageOrderMinor: 6173,
+      daily: [group],
+      hourly: [group],
+      fulfillment: [group],
+      sources: [group],
+    };
     const html = renderToStaticMarkup(
-      <ReportView
-        data={{
-          ok: true,
-          area: 'sales',
-          summary: {
-            eventCount: 1,
-            orderCount: 1,
-            totalAmountMinor: 12345,
-            totalQuantity: 2,
-            incompleteCostEvents: 0,
-            coverageNote: null,
-          },
-          rows: [],
-          nextOffset: null,
-        }}
-        filters={filters}
-        onOffset={() => undefined}
-        loading={false}
-        error={false}
-        retry={() => undefined}
+      <SimpleReportContent
+        data={data}
+        category="__all__"
+        onCategory={() => {}}
+        onSelect={() => {}}
       />,
     );
-    expect(html).toContain('Sales');
-    expect(html).toContain('Source activity');
-    expect(html).toContain('tux-report-source-card');
-    expect(html).toContain('Recorded amount');
-    expect(html).not.toContain('Employee sales leaderboard');
+    for (const label of [
+      'Daily sales',
+      'Hourly activity',
+      'Fulfillment',
+      'Order sources',
+      'EGP 123.45',
+      'Average paid order',
+      'All orders',
+      'Paid orders',
+    ])
+      expect(html).toContain(label);
   });
-});
-
-describe('R1 approved Report-First layout', () => {
-  it('starts with Choose a report and all 22 canonical reports, without question-first tiles', () => {
-    const markup = renderPicker();
-    expect(markup).toContain('Choose a report');
-    expect(markup).toContain('Quick reports');
-    expect(markup).toContain('All reports');
-    for (const area of ADMIN_REPORT_AREAS) {
-      expect(markup).toContain(`value="${area}"`);
-    }
-    expect(markup).not.toContain('What would you like to know');
-  });
-
-  it('places source filtering inside the compact Filter disclosure and provides responsive date and shop anchors', () => {
-    const markup = renderPicker();
-    expect(markup).toContain('tux-report-date-start');
-    expect(markup).toContain('tux-report-date-end');
-    expect(markup).toContain('tux-report-shop');
-    expect(markup.indexOf('Order source')).toBeGreaterThan(markup.indexOf('<details'));
-  });
-
-  it('does not offer an order source filter for profit, where shared costs cannot be allocated by source', () => {
-    expect(renderPicker('profit')).not.toContain('Order source');
-    expect(renderPicker('expenses')).not.toContain('Order source');
-    expect(renderPicker('sales')).toContain('Order source');
-  });
-
-  it('offers every authorized shop instead of limiting Owner to only the first shop', () => {
-    const markup = renderToStaticMarkup(
-      <ReportFilters
-        value={{ ...filters, shopIds: ['shop-one'] }}
-        onChange={() => undefined}
-        onExpand={() => undefined}
-        canCompareShops
-        allShopIds={['shop-one', 'shop-two']}
-        shopNames={{ 'shop-one': 'Maadi', 'shop-two': 'Zamalek' }}
-        options={{}}
+  it('renders no false sales drill actions when orders permission is unavailable', () => {
+    const group = { key: 'one', label: 'One', paidOrderCount: 1, netSalesMinor: 12345 };
+    const data: SimpleSalesReport = {
+      ...range,
+      ok: true,
+      area: 'sales',
+      netSalesMinor: 12345,
+      paidOrderCount: 1,
+      totalOrderCount: 2,
+      averageOrderMinor: 12345,
+      daily: [group],
+      hourly: [group],
+      fulfillment: [group],
+      sources: [group],
+    };
+    const html = renderToStaticMarkup(
+      <SimpleReportContent
+        data={data}
+        category="__all__"
+        onCategory={() => {}}
+        onSelect={() => {}}
+        canDrillOrders={false}
       />,
     );
-    expect(markup).toContain('value="shop-two"');
-    expect(markup).toContain('Zamalek');
+    expect(html).not.toContain('<button');
+    expect(html).toContain('EGP 123.45');
   });
-
-  it('offers fast Cairo date presets and an explicit reset without losing report selection', () => {
-    const markup = renderPicker('refunds');
-    expect(markup).toContain('Today');
-    expect(markup).toContain('7 days');
-    expect(markup).toContain('30 days');
-    expect(markup).toContain('Reset');
-    expect(markup).toContain('value="refunds" selected');
+  it('does not silently turn unknown costs into zero profit', () => {
+    const data: SimpleProfitReport = {
+      ...range,
+      ok: true,
+      area: 'profit',
+      netSalesMinor: 12345,
+      cogsMinor: null,
+      grossProfitMinor: null,
+      salariesPaidMinor: 3000,
+      wasteCostMinor: null,
+      otherExpensesMinor: 2000,
+      operatingProfitMinor: null,
+      missingCostCount: 1,
+      expenseBreakdown: [],
+    };
+    const html = renderToStaticMarkup(
+      <Router ssrPath="/reports">
+        <SimpleReportContent
+          data={data}
+          category="__all__"
+          onCategory={() => {}}
+          onSelect={() => {}}
+        />
+      </Router>,
+    );
+    expect(html).toContain('Unavailable');
+    expect(html).toContain('incomplete costs');
+    expect(html).toContain('Estimated operating profit');
+    expect(html).toContain('Estimated operating margin');
+    expect(html).toContain('paid salaries and recorded costs');
+    expect(html).not.toContain('EGP 0.00');
+  });
+  it('keeps normalized units per item, not aggregate incompatible quantities', () => {
+    const data: SimpleInventoryReport = {
+      ...range,
+      ok: true,
+      area: 'inventory-consumption',
+      consumedCostMinor: null,
+      purchaseValueMinor: 3000,
+      wasteCostMinor: null,
+      missingCostCount: 1,
+      rows: [
+        {
+          inventoryItemId: 'raw',
+          name: 'Beef',
+          unit: 'kg',
+          usedMicros: 2250000,
+          consumedCostMinor: null,
+          purchasedMicros: 5000000,
+          purchaseValueMinor: 3000,
+          wasteMicros: 500000,
+          wasteCostMinor: null,
+          previousPriceMinor: 600,
+          latestPriceMinor: 650,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <SimpleReportContent
+        data={data}
+        category="__all__"
+        onCategory={() => {}}
+        onSelect={() => {}}
+      />,
+    );
+    expect(html).toContain('2.25 kg');
+    expect(quantity(10_000_000, 'piece')).toBe('10 pcs');
+    expect(quantity(1_000_000, 'piece')).toBe('1 pc');
+    expect(html).toContain('5 kg');
+    expect(html).toContain('0.5 kg');
+    expect(html).toContain('Unavailable');
   });
 });

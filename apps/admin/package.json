@@ -14,7 +14,9 @@
     "@tanstack/react-query": "^5.90.21",
     "@tux/admin-contracts": "*",
     "@tux/domain": "*",
+    "bidi-js": "1.1.0",
     "lucide-react": "^0.545.0",
+    "pdfkit": "0.21.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "sonner": "^2.0.7",
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.14",
+    "@types/pdfkit": "0.17.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.4",
