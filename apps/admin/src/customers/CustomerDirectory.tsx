@@ -1,14 +1,12 @@
-import type { AdminCustomerSummary } from '@tux/admin-contracts';
+import type { CustomerDirectoryEntry } from '@tux/admin-contracts';
 import { useMemo, useState } from 'react';
 
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 
-type Segment = AdminCustomerSummary['segments'][number];
-type LoyaltyFilter = 'all' | 'points' | 'none';
 type DirectorySort = 'name' | 'orders' | 'recent';
 const PAGE_SIZE = 10;
 
-function customerName(customer: AdminCustomerSummary): string {
+function customerName(customer: CustomerDirectoryEntry): string {
   return customer.displayName?.trim() || 'Unnamed customer';
 }
 
@@ -39,6 +37,7 @@ function dateText(date: string | null): string {
         day: '2-digit',
         month: 'short',
         year: 'numeric',
+        timeZone: 'Africa/Cairo',
       });
 }
 
@@ -53,7 +52,7 @@ export function CustomerDirectory({
   error,
   onRetry,
 }: {
-  customers: readonly AdminCustomerSummary[];
+  customers: readonly CustomerDirectoryEntry[];
   selectedId: string | null;
   query: string;
   onQueryChange(value: string): void;
@@ -63,30 +62,20 @@ export function CustomerDirectory({
   error: boolean;
   onRetry(): void;
 }) {
-  const [segment, setSegment] = useState<Segment | 'all'>('all');
-  const [loyalty, setLoyalty] = useState<LoyaltyFilter>('all');
   const [sort, setSort] = useState<DirectorySort>('name');
   const [page, setPage] = useState(0);
-  const segments = useMemo(() => {
-    const names = customers.flatMap((customer) => customer.segments);
-    return [...new Set(names)].sort((a, b) => a.localeCompare(b));
-  }, [customers]);
-  const filtered = useMemo(() => {
-    const matches = customers.filter((customer) => {
-      if (segment !== 'all' && !customer.segments.includes(segment)) return false;
-      if (loyalty === 'points' && customer.loyaltyBalance <= 0) return false;
-      if (loyalty === 'none' && customer.loyaltyBalance > 0) return false;
-      return true;
-    });
-    return matches.sort((a, b) => {
-      const nameDifference = customerName(a).localeCompare(customerName(b));
-      if (sort === 'orders') return b.orderCount - a.orderCount || nameDifference;
-      if (sort === 'recent') {
-        return (b.lastOrderAt ?? '').localeCompare(a.lastOrderAt ?? '') || nameDifference;
-      }
-      return nameDifference || a.id.localeCompare(b.id);
-    });
-  }, [customers, segment, loyalty, sort]);
+  const filtered = useMemo(
+    () =>
+      [...customers].sort((a, b) => {
+        const nameDifference = customerName(a).localeCompare(customerName(b));
+        if (sort === 'orders') return b.orderCount - a.orderCount || nameDifference;
+        if (sort === 'recent') {
+          return (b.lastOrderAt ?? '').localeCompare(a.lastOrderAt ?? '') || nameDifference;
+        }
+        return nameDifference || a.id.localeCompare(b.id);
+      }),
+    [customers, sort],
+  );
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
   const start = currentPage * PAGE_SIZE;
@@ -109,33 +98,6 @@ export function CustomerDirectory({
           />
         </label>
         <select
-          aria-label="All segments (loaded results)"
-          value={segment}
-          onChange={(event) => {
-            setPage(0);
-            setSegment(event.currentTarget.value as Segment | 'all');
-          }}
-        >
-          <option value="all">All segments</option>
-          {segments.map((value) => (
-            <option value={value} key={value}>
-              {value}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="All loyalty (loaded results)"
-          value={loyalty}
-          onChange={(event) => {
-            setPage(0);
-            setLoyalty(event.currentTarget.value as LoyaltyFilter);
-          }}
-        >
-          <option value="all">All loyalty</option>
-          <option value="points">With points</option>
-          <option value="none">No points</option>
-        </select>
-        <select
           aria-label="Sort loaded customers"
           value={sort}
           onChange={(event) => {
@@ -148,17 +110,15 @@ export function CustomerDirectory({
           <option value="recent">Last order</option>
         </select>
       </div>
-      <p className="admin-customers-directory__scope">
-        Filters and sorting apply to loaded customers only.
-        {fetching && !loading ? ' Updating…' : null}
-      </p>
+      {fetching && !loading ? (
+        <p className="admin-customers-directory__scope" role="status">
+          Updating…
+        </p>
+      ) : null}
       <div className="admin-customers-directory__columns" aria-hidden="true">
-        <span>Name</span>
-        <span>Phone</span>
+        <span>Customer</span>
         <span>Orders</span>
-        <span>Total spent</span>
-        <span>Loyalty</span>
-        <span>Segment</span>
+        <span>Completed order value</span>
         <span>Last order</span>
       </div>
       {loading ? <LoadingState title="Loading customers" /> : null}
@@ -174,11 +134,6 @@ export function CustomerDirectory({
       ) : null}
       {!loading && !error && customers.length === 0 ? (
         <EmptyState title="No matching customers" description="Try another name or phone number." />
-      ) : null}
-      {!loading && !error && customers.length > 0 && filtered.length === 0 ? (
-        <p className="admin-customers-directory__empty">
-          No customers match these loaded-data filters.
-        </p>
       ) : null}
       {!loading && !error
         ? rows.map((customer) => (
@@ -200,16 +155,14 @@ export function CustomerDirectory({
                   <small>{customer.normalizedPhone}</small>
                 </span>
               </span>
-              <span className="admin-customer-row__phone">{customer.normalizedPhone}</span>
               <span className="admin-customer-row__orders">
                 <strong>{customer.orderCount}</strong>
                 <small> orders</small>
               </span>
               <span className="admin-customer-row__spend">
-                {moneyFromMinor(customer.lifetimeSpendMinor)}
+                <small className="admin-customer-row__spend-label">Completed value: </small>
+                {moneyFromMinor(customer.completedOrderValueMinor)}
               </span>
-              <span className="admin-customer-row__loyalty">{customer.loyaltyBalance} pts</span>
-              <span className="admin-customer-row__segment">{customer.segments[0] ?? '—'}</span>
               <span className="admin-customer-row__last">{dateText(customer.lastOrderAt)}</span>
             </button>
           ))
@@ -221,25 +174,27 @@ export function CustomerDirectory({
             {' of '}
             {filtered.length} loaded customers
           </span>
-          <div className="admin-customers-directory__pager">
-            <button
-              type="button"
-              aria-label="Previous loaded customer page"
-              disabled={currentPage === 0}
-              onClick={() => setPage((value) => Math.max(0, value - 1))}
-            >
-              ‹
-            </button>
-            <span aria-label="Loaded customer page">{currentPage + 1}</span>
-            <button
-              type="button"
-              aria-label="Next loaded customer page"
-              disabled={currentPage >= totalPages - 1}
-              onClick={() => setPage((value) => Math.min(totalPages - 1, value + 1))}
-            >
-              ›
-            </button>
-          </div>
+          {totalPages > 1 ? (
+            <div className="admin-customers-directory__pager">
+              <button
+                type="button"
+                aria-label="Previous loaded customer page"
+                disabled={currentPage === 0}
+                onClick={() => setPage((value) => Math.max(0, value - 1))}
+              >
+                ‹
+              </button>
+              <span aria-label="Loaded customer page">{currentPage + 1}</span>
+              <button
+                type="button"
+                aria-label="Next loaded customer page"
+                disabled={currentPage >= totalPages - 1}
+                onClick={() => setPage((value) => Math.min(totalPages - 1, value + 1))}
+              >
+                ›
+              </button>
+            </div>
+          ) : null}
         </footer>
       ) : null}
     </section>

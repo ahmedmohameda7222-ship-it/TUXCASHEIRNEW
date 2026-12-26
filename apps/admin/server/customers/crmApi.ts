@@ -20,7 +20,7 @@ import {
 import { readAdminSessionToken } from '../session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 import { createCrmService } from './crmService.js';
-import { createCrmStore } from './crmStore.js';
+import { createCrmStore, readCustomerDirectory, readCustomerProfile } from './crmStore.js';
 
 const uuidSchema = z.string().uuid();
 const commandIdSchema = z.string().trim().min(1).max(160);
@@ -233,6 +233,35 @@ export async function handleCrmRequest(
       const shopId = uuidSchema.parse(url.searchParams.get('shopId'));
       const context = await loadContext(request, client, false);
       switch (url.searchParams.get('view')) {
+        case 'directory':
+          requirePermission(context.principal, 'customers.view', shopId);
+          sendJson(response, 200, {
+            customers: await readCustomerDirectory(client, {
+              businessId: context.principal.businessId,
+              shopId,
+              query: url.searchParams.get('q') ?? '',
+            }),
+          });
+          return;
+        case 'profile': {
+          requirePermission(context.principal, 'customers.view', shopId);
+          const customerId = uuidSchema.parse(url.searchParams.get('customerId'));
+          const customer = await readCustomerProfile(client, {
+            businessId: context.principal.businessId,
+            shopId,
+            customerId,
+          });
+          if (!customer) {
+            sendJson(response, 404, { error: 'customer_not_found' });
+            return;
+          }
+          sendJson(response, 200, {
+            customer: context.principal.permissions.includes('orders.view')
+              ? customer
+              : { ...customer, orders: [] },
+          });
+          return;
+        }
         case 'customers':
           sendJson(response, 200, {
             customers: await service.listCustomers(

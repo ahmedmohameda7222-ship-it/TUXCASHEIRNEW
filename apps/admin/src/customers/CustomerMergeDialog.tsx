@@ -1,4 +1,4 @@
-import type { AdminCustomerDetail, AdminCustomerSummary } from '@tux/admin-contracts';
+import type { CustomerProfile, CustomerDirectoryEntry } from '@tux/admin-contracts';
 import { useMemo, useState } from 'react';
 
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
@@ -19,14 +19,8 @@ function CustomerSnapshot({
 }: {
   label: string;
   customer: Pick<
-    AdminCustomerSummary,
-    | 'displayName'
-    | 'normalizedPhone'
-    | 'orderCount'
-    | 'lifetimeSpendMinor'
-    | 'loyaltyBalance'
-    | 'lastOrderAt'
-    | 'segments'
+    CustomerDirectoryEntry,
+    'displayName' | 'normalizedPhone' | 'orderCount' | 'completedOrderValueMinor' | 'lastOrderAt'
   >;
 }) {
   return (
@@ -37,18 +31,14 @@ function CustomerSnapshot({
       <dl>
         <dt>Orders</dt>
         <dd>{customer.orderCount}</dd>
-        <dt>Lifetime spend</dt>
-        <dd>{money(customer.lifetimeSpendMinor)}</dd>
-        <dt>Loyalty balance</dt>
-        <dd>{customer.loyaltyBalance} points</dd>
+        <dt>Completed order value</dt>
+        <dd>{money(customer.completedOrderValueMinor)}</dd>
         <dt>Last order</dt>
         <dd>
           {customer.lastOrderAt
             ? new Date(customer.lastOrderAt).toLocaleDateString()
             : 'No orders yet'}
         </dd>
-        <dt>Customer groups</dt>
-        <dd>{customer.segments.length > 0 ? customer.segments.join(', ') : 'None'}</dd>
       </dl>
     </article>
   );
@@ -67,15 +57,15 @@ export function CustomerMergeDialog({
   onConfirm,
 }: {
   open: boolean;
-  survivor: AdminCustomerDetail;
-  candidates: readonly AdminCustomerSummary[];
+  survivor: CustomerProfile;
+  candidates: readonly CustomerDirectoryEntry[];
   search: string;
   loading: boolean;
   error: boolean;
   pending: boolean;
   onSearchChange(value: string): void;
   onClose(): void;
-  onConfirm(candidate: AdminCustomerSummary): void;
+  onConfirm(candidate: CustomerDirectoryEntry): void;
 }) {
   const [candidateId, setCandidateId] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -160,9 +150,8 @@ export function CustomerMergeDialog({
             <CustomerSnapshot label="Customer to merge" customer={candidate} />
           </div>
           <p>
-            The surviving customer keeps their profile. Order history, linked shop history,
-            addresses and loyalty history are preserved or transferred according to the existing
-            merge rules.
+            The surviving customer keeps their profile. Order history and saved addresses are
+            preserved under the surviving profile.
           </p>
           <label>
             <input

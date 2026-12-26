@@ -1,265 +1,132 @@
-import type { AdminCustomerDetail, AdminLoyaltyProgram } from '@tux/admin-contracts';
-import { useState, type ReactNode } from 'react';
+import type { CustomerProfile } from '@tux/admin-contracts';
+import { useState } from 'react';
+import { Link } from 'wouter';
+import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
+import { detailPath } from '../components/layout/detailRoute';
 
-import { AdminTabs } from '../components/navigation/AdminTabs';
-import { SegmentsPage } from './SegmentsPage';
-
-function money(minor: number): string {
+export function money(minor: number): string {
   if (!Number.isSafeInteger(minor)) return 'Unavailable';
-  const value = BigInt(minor);
-  const abs = value < 0n ? -value : value;
-  const pounds = new Intl.NumberFormat('en-EG').format(abs / 100n);
-  return `EGP ${value < 0n ? '-' : ''}${pounds}.${String(abs % 100n).padStart(2, '0')}`;
+  const value = BigInt(minor),
+    abs = value < 0n ? -value : value;
+  return `EGP ${value < 0n ? '-' : ''}${new Intl.NumberFormat('en-EG').format(abs / 100n)}.${String(abs % 100n).padStart(2, '0')}`;
 }
-
-function customerInitials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]!.toLocaleUpperCase())
-    .join('');
+function date(value: string | null): string {
+  if (!value) return '—';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime())
+    ? '—'
+    : new Intl.DateTimeFormat('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'Africa/Cairo',
+      }).format(parsed);
 }
-
-function loyaltyLabel(type: string): string {
-  const labels: Record<string, string> = {
-    EARN: 'Points earned',
-    REDEEM: 'Points redeemed',
-    MANUAL_ADJUSTMENT: 'Manual adjustment',
-    EXPIRY: 'Points expired',
-    CANCEL_COMPENSATION: 'Cancellation adjustment',
-    REFUND_COMPENSATION: 'Refund adjustment',
-    RETURN_COMPENSATION: 'Return adjustment',
-  };
-  return labels[type] ?? 'Loyalty update';
-}
-
-function orderDate(date: string | null): string {
-  return date ? new Date(date).toLocaleDateString('en-GB') : 'No orders yet';
-}
-
-type CustomerDetailSection = 'overview' | 'orders' | 'addresses' | 'loyalty' | 'history';
-
+const statusLabel = {
+  ACTIVE: 'Active',
+  DONE: 'Completed',
+  CANCELLED: 'Cancelled',
+  RETURNED: 'Returned',
+} as const;
 export function CustomerDetailPage({
   customer,
-  loyalty,
-  program = null,
   canMerge,
-  canAdjustPoints = false,
-  onClose,
+  canViewOrders,
   onMerge,
 }: {
-  customer: AdminCustomerDetail;
-  loyalty: ReactNode;
-  program?: AdminLoyaltyProgram | null;
+  customer: CustomerProfile;
   canMerge: boolean;
-  canAdjustPoints?: boolean;
-  onClose?(): void;
+  canViewOrders: boolean;
   onMerge(): void;
 }) {
-  const [section, setSection] = useState<CustomerDetailSection>('overview');
-
+  const [visible, setVisible] = useState(15);
   return (
     <article
       className="admin-customer-detail"
       aria-label={`Customer ${customer.displayName ?? customer.normalizedPhone}`}
     >
       <header className="admin-customer-detail__header">
-        <span className="admin-customer-detail__avatar" aria-hidden="true">
-          {customerInitials(customer.displayName ?? customer.normalizedPhone)}
-        </span>
-        <div className="admin-customer-detail__identity">
-          <p className="admin-entry__eyebrow">Customer profile</p>
+        <div>
           <h2>{customer.displayName ?? 'Unnamed customer'}</h2>
-          <p>{customer.normalizedPhone}</p>
+          <a href={`tel:${customer.normalizedPhone}`}>{customer.normalizedPhone}</a>
+          <p className="admin-customer-muted admin-customer-last-order">
+            Last order: {date(customer.lastOrderAt)}
+          </p>
         </div>
-        {onClose ? (
-          <button
-            className="admin-customer-detail__close"
-            type="button"
-            aria-label="Close customer profile"
-            onClick={onClose}
-          >
-            ×
+        {canMerge ? (
+          <button type="button" className="admin-secondary-button" onClick={onMerge}>
+            Merge duplicate
           </button>
         ) : null}
       </header>
-      <AdminTabs<CustomerDetailSection>
-        label="Customer detail sections"
-        value={section}
-        onChange={setSection}
-        tabs={[
+      <AdminMetricStrip
+        compact
+        label="Customer summary"
+        metrics={[
+          { id: 'orders', label: 'Orders', value: customer.orderCount },
           {
-            id: 'overview',
-            label: 'Overview',
-            content: (
-              <>
-                <dl className="admin-customer-detail__metrics">
-                  <div aria-label={`Total orders: ${customer.orderCount} orders`}>
-                    <dt>Total orders</dt>
-                    <dd>{customer.orderCount}</dd>
-                  </div>
-                  <div>
-                    <dt>Total spent</dt>
-                    <dd>{money(customer.lifetimeSpendMinor)}</dd>
-                  </div>
-                  <div>
-                    <dt>Loyalty points</dt>
-                    <dd>{customer.loyaltyBalance}</dd>
-                  </div>
-                </dl>
-                <div className="admin-customer-detail__facts">
-                  <section>
-                    <h3>Contact information</h3>
-                    <dl>
-                      <div>
-                        <dt>Phone</dt>
-                        <dd>{customer.normalizedPhone}</dd>
-                      </div>
-                      <div>
-                        <dt>Email</dt>
-                        <dd>—</dd>
-                      </div>
-                      <div>
-                        <dt>Notes</dt>
-                        <dd>—</dd>
-                      </div>
-                    </dl>
-                  </section>
-                  <section>
-                    <h3>Loyalty summary</h3>
-                    <dl>
-                      <div>
-                        <dt>Points balance</dt>
-                        <dd>{customer.loyaltyBalance} points</dd>
-                      </div>
-                      <div>
-                        <dt>Earn rate</dt>
-                        <dd>
-                          {program
-                            ? `${program.earnPointsPer100Minor} points / EGP 1`
-                            : 'Not configured'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Point value</dt>
-                        <dd>
-                          {program ? money(program.redemptionMinorPerPoint) : 'Not configured'}
-                        </dd>
-                      </div>
-                    </dl>
-                  </section>
-                </div>
-                <SegmentsPage segments={customer.segments} />
-                {canMerge || canAdjustPoints ? (
-                  <section className="admin-customer-detail__actions" aria-label="Quick actions">
-                    <h3>Quick actions</h3>
-                    <div>
-                      {canAdjustPoints ? (
-                        <button
-                          className="admin-secondary-button"
-                          type="button"
-                          onClick={() => setSection('loyalty')}
-                        >
-                          Adjust points
-                        </button>
-                      ) : null}
-                      {canMerge ? (
-                        <button className="admin-secondary-button" type="button" onClick={onMerge}>
-                          Merge customer
-                        </button>
-                      ) : null}
-                    </div>
-                  </section>
-                ) : null}
-              </>
-            ),
-          },
-          {
-            id: 'orders',
-            label: 'Orders',
-            content: (
-              <dl className="admin-customer-detail__metrics">
-                <div>
-                  <dt>All orders</dt>
-                  <dd>{customer.orderCount} orders</dd>
-                </div>
-                <div>
-                  <dt>Delivery orders</dt>
-                  <dd>{customer.deliveryOrderCount}</dd>
-                </div>
-                <div>
-                  <dt>Lifetime spend</dt>
-                  <dd>{money(customer.lifetimeSpendMinor)}</dd>
-                </div>
-                <div>
-                  <dt>Last order</dt>
-                  <dd>{orderDate(customer.lastOrderAt)}</dd>
-                </div>
-              </dl>
-            ),
-          },
-          {
-            id: 'addresses',
-            label: 'Addresses',
-            content:
-              customer.addresses.length === 0 ? (
-                <p>No saved addresses.</p>
-              ) : (
-                <ul>
-                  {customer.addresses.map((address) => (
-                    <li key={address.id}>{address.address}</li>
-                  ))}
-                </ul>
-              ),
-          },
-          {
-            id: 'loyalty',
-            label: 'Loyalty',
-            content: loyalty,
-          },
-          {
-            id: 'history',
-            label: 'History',
-            content:
-              customer.linkedShops.length === 0 ? (
-                <p>No linked shops.</p>
-              ) : (
-                <ul>
-                  {customer.linkedShops.map((shop) => (
-                    <li key={shop.shopId}>{shop.shopName}</li>
-                  ))}
-                </ul>
-              ),
+            id: 'value',
+            label: 'Completed order value',
+            value: money(customer.completedOrderValueMinor),
           },
         ]}
       />
+      <section className="admin-customer-detail__section">
+        <h3>Addresses</h3>
+        {customer.addresses.length ? (
+          <ul className="admin-customer-addresses">
+            {customer.addresses.map((address) => (
+              <li key={address.id}>{address.address}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="admin-customer-muted">No saved addresses.</p>
+        )}
+      </section>
+      <section className="admin-customer-detail__section" aria-label="Order history">
+        <h3>Order history</h3>
+        {!canViewOrders ? (
+          <p className="admin-customer-muted">Order history is not available for your access.</p>
+        ) : customer.orders.length === 0 ? (
+          <p className="admin-customer-muted">No orders yet.</p>
+        ) : (
+          <ul className="admin-customer-order-list">
+            {customer.orders.slice(0, visible).map((order) => {
+              const content = (
+                <>
+                  <span>
+                    <strong>
+                      #{order.displayOrderNo} · {order.orderType}
+                    </strong>
+                    <small>
+                      {date(order.createdAt)} · {statusLabel[order.status]}
+                    </small>
+                  </span>
+                  <strong>{money(order.totalMinor)}</strong>
+                </>
+              );
+              return (
+                <li key={order.id}>
+                  {canViewOrders ? (
+                    <Link href={detailPath('/orders', order.id)}>{content}</Link>
+                  ) : (
+                    <div>{content}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {canViewOrders && visible < customer.orders.length ? (
+          <button
+            className="admin-secondary-button"
+            type="button"
+            onClick={() => setVisible((v) => v + 15)}
+          >
+            Load more orders
+          </button>
+        ) : null}
+      </section>
     </article>
-  );
-}
-
-export function CustomerActivityPanel({ customer }: { customer: AdminCustomerDetail }) {
-  return (
-    <section className="admin-customer-detail__activity" aria-label="Recent loyalty activity">
-      <h3>Recent loyalty activity</h3>
-      {customer.loyaltyHistory.length === 0 ? (
-        <p>No loyalty activity yet.</p>
-      ) : (
-        <ul>
-          {customer.loyaltyHistory.slice(0, 5).map((event) => (
-            <li key={event.id}>
-              <span>{event.reason?.label ?? loyaltyLabel(event.eventType)}</span>
-              <strong>
-                {event.pointsDelta > 0 ? '+' : ''}
-                {event.pointsDelta} pts
-              </strong>
-              <time dateTime={event.createdAt}>
-                {new Date(event.createdAt).toLocaleDateString('en-GB')}
-              </time>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   );
 }

@@ -193,24 +193,20 @@ for (const sample of samples) {
       await page.route('**/api/admin/customers**', async (route) => {
         const view = new URL(route.request().url()).searchParams.get('view');
         const body =
-          view === 'customer'
+          view === 'profile'
             ? {
                 customer: {
                   id: recordId,
                   normalizedPhone: '+201012345678',
                   displayName: 'Mona VIP',
                   orderCount: 2,
-                  lifetimeSpendMinor: 5000,
+                  completedOrderValueMinor: 5000,
                   lastOrderAt: null,
-                  loyaltyBalance: 10,
-                  deliveryOrderCount: 0,
-                  segments: ['VIP'],
-                  linkedShops: [{ shopId, shopName: 'Authorized shop' }],
                   addresses: [],
-                  loyaltyHistory: [],
+                  orders: [],
                 },
               }
-            : view === 'customers'
+            : view === 'directory'
               ? { customers: [] }
               : view === 'loyalty-program'
                 ? { program: null }

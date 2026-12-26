@@ -1,21 +1,19 @@
-import type { AdminCustomerSummary } from '@tux/admin-contracts';
+import type { CustomerDirectoryEntry } from '@tux/admin-contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CustomerDirectory } from './CustomerDirectory';
 
-const customer: AdminCustomerSummary = {
+const customer: CustomerDirectoryEntry = {
   id: '40000000-0000-4000-8000-000000000001',
   normalizedPhone: '+201012345678',
   displayName: 'Mona Saleh',
   orderCount: 12,
-  lifetimeSpendMinor: 9007199254740990,
+  completedOrderValueMinor: 9007199254740990,
   lastOrderAt: '2026-10-12T12:00:00.000Z',
-  loyaltyBalance: 120,
-  segments: ['VIP', 'Returning'],
 };
 
-function render(customers: readonly AdminCustomerSummary[] = [customer]) {
+function render(customers: readonly CustomerDirectoryEntry[] = [customer]) {
   return renderToStaticMarkup(
     <CustomerDirectory
       customers={customers}
@@ -37,8 +35,9 @@ describe('CRM1 authoritative customer directory', () => {
     expect(html).toContain('Mona Saleh');
     expect(html).toContain('+201012345678');
     expect(html).toContain('EGP 90,071,992,547,409.90');
-    expect(html).toContain('120 pts');
-    expect(html).toContain('VIP');
+    expect(html).not.toContain('Loyalty');
+    expect(html).not.toContain('Segment');
+    expect(html.match(/\+201012345678/g)).toHaveLength(1);
     expect(html).toContain('12 Oct 2026');
     expect(html).toContain('admin-customer-row is-selected');
     expect(html).toContain('MS');
@@ -47,12 +46,12 @@ describe('CRM1 authoritative customer directory', () => {
 
   it('limits filters, sorting, and counts explicitly to server-loaded records', () => {
     const html = render();
-    expect(html).toContain('Filters and sorting apply to loaded customers only.');
+
     expect(html).toContain('1 loaded customers');
-    expect(html).toContain('All segments (loaded results)');
-    expect(html).toContain('All loyalty (loaded results)');
+    expect(html).not.toContain('All segments');
+    expect(html).not.toContain('All loyalty');
     expect(html).toContain('Sort loaded customers');
-    expect(html).toContain('disabled=""');
+    expect(html).not.toContain('Next loaded customer page');
   });
 
   it('does not fabricate a global total or rows for empty server results', () => {

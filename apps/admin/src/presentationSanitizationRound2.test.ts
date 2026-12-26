@@ -23,12 +23,4 @@ describe('Admin Round 2 presentation sanitization', () => {
       'Published versions are immutable. Restore creates a new version.',
     );
   });
-
-  it('uses an explicit friendly loyalty-event metadata layer', () => {
-    const loyalty = read('customers/LoyaltyPanel.tsx');
-    expect(loyalty).toContain('loyaltyEventLabel');
-    expect(loyalty).not.toContain(
-      "event.eventType\n                  .toLowerCase()\n                  .replaceAll('_', ' ')",
-    );
-  });
 });
