@@ -758,6 +758,76 @@ test('earlier history fetch failure preserves loaded purchase rows and supports 
   await expect(page.getByRole('button', { name: /PUR-099/ })).toBeVisible();
 });
 
+test('Purchasing uses shared actionable KPI cards with stable totals and exact matching records', async ({
+  page,
+}) => {
+  await mockDirect(page);
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 360, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/purchasing');
+    const metrics = page.getByLabel('Purchasing summary');
+    await expect(metrics).toBeVisible();
+    const recorded = metrics.getByRole('button', { name: /Recorded purchases/ });
+    const value = metrics.getByRole('button', { name: /Purchase value/ });
+    const outstanding = metrics.getByRole('button', { name: /Outstanding/i });
+    await expect(metrics).toContainText('EGP 900.00');
+    await expect(metrics).toContainText('EGP 230.00');
+    const dueCard = outstanding.locator('../..');
+    const dueAmount = await dueCard.locator('dd').boundingBox();
+    expect(dueAmount).not.toBeNull();
+    await page.mouse.click(
+      dueAmount!.x + dueAmount!.width / 2,
+      dueAmount!.y + dueAmount!.height / 2,
+    );
+    await expect(outstanding).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: /PUR-100/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /PUR-099/ })).toHaveCount(0);
+    await expect(metrics).toContainText('EGP 900.00');
+    await recorded.click();
+    await expect(recorded).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: /PUR-099/ })).toBeVisible();
+    await value.click();
+    const detail = page.getByRole('complementary', { name: 'Purchase details' });
+    await expect(detail.getByRole('heading', { name: 'Purchase value' })).toBeVisible();
+    await expect(detail).toContainText('EGP 900.00');
+    await expect(detail.getByText('Net purchase value', { exact: true })).toBeVisible();
+    await expect(detail.getByText('Supplier returns', { exact: true })).toBeVisible();
+    await expect(
+      page.getByText('Record purchases, track prices and settle supplier balances.', {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  }
+});
+
+test('Purchase value inspector can be reopened directly without requesting a pretend receipt ID', async ({
+  page,
+}) => {
+  await mockDirect(page);
+  const invalidDetailReads: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/api/admin/purchasing?')) {
+      const id = new URL(request.url()).searchParams.get('purchaseId');
+      if (id === 'purchase-value') invalidDetailReads.push(id);
+    }
+  });
+  await page.goto('/purchasing/purchase-value');
+  const detail = page.getByRole('complementary', { name: 'Purchase details' });
+  await expect(detail.getByRole('heading', { name: 'Purchase value' })).toBeVisible();
+  await expect(detail.getByText('Net purchase value', { exact: true })).toBeVisible();
+  expect(invalidDetailReads).toHaveLength(0);
+  await detail.getByRole('button', { name: 'View recorded purchases' }).click();
+  await expect(
+    page.getByLabel('Purchasing summary').getByRole('button', { name: /Recorded purchases/ }),
+  ).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('mobile purchase directory keeps search and records visible with counted advanced filter disclosure', async ({
   page,
 }, info) => {

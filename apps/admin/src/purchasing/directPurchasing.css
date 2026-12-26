@@ -15,14 +15,14 @@
   overflow: hidden;
   min-width: 0;
 }
-/* Compact purchase KPIs and normalized price comparison share a single grouped surface. */
+/* Purchase history uses a compact comparison surface. Main KPIs use AdminMetricStrip. */
 .direct-purchasing-list {
   container: direct-purchases / inline-size;
+  gap: 0;
 }
 .direct-item-history {
   container: direct-price-history / inline-size;
 }
-.direct-purchase-metrics,
 .direct-price-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -39,23 +39,19 @@
 .direct-price-comparison {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.direct-purchase-metrics > div,
 .direct-price-metrics > div {
   padding: var(--tux-space-3);
   min-width: 0;
 }
-.direct-purchase-metrics > div + div,
 .direct-price-metrics > div + div {
   border-inline-start: 1px solid var(--tux-border-subtle);
 }
-.direct-purchase-metrics dt,
 .direct-price-metrics dt {
   font-size: var(--tux-font-size-xs);
   color: var(--tux-text-secondary);
   margin: 0 0 var(--tux-space-1);
   line-height: 1.35;
 }
-.direct-purchase-metrics dd,
 .direct-price-metrics dd {
   font-size: var(--tux-font-size-xl);
   font-weight: 680;
@@ -496,27 +492,6 @@
   }
 }
 @container direct-purchases (max-width:520px) {
-  .direct-purchase-metrics {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .direct-purchase-metrics > div {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--tux-space-2);
-    padding: var(--tux-space-2) var(--tux-space-3);
-  }
-  .direct-purchase-metrics > div + div {
-    border-inline-start: 0;
-    border-top: 1px solid var(--tux-border-subtle);
-  }
-  .direct-purchase-metrics dt {
-    margin: 0;
-  }
-  .direct-purchase-metrics dd {
-    text-align: end;
-    font-size: var(--tux-font-size-lg);
-  }
   .direct-purchase-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--tux-space-2);
@@ -581,10 +556,6 @@
   .direct-purchasing-page > .admin-page__header h1 {
     grid-column: 1;
     grid-row: 1;
-  }
-  .direct-purchasing-page > .admin-page__header .admin-page__description {
-    grid-column: 1/-1;
-    margin: 0;
   }
   .direct-purchasing-page > .admin-page__header .admin-page__primary-action {
     grid-column: 2;

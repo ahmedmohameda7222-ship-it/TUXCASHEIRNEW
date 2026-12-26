@@ -299,6 +299,7 @@ export function OrdersPage() {
           </p>
           <AdminMetricStrip
             label="Orders key metrics"
+            compact
             className="admin-orders-metrics"
             metrics={[
               {

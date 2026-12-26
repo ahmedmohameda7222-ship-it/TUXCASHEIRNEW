@@ -44,25 +44,6 @@
   white-space: nowrap;
   color: var(--tux-text-secondary);
 }
-.admin-orders-canonical-view .admin-orders-metrics {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.admin-orders-metrics .admin-metric-strip__tile {
-  min-height: 64px;
-  padding: 9px 13px;
-  gap: 2px;
-}
-.admin-orders-metrics .admin-metric-strip__tile dt {
-  font-weight: 650;
-  font-size: 13px;
-}
-.admin-orders-metrics .admin-metric-strip__tile dd {
-  font-size: clamp(20px, 1.8vw, 26px);
-  line-height: 1.2;
-  letter-spacing: -0.025em;
-}
 .admin-orders-metric-scope {
   display: flex;
   flex-wrap: wrap;
@@ -71,9 +52,6 @@
   margin: 0 0 6px;
   color: var(--tux-text-secondary);
   font-size: 13px;
-}
-.admin-orders-metrics .admin-metric-strip__tile small {
-  font-size: 12px;
 }
 .admin-orders-toolbar {
   display: grid;
@@ -359,18 +337,6 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .admin-orders-canonical-view .admin-orders-metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    margin-bottom: 10px;
-  }
-  .admin-orders-metrics .admin-metric-strip__tile {
-    min-height: 62px;
-    padding: 8px 10px;
-  }
-  .admin-orders-metrics .admin-metric-strip__tile:first-child dd {
-    font-size: 20px;
-  }
   .admin-orders-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
@@ -380,17 +346,6 @@
   }
   .admin-orders-custom-date {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-@container orders-workspace (max-width: 480px) {
-  .admin-orders-canonical-view .admin-orders-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .admin-orders-metrics .admin-metric-strip__tile:first-child {
-    grid-column: 1/-1;
-  }
-  .admin-orders-metrics .admin-metric-strip__tile:first-child dd {
-    font-size: 24px;
   }
 }
 @media (max-width: 767px) {

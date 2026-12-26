@@ -359,9 +359,7 @@ export function InventoryPage() {
 
   return (
     <PageScaffold
-      eyebrow="Inventory control"
       title="Inventory"
-      description="Manage ingredients, stock levels and physical counts."
       primaryAction={
         mode === 'detail' ? (
           <div className="admin-inventory-page-actions">
@@ -424,6 +422,7 @@ export function InventoryPage() {
       {mode === 'detail' ? (
         <AdminMetricStrip
           label="Inventory summary"
+          compact
           className="admin-inventory-summary"
           metrics={[
             {

@@ -22,6 +22,28 @@ describe('AdminMetricStrip', () => {
     expect(html).not.toContain('growth');
   });
 
+  it('renders the shared compact operational summary as real accessible controls', () => {
+    const html = renderToStaticMarkup(
+      <AdminMetricStrip
+        compact
+        label="Purchasing summary"
+        metrics={[
+          {
+            id: 'one',
+            label: 'Outstanding',
+            value: 'EGP 230.00',
+            selected: true,
+            onSelect: () => {},
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('admin-metric-strip--compact');
+    expect(html).toContain('data-selected="true"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('EGP 230.00');
+  });
+
   it('renders shop-scoped inventory counts as four read-only definition pairs', () => {
     const html = renderToStaticMarkup(
       <AdminMetricStrip

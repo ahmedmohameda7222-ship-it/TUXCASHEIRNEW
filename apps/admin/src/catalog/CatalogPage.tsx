@@ -553,7 +553,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
   }
   if (!workspace)
     return (
-      <PageScaffold title="Catalog" description="Products, prices and recipes.">
+      <PageScaffold title="Catalog">
         {catalog.workspaceQuery.isError ? (
           <div className="admin-callout" role="alert">
             <strong>Catalog could not load</strong>
@@ -587,7 +587,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
   const list = (
     <PageScaffold
       title="Catalog"
-      description="Products, prices and recipes."
+
       primaryAction={
         canEdit && fresh ? (
           <button

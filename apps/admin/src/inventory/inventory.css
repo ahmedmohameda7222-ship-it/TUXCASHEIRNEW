@@ -305,15 +305,6 @@
   color: var(--tux-text-primary);
 }
 
-.admin-inventory-summary {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin-block: 0.15rem 1rem;
-}
-.admin-inventory-summary .admin-metric-strip__tile {
-  min-height: 72px;
-  padding: 0.75rem;
-}
 .admin-inventory-row:focus-visible,
 .admin-inventory-pagination button:focus-visible {
   outline: 2px solid var(--tux-focus-ring);
@@ -562,12 +553,6 @@
     line-height: 1.1;
   }
 
-  .admin-page__header:has(.admin-inventory-page-actions) .admin-page__description {
-    margin-top: 0.25rem;
-    font-size: 0.8rem;
-    line-height: 1.45;
-  }
-
   .admin-inventory-page-actions {
     gap: 6px;
   }
@@ -579,15 +564,6 @@
     line-height: 1.2;
   }
 
-  .admin-inventory-summary {
-    gap: 0.5rem;
-    margin-block: 0 0.65rem;
-  }
-
-  .admin-inventory-summary .admin-metric-strip__tile {
-    min-height: 68px;
-    padding: 0.55rem 0.65rem;
-  }
   .admin-inventory-list-controls {
     gap: 0.45rem;
     padding: 0.75rem;

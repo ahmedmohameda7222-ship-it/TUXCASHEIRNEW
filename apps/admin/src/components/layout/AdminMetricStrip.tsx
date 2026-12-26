@@ -21,13 +21,20 @@ export function AdminMetricStrip({
   label,
   metrics,
   className,
+  compact = false,
 }: {
   label: string;
   metrics: readonly AdminSummaryMetric[];
   className?: string;
+  compact?: boolean;
 }) {
   return (
-    <dl className={['admin-metric-strip', className].filter(Boolean).join(' ')} aria-label={label}>
+    <dl
+      className={['admin-metric-strip', compact && 'admin-metric-strip--compact', className]
+        .filter(Boolean)
+        .join(' ')}
+      aria-label={label}
+    >
       {metrics.map((metric) => (
         <div
           className={
