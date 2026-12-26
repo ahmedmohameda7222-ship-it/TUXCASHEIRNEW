@@ -246,6 +246,7 @@ export function EmployeeDetailPage({
               <input
                 inputMode="decimal"
                 value={compensationRate}
+                placeholder="0.00"
                 onChange={(event) => setCompensationRate(event.target.value)}
               />
             </label>

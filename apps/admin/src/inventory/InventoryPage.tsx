@@ -82,7 +82,7 @@ export function InventoryPage() {
   const urlSearch = useSearch();
   const selectedItemId = detailIdFromPath(location, '/inventory');
   const [mode, setMode] = useState<WorkspaceMode>('detail');
-  const inventory = useInventory(shopId, selectedItemId, { stocktake: mode !== 'detail' });
+  const inventory = useInventory(shopId, { stocktake: mode !== 'detail' });
   const [openItemIds, setOpenItemIds] = useState<string[]>([]);
   const [itemAction, setItemAction] = useState<ItemAction>(null);
   const [adjustmentApprovalPending, setAdjustmentApprovalPending] = useState(false);
@@ -100,7 +100,8 @@ export function InventoryPage() {
     {},
   );
 
-  const workspace = inventory.workspaceQuery.data;
+  const workspace =
+    inventory.workspaceQuery.data?.shopId === shopId ? inventory.workspaceQuery.data : undefined;
   const mutationError = latestMutationError([
     inventory.adjustStock,
     inventory.recordWaste,
@@ -214,15 +215,7 @@ export function InventoryPage() {
 
   const stocktakeItems = useMemo(() => items.filter((item) => item.active), [items]);
 
-  const selectedItem = useMemo(() => {
-    const item = items.find((candidate) => candidate.id === selectedItemId) ?? null;
-    if (item === null) return null;
-    const history =
-      inventory.itemHistoryQuery.data?.inventoryItemId === item.id
-        ? inventory.itemHistoryQuery.data.history
-        : [];
-    return { ...item, history };
-  }, [inventory.itemHistoryQuery.data, items, selectedItemId]);
+  const selectedItem = items.find((candidate) => candidate.id === selectedItemId) ?? null;
 
   const stocktakeBatches = useMemo(() => {
     const batches = [];
@@ -276,7 +269,7 @@ export function InventoryPage() {
       <PageScaffold
         eyebrow="Inventory"
         title="Inventory"
-        description="Select a shop to review inventory balances and movements."
+        description="Select a shop to review inventory balances and purchases."
       />
     );
   }
@@ -366,9 +359,7 @@ export function InventoryPage() {
 
   return (
     <PageScaffold
-      eyebrow="Inventory control"
       title="Inventory"
-      description="Manage ingredients, stock levels and physical counts."
       primaryAction={
         mode === 'detail' ? (
           <div className="admin-inventory-page-actions">
@@ -431,6 +422,7 @@ export function InventoryPage() {
       {mode === 'detail' ? (
         <AdminMetricStrip
           label="Inventory summary"
+          compact
           className="admin-inventory-summary"
           metrics={[
             {
@@ -907,13 +899,6 @@ export function InventoryPage() {
                   }
                 />
               )
-            ) : inventory.itemHistoryQuery.isLoading ? (
-              <LoadingState title="Loading item detail" />
-            ) : inventory.itemHistoryQuery.isError ? (
-              <ErrorState
-                title="Inventory item unavailable"
-                description="This item may not exist or may not be available in your current shop scope."
-              />
             ) : selectedItem ? (
               <>
                 <InventoryItemPage
@@ -1046,7 +1031,7 @@ export function InventoryPage() {
           emptyDetail={
             <EmptyState
               title="Select an inventory item"
-              description="Review balances, history, adjustments and waste from one detail view."
+              description="Review balances, purchase history, adjustments and waste from one detail view."
             />
           }
         />

@@ -12,16 +12,17 @@ type KpiRpc = {
   rpc<T>(name: string, payload: Readonly<Record<string, unknown>>): Promise<T>;
 };
 
-function exactInstant(value: string | null): number | null {
+/** Validate canonical UTC instants at PostgreSQL's native microsecond precision. */
+function exactInstant(value: string | null): bigint | null {
   if (value === null) return null;
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.)(\d{3}|\d{6})Z$/.exec(value);
+  if (!match) throw new Error('invalid_orders_kpi_range');
+  const millisText = `${match[1]}${match[2]!.slice(0, 3)}Z`;
+  const parsed = Date.parse(millisText);
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== millisText) {
     throw new Error('invalid_orders_kpi_range');
   }
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== value) {
-    throw new Error('invalid_orders_kpi_range');
-  }
-  return parsed;
+  return BigInt(parsed) * 1000n + BigInt(match[2]!.slice(3) || '0');
 }
 
 function count(value: unknown): value is number {
@@ -38,12 +39,12 @@ export async function queryOrdersKpis(
   client: KpiRpc,
 ): Promise<AdminOrderKpisResult> {
   requirePermission(principal, 'orders.view', request.shopId);
-  const fromMs = exactInstant(request.from);
-  const toMs = exactInstant(request.to);
+  const fromMicros = exactInstant(request.from);
+  const toMicros = exactInstant(request.to);
   if (
-    fromMs !== null &&
-    toMs !== null &&
-    (fromMs > toMs || toMs - fromMs > 366 * 24 * 60 * 60 * 1000)
+    fromMicros !== null &&
+    toMicros !== null &&
+    (fromMicros > toMicros || toMicros - fromMicros > 366n * 24n * 60n * 60n * 1_000_000n)
   ) {
     throw new Error('invalid_orders_kpi_range');
   }

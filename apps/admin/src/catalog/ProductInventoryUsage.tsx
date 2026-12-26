@@ -59,6 +59,7 @@ function RecipeQuantityInput({
         aria-invalid={invalid || undefined}
         disabled={readOnly || !item.active}
         value={display}
+        placeholder="Quantity"
         onChange={(e) => {
           const raw = e.currentTarget.value;
           let canonical = raw.trim() === '' ? '' : 'invalid';

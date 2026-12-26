@@ -78,6 +78,7 @@ function AddStockDialog({
             autoComplete="off"
             autoFocus
             value={unitsText}
+            placeholder="Quantity"
             disabled={busy}
             onChange={(event) => setUnitsText(event.target.value)}
           />

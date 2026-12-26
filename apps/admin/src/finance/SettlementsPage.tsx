@@ -34,7 +34,7 @@ export function SettlementsPage() {
   const [source, setSource] = useState('');
   const [destination, setDestination] = useState('');
   const [gross, setGross] = useState('');
-  const [fee, setFee] = useState('0');
+  const [fee, setFee] = useState('');
   const [settledOn, setSettledOn] = useState(cairoToday());
   const [reference, setReference] = useState('');
   const [validation, setValidation] = useState<string | null>(null);
@@ -46,7 +46,7 @@ export function SettlementsPage() {
     if (!shopId) return;
     try {
       const amountMinor = parseEgpMinor(gross);
-      const feeMinor = parseEgpMinor(fee);
+      const feeMinor = parseEgpMinor(fee.trim() || '0');
       if (amountMinor <= 0 || feeMinor < 0 || feeMinor >= amountMinor) {
         throw new Error('The fee must be nonnegative and less than the gross settlement.');
       }
@@ -74,7 +74,7 @@ export function SettlementsPage() {
           onSuccess: () => {
             setOpen(false);
             setGross('');
-            setFee('0');
+            setFee('');
             setReference('');
             setValidation(null);
           },
@@ -191,11 +191,21 @@ export function SettlementsPage() {
           </label>
           <label>
             Gross amount (EGP)
-            <input inputMode="decimal" value={gross} onChange={(e) => setGross(e.target.value)} />
+            <input
+              inputMode="decimal"
+              placeholder="0.00"
+              value={gross}
+              onChange={(e) => setGross(e.target.value)}
+            />
           </label>
           <label>
             Provider fee (EGP)
-            <input inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} />
+            <input
+              inputMode="decimal"
+              placeholder="0.00 (no fee)"
+              value={fee}
+              onChange={(e) => setFee(e.target.value)}
+            />
           </label>
           <label>
             Settlement date

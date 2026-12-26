@@ -93,12 +93,14 @@
    variant, rather than compensating from individual pages. */
 .admin-dialog {
   position: fixed;
-  inset: 0;
+  inset: var(--admin-dialog-viewport-top, 0px) 0 var(--admin-dialog-viewport-bottom, 0px);
   margin: auto;
   width: min(calc(100% - 24px), 560px);
   max-width: calc(100% - 24px);
-  max-height: min(calc(100dvh - 24px), 760px);
+  max-height: min(calc(var(--admin-dialog-viewport-height, 100dvh) - 24px), 760px);
   padding: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
   border: 0;
   border-radius: var(--tux-radius-lg);
   color: var(--tux-text-primary);
@@ -214,7 +216,8 @@
     width: calc(100% - (2 * var(--tux-space-3)));
     max-width: calc(100% - (2 * var(--tux-space-3)));
     max-height: calc(
-      100dvh - var(--tux-space-6) - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+      var(--admin-dialog-viewport-height, 100dvh) - var(--tux-space-6) - env(safe-area-inset-top) -
+        env(safe-area-inset-bottom)
     );
     border-radius: var(--tux-radius-lg);
   }
@@ -253,7 +256,7 @@
 /* Wider multi-line purchasing workflow, with one contained scrolling surface. */
 .admin-dialog--wide {
   width: min(calc(100% - 32px), 960px);
-  max-height: min(calc(100dvh - 24px), 920px);
+  max-height: min(calc(var(--admin-dialog-viewport-height, 100dvh) - 24px), 920px);
 }
 .admin-dialog__body {
   overscroll-behavior: contain;
@@ -262,7 +265,8 @@
   .admin-dialog--sheet.admin-dialog--wide {
     width: calc(100% - (2 * var(--tux-space-3)));
     max-height: calc(
-      100dvh - var(--tux-space-6) - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+      var(--admin-dialog-viewport-height, 100dvh) - var(--tux-space-6) - env(safe-area-inset-top) -
+        env(safe-area-inset-bottom)
     );
   }
 }

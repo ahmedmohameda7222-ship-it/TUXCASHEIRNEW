@@ -79,7 +79,13 @@ test('owner adds and edits a zone using exact minimal API and availability field
   await page.goto('/delivery');
   await page.getByRole('button', { name: 'Add zone' }).click();
   await page.getByLabel('Zone name').fill('Zahraa El Maadi');
-  await page.getByLabel('Delivery fee (EGP)').fill('30.50');
+  const feeField = page.getByLabel('Delivery fee (EGP)');
+  await expect(feeField).toHaveValue('');
+  await expect(feeField).toHaveAttribute('placeholder', '0.00');
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  expect(commands).toHaveLength(0);
+  await feeField.pressSequentially('30.50');
+  await expect(feeField).toHaveValue('30.50');
   await page.getByRole('button', { name: 'Save zone' }).click();
   await expect(page.getByText('Zahraa El Maadi')).toBeVisible();
   expect(commands[0]).toEqual({
@@ -105,6 +111,25 @@ test('owner adds and edits a zone using exact minimal API and availability field
     feeMinor: 3500,
     active: false,
   });
+});
+test('new zone fee stays empty on mobile and an explicitly typed zero persists', async ({
+  page,
+}) => {
+  const { commands } = await mockDelivery(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/delivery');
+  await page.getByRole('button', { name: 'Add zone' }).click();
+  const fee = page.getByLabel('Delivery fee (EGP)');
+  await expect(fee).toHaveValue('');
+  await capturePremiumScreenshot(page, 'delivery-new-zone-empty-fee');
+  await page.getByLabel('Zone name').fill('Free zone');
+  await fee.pressSequentially('0');
+  await expect(fee).toHaveValue('0');
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  await expect(page.getByRole('button', { name: /Free zone/ })).toBeVisible();
+  expect(commands[0]?.feeMinor).toBe(0);
+  await page.getByRole('button', { name: /Free zone/ }).click();
+  await expect(fee).toHaveValue('0.00');
 });
 test('owner deletes after confirmation only and preserves remaining zones', async ({ page }) => {
   const { commands } = await mockDelivery(page);

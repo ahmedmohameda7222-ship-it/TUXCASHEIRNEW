@@ -23,7 +23,8 @@ const standardUnits = [
   { label: 'dozen', family: 'count', size: 12n, aliases: ['dozen', 'dz'] },
 ] as const;
 
-export const INVENTORY_BASE_UNIT_OPTIONS = ['g', 'kg', 'ml', 'L', 'piece'] as const;
+// Restaurant-friendly choices. Containers and portions remain independent
+// item-scoped units: a bag, can or carton never implies a universal capacity.
 export const INVENTORY_PACKAGE_UNIT_SUGGESTIONS = [
   'bottle',
   'can',
@@ -31,6 +32,7 @@ export const INVENTORY_PACKAGE_UNIT_SUGGESTIONS = [
   'carton',
   'bag',
   'pack',
+  'packet',
   'sack',
   'roll',
   'tray',
@@ -38,6 +40,27 @@ export const INVENTORY_PACKAGE_UNIT_SUGGESTIONS = [
   'container',
   'bucket',
   'barrel',
+  'pouch',
+  'sachet',
+  'cup',
+  'sheet',
+  'paper pack',
+  'bundle',
+  'bunch',
+  'loaf',
+  'slice',
+  'portion',
+  'patty',
+] as const;
+export const INVENTORY_BASE_UNIT_OPTIONS = [
+  'g',
+  'kg',
+  'ml',
+  'L',
+  'piece',
+  'half dozen',
+  'dozen',
+  ...INVENTORY_PACKAGE_UNIT_SUGGESTIONS,
 ] as const;
 export type InventoryUnitOption = { label: string; baseMicrosPerUnit: number };
 export type InventoryUnitConversionInput = {

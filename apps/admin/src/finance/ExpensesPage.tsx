@@ -337,7 +337,12 @@ export function ExpensesPage() {
           ) : null}
           <label>
             Amount (EGP)
-            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <input
+              inputMode="decimal"
+              value={amount}
+              placeholder="0.00"
+              onChange={(e) => setAmount(e.target.value)}
+            />
           </label>
           <label>
             Category

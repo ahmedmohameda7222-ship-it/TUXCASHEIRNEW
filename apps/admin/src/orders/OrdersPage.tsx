@@ -11,15 +11,12 @@ import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDet
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { formatEgp } from '../finance/money';
-import { CancelOrderSheet } from './CancelOrderSheet';
 import { OrderDetailPage } from './OrderDetailPage';
 import { OnlineRequestsPanel } from './OnlineRequestsPanel';
-import { RefundReturnPage } from './RefundReturnPage';
 import { useOrders, type OrderSearchFilters } from './useOrders';
 import { toOrderTimeRange } from './orderDateRange';
 import './orders.css';
 
-type ActionMode = 'cancel' | 'refund' | 'return' | null;
 type OrderTab = { id: string; label: string };
 const REVENUE_TAB = 'net-revenue';
 
@@ -31,12 +28,6 @@ function orderStatusLabel(value: AdminOrderStatus): string {
 
 function orderSourceLabel(value: AdminOrderSource): string {
   return value === 'POS' ? 'In-store' : 'Online';
-}
-
-function readableError(error: unknown): string | null {
-  if (!error) return null;
-  const raw = error instanceof Error ? error.message : String(error);
-  return raw.trim().replaceAll('_', ' ').replaceAll('-', ' ') || 'Order action failed';
 }
 
 export function OrdersPage() {
@@ -72,7 +63,6 @@ export function OrdersPage() {
       ? { ...range, error: null }
       : { from: null, to: null, error: 'Date range unavailable' };
   }, [period, today, yesterday, fromInput, toInput]);
-  const [action, setAction] = useState<ActionMode>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [revenueOpen, setRevenueOpen] = useState(false);
   const [openTabs, setOpenTabs] = useState<OrderTab[]>([]);
@@ -83,7 +73,6 @@ export function OrdersPage() {
     setLastTabId(tab.id);
   }
   function selectTab(id: string) {
-    setAction(null);
     setLastTabId(id);
     setRevenueOpen(id === REVENUE_TAB);
     navigate(id === REVENUE_TAB ? '/orders' : detailPath('/orders', id));
@@ -122,16 +111,14 @@ export function OrdersPage() {
   }, [detailActive]);
   function closePanel() {
     setRevenueOpen(false);
-    setAction(null);
     if (selectedId) navigate('/orders');
   }
   // The route is not shop-qualified. Clear a previous shop's selection and open
-  // action when the authorized scope changes, but preserve initial deep links.
+  // inspector selection when the authorized scope changes, but preserve initial deep links.
   const previousShopId = useRef(shopId);
   useEffect(() => {
     if (previousShopId.current === shopId) return;
     previousShopId.current = shopId;
-    setAction(null);
     setRevenueOpen(false);
     setPeriod('today');
     setOpenTabs([]);
@@ -176,7 +163,7 @@ export function OrdersPage() {
   const kpiHint = ordersApi.kpiQuery.isLoading
     ? 'Loading verified shop total'
     : ordersApi.kpiQuery.isError
-      ? 'Verified shop totals unavailable; retry using refresh'
+      ? 'Verified shop totals unavailable'
       : 'Full shop, selected date/time range';
   const periodLabel =
     period === 'today'
@@ -229,20 +216,6 @@ export function OrdersPage() {
   }
 
   // Defense in depth: never render or mutate detail returned for another shop.
-  const reasons = ordersApi.actionReasonsQuery.data?.reasons ?? [];
-  const cancellationReasons = reasons.filter(
-    (reason) => reason.active && reason.family === 'CANCELLATION',
-  );
-  const refundReasons = reasons.filter(
-    (reason) => reason.active && reason.family === 'REFUND_RETURN',
-  );
-  const canCancel = principal.permissions.includes('orders.cancel');
-  const canRefund = principal.permissions.includes('orders.refund');
-  const actionError =
-    readableError(ordersApi.cancelOrder.error) ??
-    readableError(ordersApi.refundOrder.error) ??
-    readableError(ordersApi.returnOrderItems.error);
-
   const listContent = (
     <PageScaffold
       title="Orders"
@@ -314,9 +287,19 @@ export function OrdersPage() {
         <div className="admin-orders-canonical-view">
           <p className="admin-orders-metric-scope" role="status">
             {metricScope}
+            {ordersApi.kpiQuery.isError ? (
+              <button
+                type="button"
+                className="admin-secondary-button"
+                onClick={() => void ordersApi.kpiQuery.refetch()}
+              >
+                Retry totals
+              </button>
+            ) : null}
           </p>
           <AdminMetricStrip
             label="Orders key metrics"
+            compact
             className="admin-orders-metrics"
             metrics={[
               {
@@ -336,7 +319,6 @@ export function OrdersPage() {
                           : null;
                       returnScroll.current = window.scrollY;
                       if (selectedId) navigate('/orders');
-                      setAction(null);
                       rememberTab({ id: REVENUE_TAB, label: 'Net revenue' });
                       setRevenueOpen(true);
                     }
@@ -444,7 +426,6 @@ export function OrdersPage() {
             ) : null}
           </div>
           {timeRange.error ? <p role="alert">{timeRange.error}</p> : null}
-          {actionError ? <p role="alert">{actionError}</p> : null}
 
           <div className="admin-orders-list">
             {ordersApi.searchQuery.isLoading ? <LoadingState title="Loading orders" /> : null}
@@ -657,60 +638,7 @@ export function OrdersPage() {
             }
           />
         ) : detail ? (
-          <>
-            <OrderDetailPage
-              key={detail.id}
-              order={detail}
-              canCancel={canCancel}
-              canRefund={canRefund}
-              cancelling={ordersApi.cancelOrder.isPending}
-              refunding={ordersApi.refundOrder.isPending}
-              returning={ordersApi.returnOrderItems.isPending}
-              onCancel={() => setAction('cancel')}
-              onRefund={() => setAction('refund')}
-              onReturn={() => setAction('return')}
-            />
-            {action === 'cancel' ? (
-              <CancelOrderSheet
-                order={detail}
-                reasons={cancellationReasons}
-                pending={ordersApi.cancelOrder.isPending}
-                onCancel={() => setAction(null)}
-                onSubmit={(input) =>
-                  ordersApi.cancelOrder.mutate(
-                    {
-                      orderId: detail.id,
-                      expectedOperationalRevision: detail.operationalRevision,
-                      ...input,
-                    },
-                    { onSuccess: () => setAction(null) },
-                  )
-                }
-              />
-            ) : null}
-            {action === 'refund' || action === 'return' ? (
-              <RefundReturnPage
-                mode={action}
-                order={detail}
-                reasons={refundReasons}
-                refunding={ordersApi.refundOrder.isPending}
-                returning={ordersApi.returnOrderItems.isPending}
-                onCancel={() => setAction(null)}
-                onRefund={(input) =>
-                  ordersApi.refundOrder.mutate(
-                    { orderId: detail.id, ...input },
-                    { onSuccess: () => setAction(null) },
-                  )
-                }
-                onReturn={(input) =>
-                  ordersApi.returnOrderItems.mutate(
-                    { orderId: detail.id, ...input },
-                    { onSuccess: () => setAction(null) },
-                  )
-                }
-              />
-            ) : null}
-          </>
+          <OrderDetailPage key={detail.id} order={detail} />
         ) : (
           <EmptyState
             title="Order unavailable in this shop"

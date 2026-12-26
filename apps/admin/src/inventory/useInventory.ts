@@ -3,7 +3,6 @@ import { useMemo } from 'react';
 import type {
   AdminInventoryCommand,
   AdminInventoryCommandResult,
-  AdminInventoryItemHistory,
   AdminInventoryDirectory,
   AdminInventoryIntelligence,
   AdminStocktakeSessions,
@@ -24,10 +23,6 @@ function inventoryQueryKey(shopId: string) {
   return ['admin', 'inventory', shopId] as const;
 }
 
-function inventoryHistoryQueryKey(shopId: string, inventoryItemId: string) {
-  return [...inventoryQueryKey(shopId), 'history', inventoryItemId] as const;
-}
-
 function csrfTokenForMutation(session: ReturnType<typeof useAdminSession>): string {
   if (session.state.status !== 'authenticated') throw new InventoryUiError('session_required');
   return session.state.session.csrfToken;
@@ -35,7 +30,6 @@ function csrfTokenForMutation(session: ReturnType<typeof useAdminSession>): stri
 
 export function useInventory(
   shopId: string | undefined,
-  inventoryItemId: string | null,
   options: {
     stocktake?: boolean;
     directory?: boolean;
@@ -111,20 +105,6 @@ export function useInventory(
       );
     },
     staleTime: 5_000,
-  });
-
-  const itemHistoryQuery = useQuery({
-    queryKey:
-      shopId && inventoryItemId
-        ? inventoryHistoryQueryKey(shopId, inventoryItemId)
-        : ['admin', 'inventory', 'no-item-history'],
-    enabled: Boolean(shopId && inventoryItemId),
-    queryFn: async () => {
-      if (!shopId || !inventoryItemId) throw new InventoryUiError('inventory_item_required');
-      return adminFetch<AdminInventoryItemHistory>(
-        `/api/admin/inventory?shopId=${encodeURIComponent(shopId)}&inventoryItemId=${encodeURIComponent(inventoryItemId)}`,
-      );
-    },
   });
 
   async function post(
@@ -316,7 +296,6 @@ export function useInventory(
   return {
     workspaceQuery,
     intelligenceQuery,
-    itemHistoryQuery,
     stocktakeEligibilityQuery,
     stocktakeSessionsQuery,
     manageDefinition,

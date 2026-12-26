@@ -4,6 +4,7 @@ import { useLocation } from 'wouter';
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import type { DirectPurchase } from '@tux/admin-contracts';
 import { PageScaffold } from '../components/layout/PageScaffold';
+import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { AdminTabs } from '../components/navigation/AdminTabs';
 import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
@@ -29,6 +30,7 @@ import {
 
 const BASE = '/purchasing';
 const NEW = 'new';
+const VALUE = 'purchase-value';
 const ITEM_PREFIX = 'item:';
 function cairoDate(value: string) {
   const date = new Date(value);
@@ -77,6 +79,7 @@ export function PurchasingPage() {
   const needsExact =
     !!selectedId &&
     selectedId !== NEW &&
+    selectedId !== VALUE &&
     !selectedId.startsWith(ITEM_PREFIX) &&
     !listedSelection &&
     !!data;
@@ -94,7 +97,9 @@ export function PurchasingPage() {
   const selectedLabel =
     selectedId === NEW
       ? 'New purchase'
-      : (selectedItem?.name ?? (selected ? purchaseReference(selected) : null));
+      : selectedId === VALUE
+        ? 'Purchase value'
+        : (selectedItem?.name ?? (selected ? purchaseReference(selected) : null));
   const owner = principal.role === 'OWNER';
   const canCreate =
     principal.permissions.includes('purchasing.manage') ||
@@ -131,6 +136,18 @@ export function PurchasingPage() {
     setPage(1);
     setFiltersOpen(false);
   }, [shopId]);
+  // A direct link or a retained inspector tab opens the same contributing records
+  // as clicking Purchase value, including after a page reload.
+  useEffect(() => {
+    if (selectedId !== VALUE) return;
+    setSearch('');
+    setStatus('recorded');
+    setSupplier('all');
+    setItem('all');
+    setFrom('');
+    setTo('');
+    setFiltersOpen(false);
+  }, [selectedId, shopId]);
   useEffect(() => {
     setPage(1);
   }, [search, status, supplier, item, from, to]);
@@ -188,6 +205,7 @@ export function PurchasingPage() {
     const q = search.trim().toLowerCase();
     return [...(data?.purchases ?? [])]
       .filter((p) => {
+        if (status === 'recorded' && p.status !== 'RECORDED') return false;
         if (status === 'due' && (p.status === 'CANCELLED' || (p.outstandingMinor ?? 0) <= 0))
           return false;
         if (status === 'paid' && (p.status === 'CANCELLED' || p.outstandingMinor !== 0))
@@ -243,22 +261,79 @@ export function PurchasingPage() {
     setSection(next);
     navigateTo(null);
   };
+  // Cards describe all loaded authorized records, not just the current list filter.
+  // Partial history stays explicitly scoped; never label a page sum as a full-shop total.
+  const recorded = data.purchases.filter((p) => p.status === 'RECORDED');
+  const purchaseValue = sumKnown(recorded, 'totalMinor');
+  const outstanding = sumKnown(recorded, 'outstandingMinor');
+  const returnedValue = recorded.reduce((total, p) => {
+    const next = total + (p.returnedMinor ?? 0);
+    return Number.isSafeInteger(next) ? next : NaN;
+  }, 0);
+  const grossPurchaseValue = purchaseValue + returnedValue;
+  const unknownPayments = recorded.filter((p) => p.outstandingMinor === null).length;
+  const loaded = data.truncated ? ' (loaded)' : '';
+  const metricMoney = (value: number) =>
+    Number.isSafeInteger(value) ? purchaseMoney(value) : null;
+  function selectMetric(target: 'recorded' | 'due' | 'value') {
+    if (!mayLeave()) return;
+    setSearch('');
+    setSupplier('all');
+    setItem('all');
+    setFrom('');
+    setTo('');
+    setPage(1);
+    // The value inspector shows the same contributing records as its summary.
+    setStatus(target === 'due' ? 'due' : 'recorded');
+    setFiltersOpen(false);
+    navigateTo(target === 'value' ? VALUE : null);
+  }
   const list = (
     <section className="direct-purchasing-list" aria-label="Purchases">
-      <dl className="direct-purchase-metrics">
-        <div>
-          <dt>Recorded purchases {data.truncated ? '(loaded)' : ''}</dt>
-          <dd>{filtered.filter((p) => p.status === 'RECORDED').length}</dd>
-        </div>
-        <div>
-          <dt>Purchase value {data.truncated ? '(loaded)' : ''}</dt>
-          <dd>{purchaseMoney(sumKnown(filtered, 'totalMinor'))}</dd>
-        </div>
-        <div>
-          <dt>Outstanding {data.truncated ? '(loaded)' : ''}</dt>
-          <dd>{purchaseMoney(sumKnown(filtered, 'outstandingMinor'))}</dd>
-        </div>
-      </dl>
+      <AdminMetricStrip
+        label="Purchasing summary"
+        compact
+        className="direct-purchase-metrics"
+        metrics={[
+          {
+            id: 'recorded',
+            label: `Recorded purchases${loaded}`,
+            value: recorded.length,
+            onSelect: () => selectMetric('recorded'),
+            selected:
+              status === 'recorded' &&
+              selectedId !== VALUE &&
+              !search.trim() &&
+              supplier === 'all' &&
+              item === 'all' &&
+              !from &&
+              !to,
+          },
+          {
+            id: 'value',
+            label: `Purchase value${loaded}`,
+            value: metricMoney(purchaseValue),
+            onSelect: () => selectMetric('value'),
+            selected: selectedId === VALUE,
+          },
+          {
+            id: 'due',
+            label: `Outstanding${unknownPayments > 0 ? ' (known)' : ''}${loaded}`,
+            value:
+              unknownPayments > 0 && unknownPayments === recorded.length
+                ? null
+                : metricMoney(outstanding),
+            onSelect: () => selectMetric('due'),
+            selected:
+              status === 'due' &&
+              !search.trim() &&
+              supplier === 'all' &&
+              item === 'all' &&
+              !from &&
+              !to,
+          },
+        ]}
+      />
       <div className="direct-purchase-directory">
         <div className="direct-purchase-search">
           <label className="admin-field">
@@ -286,6 +361,7 @@ export function PurchasingPage() {
             <span>Payment status</span>
             <select value={status} onChange={(e) => setStatus(e.currentTarget.value)}>
               <option value="all">All records</option>
+              <option value="recorded">Recorded</option>
               <option value="paid">Paid</option>
               <option value="due">Outstanding</option>
               <option value="cancelled">Cancelled</option>
@@ -448,7 +524,38 @@ export function PurchasingPage() {
     </section>
   );
   const detail =
-    selectedId === NEW && canCreate ? (
+    selectedId === VALUE ? (
+      <section className="direct-purchase-detail" aria-label="Purchase value summary">
+        <header className="direct-detail-header">
+          <h2>Purchase value</h2>
+          <p>
+            {recorded.length} {data.truncated ? 'loaded ' : ''}recorded{' '}
+            {recorded.length === 1 ? 'purchase' : 'purchases'}
+          </p>
+        </header>
+        <dl className="direct-detail-facts">
+          <div>
+            <dt>Original purchase value</dt>
+            <dd>{metricMoney(grossPurchaseValue) ?? 'Unavailable'}</dd>
+          </div>
+          <div>
+            <dt>Supplier returns</dt>
+            <dd>{metricMoney(returnedValue) ?? 'Unavailable'}</dd>
+          </div>
+          <div>
+            <dt>Net purchase value</dt>
+            <dd>{metricMoney(purchaseValue) ?? 'Unavailable'}</dd>
+          </div>
+        </dl>
+        <button
+          type="button"
+          className="admin-secondary-button"
+          onClick={() => selectMetric('recorded')}
+        >
+          View recorded purchases
+        </button>
+      </section>
+    ) : selectedId === NEW && canCreate ? (
       <DirectPurchaseForm
         shopId={shopId}
         items={data.inventoryItems}
@@ -512,7 +619,6 @@ export function PurchasingPage() {
   return (
     <PageScaffold
       title="Purchasing"
-      description="Record purchases, track prices and settle supplier balances."
       className="direct-purchasing-page"
       primaryAction={
         section === 'purchases' && canCreate && selectedId !== NEW ? (

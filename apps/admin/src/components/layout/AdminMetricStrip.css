@@ -57,6 +57,44 @@
   }
 }
 
+/* Compact operational summaries share a single adaptive card pattern.
+   auto-fit uses the available list width even with a resizable inspector. */
+.admin-metric-strip--compact {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.admin-metric-strip--compact .admin-metric-strip__tile {
+  container-type: inline-size;
+  min-height: 72px;
+  padding: 10px 12px;
+  gap: 4px;
+}
+.admin-metric-strip--compact .admin-metric-strip__tile dt {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.admin-metric-strip--compact .admin-metric-strip__tile dd {
+  font-size: clamp(18px, 1.8vw, 26px);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.admin-metric-strip--compact .admin-metric-strip__tile small {
+  font-size: 12px;
+}
+/* Equal-width narrow cards reserve the same label line count before their values. */
+@container (max-width: 135px) {
+  .admin-metric-strip--compact .admin-metric-strip__tile dt {
+    min-height: 2.5em;
+  }
+}
+@media (max-width: 390px) {
+  .admin-metric-strip--compact .admin-metric-strip__tile {
+    padding: 8px 9px;
+  }
+}
+
 /* Actionable metrics opt in; static metrics elsewhere keep the established surface. */
 .admin-metric-strip__tile[data-interactive='true'] {
   position: relative;

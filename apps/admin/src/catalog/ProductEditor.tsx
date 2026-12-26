@@ -350,6 +350,7 @@ export function ProductEditor({
                 name="price"
                 inputMode="decimal"
                 value={price}
+                placeholder="0.00"
                 onChange={(e) => setPrice(e.currentTarget.value)}
                 required
                 disabled={priceReadOnly}
@@ -501,6 +502,7 @@ export function ProductEditor({
                         inputMode="numeric"
                         min={1}
                         value={current.maxQuantity}
+                        placeholder="No limit"
                         disabled={readOnly || !m.active}
                         onChange={(e) =>
                           setModifierState((previous) => ({

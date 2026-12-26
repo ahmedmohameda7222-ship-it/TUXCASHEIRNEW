@@ -113,6 +113,7 @@ async function mockDirect(
   } = {},
 ) {
   const commands: Command[] = [];
+  const inventoryEntries = [...inventoryItems];
   let suppliers = [supplier];
   let purchases = [
     purchase(p1, 'PUR-100', '2026-12-26T10:00:00Z', 33000, 10000),
@@ -158,7 +159,7 @@ async function mockDirect(
       json: {
         shopId,
         suppliers: suppliers.filter((s) => s.active),
-        inventoryItems,
+        inventoryItems: inventoryEntries,
         purchases: all.slice(offset, offset + n),
         nextOffset: offset + n < all.length ? offset + n : null,
         truncated: offset + n < all.length,
@@ -193,7 +194,7 @@ async function mockDirect(
           unitCostMinor: number;
         }>
       ).map((l, i) => {
-        const item = inventoryItems.find((x) => x.id === l.inventoryItemId)!;
+        const item = inventoryEntries.find((x) => x.id === l.inventoryItemId)!;
         const factor = item.purchaseUnits.find(
           (u) => u.label === l.purchaseUnitLabel,
         )!.baseMicrosPerPurchaseUnit;
@@ -343,7 +344,7 @@ async function mockDirect(
     results.set(key, result);
     await r.fulfill({ json: result });
   });
-  return { commands };
+  return { commands, inventoryEntries };
 }
 async function openPurchase(page: Page, ref = 'PUR-100') {
   await page.goto('/purchasing');
@@ -365,6 +366,65 @@ async function fillPurchase(page: Page) {
   await form.getByRole('button', { name: 'Cash from till' }).click();
   return form;
 }
+
+test('new inventory item from a purchase returns directly to the purchase with its canonical unit, without packaging', async ({
+  page,
+}) => {
+  const { commands, inventoryEntries } = await mockDirect(page);
+  const createdId = '77777777-1111-4111-8111-777777777777';
+  const inventoryCommands: Command[] = [];
+  await page.route('**/api/admin/inventory**', async (route) => {
+    if (route.request().method() === 'POST') {
+      const command = route.request().postDataJSON() as Command;
+      expect(command.type).toBe('item.create');
+      inventoryCommands.push(command);
+      inventoryEntries.push({
+        id: createdId,
+        name: 'Paper sheets',
+        unitLabel: 'sheet',
+        purchaseUnits: [{ label: 'sheet', baseMicrosPerPurchaseUnit: 1000000 }],
+      });
+      await route.fulfill({ json: { ok: true, entityId: createdId, version: 1 } });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        shopId,
+        reasonCodes: [],
+        items: inventoryEntries.map((item) => ({
+          id: item.id,
+          name: item.name,
+          unitLabel: item.unitLabel,
+          trackingMode: 'BULK_MANUAL',
+          active: true,
+          onHandMicros: 0,
+          reservedMicros: 0,
+          availableMicros: 0,
+          weightedUnitCostMinor: 0,
+          definitionVersion: 1,
+          lowStockThresholdMicros: null,
+          conversions: [],
+        })),
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/purchasing');
+  await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
+  await page.getByRole('button', { name: 'New inventory item' }).click();
+  const editor = page.getByRole('region', { name: 'Add inventory item' });
+  await editor.getByLabel('Item name').fill('Paper sheets');
+  await editor.getByLabel('Inventory unit', { exact: true }).selectOption('sheet');
+  await editor.getByRole('button', { name: 'Create inventory item' }).click();
+  const form = page.getByRole('region', { name: 'Record purchase' });
+  await expect(form.getByLabel('Inventory item 1')).toHaveValue(createdId);
+  await expect(form.getByLabel('Unit 1', { exact: true })).toHaveValue('sheet');
+  await expect(form.getByLabel('Quantity 1')).toHaveValue('');
+  await expect(form.getByLabel('Unit price 1')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Add packaging' })).toHaveCount(0);
+  expect(inventoryCommands).toHaveLength(1);
+  expect(commands).toHaveLength(0);
+});
 
 test('direct purchase posts multi-line exact units once, no PO steps', async ({ page }, info) => {
   const fixture = await mockDirect(page);
@@ -696,6 +756,76 @@ test('earlier history fetch failure preserves loaded purchase rows and supports 
   failEarlier = false;
   await page.getByRole('button', { name: 'Load earlier purchases' }).click();
   await expect(page.getByRole('button', { name: /PUR-099/ })).toBeVisible();
+});
+
+test('Purchasing uses shared actionable KPI cards with stable totals and exact matching records', async ({
+  page,
+}) => {
+  await mockDirect(page);
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 360, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/purchasing');
+    const metrics = page.getByLabel('Purchasing summary');
+    await expect(metrics).toBeVisible();
+    const recorded = metrics.getByRole('button', { name: /Recorded purchases/ });
+    const value = metrics.getByRole('button', { name: /Purchase value/ });
+    const outstanding = metrics.getByRole('button', { name: /Outstanding/i });
+    await expect(metrics).toContainText('EGP 900.00');
+    await expect(metrics).toContainText('EGP 230.00');
+    const dueCard = outstanding.locator('../..');
+    const dueAmount = await dueCard.locator('dd').boundingBox();
+    expect(dueAmount).not.toBeNull();
+    await page.mouse.click(
+      dueAmount!.x + dueAmount!.width / 2,
+      dueAmount!.y + dueAmount!.height / 2,
+    );
+    await expect(outstanding).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: /PUR-100/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /PUR-099/ })).toHaveCount(0);
+    await expect(metrics).toContainText('EGP 900.00');
+    await recorded.click();
+    await expect(recorded).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: /PUR-099/ })).toBeVisible();
+    await value.click();
+    const detail = page.getByRole('complementary', { name: 'Purchase details' });
+    await expect(detail.getByRole('heading', { name: 'Purchase value' })).toBeVisible();
+    await expect(detail).toContainText('EGP 900.00');
+    await expect(detail.getByText('Net purchase value', { exact: true })).toBeVisible();
+    await expect(detail.getByText('Supplier returns', { exact: true })).toBeVisible();
+    await expect(
+      page.getByText('Record purchases, track prices and settle supplier balances.', {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  }
+});
+
+test('Purchase value inspector can be reopened directly without requesting a pretend receipt ID', async ({
+  page,
+}) => {
+  await mockDirect(page);
+  const invalidDetailReads: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/api/admin/purchasing?')) {
+      const id = new URL(request.url()).searchParams.get('purchaseId');
+      if (id === 'purchase-value') invalidDetailReads.push(id);
+    }
+  });
+  await page.goto('/purchasing/purchase-value');
+  const detail = page.getByRole('complementary', { name: 'Purchase details' });
+  await expect(detail.getByRole('heading', { name: 'Purchase value' })).toBeVisible();
+  await expect(detail.getByText('Net purchase value', { exact: true })).toBeVisible();
+  expect(invalidDetailReads).toHaveLength(0);
+  await detail.getByRole('button', { name: 'View recorded purchases' }).click();
+  await expect(
+    page.getByLabel('Purchasing summary').getByRole('button', { name: /Recorded purchases/ }),
+  ).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('mobile purchase directory keeps search and records visible with counted advanced filter disclosure', async ({

@@ -125,6 +125,7 @@ export function LoyaltyPanel({
               inputMode="numeric"
               disabled={saving}
               value={pointsDelta}
+              placeholder="Enter points"
               onChange={(event) => setPointsDelta(event.target.value)}
             />
           </label>

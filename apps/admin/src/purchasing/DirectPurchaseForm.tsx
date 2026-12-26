@@ -221,6 +221,7 @@ export function DirectPurchaseForm({
                       aria-label={`Quantity ${index + 1}`}
                       inputMode="decimal"
                       value={row.quantity}
+                      placeholder="Quantity"
                       disabled={pending}
                       onChange={(e) => update(row.key, { quantity: e.currentTarget.value })}
                     />
@@ -249,6 +250,7 @@ export function DirectPurchaseForm({
                     aria-label={`Unit price ${index + 1}`}
                     inputMode="decimal"
                     value={row.price}
+                    placeholder="0.00"
                     disabled={pending}
                     onChange={(e) => update(row.key, { price: e.currentTarget.value })}
                   />
@@ -329,6 +331,7 @@ export function DirectPurchaseForm({
               <input
                 inputMode="decimal"
                 value={paid}
+                placeholder="0.00"
                 disabled={pending}
                 onChange={(e) => setPaid(e.currentTarget.value)}
               />

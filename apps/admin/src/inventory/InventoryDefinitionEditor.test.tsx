@@ -17,13 +17,31 @@ describe('inventory item management', () => {
     expect(html).toContain('Inventory unit');
     expect(html).toContain('value="kg"');
     expect(html).toContain('value="ml"');
+    for (const unit of [
+      'dozen',
+      'half dozen',
+      'bag',
+      'can',
+      'sheet',
+      'roll',
+      'box',
+      'carton',
+      'bottle',
+      'pack',
+      'sachet',
+      'portion',
+      'slice',
+    ]) {
+      expect(html).toContain(`value="${unit}"`);
+    }
+    expect(html).toContain('Custom unit');
     expect(html).not.toContain('tonne');
     expect(html).toContain('Tracking mode');
     expect(html).toContain('Low-stock limit');
     expect(html).toContain('Alerts at or below the limit');
     expect(html).toContain('Zero available means out of stock');
   });
-  it('offers automatic standard units without archive or manual purchase units', () => {
+  it('keeps the existing item editor simple without packaging or archive controls', () => {
     const html = renderToStaticMarkup(
       <InventoryDefinitionEditor
         item={{
@@ -59,8 +77,9 @@ describe('inventory item management', () => {
     expect(html).not.toContain('Archive inventory item');
     expect(html).not.toContain('Purchase units');
     expect(html).not.toContain('Add purchase unit');
-    expect(html).toContain('Add packaging');
-    expect(html).toContain('Automatic units');
+    expect(html).not.toContain('Add packaging');
+    expect(html).not.toContain('Automatic units');
+    expect(html).not.toContain('Packaging');
     expect(html).toContain('kg');
   });
 });

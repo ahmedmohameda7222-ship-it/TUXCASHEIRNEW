@@ -44,32 +44,14 @@
   white-space: nowrap;
   color: var(--tux-text-secondary);
 }
-.admin-orders-canonical-view .admin-orders-metrics {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.admin-orders-metrics .admin-metric-strip__tile {
-  min-height: 64px;
-  padding: 9px 13px;
-  gap: 2px;
-}
-.admin-orders-metrics .admin-metric-strip__tile dt {
-  font-weight: 650;
-  font-size: 13px;
-}
-.admin-orders-metrics .admin-metric-strip__tile dd {
-  font-size: clamp(20px, 1.8vw, 26px);
-  line-height: 1.2;
-  letter-spacing: -0.025em;
-}
 .admin-orders-metric-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin: 0 0 6px;
   color: var(--tux-text-secondary);
   font-size: 13px;
-}
-.admin-orders-metrics .admin-metric-strip__tile small {
-  font-size: 12px;
 }
 .admin-orders-toolbar {
   display: grid;
@@ -355,18 +337,6 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .admin-orders-canonical-view .admin-orders-metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    margin-bottom: 10px;
-  }
-  .admin-orders-metrics .admin-metric-strip__tile {
-    min-height: 62px;
-    padding: 8px 10px;
-  }
-  .admin-orders-metrics .admin-metric-strip__tile:first-child dd {
-    font-size: 20px;
-  }
   .admin-orders-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
@@ -376,17 +346,6 @@
   }
   .admin-orders-custom-date {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-@container orders-workspace (max-width: 480px) {
-  .admin-orders-canonical-view .admin-orders-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .admin-orders-metrics .admin-metric-strip__tile:first-child {
-    grid-column: 1/-1;
-  }
-  .admin-orders-metrics .admin-metric-strip__tile:first-child dd {
-    font-size: 24px;
   }
 }
 @media (max-width: 767px) {
@@ -574,8 +533,7 @@
 .admin-order-detail__disclosure {
   overflow-wrap: anywhere;
 }
-.admin-order-detail__disclosure > summary,
-.admin-order-detail__actions > summary {
+.admin-order-detail__disclosure > summary {
   min-height: var(--tux-touch-target);
   cursor: pointer;
   font-size: 14px;
@@ -589,67 +547,8 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* Only the contextual action control remains in the summary on screen. */
-.admin-order-detail__actions {
-  max-inline-size: 100%;
-}
-.admin-order-detail__actions > summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding-inline: 14px;
-  border: 1px solid var(--tux-border-subtle);
-  border-radius: var(--tux-radius-control);
-  background: var(--tux-surface-subtle);
-  list-style: none;
-}
-.admin-order-detail__actions > summary::-webkit-details-marker {
-  display: none;
-}
-.admin-order-detail__actions[open] {
-  flex: 1 1 100%;
-}
-.admin-order-detail__actions[open] > summary {
-  margin-bottom: 10px;
-}
-.admin-order-detail__actions > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.admin-order-detail__print-action {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 9px;
-  min-width: 0;
-}
-.admin-order-detail__print-action small {
-  flex: 1 1 180px;
-  min-width: 0;
-  line-height: 1.45;
-  color: var(--tux-text-secondary);
-  overflow-wrap: anywhere;
-  font-size: 12px;
-}
 .admin-order-detail [id^='order-detail-'] {
   scroll-margin-block-start: 64px;
-}
-.admin-order-task-section {
-  display: grid;
-  min-width: 0;
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--tux-border-subtle);
-  border-radius: var(--tux-radius-lg);
-  background: var(--tux-surface-panel);
-}
-.admin-order-task-section.is-compact {
-  gap: 6px;
-}
-.admin-order-task-section h2,
-.admin-order-task-section h3 {
-  margin: 0;
 }
 /* Online intake uses the order directory surface; never implies acceptance/payment. */
 .admin-online-orders {
@@ -812,8 +711,6 @@
     max-height: none !important;
     overflow: visible !important;
   }
-  .admin-order-detail__actions,
-  .admin-order-detail__print-action,
   .admin-order-detail button,
   .admin-detail-panel__toolbar {
     display: none;
