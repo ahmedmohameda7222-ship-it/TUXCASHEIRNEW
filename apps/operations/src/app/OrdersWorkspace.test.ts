@@ -292,7 +292,7 @@ describe('Task 8E Orders handoff presentation', () => {
     expect(source).toContain('Keep current order');
     expect(source).toContain('Start new order for');
     expect(source).toContain('startOrderFromCustomerPrefill');
-    expect(source).toContain('parkCurrent: true');
+    expect(source).toContain('startFromPrefill(prefillConflict, true)');
     expect(source).toContain('Parked Orders');
     expect(source).toContain('restoreParkedDraft');
     expect(source).toContain('discardParkedDraft');

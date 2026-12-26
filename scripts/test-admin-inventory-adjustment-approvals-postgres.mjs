@@ -38,6 +38,13 @@ const targetIndex = migrations.indexOf(target);
 if (targetIndex < 0) throw new Error('Inventory approval migration missing');
 for (const name of migrations.slice(0,targetIndex+1))
   execute(['-f',resolve('supabase/migrations',name)],name);
+// The replay migration must preserve approved inventory authorization. The
+// optional RED target exercises the historical conflicting migration alone.
+const replayMigration = process.env.INVENTORY_APPROVAL_REPLAY_MIGRATION ??
+  '20261226080000_inventory_approval_replay_reconciliation.sql';
+if (!migrations.includes(replayMigration)) throw new Error('Replay reconciliation missing');
+execute(['-f',resolve('supabase/migrations',replayMigration)],replayMigration);
+
 
 // Both trusted financial-control RPCs must select shop-local policy first.
 const shopPrecedence = sql(
@@ -85,6 +92,13 @@ function deny(result,code) {
 }
 const below=post(2000000,'below-2');
 if(!below.ok || !below.movementId)throw new Error('Below-threshold direct post failed '+JSON.stringify(below));
+const identical=post(2000000,'below-2');
+if(!identical.ok || !identical.idempotentReplay || identical.movementId!==below.movementId)
+  throw new Error('Exact direct retry lost the original movement');
+deny(post(3000000,'below-2'),'idempotency_conflict');
+deny(post(2000000,'below-2',A),'idempotency_conflict');
+deny(rpc(`public.post_inventory_adjustment_v1('${E}','${S}','${I}',2000000,'${R}','changed','below-2',false)`,'changed note'),'idempotency_conflict');
+deny(rpc(`public.post_inventory_adjustment_v1('${E}','${S}','${I}',2000000,'${R}','Review','below-2',true)`,'changed override'),'idempotency_conflict');
 deny(post(5000000,'at-5'),'inventory_approval_required');
 deny(post(7000000,'above-7'),'inventory_approval_required');
 deny(post(-5000000,'negative-5'),'insufficient_stock');
@@ -117,6 +131,12 @@ if(!created.ok || !created.requestId)throw new Error('Approval request creation 
 sql(`update public.admin_approval_rules set active=false
   where id in ('${RULE}','${LOCAL}')`, 'temporarily disable approval policy');
 deny(post(11000000,commandId),'inventory_approval_command_locked');
+const wasteReason='55555555-5555-4555-8555-555555555556';
+sql(`insert into public.admin_reason_codes(business_id,shop_id,id,reason_key,family,label,updated_by_employee_id)
+values ('${B}',null,'${wasteReason}','SPOILAGE','WASTE','Spoilage','${E}')`,'waste reason fixture');
+const waste=(id,quantity=1000000,note='Waste')=>rpc(`public.post_inventory_waste_v1('${E}','${S}','${I}',${quantity},'${wasteReason}','${note}','${id}',false)`,'waste');
+deny(waste(commandId),'inventory_approval_command_locked');
+deny(waste('below-2'),'idempotency_conflict');
 sql(`update public.admin_approval_rules set active=true
   where id in ('${RULE}','${LOCAL}')`, 'restore approval policy');
 const decision=rpc(`public.decide_admin_approval_request_v1(
@@ -178,8 +198,16 @@ deny(staleResult,'stale_inventory_version');
 if(sql(`select count(*) from public.inventory_movements
   where shop_id='${S}' and movement_type='ADMIN_ADJUSTMENT'`)!=='4')
   throw new Error('Stale approval incorrectly posted stock');
+const wasted=waste('unique-waste');
+if(!wasted.ok || !wasted.movementId)throw new Error('Waste failed '+JSON.stringify(wasted));
+const wasteReplay=waste('unique-waste');
+if(!wasteReplay.ok || !wasteReplay.idempotentReplay || wasteReplay.movementId!==wasted.movementId)
+  throw new Error('Waste exact retry failed');
+deny(waste('unique-waste',2000000),'idempotency_conflict');
+deny(waste('unique-waste',1000000,'Changed'),'idempotency_conflict');
+deny(post(1000000,'unique-waste'),'idempotency_conflict');
 for(const role of ['anon','authenticated']){
-  for(const fn of ['public.read_admin_inventory_adjustment_fence_v1(uuid,uuid,uuid)','public.execute_approved_admin_inventory_adjustment_v1(uuid,uuid,uuid,uuid,uuid,uuid,bigint,uuid,text,text,boolean,bigint,bigint)']){
+  for(const fn of ['public.post_inventory_adjustment_v1(uuid,uuid,uuid,bigint,uuid,text,text,boolean)','public.post_inventory_waste_v1(uuid,uuid,uuid,bigint,uuid,text,text,boolean)','public.read_admin_inventory_adjustment_fence_v1(uuid,uuid,uuid)','public.execute_approved_admin_inventory_adjustment_v1(uuid,uuid,uuid,uuid,uuid,uuid,bigint,uuid,text,text,boolean,bigint,bigint)']){
     if(sql(`select has_function_privilege('${role}','${fn}','EXECUTE')`)!=='f')
       throw new Error('Unsafe '+role+' grant: '+fn);
   }

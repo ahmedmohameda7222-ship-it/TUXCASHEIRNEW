@@ -11,15 +11,28 @@ import './finance.css';
 
 export type FinanceReconciliationFactsModel = Pick<
   FinanceDayReport,
-  'businessDayStatus' | 'paymentBreakdown' | 'cashierReconciliations'
+  'businessDayStatus' | 'paymentBreakdown' | 'cashierReconciliations' | 'operationsReconciliation'
 >;
 
 /**
  * Read-only facts from the existing authorized Finance day projection.
- * These payment totals are NOT physical method counts. Do not display an
- * actual/variance for a payment method until Operations owns and exposes one.
+ * The Operations close record is independent of recorded payment totals and
+ * Finance-posted cashier reconciliations. Never infer one from the other.
  */
 export function FinanceReconciliationFacts({ facts }: { facts: FinanceReconciliationFactsModel }) {
+  const physical = facts.businessDayStatus === 'CLOSED' ? facts.operationsReconciliation : null;
+  // Short and over counts stay separate, including across cash/non-cash methods.
+  const variances = { cashShort: 0n, cashOver: 0n, nonCashShort: 0n, nonCashOver: 0n };
+  for (const line of physical?.lines ?? []) {
+    const delta = BigInt(line.varianceMinor);
+    if (line.logicType === 'CASH') {
+      if (delta < 0n) variances.cashShort -= delta;
+      else variances.cashOver += delta;
+    } else {
+      if (delta < 0n) variances.nonCashShort -= delta;
+      else variances.nonCashOver += delta;
+    }
+  }
   return (
     <div className="tux-finance-reconciliation-facts">
       {facts.businessDayStatus !== 'CLOSED' ? (
@@ -27,12 +40,50 @@ export function FinanceReconciliationFacts({ facts }: { facts: FinanceReconcilia
           Awaiting Operations count. This Business Day remains open; no physical actual or variance
           has been verified.
         </p>
+      ) : physical ? (
+        <p role="status">Business Day closed. Original Operations counts are available.</p>
       ) : (
         <p role="status">
-          Business Day closed. Payment totals below are recorded Finance facts, not verified
-          Operations physical counts.
+          Business Day closed. No synced Operations physical count is available yet.
         </p>
       )}
+      {physical ? (
+        <section
+          aria-label="Operations physical close"
+          className="tux-finance-reconciliation-section"
+        >
+          <h2>Operations physical close</h2>
+          <p>
+            Counted{' '}
+            {new Date(physical.countedAt).toLocaleString('en-EG', { timeZone: 'Africa/Cairo' })}
+          </p>
+          <div className="tux-finance-reconciliation-grid" aria-label="Variance summary">
+            <dl className="tux-finance-reconciliation-card">
+              <dt>Cash</dt>
+              <dd>Cash shortfall: {formatEgp(variances.cashShort)}</dd>
+              <dd>Cash overage: {formatEgp(variances.cashOver)}</dd>
+            </dl>
+            <dl className="tux-finance-reconciliation-card">
+              <dt>Non-cash</dt>
+              <dd>Non-cash shortfall: {formatEgp(variances.nonCashShort)}</dd>
+              <dd>Non-cash overage: {formatEgp(variances.nonCashOver)}</dd>
+            </dl>
+          </div>
+          <div className="tux-finance-reconciliation-grid">
+            {physical.lines.map((line) => (
+              <dl className="tux-finance-reconciliation-card" key={line.paymentMethodId}>
+                <dt>
+                  {line.label} · {line.logicType}
+                </dt>
+                <dd>Expected: {formatEgp(line.expectedMinor)}</dd>
+                <dd>Physical actual: {formatEgp(line.actualMinor)}</dd>
+                <dd>Physical variance: {formatEgp(line.varianceMinor)}</dd>
+                {line.reason ? <dd>Reason: {line.reason}</dd> : null}
+              </dl>
+            ))}
+          </div>
+        </section>
+      ) : null}
       <section
         aria-label="Recorded payment method totals"
         className="tux-finance-reconciliation-section"
@@ -43,8 +94,12 @@ export function FinanceReconciliationFacts({ facts }: { facts: FinanceReconcilia
             <dl key={method} className="tux-finance-reconciliation-card">
               <dt>{method}</dt>
               <dd>Recorded: {formatEgp(expectedMinor)}</dd>
-              <dd>Physical actual: Not available</dd>
-              <dd>Physical variance: Not available</dd>
+              {!physical ? (
+                <>
+                  <dd>Physical actual: Not available</dd>
+                  <dd>Physical variance: Not available</dd>
+                </>
+              ) : null}
             </dl>
           ))}
         </div>

@@ -51,15 +51,15 @@ export function useFinance(
   const commandIds = useMemo(() => createRetainedCommandIds(namespace), [namespace]);
 
   const workspaceQuery = useQuery({
-    queryKey: ['admin', 'finance', shopId, 'workspace'],
-    enabled: Boolean(shopId),
+    queryKey: ['admin', 'finance', shopId, 'workspace', namespace],
+    enabled: session.state.status === 'authenticated' && Boolean(shopId),
     queryFn: () =>
       adminFetch<FinanceWorkspace>(`/api/admin/finance?shopId=${encodeURIComponent(shopId!)}`),
   });
 
   const historyQuery = useQuery({
-    queryKey: ['admin', 'finance', shopId, 'history', accountId, movementId],
-    enabled: Boolean(shopId && accountId),
+    queryKey: ['admin', 'finance', shopId, 'history', accountId, movementId, namespace],
+    enabled: session.state.status === 'authenticated' && Boolean(shopId && accountId),
     queryFn: () =>
       adminFetch<{ accountId: string; movements: FinanceAccountActivity[] }>(
         `/api/admin/finance?shopId=${encodeURIComponent(shopId!)}&view=account-history&accountId=${encodeURIComponent(accountId!)}${movementId ? `&movementId=${encodeURIComponent(movementId)}` : ''}`,

@@ -1060,6 +1060,11 @@ for (const viewport of premiumVisualViewports([{ name: 'desktop', width: 1440, h
       const fixture = await mockPurchasing(page);
       await page.goto('/purchasing');
       await openSuppliers(page);
+      // On phones/tablets the list-first design requires explicitly selecting the supplier.
+      await page.getByRole('button', { name: 'Prime Foods', exact: true }).click();
+      await expect(
+        page.getByRole('complementary', { name: 'Selected supplier detail' }),
+      ).toBeVisible();
       await page.getByRole('button', { name: 'Archive Prime Foods' }).click();
       const dialog = page.getByRole('dialog', { name: 'Archive supplier?' });
       await expect(dialog).toContainText('Prime Foods');

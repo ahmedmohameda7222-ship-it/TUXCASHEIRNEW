@@ -41,7 +41,8 @@ export function ExpensesPage() {
   const [description, setDescription] = useState('');
   const [reason, setReason] = useState('');
   const [expenseDate, setExpenseDate] = useState(cairoToday());
-  const [accountId, setAccountId] = useState('unpaid');
+  const [paymentStatus, setPaymentStatus] = useState<'' | 'paid' | 'unpaid'>('');
+  const [accountId, setAccountId] = useState('');
   const [categoryId, setCategoryId] = useState('uncategorized');
   const [receipt, setReceipt] = useState('');
   const [validation, setValidation] = useState<string | null>(null);
@@ -64,6 +65,11 @@ export function ExpensesPage() {
       if (!description.trim() || !reason.trim()) {
         throw new Error('Description and reason are required.');
       }
+      if (!paymentStatus)
+        throw new Error('Choose whether this expense is paid now or not paid yet.');
+      if (paymentStatus === 'paid' && !accounts.some((account) => account.id === accountId)) {
+        throw new Error('Choose an active payment source.');
+      }
       operations.command.mutate(
         {
           draft: {
@@ -73,7 +79,7 @@ export function ExpensesPage() {
             amountMinor,
             description: description.trim(),
             reason: reason.trim(),
-            accountId: accountId === 'unpaid' ? null : accountId,
+            accountId: paymentStatus === 'paid' ? accountId : null,
             categoryId: categoryId === 'uncategorized' ? null : categoryId,
             receiptReference: receipt.trim() || null,
             expenseDate,
@@ -86,6 +92,8 @@ export function ExpensesPage() {
             setDescription('');
             setReason('');
             setReceipt('');
+            setPaymentStatus('');
+            setAccountId('');
             setValidation(null);
           },
         },
@@ -299,7 +307,12 @@ export function ExpensesPage() {
             <button
               type="button"
               className="admin-primary-button"
-              disabled={operations.command.isPending || availableDays.length === 0}
+              disabled={
+                operations.command.isPending ||
+                availableDays.length === 0 ||
+                !paymentStatus ||
+                (paymentStatus === 'paid' && !accounts.some((account) => account.id === accountId))
+              }
               onClick={submit}
             >
               {operations.command.isPending ? 'Posting…' : 'Post expense'}
@@ -354,16 +367,34 @@ export function ExpensesPage() {
             />
           </label>
           <label>
-            Payment source
-            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-              <option value="unpaid">Not paid from tracked account</option>
-              {accounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
+            Payment status
+            <select
+              value={paymentStatus}
+              onChange={(e) => {
+                setPaymentStatus(e.target.value as '' | 'paid' | 'unpaid');
+                setAccountId('');
+              }}
+            >
+              <option value="">Choose payment status</option>
+              <option value="paid">Paid now</option>
+              <option value="unpaid">Not paid yet</option>
             </select>
           </label>
+          {paymentStatus === 'paid' ? (
+            <label>
+              Payment source
+              <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <option value="">Choose tracked account</option>
+                {accounts.map((account) => (
+                  <option key={account.id} value={account.id}>
+                    {account.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : paymentStatus === 'unpaid' ? (
+            <p>No tracked account will be debited.</p>
+          ) : null}
           <label>
             Reason
             <textarea maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />

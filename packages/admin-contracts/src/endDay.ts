@@ -49,6 +49,20 @@ export type XReport = {
   readonly reconciliationGapCount: number;
 };
 
+/** Immutable physical counts captured by Operations, distinct from Finance payment totals. */
+export type OperationsPhysicalReconciliation = {
+  readonly countedAt: string;
+  readonly lines: readonly {
+    readonly paymentMethodId: string;
+    readonly label: string;
+    readonly logicType: 'CASH' | 'CARD' | 'DIGITAL' | 'OTHER';
+    readonly expectedMinor: number;
+    readonly actualMinor: number;
+    readonly varianceMinor: number;
+    readonly reason: string | null;
+  }[];
+};
+
 /** Canonical X and immutable Z snapshot payload as produced by the finance RPC. */
 export type FinanceDayReport = {
   readonly ok: true;
@@ -77,6 +91,7 @@ export type FinanceDayReport = {
   readonly unattributedPaymentCount: number;
   readonly missingCashierReconciliationCount: number;
   readonly paymentBreakdown: Readonly<Record<string, number>>;
+  readonly operationsReconciliation?: OperationsPhysicalReconciliation | null;
   readonly cashierReconciliations: readonly {
     readonly cashierWorkerId: string;
     readonly expectedMinor: number;

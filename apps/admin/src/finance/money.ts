@@ -1,11 +1,13 @@
 const moneyFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
+  maximumFractionDigits: 0,
 });
 
-export function formatEgp(minor: number): string {
-  if (!Number.isSafeInteger(minor)) throw new Error('invalid_money_amount');
-  return `EGP ${moneyFormatter.format(minor / 100)}`;
+export function formatEgp(minor: number | bigint): string {
+  if (typeof minor === 'number' && !Number.isSafeInteger(minor))
+    throw new Error('invalid_money_amount');
+  const value = BigInt(minor);
+  const magnitude = value < 0n ? -value : value;
+  return `EGP ${value < 0n ? '-' : ''}${moneyFormatter.format(magnitude / 100n)}.${String(magnitude % 100n).padStart(2, '0')}`;
 }
 
 export function parseEgpMinor(value: string): number {

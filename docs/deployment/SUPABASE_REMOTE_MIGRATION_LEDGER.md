@@ -68,3 +68,13 @@ These are related records, not interchangeable sources of truth.
 ## Change discipline
 
 A future reconciliation correction should preserve the prior observation and append a dated or otherwise uniquely identifiable reconciliation note explaining what new evidence changed the understanding. Silent edits that erase a previously recorded Production observation defeat the purpose of this ledger.
+
+## 2026-12-26 recovery reconciliation (read-only audit)
+
+Baseline repository main: `98e4e65a7076a425055bd20286a80069a1f16c78`. Production project restored from INACTIVE to ACTIVE_HEALTHY; public Operations shop discovery recovered from HTTP 503 to HTTP 200. No restaurant data was modified in this audit.
+
+The baseline contains 233 migration files. The restored remote ledger has 232 entries: 221 exact version/name matches, 7 historical name/timestamp aliases, and 4 version matches with historical timestamp prefixes in the names (`20261024100859`, `20261024121125`, `20261024121131`, `20261024121135`). This is metadata reconciliation, not blanket proof of every historical effect.
+
+**Do not replay `20261027183000_inventory_adjustment_waste_replay_integrity.sql` alone.** No matching remote history entry was found, and inspection confirmed the live inventory functions lacked its shared Adjust/Waste replay fence. However, the live adjustment function contains the second-person approval guard from `20261012041851_admin_inventory_adjustment_approval.sql`, which the historical replay replacement would remove. A local PostgreSQL 17 RED test proved that an adjustment at the approval threshold posts without approval if the historical replay migration is applied alone.
+
+The append-only successor `20261226080000_inventory_approval_replay_reconciliation.sql` reconciles both contracts without rewriting the historical file: authority before replay; exact payload identity across Adjust/Waste; reserved approval command identity; approved execution lock ordering; second-person, threshold, provenance, stale-version and audit protections preserved. The combined local approval/replay acceptance is GREEN on real disposable PostgreSQL 17.11, with no production writes. This successor is **not deployed**. Before any production application, exact migration sequence, grants and live function definitions must be approved and verified by the operator. Apply both pending versions only as one reviewed transaction, or the self-contained successor first, never exposing the historical unguarded function. Do not repair remote history manually.

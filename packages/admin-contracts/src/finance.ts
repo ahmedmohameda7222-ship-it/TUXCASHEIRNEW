@@ -22,6 +22,8 @@ export type MoneyPosition = {
 };
 
 export type ProfitSummary = {
+  readonly businessDayId?: string;
+  readonly businessDayStatus?: 'OPEN' | 'CLOSED';
   readonly netSalesMinor: number;
   readonly cogsMinor: number;
   readonly expensesMinor: number;

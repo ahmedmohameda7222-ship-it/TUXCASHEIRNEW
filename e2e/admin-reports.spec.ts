@@ -394,6 +394,7 @@ if (process.env['P04_P07_TARGETED_CAPTURE'] === '1') {
             heading: 'Reports',
             theme,
             entry,
+            horizontalScrollRegion: '.tux-report-quick',
           });
           await captureTargetedAcceptance(page, 'p07', 'reports', theme, entry);
         });

@@ -147,6 +147,9 @@ function FinancePosition({
           <div key={label}>
             <dt>{label}</dt>
             <dd>{formatEgp(amount)}</dd>
+            {label === 'Pending settlement' ? (
+              <small className="tux-finance-muted">Pending, not spendable</small>
+            ) : null}
           </div>
         ))}
       </dl>
@@ -157,9 +160,14 @@ function FinancePosition({
 function FinanceProfitSummary({ summary }: { summary: ProfitSummary | null }) {
   return (
     <section className="tux-finance-position" aria-labelledby="finance-profit-title">
-      <p id="finance-profit-title" className="tux-finance-muted">
-        Estimated Operating Profit
-      </p>
+      <h2 id="finance-profit-title">
+        {summary?.businessDayStatus === 'OPEN'
+          ? 'Business Today'
+          : summary?.businessDayStatus === 'CLOSED'
+            ? 'Latest closed business day'
+            : 'Business performance'}
+      </h2>
+      <p className="tux-finance-muted">Estimated Operating Profit</p>
       {summary ? (
         <>
           <strong className="tux-finance-position__total">
@@ -347,8 +355,8 @@ export function FinancePage() {
           }
         />
       ) : null}
-      {workspace?.moneyPosition ? <FinancePosition position={workspace.moneyPosition} /> : null}
       {workspace ? <FinanceProfitSummary summary={workspace.profitSummary} /> : null}
+      {workspace?.moneyPosition ? <FinancePosition position={workspace.moneyPosition} /> : null}
       {workspace && workspace.unmappedPaymentMethodCount > 0 ? (
         <p className="tux-finance-attention" role="status">
           {workspace.unmappedPaymentMethodCount} payment{' '}
