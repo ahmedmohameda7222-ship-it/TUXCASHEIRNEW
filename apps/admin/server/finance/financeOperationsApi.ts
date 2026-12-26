@@ -15,9 +15,9 @@ import { readAdminSessionToken } from '../session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 import { adminRequestOperation } from '../observability.js';
 import { maskOwnerSummaryForPrincipal } from './ownerSummaryAuthorization.js';
-import { executeFinanceSnapshotCommand } from './financeSnapshotApprovalRoute.js';
-import { executeOwnerWithdrawalCommand } from './financeOwnerWithdrawalApprovalRoute.js';
-import { executeCashierReconciliationCommand } from './financeCashierReconciliationApprovalRoute.js';
+import { executeFinanceSnapshotCommand } from './financeSnapshotRoute.js';
+import { executeOwnerWithdrawalCommand } from './financeOwnerWithdrawalRoute.js';
+import { executeCashierReconciliationCommand } from './financeCashierReconciliationRoute.js';
 import { readOperationsPhysicalReconciliation } from './operationsPhysicalReconciliation.js';
 
 const uuid = z.string().uuid();
@@ -539,9 +539,9 @@ export async function handleAdvancedFinance(
         p_command_id: command.commandId,
       });
     } else if (command.type === 'finance.owner-withdrawal') {
-      result = await executeOwnerWithdrawalCommand(client, context, command, request);
+      result = await executeOwnerWithdrawalCommand(client, context, command);
     } else if (command.type === 'finance.cashier.reconcile') {
-      result = await executeCashierReconciliationCommand(client, context, command, request);
+      result = await executeCashierReconciliationCommand(client, context, command);
     } else if (command.type === 'finance.day.finalize') {
       result = await client.rpc('finance_finalize_day_v1', {
         p_actor_employee_id: principal.employeeId,
@@ -550,7 +550,7 @@ export async function handleAdvancedFinance(
         p_command_id: command.commandId,
       });
     } else if (command.type === 'finance.snapshot.adjust') {
-      result = await executeFinanceSnapshotCommand(client, context, command, request);
+      result = await executeFinanceSnapshotCommand(client, context, command);
     } else {
       const actionMap = {
         'finance.transfer': 'TRANSFER',

@@ -387,7 +387,71 @@ export type CatalogSaveRecurringAvailabilityRuleResult =
       currentVersion?: number;
     };
 
+export type CatalogDirectPatch =
+  | {
+      kind: 'product';
+      create: boolean;
+      product: CatalogProductDetail;
+      advanced?: {
+        modifierLinks: Array<{
+          shopId: string;
+          productId: string;
+          modifierId: string;
+          maxQuantity: number | null;
+          sortOrder: number;
+        }>;
+        comboBeverageOptions: Array<{
+          shopId: string;
+          comboProductId: string;
+          beverageProductId: string;
+          sortOrder: number;
+        }>;
+        recipeLines: Array<{
+          shopId: string;
+          productId: string;
+          inventoryItemId: string;
+          quantityMicros: number;
+        }>;
+      };
+    }
+  | { kind: 'category'; create: boolean; definition: CatalogCategorySummary }
+  | {
+      kind: 'modifier';
+      create: boolean;
+      definition: {
+        id: string;
+        shopId: string;
+        name: string;
+        priceMinor: number;
+        active: boolean;
+        sortOrder: number;
+      };
+    }
+  | {
+      kind: 'reorder';
+      collection: 'categories' | 'modifiers' | 'products';
+      categoryId?: string;
+      orderedIds: string[];
+    };
+
+export type CatalogDirectPublishInput = {
+  shopId: string;
+  expectedVersion: number;
+  commandId: string;
+  patch: CatalogDirectPatch;
+};
+export type CatalogDirectPublishResult =
+  | {
+      ok: true;
+      draftId: string;
+      publishVersion: number;
+      operationsConfigurationVersion: number;
+      idempotentReplay?: boolean;
+    }
+  | { ok: false; code: string; currentVersion?: number };
+
 export type CatalogCommand =
+  | ({ type: 'publish.direct' } & CatalogDirectPublishInput)
   | ({ type: 'draft.create' } & CatalogCreateDraftInput)
   | ({ type: 'draft.resume' } & CatalogResumeDraftInput)
   | ({ type: 'draft.save' } & CatalogSaveDraftInput)

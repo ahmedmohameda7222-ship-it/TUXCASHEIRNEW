@@ -58,11 +58,11 @@ describe('Plan 2 fresh final review regressions', () => {
   it('requires an explicit category selection and defaults it from the product-list category filter', () => {
     const catalogPage = source('./CatalogPage.tsx');
 
-    expect(catalogPage).not.toContain('const category = snapshot.categories[0]');
-    expect(catalogPage).toContain('New product category');
-    expect(catalogPage).toContain('newProductCategoryId');
-    expect(catalogPage).toMatch(/newProductForShop\(shopId,\s*newProductCategoryId/);
-    expect(catalogPage).toContain('setNewProductCategoryId(nextCategoryId)');
-    expect(catalogPage).toMatch(/onCategoryChange=\{handleCategoryFilterChange\}/);
+    expect(catalogPage).toContain(
+      'if (!workspace || !group || !canEditProduct || !canPrice) return',
+    );
+    expect(catalogPage).toContain('categoryId: group.category.id');
+    expect(catalogPage).toContain('openProduct(value, true)');
+    expect(source('./ProductEditor.tsx')).toContain('required');
   });
 });

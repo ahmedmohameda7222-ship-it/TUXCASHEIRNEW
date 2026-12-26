@@ -439,8 +439,7 @@ export function InventoryPage() {
       ) : null}
       {adjustmentApprovalPending ? (
         <p className="admin-inventory-note" role="status">
-          Stock adjustment submitted for approval. No inventory movement is posted until approval
-          and trusted execution complete.
+          Server workflow update required. No stock adjustment was posted.
         </p>
       ) : null}
       {mutationErrorText ? (

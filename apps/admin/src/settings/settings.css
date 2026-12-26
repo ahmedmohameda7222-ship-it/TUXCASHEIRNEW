@@ -136,17 +136,6 @@
 }
 
 .admin-settings-tags span,
-.admin-status-pill {
-  border-radius: 999px;
-  background: var(--tux-surface-subtle);
-  padding: 0.25rem 0.55rem;
-  font-size: 0.75rem;
-}
-
-.admin-status-pill.is-muted {
-  opacity: 0.65;
-}
-
 .admin-settings-subsection {
   display: grid;
   gap: 0.65rem;

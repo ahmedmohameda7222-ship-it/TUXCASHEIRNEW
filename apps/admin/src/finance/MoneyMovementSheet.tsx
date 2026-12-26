@@ -217,8 +217,7 @@ export function MoneyMovementSheet({
         ) : null}
         {approvalPending ? (
           <p role="status" className="admin-field__help">
-            Owner withdrawal pending second-person approval. No funds have moved. Review the request
-            in Approvals.
+            Server workflow update required. No funds have moved.
           </p>
         ) : null}
         {error ? <InlineError>{error}</InlineError> : null}

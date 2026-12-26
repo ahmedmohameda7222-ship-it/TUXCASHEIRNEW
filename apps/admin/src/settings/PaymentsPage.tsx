@@ -43,9 +43,7 @@ export function PaymentsPage({ workspace, updating, onCreate, onUpdate }: Paymen
         displayName: createDraft.displayName.trim(),
       });
       if (result && 'state' in result && result.state === 'PENDING_APPROVAL') {
-        setNotice(
-          'Payment method creation requested. A second person must approve it before it is available.',
-        );
+        setNotice('Server workflow update required. Payment method was not created.');
       } else {
         setNotice('Payment method created.');
       }
@@ -82,9 +80,7 @@ export function PaymentsPage({ workspace, updating, onCreate, onUpdate }: Paymen
     try {
       const result = await onUpdate({ ...draft, displayName });
       if (result && 'state' in result && result.state === 'PENDING_APPROVAL') {
-        setNotice(
-          'Payment update requested. A second person must approve it before the method changes.',
-        );
+        setNotice('Server workflow update required. Payment method was not changed.');
       } else {
         setNotice('Payment method updated.');
       }
@@ -245,20 +241,7 @@ export function PaymentsPage({ workspace, updating, onCreate, onUpdate }: Paymen
               <span>Refunds allowed for new payments</span>
             </label>
           </div>
-          <label className="admin-field">
-            <span>Requester PIN (when required by approval policy)</span>
-            <input
-              type="password"
-              autoComplete="off"
-              maxLength={64}
-              value={createDraft.requesterPin ?? ''}
-              disabled={updating}
-              onChange={(event) => {
-                const requesterPin = event.currentTarget.value;
-                setCreateDraft((current) => (current ? { ...current, requesterPin } : current));
-              }}
-            />
-          </label>
+
           {error ? <p className="admin-field__error">{error}</p> : null}
           <div className="admin-settings-row__main">
             <button className="admin-primary-button" type="submit" disabled={updating}>
@@ -421,20 +404,6 @@ export function PaymentsPage({ workspace, updating, onCreate, onUpdate }: Paymen
                       }}
                     />
                     <span>Refunds allowed for new payments</span>
-                  </label>
-                  <label className="admin-field">
-                    <span>Requester PIN (when required by approval policy)</span>
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      maxLength={64}
-                      value={draft.requesterPin ?? ''}
-                      disabled={updating}
-                      onChange={(event) => {
-                        const requesterPin = event.currentTarget.value;
-                        setDraft((current) => (current ? { ...current, requesterPin } : current));
-                      }}
-                    />
                   </label>
                 </div>
                 {error ? (

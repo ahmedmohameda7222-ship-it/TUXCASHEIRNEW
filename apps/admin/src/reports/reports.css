@@ -104,8 +104,7 @@
   border-radius: 12px;
   color: var(--tux-text-secondary);
 }
-.tux-report-pagination,
-.tux-reports-config__actions {
+.tux-report-pagination {
   display: flex;
   align-items: center;
   justify-content: space-between;

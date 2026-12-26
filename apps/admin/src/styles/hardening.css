@@ -1,24 +1,18 @@
+/* Selection uses a persistent neutral surface, not a decorative accent line. */
 .admin-sidebar__link.is-active,
-.admin-sidebar__link[aria-current='page'] {
+.admin-sidebar__link[aria-current='page'],
+.admin-sidebar__link.is-active:hover,
+.admin-sidebar__link[aria-current='page']:hover {
   color: var(--tux-text-primary);
-  background: var(--tux-surface-subtle);
-  box-shadow: inset 3px 0 0 var(--tux-accent);
+  background: var(--tux-surface-selected);
 }
 
 .admin-mobile-tabs__item.is-active,
-.admin-mobile-tabs__item[aria-current='page'] {
-  position: relative;
+.admin-mobile-tabs__item[aria-current='page'],
+.admin-mobile-tabs__item.is-active:hover,
+.admin-mobile-tabs__item[aria-current='page']:hover {
   color: var(--tux-text-primary);
-}
-
-.admin-mobile-tabs__item[aria-current='page']::before {
-  content: '';
-  position: absolute;
-  top: 4px;
-  width: 22px;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--tux-accent);
+  background: var(--tux-surface-selected);
 }
 
 .admin-master-detail {
@@ -134,13 +128,11 @@
 }
 
 .admin-dialog__header h2,
-.admin-dialog__header p,
-.admin-dialog__confirmation-copy {
+.admin-dialog__header p {
   margin: 0;
 }
 
-.admin-dialog__header p,
-.admin-dialog__confirmation-copy {
+.admin-dialog__header p {
   margin-top: var(--tux-space-2);
   color: var(--tux-text-secondary);
   line-height: 1.5;
@@ -206,20 +198,6 @@
 .admin-tabs__panel {
   min-width: 0;
   margin-top: var(--tux-space-4);
-}
-
-.admin-orders-filters {
-  margin-bottom: var(--tux-space-4);
-  border: 1px solid var(--tux-border-subtle);
-  border-radius: var(--tux-radius-lg);
-  background: var(--tux-surface-panel);
-}
-
-.admin-orders-filters > summary {
-  min-height: var(--tux-touch-target);
-  padding: var(--tux-space-3) var(--tux-space-4);
-  font-weight: 750;
-  cursor: pointer;
 }
 
 @keyframes admin-state-pulse {

@@ -3,8 +3,8 @@ import path from 'node:path';
 
 const ignoredDirectories = new Set(['.git', '.tmp', 'node_modules', 'dist', 'coverage', 'release']);
 const sourceExtension = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
-const legacyBrowserMutationAllowlist = new Set(['apps/menu/src/pages/Admin.tsx']);
-const catalogTablePattern = /\.from\(\s*['"](?:products|product_sections|menu_categories|modifiers|product_modifiers|combo_beverage_options)['"]\s*\)/;
+const catalogTablePattern =
+  /\.from\(\s*['"](?:products|product_sections|menu_categories|modifiers|product_modifiers|combo_beverage_options)['"]\s*\)/;
 const orderAuthorityTablePattern = /\.from\(\s*['"](?:orders|online_order_requests)['"]\s*\)/;
 const mutationPattern = /\.(?:insert|update|upsert|delete)\s*\(/;
 
@@ -91,11 +91,10 @@ export async function collectCatalogArchitectureViolations(root) {
 
     if (
       (rel.startsWith('apps/menu/') || rel.startsWith('apps/admin/')) &&
-      !legacyBrowserMutationAllowlist.has(rel) &&
       catalogTablePattern.test(source) &&
       mutationPattern.test(source)
     ) {
-      violations.push(`new direct browser catalog mutation outside grandfathered legacy Admin: ${rel}`);
+      violations.push(`direct browser catalog mutation: ${rel}`);
     }
 
     if (
@@ -115,12 +114,6 @@ export async function collectCatalogArchitectureViolations(root) {
     if (path.basename(filename) === 'supabase_setup.sql') {
       violations.push(`legacy executable catalog SQL returned: ${rel}`);
     }
-  }
-
-  const legacyReference = path.join(root, 'apps/menu/legacy/supabase_setup.sql.reference');
-  if (await exists(legacyReference)) {
-    const rel = relative(root, legacyReference);
-    if (!rel.endsWith('.reference')) violations.push('legacy catalog SQL must remain reference-only');
   }
 
   const publicFunction = path.join(root, 'supabase/functions/catalog-public/index.ts');

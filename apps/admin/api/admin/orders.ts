@@ -1218,20 +1218,6 @@ export default async function handler(
   response: AdminResponse,
 ): Promise<void> {
   const routedUrl = new URL(request.url ?? '/', 'http://admin.local');
-  if (routedUrl.searchParams.get('__adminResource') === 'alerts') {
-    routedUrl.searchParams.delete('__adminResource');
-    request.url = routedUrl.pathname + (routedUrl.search ? routedUrl.search : '');
-    await (await import('../../server/alerts/alertsApi.js')).handleAlertsRequest(request, response);
-    return;
-  }
-  if (routedUrl.searchParams.get('__adminResource') === 'operations-health') {
-    routedUrl.searchParams.delete('__adminResource');
-    request.url = routedUrl.pathname + (routedUrl.search ? routedUrl.search : '');
-    await (
-      await import('../../server/operations/operationsHealthApi.js')
-    ).handleOperationsHealthRequest(request, response);
-    return;
-  }
   if (routedUrl.searchParams.get('__adminResource') === 'whatsapp') {
     routedUrl.searchParams.delete('__adminResource');
     request.url = routedUrl.pathname + (routedUrl.search ? routedUrl.search : '');
@@ -1282,6 +1268,11 @@ export default async function handler(
     routedUrl.searchParams.delete('__adminResource');
     request.url = routedUrl.pathname + (routedUrl.search ? routedUrl.search : '');
     await (await import('../../server/staff/staffApi.js')).handleStaffRequest(request, response);
+    return;
+  }
+
+  if (routedUrl.searchParams.has('__adminResource')) {
+    sendJson(response, 404, { error: 'resource_not_found' });
     return;
   }
 

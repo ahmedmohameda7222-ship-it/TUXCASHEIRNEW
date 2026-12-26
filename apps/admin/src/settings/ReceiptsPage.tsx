@@ -23,9 +23,9 @@ export function ReceiptsPage({
 
   return (
     <section className="admin-settings-receipts" aria-labelledby="settings-receipts-heading">
-      <div className="admin-catalog-editor__section-heading">
+      <div className="admin-section-heading">
         <div>
-          <p className="admin-catalog-editor__eyebrow">Receipts</p>
+          <p className="admin-section-eyebrow">Receipts</p>
           <h2 id="settings-receipts-heading">Receipt identity and numbering</h2>
         </div>
       </div>
@@ -68,14 +68,12 @@ export function ReceiptsPage({
           onRestore={onRestore}
         />
         <article
-          className="admin-catalog-editor__section is-compact"
+          className="admin-form-section is-compact"
           data-setting-key="receipt.sequenceResetPolicy"
         >
-          <div className="admin-catalog-editor__section-heading">
+          <div className="admin-section-heading">
             <div>
-              <p className="admin-catalog-editor__eyebrow">
-                {settingSourceLabel(resetPolicy.source)}
-              </p>
+              <p className="admin-section-eyebrow">{settingSourceLabel(resetPolicy.source)}</p>
               <h3>Sequence reset policy</h3>
             </div>
           </div>

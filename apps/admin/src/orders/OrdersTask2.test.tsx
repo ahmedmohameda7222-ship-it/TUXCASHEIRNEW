@@ -124,7 +124,8 @@ describe('Orders Task 2 controls', () => {
     );
     expect(html).toContain('Available to refund');
     expect(html).toContain('45.00 EGP');
-    expect(html).toContain('Pending approval');
+    expect(html).toContain('Historical reserved');
+    expect(html).toContain('30.00 EGP');
     expect(html).not.toContain('Nonrefundable digital');
   });
 

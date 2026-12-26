@@ -101,7 +101,6 @@ function render(order: AdminOrderDetail, canViewDelivery = false): string {
       order={order}
       canCancel
       canRefund
-      canReviewApprovals
       canViewDelivery={canViewDelivery}
       cancelling={false}
       refunding={false}
@@ -362,7 +361,7 @@ describe('OrderDetailPage', () => {
     expect(html).toContain('Audit timestamp');
   });
 
-  it('offers authorized approval deep links to financial corrections', () => {
+  it('keeps historical correction details without retired approval links', () => {
     const html = render({
       ...fixture,
       status: 'DONE',
@@ -384,8 +383,8 @@ describe('OrderDetailPage', () => {
         },
       ],
     });
-    expect(html).toContain('/approvals/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
-    expect(html).toContain('Review approval');
+    expect(html).not.toContain('/approvals/');
+    expect(html).toContain('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
   });
 
   it('shows each returned item with immutable name, quantity and valuation separately from refunds', () => {

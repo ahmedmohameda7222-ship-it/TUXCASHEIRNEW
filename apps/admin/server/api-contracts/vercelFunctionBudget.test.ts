@@ -8,7 +8,9 @@ const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 describe('Hobby deployment API entrypoint budget', () => {
   it('fits no more than twelve Vercel serverless functions', () => {
     const entries = readdirSync(join(appRoot, 'api/admin')).filter((name) => name.endsWith('.ts'));
-    expect(entries).toHaveLength(12);
+    expect(entries.length).toBeLessThanOrEqual(12);
+    expect(entries).not.toContain('approvals.ts');
+    expect(entries).not.toContain('audit.ts');
   });
 
   it('routes correction commands and bounded feature reads through existing trusted server handlers', () => {
@@ -19,9 +21,6 @@ describe('Hobby deployment API entrypoint budget', () => {
       '/api/admin/shop-create': '/api/admin/settings?__adminResource=shop-create',
       '/api/admin/shop-copy-preview': '/api/admin/settings?__adminResource=shop-copy-preview',
       '/api/admin/payment-zone-rules': '/api/admin/settings?__adminResource=payment-zone-rules',
-      '/api/admin/approval-rules': '/api/admin/approvals?__adminResource=approval-rules',
-      '/api/admin/alerts': '/api/admin/orders?__adminResource=alerts',
-      '/api/admin/operations-health': '/api/admin/orders?__adminResource=operations-health',
       '/api/admin/whatsapp': '/api/admin/orders?__adminResource=whatsapp',
       '/api/admin/catalog-image': '/api/admin/catalog?__adminResource=catalog-image',
     };

@@ -62,11 +62,15 @@
   position: relative;
 }
 .admin-metric-strip__tile[data-interactive='true']:has(button:not(:disabled)):hover {
-  border-color: var(--tux-accent);
+  background: var(--tux-surface-subtle);
 }
-.admin-metric-strip__tile[data-selected='true'] {
-  background: var(--tux-accent-soft);
-  border-color: var(--tux-accent);
+.admin-metric-strip__tile[data-selected='true'],
+.admin-metric-strip__tile[data-selected='true']:has(button:not(:disabled)):hover {
+  background: var(--tux-surface-selected);
+  border-color: var(--tux-border-subtle);
+}
+.admin-metric-strip__tile[data-selected='true'] dt {
+  color: var(--tux-text-primary);
 }
 .admin-metric-strip__action {
   display: block;

@@ -46,13 +46,12 @@ describe('catalog product category and combo completeness', () => {
             sortOrder: 2,
           },
         ]}
-        onSaveDraft={vi.fn()}
-        onSetAvailability={vi.fn()}
+        onPublish={vi.fn()}
       />,
     );
     expect(html).toContain('Product category');
     expect(html).toContain('Sides');
     expect(html).toContain('Combo product');
-    expect(html).toContain('Sort order');
+    expect(html).not.toContain('Sort order');
   });
 });

@@ -175,6 +175,16 @@ export function assertCustomerLookupResult(value: unknown): CustomerLookupResult
 }
 
 export function assertOrderPlacementResult(value: unknown): OrderPlacementResult {
+  if (
+    isRecord(value) &&
+    value.ok === false &&
+    isRecord(value.error) &&
+    value.error.currentConfigurationVersion !== undefined &&
+    (!isSafeInteger(value.error.currentConfigurationVersion) ||
+      Number(value.error.currentConfigurationVersion) < 1)
+  ) {
+    throw new TypeError('Invalid current configuration version in checkout response.');
+  }
   return assertResult<OrderPlacementResult>(
     value,
     (payload) => {

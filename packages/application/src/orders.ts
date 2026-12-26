@@ -100,6 +100,7 @@ export interface OrderPlacement {
 
 export interface OrderPlacementError extends ApplicationError {
   readonly validationIssues?: readonly OrderValidationIssue[];
+  readonly currentConfigurationVersion?: number;
 }
 
 export type OrdersWorkspaceResult = Result<OrdersWorkspace, ApplicationError>;
@@ -583,7 +584,8 @@ export class OperationsOrdersService {
   async placeOrder(
     draft: OrderDraft,
     placement:
-      { readonly source: 'POS' } | { readonly source: 'ONLINE'; readonly orderId: OrderId } = {
+      | { readonly source: 'POS'; readonly expectedConfigurationVersion?: number }
+      | { readonly source: 'ONLINE'; readonly orderId: OrderId } = {
       source: 'POS',
     },
   ): Promise<OrderPlacementResult> {
@@ -617,6 +619,19 @@ export class OperationsOrdersService {
             return err({
               code: 'CONFLICT_ERROR',
               message: 'The order draft does not belong to the active Business Day.',
+            });
+          }
+
+          if (
+            placement.source === 'POS' &&
+            placement.expectedConfigurationVersion !== undefined &&
+            placement.expectedConfigurationVersion !== context.configuration.version
+          ) {
+            return err({
+              code: 'CONFLICT_ERROR',
+              message:
+                'The menu or checkout settings changed. Review the current total before placing this order.',
+              currentConfigurationVersion: context.configuration.version,
             });
           }
 

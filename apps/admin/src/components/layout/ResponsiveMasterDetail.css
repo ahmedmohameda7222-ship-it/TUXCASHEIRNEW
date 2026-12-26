@@ -1,4 +1,4 @@
-/* Opt-in full-height, nonmodal inspection surface. Legacy inline consumers keep their established layout until audited. */
+/* Opt-in in-flow inspection workspace. Legacy consumers retain their own layout. */
 .admin-master-detail[data-anchored-panel='true'] {
   display: block;
 }
@@ -6,41 +6,99 @@
   .admin-master-detail__detail {
   display: none;
 }
+.admin-master-detail[data-anchored-panel='true'] .admin-master-detail__list {
+  container: orders-workspace / inline-size;
+}
 .admin-detail-panel__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--tux-border-subtle);
+}
+.admin-detail-panel__controls {
   display: none;
 }
+.admin-detail-panel__toolbar strong {
+  flex: 1;
+  font-size: 14px;
+}
+
+.admin-detail-panel__tabs {
+  display: flex;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 3px;
+  overflow-x: auto;
+}
+.admin-detail-panel__tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-control);
+  background: var(--tux-surface-panel);
+}
+.admin-detail-panel__tab[data-selected='true'] {
+  background: var(--tux-surface-selected);
+  border-color: var(--tux-border-subtle);
+}
+.admin-detail-panel__tab:not([data-selected='true']):hover {
+  background: var(--tux-surface-subtle);
+}
+.admin-detail-panel__tab button {
+  min-height: var(--tux-touch-target);
+  border: 0;
+  background: transparent;
+  color: var(--tux-text-primary);
+  font-weight: 650;
+  padding: 0 9px;
+  border-radius: var(--tux-radius-control);
+  cursor: pointer;
+}
+.admin-detail-panel__tab button:focus-visible {
+  outline-offset: -3px;
+}
+.admin-detail-panel__tab button:last-child {
+  min-width: 44px;
+  display: grid;
+  place-items: center;
+}
 @media (min-width: 1101px) {
-  .admin-master-detail[data-anchored-panel='true'] .admin-master-detail__detail {
-    position: fixed;
-    z-index: calc(var(--tux-z-header) + 2);
-    inset-block: 74px 12px;
-    inset-inline-end: 12px;
-    inline-size: min(420px, 36vw);
-    max-height: none;
-    overflow: auto;
-    border-radius: 16px;
-    box-shadow: var(--tux-shadow-md);
+  .admin-master-detail[data-anchored-panel='true'][data-panel-mode='split'] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 16px minmax(0, var(--admin-detail-width));
+    align-items: start;
+    gap: 0;
   }
-  .admin-master-detail[data-anchored-panel='true'][data-panel-expanded='true']
+  .admin-master-detail[data-anchored-panel='true'][data-panel-mode='split']
+    .admin-master-detail__list {
+    display: block;
+  }
+  .admin-master-detail[data-anchored-panel='true'][data-panel-mode='split']
     .admin-master-detail__detail {
-    inline-size: min(860px, calc(100vw - 106px));
+    position: sticky;
+    inset-block-start: 74px;
+    height: calc(100dvh - 104px);
+    max-height: calc(100dvh - 86px);
+    overflow: auto;
+    border-radius: var(--tux-radius-lg);
+    box-shadow: none;
   }
   .admin-detail-panel__toolbar {
     position: sticky;
     inset-block-start: 0;
     z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
     background: var(--tux-surface-panel);
-    border-bottom: 1px solid var(--tux-border-subtle);
   }
-  .admin-detail-panel__toolbar strong {
-    margin-inline-end: auto;
-    font-size: 14px;
+  .admin-detail-panel__controls {
+    display: flex;
+    flex: none;
+    gap: 4px;
   }
-  .admin-detail-panel__toolbar button {
+  .admin-detail-panel__controls button {
     inline-size: 44px;
     padding: 0;
     justify-content: center;
@@ -57,24 +115,66 @@
     position: static;
     max-height: none;
     overflow: visible;
+    border: 0;
+    box-shadow: none;
   }
   .admin-master-detail[data-anchored-panel='true'] .admin-master-detail__back {
     display: inline-flex;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .admin-master-detail[data-anchored-panel='true'][data-detail-active='true']
-    .admin-master-detail__detail {
-    animation: admin-detail-panel-enter 160ms ease-out;
-  }
-  @keyframes admin-detail-panel-enter {
-    from {
-      opacity: 0;
-      transform: translateX(10px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
+
+/* Content-width fallback also applies when desktop chrome leaves insufficient space. */
+.admin-master-detail[data-anchored-panel='true'][data-panel-mode='compact'][data-detail-active='true']
+  .admin-master-detail__list {
+  display: none;
+}
+.admin-master-detail[data-anchored-panel='true'][data-panel-mode='compact'][data-detail-active='true']
+  .admin-master-detail__detail {
+  display: block;
+  position: static;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  box-shadow: none;
+}
+.admin-master-detail[data-anchored-panel='true'][data-panel-mode='compact']
+  .admin-master-detail__back {
+  display: inline-flex;
+}
+.admin-master-detail[data-anchored-panel='true'][data-panel-mode='compact']
+  .admin-detail-panel__controls {
+  display: none;
+}
+.admin-detail-panel__splitter {
+  position: sticky;
+  inset-block-start: 74px;
+  height: calc(100dvh - 104px);
+  min-height: 120px;
+  cursor: col-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+.admin-detail-panel__splitter::before {
+  content: '';
+  background: var(--tux-border-strong);
+  border-radius: 999px;
+  inline-size: 3px;
+  block-size: 40px;
+  transition: background-color 120ms ease-out;
+}
+.admin-detail-panel__splitter:hover::before,
+.admin-detail-panel__splitter:focus-visible::before,
+.admin-master-detail[data-panel-dragging='true'] .admin-detail-panel__splitter::before {
+  background: var(--tux-accent);
+}
+.admin-master-detail[data-panel-dragging='true'] {
+  user-select: none;
+  cursor: col-resize;
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-detail-panel__splitter::before {
+    transition: none;
   }
 }

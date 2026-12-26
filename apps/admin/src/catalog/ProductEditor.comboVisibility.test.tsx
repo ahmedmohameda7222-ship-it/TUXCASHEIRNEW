@@ -56,10 +56,8 @@ describe('ProductEditor combo controls', () => {
           product={product}
           canEdit
           canPrice
-          initialAdvancedOpen
           advancedBundle={advancedBundle}
-          onSaveDraft={vi.fn()}
-          onSetAvailability={vi.fn()}
+          onPublish={vi.fn()}
         />
       </Router>,
     );
@@ -75,10 +73,8 @@ describe('ProductEditor combo controls', () => {
           product={{ ...product, isCombo: true }}
           canEdit
           canPrice
-          initialAdvancedOpen
           advancedBundle={advancedBundle}
-          onSaveDraft={vi.fn()}
-          onSetAvailability={vi.fn()}
+          onPublish={vi.fn()}
         />
       </Router>,
     );

@@ -2,37 +2,6 @@ import { lazy } from 'react';
 import type { AdminPermission, AdminSessionPrincipal } from '@tux/admin-contracts';
 import { Link, useLocation } from 'wouter';
 
-const ApprovalRulesPage = lazy(() =>
-  import('../approvals/ApprovalRulesPage').then((module) => ({
-    default: module.ApprovalRulesPage,
-  })),
-);
-const ApprovalsPage = lazy(() =>
-  import('../approvals/ApprovalsPage').then((module) => ({ default: module.ApprovalsPage })),
-);
-const AlertsPage = lazy(() =>
-  import('../alerts/AlertsPage').then((module) => ({ default: module.AlertsPage })),
-);
-const ShopHealthPage = lazy(() =>
-  import('../operations/ShopHealthPage').then((module) => ({ default: module.ShopHealthPage })),
-);
-const DevicesPage = lazy(() =>
-  import('../operations/DevicesPage').then((module) => ({ default: module.DevicesPage })),
-);
-const DeviceDetailPage = lazy(() =>
-  import('../operations/DeviceDetailPage').then((module) => ({ default: module.DeviceDetailPage })),
-);
-const PrintersPage = lazy(() =>
-  import('../operations/PrintersPage').then((module) => ({ default: module.PrintersPage })),
-);
-const OpeningClosingPage = lazy(() =>
-  import('../operations/OpeningClosingPage').then((module) => ({
-    default: module.OpeningClosingPage,
-  })),
-);
-const ManagerLogPage = lazy(() =>
-  import('../operations/ManagerLogPage').then((module) => ({ default: module.ManagerLogPage })),
-);
 const WhatsAppPage = lazy(() =>
   import('../whatsapp/WhatsAppPage').then((module) => ({ default: module.WhatsAppPage })),
 );
@@ -65,9 +34,6 @@ const WhatsAppHealthPage = lazy(() =>
   import('../whatsapp/WhatsAppHealthPage').then((module) => ({
     default: module.WhatsAppHealthPage,
   })),
-);
-const AuditPage = lazy(() =>
-  import('../audit/AuditPage').then((module) => ({ default: module.AuditPage })),
 );
 const CatalogPage = lazy(() =>
   import('../catalog/CatalogPage').then((module) => ({ default: module.CatalogPage })),
@@ -138,13 +104,8 @@ export const ADMIN_ROUTES: readonly AdminRouteDefinition[] = [
   { path: '/delivery', label: 'Delivery', permission: 'delivery.view' },
   { path: '/finance', label: 'Finance', permission: 'finance.view' },
   { path: '/reports', label: 'Reports', permission: 'reports.view' },
-  { path: '/alerts', label: 'Alerts', permission: 'alerts.view' },
-  { path: '/devices', label: 'Devices / Operations', permission: 'devices.view' },
   { path: '/whatsapp', label: 'WhatsApp', permission: 'whatsapp.view' },
   { path: '/settings', label: 'Settings', permission: 'settings.manage' },
-  { path: '/approvals', label: 'Approvals', permission: 'approvals.review' },
-  { path: '/approvals/rules', label: 'Approval rules', permission: 'settings.manage' },
-  { path: '/audit', label: 'Audit Log', permission: 'audit.view' },
   { path: '/more', label: 'More' },
 ] as const;
 
@@ -157,8 +118,8 @@ export const ADMIN_NAV_GROUPS = [
   },
   { label: 'People', paths: ['/staff', '/customers'] },
   { label: 'Business', paths: ['/finance', '/reports'] },
-  { label: 'Monitoring & messaging', paths: ['/alerts', '/devices', '/whatsapp'] },
-  { label: 'Administration', paths: ['/settings', '/approvals', '/approvals/rules', '/audit'] },
+  { label: 'Messaging', paths: ['/whatsapp'] },
+  { label: 'Administration', paths: ['/settings'] },
 ] as const;
 
 function routeForLocation(location: string): AdminRouteDefinition | undefined {
@@ -199,17 +160,6 @@ export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal })
   if (route.path === '/') return <HomeDashboard />;
   if (route.path === '/catalog/products') return <CatalogPage />;
   if (route.path === '/settings') return <SettingsPage />;
-  if (route.path === '/approvals/rules') return <ApprovalRulesPage />;
-  if (route.path === '/approvals') return <ApprovalsPage />;
-  if (route.path === '/alerts') return <AlertsPage />;
-  if (route.path === '/devices') {
-    if (location === '/devices') return <ShopHealthPage />;
-    if (location === '/devices/list') return <DevicesPage />;
-    if (location === '/devices/printers') return <PrintersPage />;
-    if (location === '/devices/opening-closing') return <OpeningClosingPage />;
-    if (location === '/devices/manager-log') return <ManagerLogPage />;
-    return <DeviceDetailPage />;
-  }
   if (route.path === '/whatsapp') {
     if (location === '/whatsapp') return <WhatsAppPage />;
     if (location === '/whatsapp/conversations') return <ConversationsPage />;
@@ -226,7 +176,6 @@ export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal })
     if (location === '/whatsapp/channels') return <ChannelsPage />;
     if (location === '/whatsapp/health') return <WhatsAppHealthPage />;
   }
-  if (route.path === '/audit') return <AuditPage />;
   if (route.path === '/inventory') return <InventoryPage />;
   if (route.path === '/orders') return <OrdersPage />;
   if (route.path === '/customers') return <CustomersPage />;

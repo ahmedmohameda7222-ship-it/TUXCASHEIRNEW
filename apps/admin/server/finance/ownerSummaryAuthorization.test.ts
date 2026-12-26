@@ -96,10 +96,10 @@ describe('Owner Summary trusted BFF domain filtering', () => {
       'wasteCostMinor',
       'majorPostedRefundCount',
       'failedOnlineOrderCount',
-      'pendingApprovalCount',
     ]) {
       expect(result[key]).toBe(stored[key as keyof typeof stored]);
     }
+    expect(result).not.toHaveProperty('pendingApprovalCount');
     expect(result).not.toHaveProperty('secretFutureBusinessMetric');
     expect(result).not.toHaveProperty('nestedSecrets');
     expect(result).not.toHaveProperty('sections');

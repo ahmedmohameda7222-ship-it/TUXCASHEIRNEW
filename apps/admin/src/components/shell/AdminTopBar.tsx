@@ -1,25 +1,12 @@
-import { LogOut, ShieldCheck } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import type { AdminSessionPrincipal } from '@tux/admin-contracts';
 import { BrandLogo } from '../ui/BrandLogo';
 
-function roleLabel(role: AdminSessionPrincipal['role']): string {
-  return role === 'OWNER'
-    ? 'Owner'
-    : role === 'ADMIN'
-      ? 'Administrator'
-      : role === 'MANAGER'
-        ? 'Manager'
-        : 'Staff';
-}
-
 export function AdminTopBar({
-  principal,
   shopControl,
   onLogout,
 }: {
-  principal: AdminSessionPrincipal;
   shopControl?: ReactNode;
   onLogout(): void;
 }) {
@@ -30,10 +17,6 @@ export function AdminTopBar({
         <strong>
           TUX<span className="admin-brand-suffix"> Admin</span>
         </strong>
-      </div>
-      <div className="admin-topbar__context">
-        <ShieldCheck size={17} aria-hidden="true" />
-        <span>{roleLabel(principal.role)}</span>
       </div>
       <div className="admin-topbar__spacer" />
       {shopControl}

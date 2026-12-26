@@ -81,8 +81,7 @@ export function OnlineRequestsPanel({
     <section className="admin-online-orders" aria-label="Online order history">
       <header className="admin-online-orders__header">
         <div>
-          <h2>Website orders</h2>
-          <p>Follow website orders. The cashier accepts or rejects them in Operations.</p>
+          <p>The cashier accepts or rejects online orders in Operations.</p>
           {date ? (
             <p>
               Calendar day (Africa/Cairo): {date}
@@ -127,7 +126,7 @@ export function OnlineRequestsPanel({
         />
       ) : null}
       {!mismatchedShop ? (
-        <ol className="admin-order-detail__list">
+        <ol className="admin-orders-list admin-online-order-list">
           {rows.map((request) => (
             <li className="admin-order-detail__card admin-online-order-row" key={request.id}>
               <div className="admin-online-card-heading">
@@ -135,17 +134,20 @@ export function OnlineRequestsPanel({
                   <strong>{request.customerName}</strong>
                   {request.normalizedPhone ? <small>{request.normalizedPhone}</small> : null}
                 </div>
-                <span className="admin-order-row__status" data-status={request.status}>
-                  {requestStatusLabels[request.status]}
-                </span>
               </div>
               <div className="admin-online-order-meta">
-                <p>
-                  {preferenceLabel(request.fulfillmentPreference)} ·{' '}
-                  {preferenceLabel(request.paymentPreference)} requested
-                </p>
-                <p>{cairoTime(request.createdAt)}</p>
+                <strong>{preferenceLabel(request.fulfillmentPreference)}</strong>
+                <span>{preferenceLabel(request.paymentPreference)} requested</span>
               </div>
+              <span
+                className="admin-order-row__status admin-online-order-status"
+                data-status={request.status}
+              >
+                {requestStatusLabels[request.status]}
+              </span>
+              <time className="admin-online-order-time" dateTime={request.createdAt}>
+                {cairoTime(request.createdAt)}
+              </time>
               {request.resolvedAt ? <p>Resolved: {cairoTime(request.resolvedAt)}</p> : null}
               {request.rejectionReason ? <p>Rejection reason: {request.rejectionReason}</p> : null}
               <div className="admin-online-order-amount">

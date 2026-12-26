@@ -86,12 +86,27 @@ export async function handleCatalogImageRequest(
       return;
     }
     requirePermission(context.principal, 'catalog.edit', shopId);
-    await assertCatalogImageProductScope(client, {
-      businessId: context.principal.businessId,
-      shopId,
-      productId,
-    });
     const bytes = await readUpload(request);
+    if (firstHeader(request.headers['x-tux-catalog-new-product']) === 'true') {
+      requirePermission(context.principal, 'catalog.pricing', shopId);
+      requirePermission(context.principal, 'catalog.publish', shopId);
+      const reservation = await client.rpc<{ ok: boolean; code?: string }>(
+        'reserve_admin_catalog_new_image_v1',
+        {
+          p_employee_id: context.principal.employeeId,
+          p_shop_id: shopId,
+          p_product_id: productId,
+        },
+      );
+      if (!reservation.ok)
+        throw new CatalogImageUploadError(reservation.code ?? 'image_scope_invalid');
+    } else {
+      await assertCatalogImageProductScope(client, {
+        businessId: context.principal.businessId,
+        shopId,
+        productId,
+      });
+    }
     const uploaded = await uploadCatalogProductImage({
       businessId: context.principal.businessId,
       shopId,

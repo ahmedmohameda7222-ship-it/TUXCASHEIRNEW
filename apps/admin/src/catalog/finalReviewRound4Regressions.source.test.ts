@@ -58,10 +58,11 @@ describe('Plan 2 final Codex review regressions', () => {
   it('allows removing inactive advanced relations without allowing new inactive relations', () => {
     const editor = source('./ProductEditor.tsx');
 
-    expect(editor).toContain('!modifier.active && !linked');
-    expect(editor).toContain('!option.active && !selected');
+    expect(editor).toContain('!m.active && !current.linked');
+    expect(editor).toContain('!o.active && !o.selected');
     const inventoryUsage = source('./ProductInventoryUsage.tsx');
-    expect(inventoryUsage).toContain('!item.active && !item.used');
-    expect(inventoryUsage).toContain('!item.active && Number(value) > 0');
+    expect(inventoryUsage).toContain('item.active &&');
+    expect(inventoryUsage).toContain('disabled={readOnly || !item.active}');
+    expect(inventoryUsage).toContain("onQuantityChange(item.inventoryItemId, '0')");
   });
 });

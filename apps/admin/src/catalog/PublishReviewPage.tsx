@@ -5,10 +5,8 @@ import type { CatalogPublishPreview, CatalogScheduledChangeSummary } from '@tux/
 
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { useShopScope } from '../shops/ShopScopeProvider';
-import { CatalogCopyPanel } from './CatalogCopyPanel';
 import { PublishReviewChanges } from './PublishReviewChanges';
 import { publishReviewIdentity } from './publishReviewIdentity';
-import { VersionHistory } from './VersionHistory';
 import { CatalogUiError, useCatalogPublishing } from './useCatalog';
 import './catalog.css';
 import './publishing.css';
@@ -113,9 +111,7 @@ export function PublishReviewPage() {
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
   const publishing = useCatalogPublishing(shopId);
   const [notice, setNotice] = useState<string | null>(null);
-  const [requesterPin, setRequesterPin] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingRestoreVersion, setPendingRestoreVersion] = useState<number | null>(null);
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
   const [confirmedPreviewIdentity, setConfirmedPreviewIdentity] = useState<string | null>(null);
   const selectedDraftRef = useRef<string | null>(null);
@@ -124,13 +120,11 @@ export function PublishReviewPage() {
   useEffect(() => {
     setSelectedDraftId(null);
     setConfirmedPreviewIdentity(null);
-    setRequesterPin('');
     setNotice(null);
     setActionError(null);
   }, [shopId]);
 
   const canPublish = principal.permissions.includes('catalog.publish');
-  const canEditCatalog = principal.permissions.includes('catalog.edit');
   const data = publishing.publishingQuery.data;
   const draftPreviews = data?.draftPreviews ?? [];
   // Select the first available draft only on initial load. If an already selected
@@ -157,7 +151,6 @@ export function PublishReviewPage() {
 
   useEffect(() => {
     setConfirmedPreviewIdentity(null);
-    setRequesterPin('');
   }, [reviewedIdentity]);
   if (!shopId) {
     return (
@@ -169,7 +162,7 @@ export function PublishReviewPage() {
         <div className="admin-callout is-warning">
           <div>
             <strong>Select a shop</strong>
-            <span>Publishing and restores never run against All Shops.</span>
+            <span>Choose the shop whose saved changes you want to review.</span>
           </div>
         </div>
       </PageScaffold>
@@ -200,7 +193,6 @@ export function PublishReviewPage() {
       expectedDraftRevision: preview.draftRevision,
       expectedVersion: preview.currentPublishVersion,
       previewIdentity: reviewedIdentity,
-      requesterPin: requesterPin.trim(),
     };
     await runAction(async () => {
       // A background refetch alone cannot close the confirmation-to-click race.
@@ -222,7 +214,6 @@ export function PublishReviewPage() {
         publishReviewIdentity(confirmed.shopId, sameDraft) !== confirmed.previewIdentity
       ) {
         setConfirmedPreviewIdentity(null);
-        setRequesterPin('');
         setActionError('The reviewed draft changed. Review the updated changes and confirm again.');
         return;
       }
@@ -230,33 +221,16 @@ export function PublishReviewPage() {
         draftId: confirmed.draftId,
         expectedDraftRevision: confirmed.expectedDraftRevision,
         expectedVersion: confirmed.expectedVersion,
-        ...(confirmed.requesterPin ? { requesterPin: confirmed.requesterPin } : {}),
       });
-      setRequesterPin('');
       setConfirmedPreviewIdentity(null);
       if ('state' in result && result.state === 'PENDING_APPROVAL') {
-        setNotice(
-          'Catalog publication requested. A second person must approve before it goes live.',
-        );
+        setNotice('Catalog was not published. The server requires its workflow update.');
       } else if ('idempotentReplay' in result && result.idempotentReplay) {
         setNotice('Catalog publication already processed. Refresh to inspect the live version.');
       } else {
         setNotice('Catalog published.');
       }
     });
-  }
-
-  async function restoreVersion(sourcePublishVersion: number) {
-    if (!data) return;
-    setPendingRestoreVersion(sourcePublishVersion);
-    await runAction(async () => {
-      await publishing.restoreVersion.mutateAsync({
-        sourcePublishVersion,
-        expectedVersion: data.currentPublishVersion,
-      });
-      setNotice('The selected catalog version was restored and published.');
-    });
-    setPendingRestoreVersion(null);
   }
 
   async function cancelSchedule(scheduleId: string) {
@@ -270,7 +244,7 @@ export function PublishReviewPage() {
     <PageScaffold
       eyebrow="Catalog"
       title="Review & publish"
-      description="Review catalog changes, publish now through the authorized workflow, or restore an earlier release."
+      description="Review changes saved before the Catalog was simplified. New changes are published directly from Catalog."
       primaryAction={
         <Link className="admin-secondary-button admin-publish-back-link" href="/catalog/products">
           Back to products
@@ -312,28 +286,6 @@ export function PublishReviewPage() {
             <span className="admin-status-pill">Shop scoped</span>
           </div>
 
-          {canEditCatalog ? (
-            <CatalogCopyPanel
-              targetShopId={shopId}
-              targetPublishVersion={data.currentPublishVersion}
-              draft={
-                preview ? { draftId: preview.draftId, draftRevision: preview.draftRevision } : null
-              }
-              sourceShopIds={principal.shopIds.filter((id) => id !== shopId)}
-              canPrice={principal.permissions.includes('catalog.pricing')}
-            />
-          ) : null}
-
-          <div className="admin-callout is-warning" role="status">
-            <strong>Automatic scheduling is unavailable</strong>
-            <span>
-              Schedule Publish and recurring availability are disabled because there is no verified
-              unattended runner. Existing schedules and saved rules are preserved for review, but
-              they will not execute automatically. Use Publish now or immediate manual availability
-              controls instead.
-            </span>
-          </div>
-
           {draftPreviews.length > 1 || (selectedDraftId !== null && !preview) ? (
             <label className="admin-field">
               <span>Changes to review</span>
@@ -343,7 +295,6 @@ export function PublishReviewPage() {
                 onChange={(event) => {
                   setSelectedDraftId(event.target.value);
                   setConfirmedPreviewIdentity(null);
-                  setRequesterPin('');
                 }}
               >
                 {!preview ? <option value="">Select saved changes to review</option> : null}
@@ -383,20 +334,9 @@ export function PublishReviewPage() {
                   Publish reviewed draft changes for{' '}
                   {principal.shopSummaries?.find((shop) => shop.id === shopId)?.name ?? 'this shop'}
                   . This action checks the current published version {preview.currentPublishVersion}
-                  , may require second-person approval, and is separate from immediate sold-out
-                  controls.
+                  and is separate from immediate sold-out controls.
                 </p>
-                <label className="admin-field">
-                  <span>Requester PIN (when required by approval policy)</span>
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    maxLength={64}
-                    value={requesterPin}
-                    disabled={!canPublish || publishing.publishDraft.isPending}
-                    onChange={(event) => setRequesterPin(event.currentTarget.value)}
-                  />
-                </label>
+
                 <label className="admin-field">
                   <span>
                     <input
@@ -435,8 +375,8 @@ export function PublishReviewPage() {
             </>
           ) : (
             <div className="admin-empty-state">
-              <strong>No draft ready for review</strong>
-              <span>Create and save catalog changes before publishing.</span>
+              <strong>No saved changes to review</strong>
+              <span>Use Catalog to make and publish new changes directly.</span>
             </div>
           )}
 
@@ -480,14 +420,6 @@ export function PublishReviewPage() {
               </div>
             </section>
           ) : null}
-
-          <VersionHistory
-            versions={data.versions}
-            currentPublishVersion={data.currentPublishVersion}
-            canRestore={canPublish}
-            pendingVersion={pendingRestoreVersion}
-            onRestore={restoreVersion}
-          />
         </div>
       ) : null}
     </PageScaffold>

@@ -26,7 +26,6 @@ export function OrderDetailPage({
   order,
   canCancel,
   canRefund,
-  canReviewApprovals,
   canViewDelivery,
   cancelling,
   refunding,
@@ -38,7 +37,6 @@ export function OrderDetailPage({
   order: AdminOrderDetail;
   canCancel: boolean;
   canRefund: boolean;
-  canReviewApprovals?: boolean;
   canViewDelivery?: boolean;
   cancelling: boolean;
   refunding: boolean;
@@ -96,6 +94,21 @@ export function OrderDetailPage({
     .reduce((sum, event) => sum + event.amountMinor, 0);
   const netAfterPostedRefundsMinor = order.totalMinor - postedRefundMinor;
   const outstandingSettlementMinor = order.totalMinor - recordedPaymentMinor;
+  const cancellation =
+    order.status === 'CANCELLED'
+      ? order.statusHistory
+          .filter((event) => event.toStatus === 'CANCELLED' && event.reason)
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]
+      : undefined;
+  const completedAt = order.statusHistory
+    .filter((event) => event.toStatus === 'DONE' && event.fromStatus !== 'DONE')
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]?.createdAt;
+  const formatTime = (value: string) =>
+    new Intl.DateTimeFormat('en-EG', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'Africa/Cairo',
+    }).format(new Date(value));
   const canCancelActive = order.status === 'ACTIVE' && canCancel && !hasRecordedPayment;
   const canRefundOrReturn = ['DONE', 'RETURNED'].includes(order.status) && canRefund;
 
@@ -113,63 +126,83 @@ export function OrderDetailPage({
           <p>
             {order.status === 'DONE' ? 'Completed' : friendly(order.status)} ·{' '}
             {order.source === 'POS' ? 'In-store' : 'Online'}
-            {order.fulfillment?.orderTypeLabel ? ` · ${order.fulfillment.orderTypeLabel}` : ''}
           </p>
-          <time dateTime={order.createdAt}>
-            {new Intl.DateTimeFormat('en-EG', {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-              timeZone: 'Africa/Cairo',
-            }).format(new Date(order.createdAt))}{' '}
-            (Cairo)
-          </time>
-        </div>
-        <strong className="admin-order-detail__total">{money(order.totalMinor)}</strong>
-      </header>
-
-      <details className="admin-order-detail__card admin-order-detail__actions">
-        <summary>Actions</summary>
-        <div className="admin-order-detail__print-action">
-          <button className="admin-secondary-button" type="button" onClick={() => window.print()}>
-            Print order summary
-          </button>
-          <small>
-            This prints the immutable Admin order summary, not a new numbered fiscal receipt.
-          </small>
-        </div>
-        <div>
-          {canCancelActive ? (
-            <button
-              className="admin-destructive-button"
-              type="button"
-              disabled={cancelling}
-              onClick={onCancel}
-            >
-              {cancelling ? 'Cancelling…' : 'Cancel order'}
-            </button>
+          {cancellation?.reason ? (
+            <small>
+              {cancellation.reason.label}
+              {cancellation.note ? ` · ${cancellation.note}` : ''}
+            </small>
           ) : null}
-          {canRefundOrReturn ? (
-            <>
-              <button
-                className="admin-secondary-button"
-                type="button"
-                disabled={refunding || returning}
-                onClick={onRefund}
-              >
-                {refunding ? 'Refunding…' : 'Refund payment'}
-              </button>
+          <dl
+            id="order-detail-history"
+            className="admin-order-detail__dates"
+            aria-label="Order dates (Cairo)"
+          >
+            <div>
+              <dt>Placed</dt>
+              <dd>
+                <time dateTime={order.createdAt}>{formatTime(order.createdAt)} (Cairo)</time>
+              </dd>
+            </div>
+            {completedAt ? (
+              <div>
+                <dt>Completed</dt>
+                <dd>
+                  <time dateTime={completedAt}>{formatTime(completedAt)}</time>
+                </dd>
+              </div>
+            ) : order.status === 'DONE' ? (
+              <div>
+                <dt>Completed</dt>
+                <dd>Not recorded</dd>
+              </div>
+            ) : null}
+          </dl>
+        </div>
+        <details className="admin-order-detail__actions">
+          <summary>Actions</summary>
+          <div className="admin-order-detail__print-action">
+            <button className="admin-secondary-button" type="button" onClick={() => window.print()}>
+              Print order summary
+            </button>
+            <small>
+              This prints the immutable Admin order summary, not a new numbered fiscal receipt.
+            </small>
+          </div>
+          <div>
+            {canCancelActive ? (
               <button
                 className="admin-destructive-button"
                 type="button"
-                disabled={refunding || returning}
-                onClick={onReturn}
+                disabled={cancelling}
+                onClick={onCancel}
               >
-                {returning ? 'Returning…' : 'Return items'}
+                {cancelling ? 'Cancelling…' : 'Cancel order'}
               </button>
-            </>
-          ) : null}
-        </div>
-      </details>
+            ) : null}
+            {canRefundOrReturn ? (
+              <>
+                <button
+                  className="admin-secondary-button"
+                  type="button"
+                  disabled={refunding || returning}
+                  onClick={onRefund}
+                >
+                  {refunding ? 'Refunding…' : 'Refund payment'}
+                </button>
+                <button
+                  className="admin-destructive-button"
+                  type="button"
+                  disabled={refunding || returning}
+                  onClick={onReturn}
+                >
+                  {returning ? 'Returning…' : 'Return items'}
+                </button>
+              </>
+            ) : null}
+          </div>
+        </details>
+      </header>
 
       <div className="admin-order-detail__grid">
         <section
@@ -199,10 +232,21 @@ export function OrderDetailPage({
               <strong>{order.fulfillment.orderTypeLabel}</strong>
               {order.fulfillment.address ? <p>{order.fulfillment.address}</p> : null}
               {order.fulfillment.deliveryZoneLabel ? (
-                <p>{order.fulfillment.deliveryZoneLabel}</p>
-              ) : null}
-              {order.fulfillment.behavior === 'DELIVERY' ? (
-                <p>Delivery fee {money(order.fulfillment.finalDeliveryFeeMinor)}</p>
+                <p
+                  className={
+                    order.fulfillment.address
+                      ?.split(/[,،]/)
+                      .some(
+                        (part) =>
+                          part.trim().toLocaleLowerCase() ===
+                          order.fulfillment?.deliveryZoneLabel?.trim().toLocaleLowerCase(),
+                      )
+                      ? 'admin-order-detail__print-record'
+                      : undefined
+                  }
+                >
+                  {order.fulfillment.deliveryZoneLabel}
+                </p>
               ) : null}
             </>
           ) : (
@@ -211,97 +255,172 @@ export function OrderDetailPage({
         </section>
       </div>
 
-      <section
-        id="order-detail-items"
-        className="admin-order-detail__card"
-        aria-labelledby="admin-order-items-title"
-      >
-        <h3 id="admin-order-items-title">Items</h3>
-        <div className="admin-order-detail__list">
-          {order.items.map((item) => {
-            const modifierUnitMinor = item.modifiers.reduce(
-              (total, modifier) => total + modifier.quantity * modifier.unitPriceMinor,
-              0,
-            );
-            const effectiveUnitMinor = item.unitPriceMinor + modifierUnitMinor;
-            return (
-              <article className="admin-order-detail__row" key={item.id}>
-                <div>
-                  <strong>
-                    {item.quantity} × {item.productName}
-                  </strong>
-                  <small>Base unit · {money(item.unitPriceMinor)}</small>
-                  {item.itemNote ? <small>{item.itemNote}</small> : null}
-                  {item.modifiers.map((modifier, index) => (
-                    <small key={modifier.id ?? `${item.id}:modifier:${index}`}>
-                      {modifier.quantity} × {modifier.label} · {money(modifier.unitPriceMinor)} each
+      <div className="admin-order-detail__receipt">
+        <section
+          id="order-detail-items"
+          className="admin-order-detail__card"
+          aria-labelledby="admin-order-items-title"
+        >
+          <h3 id="admin-order-items-title">Items</h3>
+          <div className="admin-order-detail__list">
+            {order.items.map((item) => {
+              const modifierUnitMinor = item.modifiers.reduce(
+                (total, modifier) => total + modifier.quantity * modifier.unitPriceMinor,
+                0,
+              );
+              const effectiveUnitMinor = item.unitPriceMinor + modifierUnitMinor;
+              return (
+                <article className="admin-order-detail__row" key={item.id}>
+                  <div>
+                    <strong>
+                      {item.quantity} × {item.productName}
+                    </strong>
+                    <small
+                      className={
+                        item.quantity === 1 && item.modifiers.length === 0
+                          ? 'admin-order-detail__print-record'
+                          : undefined
+                      }
+                    >
+                      Base unit · {money(item.unitPriceMinor)}
                     </small>
-                  ))}
-                  {item.comboBeverages.map((beverage, index) => (
-                    <small key={`${item.id}:beverage:${beverage.productId}:${index}`}>
-                      {beverage.label} · included in combo snapshot
+                    {item.itemNote ? <small>{item.itemNote}</small> : null}
+                    {item.modifiers.map((modifier, index) => (
+                      <small key={modifier.id ?? `${item.id}:modifier:${index}`}>
+                        {modifier.quantity} × {modifier.label} · {money(modifier.unitPriceMinor)}{' '}
+                        each
+                      </small>
+                    ))}
+                    {item.comboBeverages.map((beverage, index) => (
+                      <small key={`${item.id}:beverage:${beverage.productId}:${index}`}>
+                        {beverage.label} · included in combo snapshot
+                      </small>
+                    ))}
+                    {modifierUnitMinor !== 0 ? (
+                      <small>Unit incl. extras · {money(effectiveUnitMinor)}</small>
+                    ) : null}
+                  </div>
+                  <span>
+                    <strong>{money(effectiveUnitMinor * item.quantity)}</strong>
+                    <small
+                      className={
+                        order.discountMinor ? undefined : 'admin-order-detail__print-record'
+                      }
+                    >
+                      Line total before discounts
                     </small>
-                  ))}
-                  {modifierUnitMinor !== 0 ? (
-                    <small>Unit incl. extras · {money(effectiveUnitMinor)}</small>
-                  ) : null}
-                </div>
-                <span>
-                  <strong>{money(effectiveUnitMinor * item.quantity)}</strong>
-                  <small>Line total before discounts</small>
-                </span>
-              </article>
-            );
-          })}
-        </div>
-      </section>
+                  </span>
+                </article>
+              );
+            })}
+          </div>
+        </section>
 
-      <section className="admin-order-detail__card admin-order-totals" aria-label="Order totals">
-        <h3>Order totals</h3>
-        <dl className="admin-order-detail__facts">
-          <div>
-            <dt>Subtotal</dt>
-            <dd>
-              {order.itemsSubtotalMinor === undefined
-                ? 'Not available'
-                : money(order.itemsSubtotalMinor)}
-            </dd>
-          </div>
-          <div>
-            <dt>Discount</dt>
-            <dd>
-              {order.discountMinor === undefined ? 'Not available' : money(order.discountMinor)}
-            </dd>
-          </div>
-          {order.fulfillment?.behavior === 'DELIVERY' ? (
-            <div>
-              <dt>Delivery fee</dt>
-              <dd>{money(order.fulfillment.finalDeliveryFeeMinor)}</dd>
+        <section className="admin-order-detail__card admin-order-totals" aria-label="Order totals">
+          <dl className="admin-order-detail__facts">
+            <div
+              className={
+                order.itemsSubtotalMinor === undefined ||
+                order.itemsSubtotalMinor === order.totalMinor
+                  ? 'admin-order-detail__print-record'
+                  : undefined
+              }
+            >
+              <dt>Subtotal</dt>
+              <dd>
+                {order.itemsSubtotalMinor === undefined
+                  ? 'Not available'
+                  : money(order.itemsSubtotalMinor)}
+              </dd>
             </div>
-          ) : null}
-          {(order.taxMinor ?? 0) > 0 ? (
-            <div>
-              <dt>Tax</dt>
-              <dd>{money(order.taxMinor!)}</dd>
+            <div className={!order.discountMinor ? 'admin-order-detail__print-record' : undefined}>
+              <dt>Discount</dt>
+              <dd>
+                {order.discountMinor === undefined ? 'Not available' : money(order.discountMinor)}
+              </dd>
             </div>
-          ) : null}
-          {(order.serviceChargeMinor ?? 0) > 0 ? (
+            {order.fulfillment?.behavior === 'DELIVERY' ? (
+              <div
+                className={
+                  !order.fulfillment.finalDeliveryFeeMinor
+                    ? 'admin-order-detail__print-record'
+                    : undefined
+                }
+              >
+                <dt>Delivery fee</dt>
+                <dd>{money(order.fulfillment.finalDeliveryFeeMinor)}</dd>
+              </div>
+            ) : null}
+            {(order.taxMinor ?? 0) > 0 ? (
+              <div>
+                <dt>Tax</dt>
+                <dd>{money(order.taxMinor!)}</dd>
+              </div>
+            ) : null}
+            {(order.serviceChargeMinor ?? 0) > 0 ? (
+              <div>
+                <dt>Service charge</dt>
+                <dd>{money(order.serviceChargeMinor!)}</dd>
+              </div>
+            ) : null}
             <div>
-              <dt>Service charge</dt>
-              <dd>{money(order.serviceChargeMinor!)}</dd>
+              <dt>Total</dt>
+              <dd>{money(order.totalMinor)}</dd>
             </div>
-          ) : null}
-          <div>
-            <dt>Total</dt>
-            <dd>{money(order.totalMinor)}</dd>
-          </div>
-        </dl>
-      </section>
-      <details
-        className="admin-order-detail__card admin-order-detail__disclosure"
+          </dl>
+        </section>
+        <section
+          id="order-detail-payments"
+          className="admin-order-detail__card"
+          aria-labelledby="admin-order-payments-title"
+        >
+          <h3 id="admin-order-payments-title">Payments</h3>
+          {order.payments.length === 0 ? (
+            <p>No payment records</p>
+          ) : (
+            <ul className="admin-order-detail__list">
+              {order.payments.map((payment) => (
+                <li className="admin-order-detail__row" key={payment.id}>
+                  <span>
+                    {payment.methodLabel}
+                    {payment.receivedMinor !== null ? (
+                      <small
+                        className={
+                          payment.receivedMinor === payment.allocatedMinor &&
+                          (payment.changeMinor ?? 0) === 0
+                            ? 'admin-order-detail__print-record'
+                            : undefined
+                        }
+                      >
+                        Cash received {money(payment.receivedMinor)} · change{' '}
+                        {money(payment.changeMinor ?? 0)}
+                      </small>
+                    ) : null}
+                    {payment.refundAllowedSnapshot === false ? (
+                      <small>Nonrefundable method</small>
+                    ) : null}
+                  </span>
+                  {order.payments.length === 1 && payment.allocatedMinor === order.totalMinor ? (
+                    <span>
+                      <strong>Recorded</strong>
+                      <small className="admin-order-detail__print-record">
+                        {money(payment.allocatedMinor)}
+                      </small>
+                    </span>
+                  ) : (
+                    <strong>{money(payment.allocatedMinor)}</strong>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+      <section
+        className="admin-order-detail__card admin-order-detail__print-record"
         aria-label="Order financial breakdown"
       >
-        <summary>Financial reconciliation breakdown</summary>
+        <h3>Financial reconciliation breakdown</h3>
         <h3>Order financial breakdown</h3>
         <dl>
           <dt>Items subtotal</dt>
@@ -346,18 +465,28 @@ export function OrderDetailPage({
           allocation does not prove external collection, and a posted accounting refund does not
           prove a completed external payout. Return valuation is not a refund.
         </small>
-      </details>
+      </section>
 
       {order.fulfillment?.behavior === 'DELIVERY' ? (
         <section className="admin-order-detail__card" aria-label="Delivery tracking">
           <h3>Delivery tracking</h3>
           <p>
+            {order.delivery?.state ? friendly(order.delivery.state) : 'Delivery status unavailable'}
+            {order.delivery?.riderName
+              ? ` · ${order.delivery.riderName}`
+              : order.delivery?.state
+                ? ' · Rider not assigned'
+                : ''}
+          </p>
+          <p className="admin-order-detail__print-record">
             Current delivery state:{' '}
             {order.delivery?.state ? friendly(order.delivery.state) : 'Not recorded'}
           </p>
-          <p>Assigned rider: {order.delivery?.riderName ?? 'Not assigned'}</p>
+          <p className="admin-order-detail__print-record">
+            Assigned rider: {order.delivery?.riderName ?? 'Not assigned'}
+          </p>
           {order.delivery?.timeline.length ? (
-            <ol className="admin-order-detail__list">
+            <ol className="admin-order-detail__list admin-order-detail__print-record">
               {order.delivery.timeline.map((event) => (
                 <li key={event.id}>
                   <strong>
@@ -378,7 +507,7 @@ export function OrderDetailPage({
               ))}
             </ol>
           ) : (
-            <p>No delivery transitions recorded.</p>
+            <p className="admin-order-detail__print-record">No delivery transitions recorded.</p>
           )}
           {canViewDelivery ? (
             <a href={`/delivery?orderId=${encodeURIComponent(order.id)}`}>
@@ -387,37 +516,6 @@ export function OrderDetailPage({
           ) : null}
         </section>
       ) : null}
-
-      <section
-        id="order-detail-payments"
-        className="admin-order-detail__card"
-        aria-labelledby="admin-order-payments-title"
-      >
-        <h3 id="admin-order-payments-title">Payments</h3>
-        {order.payments.length === 0 ? (
-          <p>No payment records</p>
-        ) : (
-          <ul className="admin-order-detail__list">
-            {order.payments.map((payment) => (
-              <li className="admin-order-detail__row" key={payment.id}>
-                <span>
-                  {payment.methodLabel}
-                  {payment.receivedMinor !== null ? (
-                    <small>
-                      Cash received {money(payment.receivedMinor)} · change{' '}
-                      {money(payment.changeMinor ?? 0)}
-                    </small>
-                  ) : null}
-                  {payment.refundAllowedSnapshot === false ? (
-                    <small>Nonrefundable method</small>
-                  ) : null}
-                </span>
-                <strong>{money(payment.allocatedMinor)}</strong>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
 
       {order.financialEvents.length > 0 ? (
         <section className="admin-order-detail__card" aria-labelledby="admin-order-financial-title">
@@ -487,9 +585,6 @@ export function OrderDetailPage({
                     {event.approvalRequestId ? (
                       <>
                         <small>Approval reference: {event.approvalRequestId}</small>
-                        {canReviewApprovals ? (
-                          <a href={`/approvals/${event.approvalRequestId}`}>Review approval</a>
-                        ) : null}
                       </>
                     ) : null}
                     <small>
@@ -527,8 +622,8 @@ export function OrderDetailPage({
         )}
       </details>
 
-      <details className="admin-order-detail__card admin-order-detail__disclosure">
-        <summary>Full order identity and references</summary>
+      <section className="admin-order-detail__card admin-order-detail__print-record">
+        <h3>Full order identity and references</h3>
         <h3>Order identity</h3>
         <p>Business day: {order.businessDayId ?? 'Not available'}</p>
         <p>
@@ -546,11 +641,10 @@ export function OrderDetailPage({
             (Cairo)
           </time>
         </p>
-      </details>
+      </section>
 
       <section
-        id="order-detail-history"
-        className="admin-order-detail__card"
+        className="admin-order-detail__card admin-order-detail__print-record"
         aria-labelledby="admin-order-history-title"
       >
         <h3 id="admin-order-history-title">Timeline and history</h3>
@@ -589,8 +683,8 @@ export function OrderDetailPage({
           </ol>
         )}
         {order.auditEvents.length > 0 ? (
-          <details>
-            <summary>Administrative history</summary>
+          <section>
+            <h4>Administrative history</h4>
             <ul>
               {order.auditEvents.map((event) => (
                 <li key={event.id}>
@@ -611,7 +705,7 @@ export function OrderDetailPage({
                 </li>
               ))}
             </ul>
-          </details>
+          </section>
         ) : null}
       </section>
 

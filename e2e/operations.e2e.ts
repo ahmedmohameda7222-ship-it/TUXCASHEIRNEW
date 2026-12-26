@@ -2613,3 +2613,76 @@ test('respects reduced motion for cashier controls', async ({ page }) => {
   expect(await addButton.evaluate((node) => getComputedStyle(node).transform)).toBe('none');
   await page.mouse.up();
 });
+
+test('confirmed catalog revision refreshes idle POS and never replaces an active cart', async ({
+  page,
+}, testInfo) => {
+  await enterActiveOrdersForCategoryTests(page);
+  const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' }).first();
+  const price = card.locator('.product-price');
+  await expect(price).toContainText('120');
+  const installConfirmed = async (version: number, priceMinor: number) => {
+    await page.evaluate(
+      async ({ databaseName, shopId, version, priceMinor }) => {
+        await new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open(databaseName);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('configurationSnapshots', 'readwrite');
+            const store = tx.objectStore('configurationSnapshots');
+            const get = store.get(shopId);
+            get.onsuccess = () => {
+              const snapshot = get.result;
+              store.put({
+                ...snapshot,
+                version,
+                products: snapshot.products.map((p: { name: string }) =>
+                  p.name === 'Single Smashed Patty' ? { ...p, priceMinor } : p,
+                ),
+              });
+            };
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              reject(tx.error);
+            };
+          };
+        });
+        window.dispatchEvent(
+          new CustomEvent('tux:operations-menu-ready', { detail: { shopId, version } }),
+        );
+      },
+      { databaseName: DATABASE, shopId: SHOP, version, priceMinor },
+    );
+  };
+  await installConfirmed(2, 13500);
+  await expect(price).toContainText('135');
+  await card.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
+  await expect(card.locator('.product-quantity-badge')).toHaveText('1');
+  await installConfirmed(3, 15000);
+  // Give the background read a chance to act. It must leave the current cart intact.
+  await page.waitForTimeout(300);
+  await expect(price).toContainText('135');
+  await expect(card.locator('.product-quantity-badge')).toHaveText('1');
+  await openCartIfMobile(page, testInfo);
+  const cart = currentOrderCart(page, testInfo);
+  await cart.getByRole('button', { name: 'Cash', exact: true }).click();
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(
+    cart.getByText(
+      'The menu or checkout settings changed. Review the current total before placing this order.',
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /Placed order/ })).toHaveCount(0);
+  await expect(cart).toContainText('Single Smashed Patty');
+  await expect(price).toContainText('150');
+  await expect(
+    cart.locator('.cart-line').filter({ hasText: 'Single Smashed Patty' }),
+  ).toContainText('135');
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expectOrderPlaced(page);
+});

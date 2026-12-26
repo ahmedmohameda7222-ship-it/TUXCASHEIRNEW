@@ -58,8 +58,8 @@ export function EndDayHistoryPage({ shopId, canAdjust }: { shopId: string; canAd
       <h2>Financial Z history</h2>
       {pendingApprovalId ? (
         <p role="status" className="admin-field__help">
-          Financial correction is pending second-person approval. No adjustment has been posted.
-          Request ID: {pendingApprovalId}
+          Server workflow update required. No adjustment has been posted. Request ID:{' '}
+          {pendingApprovalId}
         </p>
       ) : null}
       {operations.dayHistoryQuery.isLoading ? (

@@ -26,13 +26,12 @@ describe('Plan 2 final P2 review regressions', () => {
     expect(catalogService).toContain('changedRelationCounts');
   });
 
-  it('remounts ProductEditor when any locally editable canonical field refreshes', () => {
-    const inspector = source('./ProductInspector.tsx');
-    const keyLine = inspector.match(/key=\{`([^`]+)`\}/)?.[1] ?? '';
-
-    expect(keyLine).toContain('${product.description}');
-    expect(keyLine).toContain('${product.imageKey}');
-    expect(keyLine).toContain('${product.bestSeller}');
+  it('keeps canonical snapshot and version isolated for independently edited tabs', () => {
+    const page = source('./CatalogPage.tsx');
+    expect(page).toContain('value: product');
+    expect(page).toContain('bundle: catalog.advancedBundle!');
+    expect(page).toContain('version: workspace.currentPublishVersion');
+    expect(page).toContain('expectedVersion: tab.version');
   });
 
   it('captures the reason-code CAS version when the editable form is initialized', () => {

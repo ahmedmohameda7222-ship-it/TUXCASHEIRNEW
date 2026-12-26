@@ -526,11 +526,11 @@ test('orders search filters real Admin list and exposes status-contextual action
   await page.goto('/orders');
 
   await expect(page.getByRole('heading', { name: 'Orders' })).toBeVisible();
-  await page.getByRole('button', { name: /#101/ }).click();
+  await page.getByRole('button', { name: /Open order #101/ }).click();
   await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Cancel order' })).toBeVisible();
 
-  await page.getByRole('button', { name: /#102/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
   await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Refund payment' })).toBeVisible();
   await openOrderActions(page);
@@ -541,6 +541,8 @@ test('orders search filters real Admin list and exposes status-contextual action
   // The approved Orders view keeps search immediately available; filters remain a disclosure.
   await expect(page.getByRole('searchbox', { name: 'Search', exact: true })).toBeVisible();
   await page.getByLabel('Search').fill('Mona');
+  if (await page.getByRole('button', { name: 'Filters', exact: true }).isVisible())
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByRole('combobox', { name: 'Status' }).first().selectOption('DONE');
   await page.getByRole('combobox', { name: 'Source' }).first().selectOption('ONLINE');
 
@@ -554,8 +556,8 @@ test('orders search filters real Admin list and exposes status-contextual action
       ),
     )
     .toBe(true);
-  await expect(page.getByRole('button', { name: /#102/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /#101/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Open order #102/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
 });
 
 test('paid ACTIVE order blocks Admin cancellation while keeping immutable payments visible', async ({
@@ -563,7 +565,7 @@ test('paid ACTIVE order blocks Admin cancellation while keeping immutable paymen
 }) => {
   const fixture = await mockOrders(page, { paidActive: true });
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#101/ }).click();
+  await page.getByRole('button', { name: /Open order #101/ }).click();
   await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
   await expect(
@@ -579,7 +581,7 @@ for (const viewport of premiumVisualViewports([{ name: 'desktop', width: 1440, h
       await page.setViewportSize(viewport);
       const fixture = await mockOrders(page);
       await page.goto('/orders');
-      await page.getByRole('button', { name: /#101/ }).click();
+      await page.getByRole('button', { name: /Open order #101/ }).click();
 
       await openOrderActions(page);
       await page.getByRole('button', { name: 'Cancel order' }).click();
@@ -610,7 +612,7 @@ for (const viewport of premiumVisualViewports([{ name: 'desktop', width: 1440, h
 
       const detail = page.getByLabel('Order detail');
       await expect(detail.getByText(/Cancelled · In-store/).last()).toBeVisible();
-      await expect(detail.getByText(/Customer request/)).toBeVisible();
+      await expect(detail.getByText(/Customer request/).filter({ visible: true })).toBeVisible();
     },
   );
 }
@@ -620,7 +622,7 @@ test('stale operational revision conflict is surfaced without pretending cancell
 }) => {
   await mockOrders(page, { staleCancellation: true });
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#101/ }).click();
+  await page.getByRole('button', { name: /Open order #101/ }).click();
 
   await openOrderActions(page);
   await page.getByRole('button', { name: 'Cancel order' }).click();
@@ -641,7 +643,7 @@ test('DONE refund and return preserve reason snapshots and pending approval stat
 }) => {
   const fixture = await mockOrders(page);
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#102/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
 
   await openOrderActions(page);
   await page.getByRole('button', { name: 'Refund payment' }).click();
@@ -794,14 +796,14 @@ test('TUX-006 Owner sees authorized shop, scoped data reload and no stale select
   await expect(
     page.getByText('Search order history for TUX Zamalek', { exact: false }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: /#902/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /#101/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Open order #902/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
   await expect(page.locator('.admin-master-detail__detail')).toBeHidden();
   await expect(page.getByText('Ahmed Maadi')).toHaveCount(0);
   await expect
     .poll(() => requests.searches.some((url) => url.searchParams.get('shopId') === otherShopId))
     .toBe(true);
-  await page.getByRole('button', { name: /#902/ }).click();
+  await page.getByRole('button', { name: /Open order #902/ }).click();
   await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toBeVisible();
   expect(
     requests.details.every((url) =>
@@ -816,12 +818,12 @@ test('TUX-006 empty shop history differs from empty search and filters can be re
 }) => {
   const requests = await mockScopedOrderHistory(page, { emptySecondShop: true });
   await page.goto('/orders');
-  await expect(page.getByRole('button', { name: /#101/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
   await page.getByLabel('Search').fill('never-matches');
   await expect(page.getByText('No orders match these filters')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Clear filters' }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters' }).first().click();
-  await expect(page.getByRole('button', { name: /#101/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
 
   await page.locator('.shop-switcher select').selectOption(otherShopId);
   await expect(
@@ -847,8 +849,8 @@ test('TUX-006 restricted Manager cannot operate on another shop or a foreign dir
   await page.getByRole('button', { name: 'Back to shop orders' }).click();
 
   await page.locator('.shop-switcher select').selectOption(otherShopId);
-  await expect(page.getByRole('button', { name: /#902/ })).toBeVisible();
-  await page.getByRole('button', { name: /#902/ }).click();
+  await expect(page.getByRole('button', { name: /Open order #902/ })).toBeVisible();
+  await page.getByRole('button', { name: /Open order #902/ }).click();
   await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toBeVisible();
   await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
@@ -873,7 +875,7 @@ for (const viewport of premiumVisualViewports(ADMIN_CORE_VIEWPORTS)) {
     await page.goto('/orders');
 
     const list = page.locator('.admin-master-detail__list');
-    await list.getByRole('button', { name: /#101/ }).click();
+    await list.getByRole('button', { name: /Open order #101/ }).click();
     await expect(page.locator('.admin-master-detail__detail')).toBeVisible();
     if (viewport.width <= 1100) {
       await expect(list).toBeHidden();
@@ -898,7 +900,7 @@ if (process.env['P04_P07_CAPTURE'] === '1') {
       await mockOrders(page, { emptyOrders: true });
       await page.goto('/orders');
       await expect(page.getByText('No orders today')).toBeVisible();
-      await expect(page.getByRole('button', { name: /#101/ })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
       await capturePremiumScreenshot(page, 'orders-empty');
     });
   }
@@ -981,12 +983,12 @@ test('O1 nextCursor reveals additional server rows without changing the full-sho
   const fixture = await mockOrders(page, { paginate: true, financeVisible: true });
   await page.goto('/orders');
   const list = page.getByRole('region', { name: 'Orders' });
-  await expect(list.getByRole('button', { name: /#101/ })).toBeVisible();
-  await expect(list.getByRole('button', { name: /#102/ })).toHaveCount(0);
+  await expect(list.getByRole('button', { name: /Open order #101/ })).toBeVisible();
+  await expect(list.getByRole('button', { name: /Open order #102/ })).toHaveCount(0);
   await expect(page.locator('dl[aria-label="Orders key metrics"]')).toContainText('65');
   await page.getByRole('button', { name: 'Load more' }).click();
-  await expect(list.getByRole('button', { name: /#102/ })).toBeVisible();
-  await expect(list.getByRole('button', { name: /#101/ })).toHaveCount(1);
+  await expect(list.getByRole('button', { name: /Open order #102/ })).toBeVisible();
+  await expect(list.getByRole('button', { name: /Open order #101/ })).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
   await expect
     .poll(() => fixture.searches.some((url) => url.searchParams.get('cursor') === 'orders-next-2'))
@@ -1002,7 +1004,7 @@ for (const width of [1100, 720] as const) {
     await page.setViewportSize({ width, height: 900 });
     await mockOrders(page);
     await page.goto('/orders');
-    await page.getByRole('button', { name: /#101/ }).click();
+    await page.getByRole('button', { name: /Open order #101/ }).click();
     if (width === 1100) {
       await expect(page.locator('.admin-master-detail__list')).toBeHidden();
       await expect(page.getByRole('link', { name: /back to orders/i })).toBeVisible();
@@ -1034,7 +1036,7 @@ test('approved Orders 1536×1024 reference composition remains fully navigable',
   for (const exactLabel of ['Total Orders', 'Net Revenue', 'Active Orders']) {
     await expect(kpis.getByText(exactLabel, { exact: true })).toBeVisible();
   }
-  await page.getByRole('button', { name: /#101/ }).click();
+  await page.getByRole('button', { name: /Open order #101/ }).click();
   await expect(page.getByRole('navigation', { name: 'Order detail sections' })).toHaveCount(0);
   await expect(page.locator('.admin-master-detail__list')).toBeVisible();
   const kpiBox = await page.locator('dl[aria-label="Orders key metrics"]').boundingBox();
@@ -1068,8 +1070,10 @@ test('approved Orders 1536×1024 reference composition remains fully navigable',
   const amountBox = await itemAmount.boundingBox();
   const captionBox = await itemCaption.boundingBox();
   expect(amountBox).not.toBeNull();
-  expect(captionBox).not.toBeNull();
-  expect(captionBox!.y).toBeGreaterThanOrEqual(amountBox!.y + amountBox!.height);
+  // Quantity-one, undiscounted item already has a line amount. The old
+  // duplicate caption is now deliberately print-only.
+  expect(captionBox).toBeNull();
+  await expect(itemCaption).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -1118,7 +1122,7 @@ test('O1 date filters transmit Cairo-converted UTC instants to both Orders and f
   await expect(page.getByRole('combobox', { name: 'Date range' })).toHaveValue('today');
   // Returning to a cached, unfiltered query need not issue an unnecessary
   // second network request; validate the visible canonical result instead.
-  await expect(page.getByRole('button', { name: /#101/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
   await expect(page.locator('dl[aria-label="Orders key metrics"]')).toContainText('65');
 });
 
@@ -1148,7 +1152,7 @@ test('O4 immutable print action keeps its explanatory text readable without over
   await page.setViewportSize({ width: 390, height: 844 });
   await mockOrders(page);
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#101/ }).click();
+  await page.getByRole('button', { name: /Open order #101/ }).click();
   const print = page.locator('.admin-order-detail__print-action');
   await openOrderActions(page);
   await expect(print.getByRole('button', { name: 'Print order summary' })).toBeVisible();
@@ -1177,27 +1181,19 @@ test('O4 immutable print action keeps its explanatory text readable without over
   ).toBe(true);
 });
 
-test('O3 inspector archives stay keyboard-discoverable and print includes their immutable facts', async ({
+test('O3 inspector archives are hidden from daily review but print preserves immutable facts', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockOrders(page);
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#101/ }).click();
+  await page.getByRole('button', { name: /Open order #101/ }).click();
   const detail = page.getByLabel('Order detail');
   const identity = detail.getByText('Full order identity and references', { exact: true });
   const reconciliation = detail.getByText('Financial reconciliation breakdown', { exact: true });
-  await expect(identity).toBeVisible();
-  await expect(reconciliation).toBeVisible();
-
-  await identity.click();
-  await expect(detail.getByText('Unique order reference:', { exact: false })).toBeVisible();
-  await reconciliation.click();
-  await expect(detail.getByText('Allocated payments', { exact: true })).toBeVisible();
-
-  // The user can print without manually opening archival disclosures.
-  await identity.click();
-  await reconciliation.click();
+  await expect(identity).toBeHidden();
+  await expect(reconciliation).toBeHidden();
+  // Print remains complete without exposing duplicate screen information.
   await page.emulateMedia({ media: 'print' });
   await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   await expect(detail.getByText('Unique order reference:', { exact: false })).toBeVisible();
@@ -1213,7 +1209,7 @@ test('O11 mobile Escape restores cancellation focus and clears unsent PIN', asyn
   await page.setViewportSize({ width: 390, height: 844 });
   const fixture = await mockOrders(page);
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#101/ }).click();
+  await page.getByRole('button', { name: /Open order #101/ }).click();
 
   await openOrderActions(page);
   const cancelAction = page.getByRole('button', { name: 'Cancel order' });
@@ -1241,7 +1237,7 @@ test('O10 successful Admin cancellation sends PIN only to reauthentication and l
   });
   const fixture = await mockOrders(page);
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#101/ }).click();
+  await page.getByRole('button', { name: /Open order #101/ }).click();
   await openOrderActions(page);
   await page.getByRole('button', { name: 'Cancel order' }).click();
 
@@ -1285,7 +1281,7 @@ test('owner Orders starts on Cairo today, has only three metrics and a compact c
   await expect(page.getByText('Canonical orders', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Export up to/ })).toHaveCount(0);
   await expect(page.locator('.admin-orders-list__columns')).toContainText('Payment');
-  await page.getByRole('button', { name: /#102/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
   await expect(page.getByRole('navigation', { name: 'Order detail sections' })).toHaveCount(0);
   await expect(page.getByText('Actions', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refund payment' })).toBeHidden();
@@ -1336,6 +1332,13 @@ test('website requests are read-only and accepted requests link back to the sing
   await expect(page.getByLabel('Request status')).toHaveValue('PENDING');
   await expect(page.getByText('Online customer', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/orders-owner-online.png', animations: 'disabled' });
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  if (process.env['TUX_ORDERS_FOLLOWUP_CAPTURE'])
+    await page.screenshot({
+      path: 'test-results/orders-second-online-mobile.png',
+      animations: 'disabled',
+    });
   await page.getByText('Submitted items', { exact: true }).click();
   await expect(page.getByText('2 × TUX Burger', { exact: true })).toBeVisible();
   await expect(
@@ -1353,7 +1356,7 @@ test('adaptive order panel is anchored, expands and closes with original filter 
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockOrders(page, { financeVisible: true });
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#102/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
   const panel = page.getByRole('complementary', { name: 'Order detail' });
   await expect(panel).toBeVisible();
   const compact = (await panel.boundingBox())!;
@@ -1363,7 +1366,7 @@ test('adaptive order panel is anchored, expands and closes with original filter 
   expect((await panel.boundingBox())!.width).toBeGreaterThan(compact.width);
   await page.getByRole('button', { name: 'Close order detail' }).click();
   await expect(panel).toBeHidden();
-  await expect(page.getByRole('button', { name: /#102/ })).toBeFocused();
+  await expect(page.getByRole('button', { name: /Open order #102/ })).toBeFocused();
 });
 
 test('metrics are real scope-aware actions and only finance-authorized revenue details are opened', async ({
@@ -1391,7 +1394,7 @@ test('mobile selected order shows dedicated detail without preceding metrics or 
   await page.setViewportSize({ width: 390, height: 844 });
   await mockOrders(page, { financeVisible: true });
   await page.goto('/orders');
-  await page.getByRole('button', { name: /#102/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
   await expect(page.getByLabel('Orders key metrics')).toBeHidden();
   await expect(page.getByRole('combobox', { name: 'Date range' })).toBeHidden();
   await expect(page.getByRole('link', { name: /back to orders/i })).toBeVisible();
@@ -1414,7 +1417,7 @@ test('owner visual acceptance: adaptive wide workspace and real mobile summary',
   await page.screenshot({ path: 'test-results/orders-owner-desktop-collapsed.png' });
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
   await page.screenshot({ path: 'test-results/orders-owner-desktop.png' });
-  await page.getByRole('button', { name: /#102/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
   await page.screenshot({ path: 'test-results/orders-owner-panel.png', animations: 'disabled' });
   await page.getByRole('button', { name: 'Close order detail' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1437,7 +1440,7 @@ test('owner visual acceptance: adaptive wide workspace and real mobile summary',
   await expect(page.getByRole('combobox', { name: 'Status' })).toBeHidden();
   await expect(page.getByRole('button', { name: 'Filters (1)' })).toBeVisible();
   await page.getByRole('button', { name: 'Total Orders' }).click();
-  await page.getByRole('button', { name: /#102/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
   await page.screenshot({
     path: 'test-results/orders-owner-phone-detail.png',
     animations: 'disabled',
@@ -1482,3 +1485,282 @@ for (const theme of ['light', 'dark'] as const) {
     for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
 }
+
+test('owner requested: mobile custom dates fit the viewport with rounded controls and preserve zoom accessibility', async ({
+  page,
+}) => {
+  await mockOrders(page, { financeVisible: true });
+  for (const width of [320, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/orders');
+    await page.getByRole('combobox', { name: 'Date range' }).selectOption('custom');
+    await page.getByLabel('From date/time (Cairo)').fill('2026-10-01T08:30');
+    await page.getByLabel('To date/time (Cairo)').fill('2026-10-02T18:30');
+    const boxes = await page.locator('.admin-orders-custom-date input').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const r = node.getBoundingClientRect(),
+          s = getComputedStyle(node);
+        return { left: r.left, right: r.right, font: parseFloat(s.fontSize) };
+      }),
+    );
+    for (const box of boxes) {
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(width + 1);
+      expect(box.font).toBeGreaterThanOrEqual(16);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    const clear = page.getByRole('button', { name: 'Clear filters', exact: true });
+    await expect(clear).toBeVisible();
+    expect(
+      await clear.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius)),
+    ).toBeGreaterThanOrEqual(8);
+    await expect(page.locator('meta[name="viewport"]')).not.toHaveAttribute(
+      'content',
+      /user-scalable=no|maximum-scale=1(?:\.0)?(?:,|$)/,
+    );
+    if (width === 390 && process.env['TUX_ORDERS_FOLLOWUP_CAPTURE'])
+      await page.screenshot({
+        path: 'test-results/orders-followup-mobile-dates.png',
+        animations: 'disabled',
+      });
+  }
+});
+
+test('owner requested: push-layout right panel supports multiple order tabs and independent expansion', async ({
+  page,
+}) => {
+  await mockOrders(page, { financeVisible: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/orders');
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
+  if (process.env['TUX_ORDERS_FOLLOWUP_CAPTURE']) {
+    await page.screenshot({
+      path: 'test-results/orders-followup-desktop.png',
+      animations: 'disabled',
+    });
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    await page.screenshot({
+      path: 'test-results/orders-followup-sidebar-collapsed.png',
+      animations: 'disabled',
+    });
+    await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  }
+  await page.getByRole('button', { name: /Open order #101/ }).click();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
+  const panel = page.getByRole('complementary', { name: 'Order detail' });
+  await expect(panel.getByRole('tab', { name: 'Order #101', exact: true })).toBeVisible();
+  await expect(panel.getByRole('tab', { name: 'Order #102', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await panel.getByRole('tab', { name: 'Order #101', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: 'Order #101', exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: 'Order #101', exact: true }).press('ArrowRight');
+  await expect(panel.getByRole('tab', { name: 'Order #102', exact: true })).toBeFocused();
+  await expect(panel.getByRole('heading', { name: 'Order #102', exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: 'Order #102', exact: true }).press('ArrowLeft');
+  await expect(panel.getByRole('heading', { name: 'Order #101', exact: true })).toBeVisible();
+
+  const list = page.locator('.admin-master-detail__list');
+  const before = (await list.boundingBox())!;
+  const compact = (await panel.boundingBox())!;
+  if (process.env['TUX_ORDERS_FOLLOWUP_CAPTURE'])
+    await page.screenshot({
+      path: 'test-results/orders-followup-tabs.png',
+      animations: 'disabled',
+    });
+  expect(before.x + before.width).toBeLessThanOrEqual(compact.x + 1);
+  await panel.getByRole('button', { name: 'Expand order detail' }).click();
+  const after = (await list.boundingBox())!;
+  const expanded = (await panel.boundingBox())!;
+  expect(after.width).toBeLessThan(before.width);
+  expect(expanded.width).toBeGreaterThan(compact.width);
+  expect(after.x + after.width).toBeLessThanOrEqual(expanded.x + 1);
+  if (process.env['TUX_ORDERS_FOLLOWUP_CAPTURE'])
+    await page.screenshot({
+      path: 'test-results/orders-followup-expanded.png',
+      animations: 'disabled',
+    });
+
+  await panel.getByRole('button', { name: 'Close Order #101 tab' }).click();
+  await expect(panel.getByRole('heading', { name: 'Order #102', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Close order detail' }).click();
+  await expect(panel).toBeHidden();
+  await page.getByRole('button', { name: 'Open tabs (1)' }).click();
+  await expect(panel.getByRole('heading', { name: 'Order #102', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /Open order #102/ }).click();
+  await expect(panel.getByRole('tab', { name: 'Order #102', exact: true })).toHaveCount(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.admin-master-detail__list')).toBeHidden();
+  if (process.env['TUX_ORDERS_FOLLOWUP_CAPTURE'])
+    await page.screenshot({
+      path: 'test-results/orders-followup-mobile-detail.png',
+      animations: 'disabled',
+      fullPage: true,
+    });
+});
+
+test('owner requested: screen details contain only useful facts but immutable source data remains printable', async ({
+  page,
+}) => {
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await page.getByRole('button', { name: /Open order #102/ }).click();
+  const panel = page.getByRole('complementary', { name: 'Order detail' });
+  await expect(panel.getByText('Financial reconciliation breakdown', { exact: true })).toBeHidden();
+  await expect(panel.getByText('Full order identity and references', { exact: true })).toBeHidden();
+  await expect(panel.getByText('Timeline and history', { exact: true })).toBeHidden();
+  await expect(panel.getByText('Placed', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Completed', { exact: true }).last()).toBeVisible();
+  await expect(panel.getByText('Inventory effect', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Allocated payments', { exact: true })).toBeHidden();
+  // The address already contains this delivery zone; keep it in the print record only.
+  await expect(panel.getByText('Road 9, Maadi', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Maadi', { exact: true })).toBeHidden();
+  await expect(panel.getByText(/Base unit/)).toBeHidden();
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByText('Unique order reference:', { exact: false })).toBeVisible();
+  await expect(page.getByText('Allocated payments', { exact: true })).toBeVisible();
+});
+
+test('second visual review: one metric scope, compact order header and focused mobile detail', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await expect(page.getByText('Full shop · Today', { exact: true })).toHaveCount(1);
+  const first = page.locator('.admin-order-row').first();
+  expect((await first.boundingBox())!.y).toBeLessThan(430);
+  await page.getByRole('button', { name: /Open order #101/ }).click();
+  await expect(page.locator('[data-admin-mobile-nav]')).toBeHidden();
+  const panel = page.getByRole('complementary', { name: 'Order detail' });
+  await expect(panel.locator('header').getByText('Placed', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Completed', { exact: true })).toBeHidden();
+  await page.getByRole('link', { name: /back to orders/i }).click();
+  await expect(page.locator('[data-admin-mobile-nav]')).toBeVisible();
+});
+
+test('owner selection design uses a filled surface instead of green indicators', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  const history = page.getByRole('button', { name: 'Order history', exact: true });
+  const online = page.getByRole('button', { name: 'Online orders', exact: true });
+  const style = (locator: typeof history) =>
+    locator.evaluate((el) => {
+      const css = getComputedStyle(el);
+      return { fill: css.backgroundColor, shadow: css.boxShadow };
+    });
+  await expect(history).toHaveAttribute('aria-current', 'page');
+  expect((await style(history)).shadow).toBe('none');
+  const selectedFill = (await style(history)).fill;
+  expect(selectedFill).not.toBe((await style(online)).fill);
+  await online.click();
+  await expect(online).toHaveAttribute('aria-current', 'page');
+  expect((await style(online)).shadow).toBe('none');
+  expect((await style(online)).fill).toBe(selectedFill);
+  await history.click();
+  const total = page.getByRole('button', { name: 'Total Orders' });
+  await expect(total).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.admin-orders-metrics [data-selected="true"]')).toHaveCSS(
+    'box-shadow',
+    'none',
+  );
+  await page.getByRole('button', { name: /Open order #101/ }).click();
+  await expect(page.locator('.admin-detail-panel__tab[data-selected="true"]')).toHaveCSS(
+    'box-shadow',
+    'none',
+  );
+  await page.getByRole('button', { name: 'Close order detail' }).click();
+  await page.setViewportSize({ width: 320, height: 844 });
+  const mobile = page.locator('[data-admin-mobile-nav] [aria-current="page"]');
+  await expect(mobile).toBeVisible();
+  expect(await mobile.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('none');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test('owner inspector resize is in-flow, keyboard accessible, clamped and restored', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await page.getByRole('button', { name: /Open order #101/ }).click();
+  const panel = page.getByRole('complementary', { name: 'Order detail' });
+  const splitter = page.getByRole('separator', { name: 'Resize order detail' });
+  await expect(splitter).toBeVisible({ timeout: 3000 });
+  const list = page.locator('.admin-master-detail__list');
+  const before = (await panel.boundingBox())!;
+  const grip = (await splitter.boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 - 110, grip.y + grip.height / 2, { steps: 10 });
+  await page.mouse.up();
+  const grown = (await panel.boundingBox())!;
+  expect(grown.width).toBeGreaterThan(before.width + 70);
+  expect((await list.boundingBox())!.x + (await list.boundingBox())!.width).toBeLessThanOrEqual(
+    grown.x + 1,
+  );
+  await splitter.focus();
+  await splitter.press('Home');
+  expect((await panel.boundingBox())!.width).toBeCloseTo(340, 0);
+  await splitter.press('End');
+  expect((await panel.boundingBox())!.width).toBeGreaterThan(grown.width);
+  await splitter.press('ArrowRight');
+  const saved = (await panel.boundingBox())!.width;
+  await page.reload();
+  await expect(splitter).toBeVisible();
+  expect((await panel.boundingBox())!.width).toBeCloseTo(saved, 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(splitter).toBeHidden();
+  await expect(list).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('admin theme token pairs preserve readable selected text and essential control edges', async ({
+  page,
+}) => {
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    const result = await page.evaluate(() => {
+      const sample = (fg: string, bg: string) => {
+        const el = document.createElement('span');
+        el.style.color = getComputedStyle(document.documentElement).getPropertyValue(fg);
+        el.style.backgroundColor = getComputedStyle(document.documentElement).getPropertyValue(bg);
+        document.body.append(el);
+        const canvas = document.createElement('canvas');
+        canvas.width = 1;
+        canvas.height = 1;
+        const ctx = canvas.getContext('2d')!;
+        const luminance = (value: string) => {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = value;
+          ctx.fillRect(0, 0, 1, 1);
+          const pixels = ctx.getImageData(0, 0, 1, 1).data;
+          const values = [pixels[0]!, pixels[1]!, pixels[2]!]
+            .map((c) => c / 255)
+            .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+          return values[0]! * 0.2126 + values[1]! * 0.7152 + values[2]! * 0.0722;
+        };
+        const css = getComputedStyle(el),
+          a = luminance(css.color),
+          b = luminance(css.backgroundColor);
+        el.remove();
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      };
+      return {
+        text: sample('--tux-text-secondary', '--tux-surface-selected'),
+        boundary: sample('--tux-border-strong', '--tux-surface-panel'),
+      };
+    });
+    expect(result.text).toBeGreaterThanOrEqual(4.5);
+    expect(result.boundary).toBeGreaterThanOrEqual(3);
+  }
+});

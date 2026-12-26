@@ -1,3 +1,5 @@
+> **Superseded portions:** the Audit Log, Alerts, Devices / Operations monitoring, Approval Rules and Approvals workspaces are retired. Owners execute authorized commands directly. Historical accounting/audit records, genuine authentication, cashier isolation, and stock/order warnings remain. See [current retirement decision](../../adr/2026-12-26-retire-admin-monitoring-and-approval-workspaces.md) and [adaptive UI design](2026-12-26-tux-admin-adaptive-ui-design.md). The older design applies only to unaffected functionality.
+
 # TUX Admin — Full Business Admin Design Specification
 
 **Date:** 2026-09-10  
@@ -76,9 +78,8 @@ Admin owns management and control workflows:
 - staff, permissions, shifts, attendance, wage estimates, and staff payment records;
 - delivery and checkout configuration;
 - finance reporting, expenses, cash/bank management, reconciliation, and end-day history;
-- approvals and immutable audit;
-- device, printer, shop-health, opening/closing, and manager-log supervision;
-- reports, alerts, targets, and owner summaries;
+- immutable accounting and audit history;
+- reports, actionable source warnings, targets, and owner summaries;
 - WhatsApp business integration configuration and message-control surfaces.
 
 ### 3.2 TUX Operations
@@ -129,15 +130,14 @@ Sensitive business logic must run server-side, including:
 - scheduled configuration activation;
 - inventory reservations, adjustments, and stocktake posting;
 - purchasing and receiving;
-- refund/return approvals;
+- authorized refund/return commands;
 - financial adjustments and cash/bank movements;
 - staff payment posting;
-- audit creation;
-- approval state transitions.
+- immutable audit creation.
 
 The browser may query through explicit read contracts and submit commands, but it must not possess service-role credentials or direct unrestricted database write access.
 
-The Admin codebase should be modular by business domain, with shared contracts in packages. Expected domains are `auth`, `dashboard`, `orders`, `catalog`, `inventory`, `purchasing`, `customers`, `staff`, `delivery`, `finance`, `reports`, `alerts`, `operations-devices`, `settings`, `whatsapp`, and `audit`.
+The Admin codebase should be modular by business domain, with shared contracts in packages. Expected domains are `auth`, `dashboard`, `orders`, `catalog`, `inventory`, `purchasing`, `customers`, `staff`, `delivery`, `finance`, `reports`, `settings`, and `whatsapp`; internal audit writes are not a navigation workspace.
 
 ---
 
@@ -252,13 +252,10 @@ More
 - Delivery;
 - Finance;
 - Reports;
-- Alerts;
-- Devices / Operations;
 - WhatsApp;
-- Settings;
-- Audit Log.
+- Settings.
 
-The top area includes TUX Admin identity, current shop, alerts, and the current page title.
+The top area includes TUX Admin identity, current shop, and current page title. Source-specific warnings appear where actionable.
 
 ### 7.2 Tablet and desktop
 
@@ -330,8 +327,7 @@ The permission taxonomy should remain stable and grouped by domain, for example:
 orders.view
 orders.manage
 orders.cancel
-orders.refund.request
-orders.refund.approve
+orders.refund
 catalog.view
 catalog.edit
 catalog.publish
@@ -349,28 +345,13 @@ staff.payments
 finance.view
 finance.adjust
 settings.manage
-devices.manage
-approvals.review
-audit.view
 ```
 
 Implementation may refine names, but the principles are domain-scoped permissions, server enforcement, and straightforward role presets with an optional `Advanced Permissions` editor.
 
-### 8.4 Sensitive re-authentication and approval
+### 8.4 Sensitive re-authentication
 
-Sensitive actions can require the acting user to re-enter their PIN. High-risk actions may also require second-person approval based on configurable thresholds.
-
-Approved request flow:
-
-```text
-User starts sensitive action
-→ reason is collected when required
-→ request is created
-→ authorized approver sees Approve / Reject
-→ approver confirms with PIN
-→ command executes once
-→ immutable audit is recorded
-```
+All owners have the same owner permissions. Authorized owners execute commands directly; no second-owner request or approval step exists. Sensitive actions may still require the acting user's own PIN and a reason, with trusted validation, idempotency, and immutable audit records.
 
 ---
 
@@ -389,7 +370,6 @@ Primary business information includes:
 - low/out-of-stock status;
 - cash difference;
 - failed online orders;
-- approvals requiring attention;
 - sales trend;
 - top products;
 - POS vs ONLINE mix;
@@ -405,8 +385,7 @@ Manager emphasis includes:
 - low stock;
 - staff on shift;
 - delivery status;
-- cash reconciliation;
-- approvals assigned to the manager.
+- cash reconciliation.
 
 STAFF sees only permitted operational/management information.
 
@@ -435,17 +414,15 @@ Reports support date/shop filters, comparison periods, saved views, drill-down f
 
 Authorized users can define practical business targets such as sales, order count, food-cost percentage, waste, or other approved operating targets. Progress should be visible in dashboards/reports without turning Admin into a separate performance-management product.
 
-### 9.5 Alerts
+### 9.5 Actionable source warnings
 
-Alerts must be actionable and low-noise. Examples include:
+Keep meaningful warnings on Home and the relevant business page. No standalone Alerts workspace. Examples include:
 
 - low or out-of-stock inventory;
 - significant stock variance;
 - cash variance;
 - failed online order;
-- large refund awaiting approval;
 - overdue purchase order;
-- critical device offline;
 - attendance issue;
 - scheduled publish failure;
 - promotion activation failure;
@@ -1106,7 +1083,7 @@ The system provides sensible defaults and allows authorized custom reasons. A no
 
 ---
 
-## 19. Shops, Devices, Printers, Shop Health, and Operations Management
+## 19. Shops and Settings
 
 ### 19.1 Shop settings
 
@@ -1125,7 +1102,6 @@ Shop settings include:
 - delivery configuration;
 - menu visibility;
 - stock rules;
-- printer/device settings;
 - temporary close;
 - pause online orders.
 
@@ -1146,44 +1122,13 @@ Individual modules must not maintain conflicting copies of the shop address/phon
 
 ### 19.3 Shop management
 
-Authorized users can create/edit shops, temporarily suspend them, archive them, assign users, copy selected settings/catalog configuration, manage overrides, and inspect health.
+Authorized users can create/edit shops, temporarily suspend them, archive them, assign users, copy selected settings/catalog configuration, and manage overrides.
 
 Used shops are never hard deleted.
 
-### 19.4 Operations devices
+### 19.4 Operations boundary
 
-Admin can view and manage Operations devices with:
-
-- device label;
-- assigned shop;
-- active/disabled state;
-- last seen;
-- current configuration version;
-- application/build information where available;
-- online/offline health.
-
-Authorized actions include force configuration refresh, revoke/deactivate device, and enrollment management.
-
-### 19.5 Printers
-
-Printer management covers receipt/kitchen printers, routing, enable/disable, and safe test print. Admin does not expose dangerous remote control such as opening cash drawers remotely or creating live orders on behalf of Operations.
-
-### 19.6 Shop Health
-
-Shop Health provides a concise operational view such as:
-
-- Operations device online/offline;
-- last sync;
-- active business-day status;
-- active worker where applicable;
-- configuration version current/stale;
-- online-order health;
-- printer health where available;
-- WhatsApp integration status if configured.
-
-### 19.7 Opening/closing and Manager Log
-
-Admin provides management visibility over opening/closing records and a concise Manager Log for significant operational events, handover notes, exceptions, and review items. It complements, rather than replaces, canonical business-day/order/audit events.
+The dedicated Admin device/health/printer/manager-log monitoring workspaces are removed. Operations still owns its device enrollment, authenticated sessions, local printing and business-day workflows. The Admin finance and Orders surfaces retain genuine accounting and order history. Removing monitoring does not revoke a cashier device or remove records.
 
 ---
 
@@ -1209,9 +1154,9 @@ The existing WhatsApp implementation can remain `PENDING REAL META ACCEPTANCE` u
 
 ---
 
-## 21. Audit, Approvals, and Historical Immutability
+## 21. Historical Immutability and Internal Audit
 
-### 21.1 Audit log
+### 21.1 Internal audit records
 
 Sensitive and meaningful management actions produce immutable audit entries containing enough context to answer:
 
@@ -1226,22 +1171,11 @@ Sensitive and meaningful management actions produce immutable audit entries cont
 - device/session metadata where useful;
 - approval request/result where applicable.
 
-Audit records cannot be edited by normal Admin users.
+Audit records cannot be edited by normal Admin users; there is no dedicated Audit Log page.
 
-### 21.2 Approval thresholds
+### 21.2 Direct authorized commands
 
-Approval rules are configurable for high-risk actions such as:
-
-- large refunds;
-- large stock adjustments;
-- large cash/financial corrections;
-- permission/PIN reset changes;
-- shop archive/suspension;
-- sensitive payment/tax configuration;
-- large price change;
-- other explicitly configured risk thresholds.
-
-The UI stays simple: request, one-tap approve/reject, PIN confirm, result.
+Approval rules and requests are retired. Preserve historical references and financial effects; outstanding legacy requests must be explicitly resolved before applying the retirement migration, never silently posted or deleted.
 
 ### 21.3 Immutable history
 
@@ -1439,9 +1373,9 @@ Cover at minimum:
 - staff attendance/wage estimates/staff payment posting;
 - cash/bank movements and reconciliation;
 - recurring expenses;
-- audit/approval thresholds;
+- immutable audit, authorization and direct command execution;
 - payment/order-type/receipt/reason configuration;
-- shop/device authorization and health data;
+- shop authorization and Operations device-session isolation;
 - WhatsApp-safe behavior when unconfigured;
 - scheduled actions across Cairo local-time transitions.
 
@@ -1474,7 +1408,6 @@ Purchase receipt
 ```text
 Stocktake
 → stable comparison
-→ approval if required
 → adjustment ledger
 → variance report/audit
 ```
@@ -1502,7 +1435,6 @@ Test priority paths on phone viewport first, then tablet/desktop:
 - staff/permission change;
 - cash reconciliation;
 - bank/cash movement;
-- approval request/review;
 - schedule a price/promotion/hour change;
 - offline read + blocked mutation;
 - installable PWA shell.
@@ -1582,7 +1514,7 @@ This written design captures the approved full TUX Admin product scope, includin
 - central reason codes;
 - one canonical shop contact/location authority;
 - staff payment records tied to cash/bank and expenses;
-- opening/closing, X/Z history, manager log, and non-destructive inventory/end-day reconciliation;
+- X/Z history and non-destructive inventory/end-day reconciliation;
 - par levels and reorder suggestions;
 - actual-vs-theoretical inventory usage;
 - margin/food-cost visibility and alerts;
@@ -1593,8 +1525,8 @@ This written design captures the approved full TUX Admin product scope, includin
 - targets;
 - Bank & Cash money-position management;
 - WhatsApp control and automatic order-event message configuration;
-- devices, printing, shop health, and online-order health controls.
+- actionable failed online-order warnings; Operations retains device enrollment and printing.
 
 There are no product-discovery placeholders in this specification. Implementation details that do not alter approved user-visible behavior may be selected during implementation planning, but they must respect the architecture, security, compatibility, mobile-first UX, historical immutability, and scope boundaries defined here.
 
-The next process step after written-spec approval is to create the implementation plan. No implementation/scaffolding should begin before that plan is reviewed through the agreed Superpowers workflow.
+The current implementation is reviewed and simplified incrementally. This design does not override later approved scope decisions.

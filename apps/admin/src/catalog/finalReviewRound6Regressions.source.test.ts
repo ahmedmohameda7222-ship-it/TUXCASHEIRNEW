@@ -42,14 +42,15 @@ describe('Plan 2 final acceptance review regressions', () => {
     expect(migration).toContain('published_by_employee_id');
   });
 
-  it('resumes persisted editable drafts after a page reload', () => {
+  it('preserves legacy resume contract but offers only direct publishing in new editor', () => {
     const contracts = source('../../../../packages/admin-contracts/src/catalog.ts');
     const api = source('../../api/admin/catalog.ts');
     const hook = source('./useCatalog.ts');
 
     expect(contracts).toContain("type: 'draft.resume'");
     expect(api).toContain("type: z.literal('draft.resume')");
-    expect(hook).toContain("type: 'draft.resume'");
+    expect(hook).not.toContain("type: 'draft.resume'");
+    expect(hook).toContain("type: 'publish.direct'");
   });
 
   it('provides version-fenced weekly and special service-hours mutations', () => {

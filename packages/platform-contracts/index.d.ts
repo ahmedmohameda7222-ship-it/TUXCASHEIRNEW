@@ -111,9 +111,16 @@ export type TuxOrdersApi = Pick<
   | 'discardParkedDraft'
   | 'saveDraft'
   | 'findCustomerByPhone'
-  | 'placeOrder'
   | 'reprintOrder'
->;
+> & {
+  readonly placeOrder: (
+    draft: Parameters<OperationsOrdersService['placeOrder']>[0],
+    placement?: { readonly source: 'POS'; readonly expectedConfigurationVersion: number },
+  ) => ReturnType<OperationsOrdersService['placeOrder']>;
+  readonly subscribeCatalogVersion?: (
+    listener: (catalog: { shopId: string; version: number }) => void,
+  ) => () => void;
+};
 
 export type TuxOrdersBoardApi = Pick<
   OperationsOrdersBoardService,

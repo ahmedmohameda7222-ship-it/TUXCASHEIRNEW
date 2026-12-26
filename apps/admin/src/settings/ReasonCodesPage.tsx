@@ -83,14 +83,14 @@ function EditableReasonCode({
 
   return (
     <form
-      className="admin-catalog-editor__section is-compact"
+      className="admin-form-section is-compact"
       data-reason-code-id={reason.id}
       data-reason-code-version={reason.version}
       onSubmit={(event) => void submit(event)}
     >
-      <div className="admin-catalog-editor__section-heading">
+      <div className="admin-section-heading">
         <div>
-          <p className="admin-catalog-editor__eyebrow">{familyLabel(reason.family)}</p>
+          <p className="admin-section-eyebrow">{familyLabel(reason.family)}</p>
           <h3>{reason.label}</h3>
         </div>
         <span className={active ? 'admin-status-pill' : 'admin-status-pill is-muted'}>
@@ -135,15 +135,13 @@ function EditableReasonCode({
 function InheritedReasonCode({ reason }: { reason: AdminReasonCodeConfiguration }) {
   return (
     <article
-      className="admin-catalog-editor__section is-compact"
+      className="admin-form-section is-compact"
       data-reason-code-id={reason.id}
       data-reason-code-version={reason.version}
     >
-      <div className="admin-catalog-editor__section-heading">
+      <div className="admin-section-heading">
         <div>
-          <p className="admin-catalog-editor__eyebrow">
-            {familyLabel(reason.family)} · Business setting
-          </p>
+          <p className="admin-section-eyebrow">{familyLabel(reason.family)} · Business setting</p>
           <h3>{reason.label}</h3>
         </div>
         <span className={reason.active ? 'admin-status-pill' : 'admin-status-pill is-muted'}>
@@ -178,10 +176,10 @@ function NewReasonCode({
   }
 
   return (
-    <form className="admin-catalog-editor__section" onSubmit={(event) => void submit(event)}>
-      <div className="admin-catalog-editor__section-heading">
+    <form className="admin-form-section" onSubmit={(event) => void submit(event)}>
+      <div className="admin-section-heading">
         <div>
-          <p className="admin-catalog-editor__eyebrow">Shop reason</p>
+          <p className="admin-section-eyebrow">Shop reason</p>
           <h3>Add reason code</h3>
         </div>
       </div>
@@ -220,9 +218,9 @@ function NewReasonCode({
 export function ReasonCodesPage({ workspace, onUpsert, updating }: ReasonCodesPageProps) {
   return (
     <section className="admin-settings-reasons" aria-labelledby="settings-reasons-heading">
-      <div className="admin-catalog-editor__section-heading">
+      <div className="admin-section-heading">
         <div>
-          <p className="admin-catalog-editor__eyebrow">Reason codes</p>
+          <p className="admin-section-eyebrow">Reason codes</p>
           <h2 id="settings-reasons-heading">Configured operational reasons</h2>
         </div>
       </div>

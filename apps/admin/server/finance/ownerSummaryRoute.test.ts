@@ -200,7 +200,7 @@ describe('Owner Summary direct HTTP authorization', () => {
     expect(summary['netSalesMinor']).toBe(20000);
     expect(summary['orderCount']).toBe(10);
     expect(summary['lowStockCount']).toBe(8);
-    expect(summary['pendingApprovalCount']).toBe(2);
+    expect(summary).not.toHaveProperty('pendingApprovalCount');
     expect(summary).not.toHaveProperty('sections');
   });
 });

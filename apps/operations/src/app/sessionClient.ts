@@ -1,3 +1,4 @@
+import { startCatalogRefreshLifecycle } from './catalogRefreshLifecycle';
 import {
   ApplicationCommandCoordinator,
   CoordinatedOperationsSessionService,
@@ -224,7 +225,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
       );
       let activeSyncShopId: ShopId | null = null;
       let automaticSyncHandle: ReturnType<typeof startBrowserAutomaticSync> | null = null;
-      let configurationTimer: number | null = null;
+      let stopConfigurationRefresh: (() => void) | null = null;
       let sessionLeaseTimer: number | null = null;
       let sessionLeaseHeartbeat: (() => Promise<void>) | null = null;
       let preferenceRetryStarted = false;
@@ -259,10 +260,8 @@ async function browserRuntime(): Promise<BrowserRuntime> {
       const stopRemoteRuntime = (): void => {
         automaticSyncHandle?.stop();
         automaticSyncHandle = null;
-        if (configurationTimer !== null) {
-          window.clearInterval(configurationTimer);
-          configurationTimer = null;
-        }
+        stopConfigurationRefresh?.();
+        stopConfigurationRefresh = null;
         if (sessionLeaseTimer !== null) {
           window.clearInterval(sessionLeaseTimer);
           sessionLeaseTimer = null;
@@ -291,7 +290,9 @@ async function browserRuntime(): Promise<BrowserRuntime> {
             activeSyncShopId === shopId
           ) {
             window.dispatchEvent(
-              new CustomEvent('tux:operations-menu-ready', { detail: { shopId } }),
+              new CustomEvent('tux:operations-menu-ready', {
+                detail: { shopId, version: refreshed.version },
+              }),
             );
           }
           if (
@@ -316,10 +317,6 @@ async function browserRuntime(): Promise<BrowserRuntime> {
             shopId,
             rewardClaims: rewardAuthority,
           });
-          configurationTimer = window.setInterval(
-            () => void refreshShopMenu(shopId),
-            5 * 60 * 1000,
-          );
           const heartbeat = async (): Promise<void> => {
             try {
               const day = await database.transaction((tx) =>
@@ -366,7 +363,9 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           window.addEventListener('online', refreshSessionLease);
           document.addEventListener('visibilitychange', refreshVisibleSessionLease);
           activeSyncShopId = shopId;
-          void refreshShopMenu(shopId);
+          stopConfigurationRefresh = startCatalogRefreshLifecycle(window, document, () =>
+            refreshShopMenu(shopId),
+          );
         }
         if (!preferenceRetryStarted) {
           preferencesRetry.start();
@@ -979,7 +978,17 @@ export function createOperationsOrdersClient(): OperationsOrdersClient {
     saveDraft: async (draft) => (await browserRuntime()).orders.saveDraft(draft),
     findCustomerByPhone: async (shopId, normalizedPhone) =>
       (await browserRuntime()).orders.findCustomerByPhone(shopId, normalizedPhone),
-    placeOrder: async (draft) => (await browserRuntime()).orders.placeOrder(draft),
+    placeOrder: async (draft, placement) => {
+      if (
+        placement !== undefined &&
+        (placement.source !== 'POS' ||
+          !Number.isSafeInteger(placement.expectedConfigurationVersion) ||
+          placement.expectedConfigurationVersion < 1)
+      ) {
+        throw new TypeError('Invalid POS checkout configuration version.');
+      }
+      return (await browserRuntime()).orders.placeOrder(draft, placement);
+    },
     reprintOrder: async (orderId) => (await browserRuntime()).orders.reprintOrder(orderId),
   };
 }

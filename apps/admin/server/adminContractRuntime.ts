@@ -1,4 +1,4 @@
-import type { AdminApprovalStatus, AdminPermission, AdminRole } from '@tux/admin-contracts';
+import type { AdminPermission, AdminRole } from '@tux/admin-contracts';
 
 const ADMIN_ROLE_MEMBERSHIP = {
   OWNER: true,
@@ -61,16 +61,3 @@ export const ADMIN_PERMISSIONS = Object.keys(ADMIN_PERMISSION_MEMBERSHIP) as Adm
 export function isAdminPermission(value: string): value is AdminPermission {
   return Object.prototype.hasOwnProperty.call(ADMIN_PERMISSION_MEMBERSHIP, value);
 }
-
-const ADMIN_APPROVAL_STATUS_MEMBERSHIP = {
-  PENDING: true,
-  APPROVED: true,
-  REJECTED: true,
-  EXECUTING: true,
-  EXECUTED: true,
-  FAILED: true,
-} as const satisfies Record<AdminApprovalStatus, true>;
-
-export const ADMIN_APPROVAL_STATUSES = Object.keys(
-  ADMIN_APPROVAL_STATUS_MEMBERSHIP,
-) as AdminApprovalStatus[];

@@ -11,7 +11,8 @@ describe('Cron-free scheduler safety', () => {
     const review = file('apps/admin/src/catalog/PublishReviewPage.tsx');
     expect(review).not.toContain('<ScheduleEditor');
     expect(review).not.toContain('<RecurringAvailabilityEditor');
-    expect(review).toContain('Automatic scheduling is unavailable');
+    expect(review).not.toContain('Automatic scheduling is unavailable');
+    expect(review).not.toContain('Schedule publish');
     expect(review).toContain('Existing schedules');
   });
 

@@ -1,7 +1,8 @@
-import { ADMIN_PERMISSIONS, type AdminPermission, type EmployeeDetail } from '@tux/admin-contracts';
+import { type AdminPermission, type EmployeeDetail } from '@tux/admin-contracts';
 import { useState } from 'react';
 
 import { AdminDialog } from '../components/overlay/AdminDialog';
+import { EDITABLE_ADMIN_PERMISSIONS } from './editableAdminPermissions';
 import type { StaffCommandDraft } from './SchedulePage';
 
 const groupLabels: Record<string, string> = {
@@ -16,13 +17,9 @@ const groupLabels: Record<string, string> = {
   delivery: 'Delivery',
   finance: 'Finance',
   reports: 'Reports',
-  alerts: 'Alerts',
   shops: 'Shops',
-  devices: 'Devices',
   settings: 'Settings',
   whatsapp: 'WhatsApp',
-  audit: 'Audit',
-  approvals: 'Approvals',
 };
 
 const actionLabels: Record<string, string> = {
@@ -42,11 +39,10 @@ const actionLabels: Record<string, string> = {
   payments: 'Record staff payments',
   reconcile: 'Reconcile',
   manage_accounts: 'Manage accounts',
-  review: 'Review approvals',
 };
 
 const permissionGroups = Object.entries(
-  ADMIN_PERMISSIONS.reduce<Record<string, AdminPermission[]>>((groups, permission) => {
+  EDITABLE_ADMIN_PERMISSIONS.reduce<Record<string, AdminPermission[]>>((groups, permission) => {
     const group = permission.split('.')[0]!;
     (groups[group] ??= []).push(permission);
     return groups;

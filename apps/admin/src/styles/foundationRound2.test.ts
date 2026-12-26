@@ -15,8 +15,6 @@ describe('Admin Round 2 shared visual contract', () => {
     const adminStyles = [
       source('apps/admin/src/styles/index.css'),
       source('apps/admin/src/styles/hardening.css'),
-      source('apps/admin/src/approvals/approvals.css'),
-      source('apps/admin/src/audit/audit.css'),
       source('apps/admin/src/settings/settings.css'),
       source('apps/admin/src/inventory/inventory.css'),
     ].join('\n');
@@ -44,13 +42,8 @@ describe('Admin Round 2 shared visual contract', () => {
   });
 
   it('uses vertical phone lists and one inset shared dialog surface', () => {
-    const approvals = source('apps/admin/src/approvals/approvals.css');
-    const audit = source('apps/admin/src/audit/audit.css');
     const hardening = source('apps/admin/src/styles/hardening.css');
 
-    expect(approvals).not.toMatch(/\.admin-approval-list\s*\{[^}]*overflow-x:\s*auto/s);
-    expect(audit).not.toMatch(/\.admin-audit-list\s*\{[^}]*overflow-x:\s*auto/s);
-    expect(approvals).not.toMatch(/\.admin-dialog(?:-backdrop)?\s*\{/);
     expect(hardening).toMatch(
       /\.admin-dialog--sheet\s*\{[^}]*width:\s*calc\(100% - [^)]+\)[^}]*border-radius:\s*var\(--tux-radius-lg\)/s,
     );

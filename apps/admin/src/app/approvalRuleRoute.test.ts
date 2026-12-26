@@ -1,26 +1,46 @@
-import type { AdminSessionPrincipal } from '@tux/admin-contracts';
+import { ADMIN_PERMISSIONS, type AdminSessionPrincipal } from '@tux/admin-contracts';
 import { describe, expect, it } from 'vitest';
+import { ADMIN_ROUTES, ADMIN_NAV_GROUPS, routeIsPermitted } from './routes';
 
-import { routeIsPermitted } from './routes';
-
-const base: AdminSessionPrincipal = {
+const owner: AdminSessionPrincipal = {
   employeeId: 'employee-1',
   businessId: 'business-1',
-  role: 'MANAGER',
+  role: 'OWNER',
   shopIds: ['c5579c9a-b2f2-5aa2-b1ed-a3a9b2492b46'],
-  permissions: [],
+  permissions: [...ADMIN_PERMISSIONS],
 };
-
-describe('approval rule management route', () => {
-  it('requires settings.manage without granting approval decision privileges', () => {
+const removed = ['/audit', '/alerts', '/devices', '/approvals', '/approvals/rules'];
+describe('owner-approved retired Admin workspaces', () => {
+  it('removes navigation and denies direct links including subpages, even for an owner', () => {
+    for (const path of [
+      ...removed,
+      '/devices/list',
+      '/devices/printers',
+      '/devices/opening-closing',
+      '/devices/manager-log',
+      '/devices/example',
+      '/audit/example',
+      '/approvals/example',
+    ]) {
+      expect(routeIsPermitted(owner, path)).toBe(false);
+    }
+    expect(ADMIN_ROUTES.some((r) => removed.includes(r.path))).toBe(false);
     expect(
-      routeIsPermitted({ ...base, permissions: ['settings.manage'] }, '/approvals/rules'),
-    ).toBe(true);
-    expect(
-      routeIsPermitted({ ...base, permissions: ['approvals.review'] }, '/approvals/rules'),
+      ADMIN_NAV_GROUPS.flatMap((g) => [...g.paths]).some((path) => removed.includes(path)),
     ).toBe(false);
-    expect(routeIsPermitted({ ...base, permissions: ['settings.manage'] }, '/approvals')).toBe(
-      false,
-    );
+  });
+  it('preserves the integrated business workspaces and shop settings', () => {
+    for (const path of [
+      '/orders',
+      '/catalog/products',
+      '/inventory',
+      '/purchasing',
+      '/finance',
+      '/finance/end-day',
+      '/settings',
+      '/whatsapp',
+    ]) {
+      expect(routeIsPermitted(owner, path)).toBe(true);
+    }
   });
 });

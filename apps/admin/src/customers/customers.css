@@ -1,11 +1,4 @@
 /* Customer list and empty-detail layout are owned by the lazy CRM route. */
-.admin-customers-list {
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--tux-border-subtle);
-  border-radius: var(--tux-radius-lg);
-  background: var(--tux-surface-panel);
-}
 .admin-customer-row {
   display: flex;
   align-items: center;

@@ -9,13 +9,6 @@ import { assertStaffCommandOutcome } from './staffCommandOutcome';
 
 export type StaffApiCommandDraft = Readonly<Record<string, unknown>> & { readonly type: string };
 const SECRET_COMMAND_KEY = /(pin|password|passcode|secret|verifier|lookup|salt)/i;
-const APPROVAL_PIN_COMMAND_TYPES = new Set([
-  'employee.pin',
-  'employee.role',
-  'employee.permission',
-  'employee.suspend',
-  'payment.record',
-]);
 export function staffCommandIntentForRetention(
   draft: StaffApiCommandDraft,
 ): Readonly<Record<string, unknown>> {
@@ -39,9 +32,6 @@ export function createEphemeralStaffCommandIds(createId: () => string = () => cr
       active.set(seed, createId());
     },
   };
-}
-export function staffCommandUsesApprovalPin(draft: StaffApiCommandDraft): boolean {
-  return APPROVAL_PIN_COMMAND_TYPES.has(draft.type);
 }
 export function staffCommandErrorIsTerminal(error: unknown): boolean {
   return error instanceof AdminApiError;
@@ -74,7 +64,7 @@ export function useStaff(shopId: string | undefined, employeeId: string | null) 
         `/api/admin/staff?shopId=${encodeURIComponent(shopId!)}&employeeId=${encodeURIComponent(employeeId!)}`,
       ).then((r) => r.employee),
   });
-  async function postCommand(draft: StaffApiCommandDraft, requesterPin?: string) {
+  async function postCommand(draft: StaffApiCommandDraft) {
     if (!shopId) throw new Error('concrete_shop_required');
     const intent = staffCommandIntentForRetention(draft);
     const scope = `staff.${draft.type}`;
@@ -89,7 +79,6 @@ export function useStaff(shopId: string | undefined, employeeId: string | null) 
           body: JSON.stringify({
             ...draft,
             commandId,
-            ...(requesterPin === undefined ? {} : { requesterPin }),
           }),
         },
         csrfToken(session),
@@ -121,7 +110,7 @@ export function useStaff(shopId: string | undefined, employeeId: string | null) 
         { method: 'POST', body: JSON.stringify({ pin }) },
         csrfToken(session),
       );
-      return postCommand(draft, staffCommandUsesApprovalPin(draft) ? pin : undefined);
+      return postCommand(draft);
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['admin', 'staff', shopId] });

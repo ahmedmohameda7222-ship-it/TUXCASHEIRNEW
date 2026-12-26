@@ -300,14 +300,12 @@ test('cashier variance approval remains pending without falsely posting a count'
   await dialog.getByLabel('Cashier', { exact: true }).selectOption(cashierWorkerId);
   await dialog.getByLabel('Actual counted cash (EGP)').fill('25.00');
   await dialog.getByLabel('Variance reason, if different').fill('Verified drawer difference');
-  await dialog.getByLabel('Requester PIN (if approval requires reauthentication)').fill('1234');
+
   await dialog.getByRole('button', { name: 'Record count' }).click();
   await expect(
-    dialog.getByRole('status').filter({ hasText: 'pending second-person approval' }),
+    dialog.getByRole('status').filter({ hasText: 'Server workflow update required' }),
   ).toBeVisible();
-  await expect(
-    dialog.getByRole('button', { name: 'Pending second-person approval' }),
-  ).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Not recorded' })).toBeDisabled();
   await expect(
     page.getByText('No cashier reconciliation has been posted for this day.'),
   ).toBeVisible();
@@ -319,7 +317,6 @@ test('cashier variance approval remains pending without falsely posting a count'
     cashierWorkerId,
     actualMinor: 2500,
     reason: 'Verified drawer difference',
-    requesterPin: '1234',
   });
 });
 
@@ -336,7 +333,7 @@ test('owner withdrawal requests second-person approval without posting funds', a
   await page.getByRole('button', { name: 'Record movement' }).click();
   await expect(
     page.getByRole('dialog', { name: 'Record money movement' }).getByRole('status'),
-  ).toContainText('pending second-person approval');
+  ).toContainText(/server.*workflow update/i);
   await expect(page.getByText('Total tracked money')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Record movement' })).toBeDisabled();
   expect(commands).toHaveLength(1);
@@ -346,7 +343,6 @@ test('owner withdrawal requests second-person approval without posting funds', a
     accountId: cashAccountId,
     amountMinor: 500,
     reason: 'Owner distribution',
-    requesterPin: '1234',
   });
 });
 
@@ -370,7 +366,7 @@ test('Finance Z correction shows pending approval without claiming a posted adju
     .fill('1234');
   await page.getByRole('button', { name: 'Append correction' }).last().click();
 
-  await expect(page.getByRole('status')).toContainText('pending second-person approval');
+  await expect(page.getByRole('status')).toContainText(/server.*workflow update/i);
   await expect(page.getByText('Posted adjustments: EGP 0.00')).toBeVisible();
   expect(commands).toHaveLength(1);
   expect(commands[0]).toMatchObject({
@@ -379,7 +375,6 @@ test('Finance Z correction shows pending approval without claiming a posted adju
     snapshotId: 'e0000000-0000-4000-8000-000000000001',
     amountMinor: 500,
     reason: 'Correct till value',
-    requesterPin: '1234',
   });
 });
 

@@ -22,13 +22,13 @@ const migration = sourceOrEmpty(
 
 describe('Plan 2 final review round 8 regressions', () => {
   it('rebases ordinary editable drafts across transient availability publications', () => {
-    const catalog = source('./useCatalog.ts');
+    const catalog = source('./CatalogPage.tsx');
 
     expect(migration).toContain('rebase_admin_catalog_draft_transient_v1');
     expect(migration).toContain('resume_catalog_draft_v1');
     expect(migration).toContain('publish_catalog_draft_v1');
     expect(migration).toContain("'recurring_availability', 'immediate_availability'");
-    expect(catalog).toContain("workspace.drafts.filter((draft) => draft.status === 'DRAFT')");
+    expect(catalog).toContain("workspace.drafts.some((d) => d.status === 'DRAFT')");
   });
 
   it('invalidates live schedules when their draft revision is edited', () => {

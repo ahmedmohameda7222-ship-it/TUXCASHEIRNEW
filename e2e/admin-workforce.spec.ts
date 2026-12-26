@@ -449,7 +449,6 @@ test('S4 payroll requires successful Admin PIN reauth before protected payment c
     type: 'payment.record',
     expectedAmountMinor: 50000,
     paidAmountMinor: 50000,
-    requesterPin: '1234',
   });
 });
 
@@ -842,7 +841,6 @@ test('S2 onboarding reviews authorized shops before creating and assigning emplo
     employeeId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     shopId,
     newPin: '246810',
-    requesterPin: '1234',
   });
   expect(commands.some((command) => command.type === 'employee.provision-worker')).toBe(false);
   await expect(sheet).toHaveCount(0);
@@ -1281,7 +1279,7 @@ test('S4 payroll pending second-person approval does not claim a posted staff pa
   await page.getByLabel('Admin PIN for staff payment').fill('1234');
   await page.getByRole('button', { name: 'Record payment' }).click();
   await expect.poll(() => attempts).toBe(1);
-  await expect(page.getByRole('status')).toContainText('Pending second-person approval');
+  await expect(page.getByRole('status')).toContainText('Server workflow update required');
   await expect(page.getByLabel('Paid amount (EGP)')).toHaveValue('500.00');
   await expect(page.getByLabel('Admin PIN for staff payment')).toHaveValue('');
 });
@@ -1319,7 +1317,7 @@ test('S4 role change pending approval is shown as not applied', async ({ page })
   await expect(
     page
       .getByRole('status')
-      .filter({ hasText: 'Pending second-person approval; the change has not been applied' }),
+      .filter({ hasText: 'Server workflow update required; the change has not been applied' }),
   ).toHaveCount(1);
   await expect(page.getByRole('article', { name: 'Employee Mona Ali' })).toContainText('Staff');
 });
@@ -1347,7 +1345,6 @@ test('S2 new employee saves the PIN without provisioning an Operations worker', 
     employeeId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     shopId,
     newPin: '246810',
-    requesterPin: '1234',
   });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
@@ -1426,7 +1423,7 @@ test('S2 employee setup waits for PIN approval and never provisions Operations p
   await sheet.getByLabel('Name').fill('Awaiting Approval');
   await advanceStaffOnboardingToReview(page);
   await sheet.getByRole('button', { name: 'Save employee & enable Operations' }).click();
-  await expect(sheet.getByRole('alert')).toContainText('pending approval');
+  await expect(sheet.getByRole('alert')).toContainText('not applied');
   await expect(sheet).toBeVisible();
   expect(commands.filter((command) => command.type === 'employee.provision-worker')).toHaveLength(
     0,
@@ -1590,7 +1587,7 @@ test('S2 Add employee applies requested role and permission before reporting sav
   for (const sensitive of commands.filter((command) =>
     ['employee.pin', 'employee.role', 'employee.permission'].includes(String(command.type)),
   )) {
-    expect(sensitive.requesterPin).toBe('1234');
+    expect(sensitive.requesterPin).toBeUndefined();
   }
 });
 
@@ -1631,7 +1628,7 @@ test('S2 Add employee holds access-pending approval open without granting unveri
   await sheet.getByRole('button', { name: 'Continue' }).click();
   await sheet.getByRole('button', { name: 'Save employee & enable Operations' }).click();
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByRole('alert')).toContainText(/approval/i);
+  await expect(sheet.getByRole('alert')).toContainText(/not applied/i);
   expect(commands).toContain('employee.role');
 });
 

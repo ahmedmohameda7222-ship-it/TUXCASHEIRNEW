@@ -222,7 +222,7 @@ test('final Admin modules are discoverable from More while secondary routes keep
   await mobile.getByRole('link', { name: 'More' }).click();
   await expect(page.getByRole('heading', { name: 'More' })).toBeVisible();
   await expect(page.getByRole('link', { name: /Staff/ }).first()).toBeVisible();
-  for (const label of ['WhatsApp', 'Devices / Operations', 'Alerts']) {
+  for (const label of ['WhatsApp']) {
     await expect(page.locator('.admin-more-card').filter({ hasText: label })).toBeVisible();
   }
   await page.screenshot({ path: 'test-results/p01-mobile-more-390.png' });
@@ -240,21 +240,28 @@ test('P01 desktop navigation groups Catalog under Operations and preserves selec
   await expect(nav.getByRole('link', { name: 'Catalog' })).toHaveAttribute('aria-current', 'page');
   await expect(nav.getByRole('heading', { name: 'Operations', exact: true })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Catalog' })).toBeVisible();
-  await expect(nav.getByRole('heading', { name: 'Monitoring & messaging' })).toBeVisible();
+  await expect(nav.getByRole('heading', { name: 'Messaging' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'WhatsApp' })).toBeVisible();
-  await expect(nav.getByRole('link', { name: 'Devices / Operations' })).toBeVisible();
-  await expect(nav.getByRole('link', { name: 'Alerts' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Devices / Operations' })).toHaveCount(0);
+  await expect(nav.getByRole('link', { name: 'Alerts' })).toHaveCount(0);
   await page.screenshot({ path: 'test-results/p01-desktop-sidebar-catalog-active.png' });
 });
 
-test('P08-P10 deep links render shipped pages without planned placeholders', async ({ page }) => {
+test('Retired deep links are unavailable; WhatsApp remains operational', async ({ page }) => {
   await mockSession(page);
-  await page.goto('/alerts');
-  await expect(page.getByRole('heading', { name: 'Alerts' })).toBeVisible();
-  await expect(page.getByText('Planned capability')).toHaveCount(0);
-  await page.goto('/devices');
-  await expect(page.getByRole('heading', { name: 'Operations health' })).toBeVisible();
-  await expect(page.getByText('Planned capability')).toHaveCount(0);
+  for (const path of [
+    '/alerts',
+    '/devices',
+    '/devices/printers',
+    '/devices/opening-closing',
+    '/devices/manager-log',
+    '/approvals',
+    '/approvals/rules',
+    '/audit',
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name: 'Not available' })).toBeVisible();
+  }
   await page.goto('/whatsapp');
   await expect(page.getByRole('heading', { name: 'WhatsApp', exact: true })).toBeVisible();
   await expect(page.getByText('Planned capability')).toHaveCount(0);
@@ -323,4 +330,32 @@ test('owner can collapse the desktop rail, navigate via named icons and restore 
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
   await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+});
+
+test('owner requested shell: logo stays above the collapse control, role badge and header separator are gone', async ({
+  page,
+}) => {
+  await mockSession(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const nav = page.locator('[data-admin-desktop-nav]');
+  for (const name of ['Collapse sidebar', 'Expand sidebar']) {
+    const toggle = page.getByRole('button', { name });
+    const logo = nav.locator('.admin-brand-logo');
+    await expect(logo).toBeVisible();
+    const l = (await logo.boundingBox())!,
+      t = (await toggle.boundingBox())!;
+    expect(l.y + l.height).toBeLessThanOrEqual(t.y);
+    await toggle.click();
+  }
+  await expect(page.locator('.admin-topbar__context')).toHaveCount(0);
+  expect(
+    await page.locator('.admin-topbar').evaluate((el) => getComputedStyle(el).borderBottomWidth),
+  ).toBe('0px');
+  const radii = await page.locator('main#main-content').evaluate((el) => {
+    const s = getComputedStyle(el);
+    return [s.borderTopLeftRadius, s.borderTopRightRadius];
+  });
+  expect(parseFloat(radii[0]!)).toBeGreaterThan(0);
+  expect(parseFloat(radii[1]!)).toBe(0);
 });

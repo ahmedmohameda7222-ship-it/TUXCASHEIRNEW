@@ -4,6 +4,8 @@
   --tux-surface-panel: #ffffff;
   --tux-surface-raised: var(--tux-surface-panel);
   --tux-surface-subtle: #f3f6f4;
+  /* Neutral persistent selection, distinctly stronger than hover, independent of status color. */
+  --tux-surface-selected: color-mix(in srgb, var(--tux-text-primary) 9%, var(--tux-surface-panel));
   --tux-text-primary: #181a19;
   --tux-text-secondary: #6d7470;
   --tux-text-muted: var(--tux-text-secondary);
@@ -44,6 +46,7 @@
 
   --tux-radius-sm: 0.375rem;
   --tux-radius-md: 0.625rem;
+  --tux-radius-control: var(--tux-radius-md);
   --tux-radius-lg: 0.875rem;
 
   --tux-shadow-xs: 0 1px 2px rgb(24 26 25 / 0.04), 0 6px 18px rgb(24 26 25 / 0.035);

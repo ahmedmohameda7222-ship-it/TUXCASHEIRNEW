@@ -1,56 +1,33 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-
 import { describe, expect, it } from 'vitest';
-
 const catalog = readFileSync(resolve(import.meta.dirname, 'CatalogPage.tsx'), 'utf8');
-
-describe('Catalog shop-scoped publishing entry point', () => {
-  it('makes Review & Publish discoverable from the main Catalog screen', () => {
-    expect(catalog).toContain("requestCatalogNavigation('/catalog/products/publishing')");
-    expect(catalog).toContain('Review & Publish');
-    expect(catalog).toContain('catalog.compatibleDrafts.length');
-    expect(catalog).toContain('currentPublishVersion');
-    expect(catalog).toContain('Save Draft');
-    expect(catalog).toContain('Publish Now');
+const hook = readFileSync(resolve(import.meta.dirname, 'useCatalog.ts'), 'utf8');
+describe('Direct catalog publishing and shop isolation', () => {
+  it('exposes recovery only for saved work, without offering new drafts', () => {
+    expect(catalog).toContain("workspace.drafts.some((d) => d.status === 'DRAFT')");
+    expect(catalog).toContain("BASE + '/publishing'");
+    expect(catalog).not.toContain('Save Draft');
+    expect(hook).toContain("type: 'publish.direct'");
+    expect(hook).not.toContain("type: 'draft.create'");
   });
-
-  it("does not render another shop's unsaved product while scope changes", () => {
-    expect(catalog).toContain('unsavedProduct?.shopId === shopId');
-    expect(catalog).toContain('product.shopId === shopId');
-    expect(catalog).toContain('setUnsavedProduct(null)');
+  it('resets open tabs and filters returned records on a shop transition', () => {
+    expect(catalog).toContain('<CatalogWorkspace key={scope.shopId} shopId={scope.shopId}');
+    expect(hook).toContain('result.products.filter((x) => x.shopId === shopId)');
+    expect(hook).toContain('result.categories.filter((x) => x.shopId === shopId)');
+    expect(hook).toContain('result.drafts.filter((x) => x.shopId === shopId)');
   });
-
-  it('offers a clear next action after saving a product draft', () => {
-    expect(catalog).toContain('Draft saved');
-    expect(catalog).toContain('Review & Publish');
+  it('uses the editor snapshot version rather than the newest cached version for writes', () => {
+    expect(catalog).toContain('expectedVersion: tab.version');
+    expect(hook).toContain('expectedVersion,');
   });
-
-  it('does not discard an unsaved product or definition through catalog quick actions', () => {
-    const between = (start: string, end: string) => {
-      const startAt = catalog.indexOf(start);
-      const endAt = catalog.indexOf(end, startAt + start.length);
-      expect(startAt).toBeGreaterThanOrEqual(0);
-      expect(endAt).toBeGreaterThan(startAt);
-      return catalog.slice(startAt, endAt);
-    };
-    expect(between('function canSwitchCatalogEditor', 'function openProduct')).toContain(
-      'hasUnsavedDrafts()',
-    );
-    expect(between('function openProduct', 'function handleCategoryFilterChange')).toContain(
-      'if (!canSwitchCatalogEditor()) return;',
-    );
-    expect(between('function startNewProduct', 'function closeEditor')).toContain(
-      'if (!canSwitchCatalogEditor()) return;',
-    );
-    expect(between('function closeEditor', 'if (!shopId)')).toContain(
-      "window.confirm('Discard your unsaved product edits?')",
-    );
-    expect(catalog).toContain('if (busy || !canSwitchCatalogEditor()) return;');
-    expect(catalog).toContain('if (!bulkOpen && !canSwitchCatalogEditor()) return;');
-    expect(catalog).toContain('setPendingNavigation(destination)');
-    expect(catalog).toContain("document.addEventListener('click', interceptLink, true)");
+  it('guards dirty open tabs, external navigation and pending publication', () => {
+    expect(catalog).toContain('dirtyIds.current.has(id)');
+    expect(catalog).toContain('dirtyIds.current.size');
+    expect(catalog).toContain('hasUnsavedDrafts()');
+    expect(catalog).toContain("document.addEventListener('click', intercept, true)");
     expect(catalog).toContain("window.addEventListener('popstate', onPopstate, true)");
-    expect(catalog).toContain("window.addEventListener('beforeunload', onBeforeUnload)");
+    expect(catalog).toContain("window.addEventListener('beforeunload', beforeUnload)");
+    expect(catalog).toContain('if (pendingRef.current) return;');
   });
 });

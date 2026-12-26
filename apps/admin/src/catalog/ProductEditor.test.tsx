@@ -11,12 +11,7 @@ import {
   parseEgpToMinor,
   parseQuantityToMicros,
 } from './ProductEditor';
-import {
-  applyProductAdvancedDraft,
-  buildProductAdvancedDraft,
-  readProductAdvancedModel,
-} from './catalogAdvancedDraft';
-import { buildProductDraftBundle } from './useCatalog';
+import { buildProductAdvancedDraft, readProductAdvancedModel } from './catalogAdvancedDraft';
 
 const fixtureProduct: CatalogProductDetail = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -104,79 +99,36 @@ function renderEditor(element: ReactElement): string {
 }
 
 describe('ProductEditor', () => {
-  it('keeps advanced fields behind progressive disclosure and renders real controls when loaded', () => {
-    const collapsed = renderEditor(
-      <ProductEditor
-        product={fixtureProduct}
-        canEdit
-        canPrice
-        onSaveDraft={vi.fn()}
-        onSetAvailability={vi.fn()}
-      />,
-    );
-    expect(collapsed).toContain('Price');
-    expect(collapsed).toContain('More');
-    expect(collapsed).not.toContain('Recipe / Inventory');
-
-    const expanded = renderEditor(
-      <ProductEditor
-        product={fixtureProduct}
-        canEdit
-        canPrice
-        initialAdvancedOpen
-        advancedBundle={advancedBundle}
-        onSaveDraft={vi.fn()}
-        onSetAvailability={vi.fn()}
-      />,
-    );
-    expect(expanded).toContain('Inventory usage');
-    expect(expanded).toContain('Extras / Modifiers');
-    expect(expanded).toContain('Shop Overrides');
-    expect(expanded).toContain('History');
-    expect(expanded).toContain('Bacon');
-    expect(expanded).toContain('Max quantity');
-    expect(expanded).toContain('Water');
-    expect(expanded).toContain('Meat');
-    expect(expanded).toContain('Visible in this shop');
-    expect(expanded).toContain('Open version history');
-    expect(expanded).not.toContain('expanded in the next catalog workflow tasks');
-  });
-
-  it('C3 shows direct Inventory usage with used/unused unit rows before opening More', () => {
-    const bundle: CatalogJsonObject = {
-      ...advancedBundle,
-      inventoryItems: [
-        ...(advancedBundle.inventoryItems as CatalogJsonObject[]),
-        {
-          id: '77777777-7777-4777-8777-777777777777',
-          shopId: fixtureProduct.shopId,
-          name: 'Cheese',
-          unitLabel: 'slice',
-          trackingMode: 'RECIPE_TRACKED',
-          active: true,
-        },
-      ],
-    };
+  it('exposes recipe, extras and combo relationships directly, without old draft controls', () => {
     const html = renderEditor(
       <ProductEditor
         product={fixtureProduct}
         canEdit
         canPrice
-        advancedBundle={bundle}
-        onSaveDraft={vi.fn()}
-        onSetAvailability={vi.fn()}
+        advancedBundle={advancedBundle}
+        onPublish={vi.fn()}
       />,
     );
-    expect(html).toContain('Inventory usage');
-    expect(html).toContain('DRAFT ONLY');
-    expect(html).toContain('Used in this product');
-    expect(html).toContain('Other inventory items');
-    expect(html).toContain('1 of 2 in use');
-    expect(html).toContain('Meat');
-    expect(html).toContain('Cheese');
-    expect(html).toContain('slice');
-    expect(html).toContain('0 = not used');
-    expect(html).toContain('Recipe, not stock balance');
+    for (const text of [
+      'Price (EGP)',
+      'Recipe',
+      'Extras',
+      'Combo Options',
+      'Bacon',
+      'Max quantity',
+      'Water',
+      'Meat',
+      'Publish',
+    ])
+      expect(html).toContain(text);
+    for (const text of [
+      'Shop Overrides',
+      'Open version history',
+      'Save draft',
+      'DRAFT ONLY',
+      'Danger zone',
+    ])
+      expect(html).not.toContain(text);
   });
 
   it('C3 zero quantity unlinks an inventory recipe and untouched micros stay exact', () => {
@@ -222,50 +174,36 @@ describe('ProductEditor', () => {
 
   it('keeps pricing read-only without catalog.pricing', () => {
     const html = renderEditor(
-      <ProductEditor
-        product={fixtureProduct}
-        canEdit
-        canPrice={false}
-        onSaveDraft={vi.fn()}
-        onSetAvailability={vi.fn()}
-      />,
+      <ProductEditor product={fixtureProduct} canEdit canPrice={false} onPublish={vi.fn()} />,
     );
     expect(html).toContain('data-catalog-price-readonly="true"');
     expect(html).toContain('15.50');
   });
 
-  it('labels normal removal as archive and immediate availability as live', () => {
+  it('uses one explicit availability control and publishes rather than deleting records', () => {
     const html = renderEditor(
       <ProductEditor
         product={fixtureProduct}
         canEdit
         canPrice
-        onSaveDraft={vi.fn()}
-        onSetAvailability={vi.fn()}
+        advancedBundle={advancedBundle}
+        onPublish={vi.fn()}
       />,
     );
-    expect(html).toContain('Archive product');
+    for (const text of ['Available', 'Sold out', 'Archived', 'Publish'])
+      expect(html).toContain(text);
     expect(html).not.toContain('Delete product');
-    expect(html).toContain('This change goes live immediately.');
-    expect(html).toContain('Mark sold out');
+    expect(html).not.toContain('Danger zone');
   });
 
-  it('keeps image assignment in the draft without exposing raw storage keys', () => {
+  it('keeps raw image keys and tenant identifiers out of customer-facing labels', () => {
     const html = renderEditor(
-      <ProductEditor
-        product={fixtureProduct}
-        canEdit
-        canPrice
-        onSaveDraft={vi.fn()}
-        onSetAvailability={vi.fn()}
-      />,
+      <ProductEditor product={fixtureProduct} canEdit canPrice onPublish={vi.fn()} />,
     );
-
     expect(html).toContain('Product photo');
-    expect(html).toContain('Image upload changes remain in Draft until saved and published.');
     expect(html).not.toContain('Image object key');
+    expect(html).not.toContain(fixtureProduct.imageKey!);
     expect(html).not.toContain(fixtureProduct.shopId);
-    expect(html).not.toContain(fixtureProduct.id);
   });
 
   it('converts displayed EGP values to integer minor units without float drift', () => {
@@ -327,164 +265,5 @@ describe('ProductEditor', () => {
     });
   });
 
-  it('merges product and advanced edits into one version-fenced draft bundle', () => {
-    const advanced = buildProductAdvancedDraft({
-      shopId: fixtureProduct.shopId,
-      productId: fixtureProduct.id,
-      model: readProductAdvancedModel(advancedBundle, fixtureProduct.id),
-      modifierState: {
-        '44444444-4444-4444-8444-444444444444': { linked: true, maxQuantity: '4' },
-      },
-      comboState: { '55555555-5555-4555-8555-555555555555': true },
-      recipeState: { '66666666-6666-4666-8666-666666666666': '0.75' },
-    });
-    const result = buildProductDraftBundle(advancedBundle, {
-      product: { ...fixtureProduct, name: 'Classic Smash XL' },
-      changedPaths: ['products[].name'],
-      advanced,
-    });
-    const snapshot = result.bundleJson.snapshot as CatalogJsonObject;
-    const products = snapshot.products as CatalogJsonObject[];
-    const links = snapshot.productModifierLinks as CatalogJsonObject[];
-    const recipes = snapshot.recipeLines as CatalogJsonObject[];
-
-    expect(products.find((product) => product.id === fixtureProduct.id)?.name).toBe(
-      'Classic Smash XL',
-    );
-    expect(links.find((link) => link.productId === fixtureProduct.id)?.maxQuantity).toBe(4);
-    expect(recipes.find((line) => line.productId === fixtureProduct.id)?.quantityMicros).toBe(
-      750000,
-    );
-    expect(result.changedPaths).toEqual([
-      'products[].name',
-      'productModifierLinks',
-      'comboBeverageOptions',
-      'recipeLines',
-    ]);
-  });
-
-  it('replaces only this product advanced relations in the draft bundle', () => {
-    const otherProductId = '33333333-3333-4333-8333-333333333333';
-    const modifierId = '44444444-4444-4444-8444-444444444444';
-    const beverageId = '55555555-5555-4555-8555-555555555555';
-    const inventoryItemId = '66666666-6666-4666-8666-666666666666';
-    const bundle: CatalogJsonObject = {
-      snapshot: {
-        products: [],
-        modifiers: [],
-        productModifierLinks: [
-          {
-            shopId: fixtureProduct.shopId,
-            productId: otherProductId,
-            modifierId,
-            maxQuantity: 1,
-            sortOrder: 0,
-          },
-          {
-            shopId: fixtureProduct.shopId,
-            productId: fixtureProduct.id,
-            modifierId,
-            maxQuantity: 1,
-            sortOrder: 0,
-          },
-        ],
-        comboBeverageOptions: [
-          {
-            shopId: fixtureProduct.shopId,
-            comboProductId: otherProductId,
-            beverageProductId: beverageId,
-            sortOrder: 0,
-          },
-        ],
-        recipeLines: [
-          {
-            shopId: fixtureProduct.shopId,
-            productId: otherProductId,
-            inventoryItemId,
-            quantityMicros: 1000000,
-          },
-        ],
-      },
-      inventoryItems: [],
-    };
-
-    const result = applyProductAdvancedDraft(bundle, fixtureProduct.id, {
-      modifierLinks: [
-        {
-          shopId: fixtureProduct.shopId,
-          productId: fixtureProduct.id,
-          modifierId,
-          maxQuantity: 2,
-          sortOrder: 0,
-        },
-      ],
-      comboBeverageOptions: [
-        {
-          shopId: fixtureProduct.shopId,
-          comboProductId: fixtureProduct.id,
-          beverageProductId: beverageId,
-          sortOrder: 0,
-        },
-      ],
-      recipeLines: [
-        {
-          shopId: fixtureProduct.shopId,
-          productId: fixtureProduct.id,
-          inventoryItemId,
-          quantityMicros: 250000,
-        },
-      ],
-    });
-
-    const snapshot = result.bundleJson.snapshot as CatalogJsonObject;
-    expect(snapshot.productModifierLinks).toEqual([
-      {
-        shopId: fixtureProduct.shopId,
-        productId: otherProductId,
-        modifierId,
-        maxQuantity: 1,
-        sortOrder: 0,
-      },
-      {
-        shopId: fixtureProduct.shopId,
-        productId: fixtureProduct.id,
-        modifierId,
-        maxQuantity: 2,
-        sortOrder: 0,
-      },
-    ]);
-    expect(snapshot.comboBeverageOptions).toEqual([
-      {
-        shopId: fixtureProduct.shopId,
-        comboProductId: otherProductId,
-        beverageProductId: beverageId,
-        sortOrder: 0,
-      },
-      {
-        shopId: fixtureProduct.shopId,
-        comboProductId: fixtureProduct.id,
-        beverageProductId: beverageId,
-        sortOrder: 0,
-      },
-    ]);
-    expect(snapshot.recipeLines).toEqual([
-      {
-        shopId: fixtureProduct.shopId,
-        productId: otherProductId,
-        inventoryItemId,
-        quantityMicros: 1000000,
-      },
-      {
-        shopId: fixtureProduct.shopId,
-        productId: fixtureProduct.id,
-        inventoryItemId,
-        quantityMicros: 250000,
-      },
-    ]);
-    expect(result.changedPaths).toEqual([
-      'productModifierLinks',
-      'comboBeverageOptions',
-      'recipeLines',
-    ]);
-  });
+  // Scoped relation merging is now exercised by the actual PostgreSQL direct publication fixture.
 });
