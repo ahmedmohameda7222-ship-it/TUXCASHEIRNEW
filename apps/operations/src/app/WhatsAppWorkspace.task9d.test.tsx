@@ -3,7 +3,11 @@ import type { Instant, WhatsAppConversation, WhatsAppMessage } from '@tux/domain
 import { Children, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { WhatsAppWorkspace, type WhatsAppWorkspaceController } from './WhatsAppWorkspace';
+import {
+  WhatsAppWorkspace,
+  WhatsAppWorkspaceView,
+  type WhatsAppWorkspaceController,
+} from './WhatsAppWorkspace';
 import type { WhatsAppInboxUiState } from './whatsappInboxController';
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
@@ -173,7 +177,6 @@ function createController() {
     selectConversation: vi.fn().mockResolvedValue(undefined),
     insertQuickReply: vi.fn(),
     insertMenuReply: vi.fn(),
-    sendSelectedTemplate: vi.fn().mockResolvedValue(undefined),
     setComposerText: vi.fn(),
     sendCurrentText: vi.fn().mockResolvedValue(undefined),
     markUnread: vi.fn().mockResolvedValue(undefined),
@@ -249,7 +252,7 @@ describe('WhatsAppWorkspace Task 9D media presentation', () => {
   it('requests short-lived media access from an explicit history action when access is not loaded', () => {
     const image = binaryMessage('a-image', 'IMAGE', 'photo.jpg');
     const { controller, mocks } = createController();
-    const tree = WhatsAppWorkspace({ controller, state: state([image]) });
+    const tree = WhatsAppWorkspaceView({ controller, state: state([image]) });
     const load = findElement(
       tree,
       (element) => element.props['data-whatsapp-load-media'] === image.id,
@@ -258,6 +261,17 @@ describe('WhatsAppWorkspace Task 9D media presentation', () => {
     (load.props['onClick'] as () => void)();
 
     expect(mocks.loadMediaAccess).toHaveBeenCalledExactlyOnceWith(image.id);
+  });
+
+  it('labels Business App echoes without a TUX retry action', () => {
+    const echoed = message('echoed', {
+      direction: 'OUTBOUND',
+      status: 'FAILED',
+      senderKind: 'BUSINESS_APP',
+    });
+    const markup = render(state([echoed]));
+    expect(markup).toContain('WhatsApp app');
+    expect(markup).not.toContain('data-whatsapp-retry-message');
   });
 
   it('exposes explicit Retry for FAILED outbound only and never for PENDING uncertainty', () => {
@@ -272,7 +286,7 @@ describe('WhatsAppWorkspace Task 9D media presentation', () => {
       status: 'PENDING',
     });
     const { controller, mocks } = createController();
-    const tree = WhatsAppWorkspace({ controller, state: state([failed, pending]) });
+    const tree = WhatsAppWorkspaceView({ controller, state: state([failed, pending]) });
     const markup = renderToStaticMarkup(tree);
     const retry = findElement(
       tree,
@@ -300,7 +314,7 @@ describe('WhatsAppWorkspace Task 9D composer extensions', () => {
         previewUrl: 'blob:tux-photo',
       },
     });
-    const tree = WhatsAppWorkspace({ controller, state: uiState });
+    const tree = WhatsAppWorkspaceView({ controller, state: uiState });
     const markup = renderToStaticMarkup(tree);
 
     expect(markup).toContain('type="file"');

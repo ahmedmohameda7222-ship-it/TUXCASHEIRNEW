@@ -9,7 +9,11 @@ import type {
 import { Children, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { WhatsAppWorkspace, type WhatsAppWorkspaceController } from './WhatsAppWorkspace';
+import {
+  WhatsAppWorkspace,
+  WhatsAppWorkspaceView,
+  type WhatsAppWorkspaceController,
+} from './WhatsAppWorkspace';
 import type { WhatsAppInboxUiState } from './whatsappInboxController';
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
@@ -136,9 +140,6 @@ function createController() {
       .mockResolvedValue(),
     insertQuickReply: vi.fn<WhatsAppWorkspaceController['insertQuickReply']>(),
     insertMenuReply: vi.fn<WhatsAppWorkspaceController['insertMenuReply']>(),
-    sendSelectedTemplate: vi
-      .fn<WhatsAppWorkspaceController['sendSelectedTemplate']>()
-      .mockResolvedValue(),
     setComposerText: vi.fn<WhatsAppWorkspaceController['setComposerText']>(),
     sendCurrentText: vi.fn<WhatsAppWorkspaceController['sendCurrentText']>().mockResolvedValue(),
     selectMediaFile: vi.fn<WhatsAppWorkspaceController['selectMediaFile']>(),
@@ -240,7 +241,7 @@ describe('WhatsAppWorkspace', () => {
 
   it('delegates search, filter, and conversation selection to the controller', () => {
     const controller = createController();
-    const tree = WhatsAppWorkspace({ controller, state: state() });
+    const tree = WhatsAppWorkspaceView({ controller, state: state() });
 
     const search = findElement(tree, (element) => element.props['data-whatsapp-search'] === true);
     (search.props['onChange'] as (event: { target: { value: string } }) => void)({
@@ -374,7 +375,7 @@ describe('WhatsAppWorkspace', () => {
     const controller = createController();
     const uiState = state({ composerText: 'Worker note' });
     const markup = render(uiState, controller);
-    const tree = WhatsAppWorkspace({ controller, state: uiState });
+    const tree = WhatsAppWorkspaceView({ controller, state: uiState });
 
     expect(markup).toContain('أوردر حضرتك جاهز.');
     expect(markup).not.toContain('Do not render');
@@ -392,7 +393,7 @@ describe('WhatsAppWorkspace', () => {
   it('delegates composer changes and explicit Send, disabling Send for blank or busy composer', () => {
     const controller = createController();
     const uiState = state({ composerText: 'Send this' });
-    const tree = WhatsAppWorkspace({ controller, state: uiState });
+    const tree = WhatsAppWorkspaceView({ controller, state: uiState });
 
     const textarea = findElement(
       tree,
@@ -416,7 +417,7 @@ describe('WhatsAppWorkspace', () => {
   it('invokes explicit mark-unread, archive/unarchive, and follow-up controls', () => {
     const controller = createController();
     const uiState = state();
-    const tree = WhatsAppWorkspace({ controller, state: uiState });
+    const tree = WhatsAppWorkspaceView({ controller, state: uiState });
 
     for (const [action, invoke] of [
       ['mark-unread', () => expect(controller.markUnread).toHaveBeenCalledWith('Mona')],
@@ -536,7 +537,7 @@ describe('WhatsAppWorkspace', () => {
 
   it('keeps Archive and Mark unread inside an accessible overflow while Follow-up remains secondary', () => {
     const controller = createController();
-    const tree = WhatsAppWorkspace({ controller, state: state() });
+    const tree = WhatsAppWorkspaceView({ controller, state: state() });
     const markup = render(state(), controller);
 
     expect(markup).toContain('data-whatsapp-overflow="true"');
@@ -578,7 +579,7 @@ describe('WhatsAppWorkspace Task 8E policy presentation', () => {
     expect(markup).not.toContain('No approved WhatsApp template');
   });
 
-  it('preserves the draft, disables free-form send, and renders approved templates in TEMPLATE_ONLY mode', () => {
+  it('preserves the draft and removes paid template sending in TEMPLATE_ONLY mode', () => {
     const markup = render(
       state({
         composerText: 'draft must stay visible',
@@ -602,9 +603,10 @@ describe('WhatsAppWorkspace Task 8E policy presentation', () => {
 
     expect(markup).toContain('data-whatsapp-policy="TEMPLATE_ONLY"');
     expect(markup).toContain('draft must stay visible');
-    expect(markup).toContain('Start chat');
-    expect(markup).toContain('أهلاً بحضرتك');
-    expect(markup).toContain('data-template-id="starter-1"');
+    expect(markup).toContain('The 24-hour reply window is closed.');
+    expect(markup).not.toContain('Start chat');
+    expect(markup).not.toContain('data-template-id="starter-1"');
+    expect(markup).not.toContain('data-whatsapp-send="true"');
     expect(markup).toContain('disabled=""');
   });
 
@@ -622,7 +624,7 @@ describe('WhatsAppWorkspace Task 8E policy presentation', () => {
 
     expect(markup).toContain('data-whatsapp-policy="BLOCKED"');
     expect(markup).toContain('data-whatsapp-region="message-history"');
-    expect(markup).toContain('No approved WhatsApp template is available');
+    expect(markup).toContain('The 24-hour reply window is closed.');
     expect(markup).not.toContain('data-whatsapp-send="true"');
   });
 });

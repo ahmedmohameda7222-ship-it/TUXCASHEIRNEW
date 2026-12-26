@@ -323,6 +323,10 @@ export class DesktopWhatsAppRemote implements WhatsAppRemoteGateway {
     return parseMediaAccess(payload['mediaAccess']);
   }
 
+  async markRead(conversationId: string, readVersion: number): Promise<void> {
+    await this.#mutate({ action: 'MARK_READ', conversationId, readVersion });
+  }
+
   async markUnread(conversationId: string): Promise<void> {
     await this.#mutate({ action: 'MARK_UNREAD', conversationId });
   }

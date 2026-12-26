@@ -47,6 +47,7 @@ const channels = [
   'tux:whatsapp:resolve-customer-order-context',
   'tux:whatsapp:resolve-messaging-target',
   'tux:whatsapp:send-template',
+  'tux:whatsapp:mark-read',
 ] as const;
 
 function service(): TuxWhatsAppApi {
@@ -82,6 +83,7 @@ function service(): TuxWhatsAppApi {
       ok: false,
       error: { code: 'REMOTE_SYNC_ERROR', message: 'not used' },
     })) as never,
+    markRead: vi.fn(async () => ({ ok: true, value: undefined })) as never,
     markUnread: vi.fn(async () => ({ ok: true, value: undefined })) as never,
     archive: vi.fn(async () => ({ ok: true, value: undefined })) as never,
     setFollowUp: vi.fn(async () => ({ ok: true, value: undefined })) as never,
@@ -138,7 +140,7 @@ beforeEach(() => {
 });
 
 describe('WhatsAppIpcRuntime', () => {
-  it('registers exactly all sixteen WhatsApp channels', () => {
+  it('registers exactly all seventeen WhatsApp channels', () => {
     register();
     expect([...electron.handlers.keys()]).toEqual(channels);
   });
@@ -180,6 +182,7 @@ describe('WhatsAppIpcRuntime', () => {
       ],
       [channels[5], 'retryFailedMessage', [{ messageId, outboundIntentKey: 'retry-intent' }]],
       [channels[6], 'getMediaAccess', [messageId]],
+      [channels[16], 'markRead', [conversationId, 17]],
       [channels[7], 'markUnread', [conversationId]],
       [channels[8], 'archive', [conversationId, true]],
       [channels[9], 'setFollowUp', [conversationId, true]],

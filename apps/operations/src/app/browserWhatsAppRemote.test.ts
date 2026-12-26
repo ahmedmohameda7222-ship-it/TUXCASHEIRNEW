@@ -302,6 +302,13 @@ describe('VercelBrowserWhatsAppRemote', () => {
     vi.stubGlobal('fetch', fetchMock);
     const remote = new VercelBrowserWhatsAppRemote();
 
+    await remote.markRead(conversationId, 17);
+    expect(JSON.parse(String(lastFetch(fetchMock)[1].body))).toEqual({
+      action: 'MARK_READ',
+      conversationId,
+      readVersion: 17,
+    });
+
     await remote.markUnread(conversationId);
     expect(JSON.parse(String(lastFetch(fetchMock)[1].body))).toEqual({
       action: 'MARK_UNREAD',

@@ -3,9 +3,8 @@ import type { WhatsAppAdminCommand, WhatsAppAdminResponse } from '@tux/admin-con
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { AdminDialog } from '../components/overlay/AdminDialog';
 import { AdminApiError } from '../lib/adminApi';
-import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
+import { useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { useWhatsApp, useWhatsAppMutation } from './useWhatsApp';
-import { WhatsAppFrame } from './WhatsAppPage';
 
 type Reply = Extract<WhatsAppAdminResponse, { view: 'quick-replies' }>['rows'][number];
 type UpsertDraft = Omit<Extract<WhatsAppAdminCommand, { type: 'quick-reply.upsert' }>, 'commandId'>;
@@ -15,7 +14,7 @@ type RemoveDraft = Omit<
 >;
 type Editor = { reply: Reply | null; title: string; body: string };
 
-function QuickReplyManager({ shopId }: { shopId: string }) {
+export function QuickReplyManager({ shopId }: { shopId: string }) {
   const q = useWhatsApp(shopId, 'quick-replies');
   const d = q.data?.view === 'quick-replies' ? q.data : undefined;
   const m = useWhatsAppMutation();
@@ -321,22 +320,5 @@ function QuickReplyManager({ shopId }: { shopId: string }) {
         ) : null}
       </AdminDialog>
     </>
-  );
-}
-
-export function QuickRepliesPage() {
-  const { scope, principal } = useShopScope();
-  const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
-  return (
-    <WhatsAppFrame
-      title="Quick Replies"
-      description="Manage reusable replies for Operations workers."
-    >
-      {shopId ? (
-        <QuickReplyManager key={`${principal.employeeId}:${shopId}`} shopId={shopId} />
-      ) : (
-        <EmptyState title="Select a shop" description="Choose a shop to manage quick replies." />
-      )}
-    </WhatsAppFrame>
   );
 }

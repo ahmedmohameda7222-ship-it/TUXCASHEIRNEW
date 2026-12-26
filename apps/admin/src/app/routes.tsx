@@ -5,36 +5,6 @@ import { Link, Redirect, useLocation } from 'wouter';
 const WhatsAppPage = lazy(() =>
   import('../whatsapp/WhatsAppPage').then((module) => ({ default: module.WhatsAppPage })),
 );
-const ConversationsPage = lazy(() =>
-  import('../whatsapp/ConversationsPage').then((module) => ({ default: module.ConversationsPage })),
-);
-const ConversationDetailPage = lazy(() =>
-  import('../whatsapp/ConversationDetailPage').then((module) => ({
-    default: module.ConversationDetailPage,
-  })),
-);
-const TemplatesPage = lazy(() =>
-  import('../whatsapp/TemplatesPage').then((module) => ({ default: module.TemplatesPage })),
-);
-const QuickRepliesPage = lazy(() =>
-  import('../whatsapp/QuickRepliesPage').then((module) => ({ default: module.QuickRepliesPage })),
-);
-const AutomaticMessagesPage = lazy(() =>
-  import('../whatsapp/AutomaticMessagesPage').then((module) => ({
-    default: module.AutomaticMessagesPage,
-  })),
-);
-const AnalyticsPage = lazy(() =>
-  import('../whatsapp/AnalyticsPage').then((module) => ({ default: module.AnalyticsPage })),
-);
-const ChannelsPage = lazy(() =>
-  import('../whatsapp/ChannelsPage').then((module) => ({ default: module.ChannelsPage })),
-);
-const WhatsAppHealthPage = lazy(() =>
-  import('../whatsapp/WhatsAppHealthPage').then((module) => ({
-    default: module.WhatsAppHealthPage,
-  })),
-);
 const CatalogPage = lazy(() =>
   import('../catalog/CatalogPage').then((module) => ({ default: module.CatalogPage })),
 );
@@ -151,20 +121,11 @@ export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal })
   if (route.path === '/') return <HomeDashboard />;
   if (route.path === '/catalog/products') return <CatalogPage />;
   if (route.path === '/whatsapp') {
-    if (location === '/whatsapp') return <WhatsAppPage />;
-    if (location === '/whatsapp/conversations') return <ConversationsPage />;
-    if (location.startsWith('/whatsapp/conversations/'))
-      return (
-        <ConversationDetailPage
-          conversationId={location.slice('/whatsapp/conversations/'.length)}
-        />
-      );
-    if (location === '/whatsapp/templates') return <TemplatesPage />;
-    if (location === '/whatsapp/quick-replies') return <QuickRepliesPage />;
-    if (location === '/whatsapp/automatic-messages') return <AutomaticMessagesPage />;
-    if (location === '/whatsapp/analytics') return <AnalyticsPage />;
-    if (location === '/whatsapp/channels') return <ChannelsPage />;
-    if (location === '/whatsapp/health') return <WhatsAppHealthPage />;
+    // Legacy separate WhatsApp screens now lead to the single workspace. Keep
+    // existing conversation detail URLs as stable, shop-authorized deep links.
+    if (location === '/whatsapp' || location.startsWith('/whatsapp/conversations/'))
+      return <WhatsAppPage />;
+    return <Redirect to="/whatsapp" replace />;
   }
   if (route.path === '/inventory') return <InventoryPage />;
   if (route.path === '/orders') return <OrdersPage />;

@@ -6,7 +6,7 @@ import type {
   WhatsAppProviderTemplateState,
 } from '@tux/admin-contracts';
 
-import { requirePermission } from '../authorization.js';
+import { AdminAuthorizationError, requirePermission } from '../authorization.js';
 import type { AdminSupabaseClient } from '../supabaseAdmin.js';
 
 export interface WhatsAppAdminReadInput {
@@ -33,7 +33,7 @@ type MessageSource = {
   readonly kind: 'TEXT' | 'IMAGE' | 'DOCUMENT' | 'AUDIO' | 'LOCATION' | 'SYSTEM';
   readonly text: string | null;
   readonly status: 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'UNCERTAIN';
-  readonly senderKind: 'WORKER' | 'SYSTEM' | null;
+  readonly senderKind: 'WORKER' | 'SYSTEM' | 'BUSINESS_APP' | null;
   readonly workerName: string | null;
   readonly failureCode: string | null;
   readonly createdAt: string;
@@ -61,7 +61,10 @@ export interface WhatsAppAdminDependencies {
   conversation(
     shopId: string,
     id: string,
+    cursor?: string | null,
+    limit?: number,
   ): Promise<{
+    nextCursor?: string | null;
     conversation: ConversationSource;
     messages: readonly MessageSource[];
     orderIds: readonly string[];
@@ -163,7 +166,8 @@ export function createWhatsAppAdminService(deps: WhatsAppAdminDependencies) {
       principal: AdminSessionPrincipal,
     ): Promise<WhatsAppAdminResponse> {
       requirePermission(principal, 'whatsapp.view', input.shopId);
-      const canManage = principal.permissions.includes('whatsapp.manage');
+      const canManage =
+        principal.role === 'OWNER' && principal.permissions.includes('whatsapp.manage');
       if (input.view === 'overview') {
         const source = await deps.overview(input.shopId, principal.businessId);
         return {
@@ -192,13 +196,14 @@ export function createWhatsAppAdminService(deps: WhatsAppAdminDependencies) {
       }
       if (input.view === 'conversation') {
         if (!input.id) throw new Error('conversation_id_required');
-        const source = await deps.conversation(input.shopId, input.id);
+        const source = await deps.conversation(input.shopId, input.id, input.cursor, input.limit);
         if (!source) throw new Error('conversation_not_found');
         return {
           view: 'conversation',
           conversation: conversation(source.conversation),
           customerId: source.conversation.customerId ?? null,
           orderIds: source.orderIds,
+          nextCursor: source.nextCursor ?? null,
           messages: source.messages.map((message) => ({
             id: message.id,
             direction: message.direction,
@@ -212,7 +217,9 @@ export function createWhatsAppAdminService(deps: WhatsAppAdminDependencies) {
                 ? 'Customer'
                 : message.senderKind === 'SYSTEM'
                   ? 'TUX Automatic'
-                  : (message.workerName ?? 'Worker'),
+                  : message.senderKind === 'BUSINESS_APP'
+                    ? 'WhatsApp Business'
+                    : (message.workerName ?? 'Worker'),
             failureCode: message.failureCode,
             createdAt: message.createdAt,
           })),
@@ -249,11 +256,12 @@ export function createWhatsAppAdminService(deps: WhatsAppAdminDependencies) {
       principal: AdminSessionPrincipal,
     ): Promise<WhatsAppAdminCommandResult> {
       requirePermission(principal, 'whatsapp.manage', command.shopId);
-      if (command.type === 'event-rule.set' && command.payload.enabled) {
-        const templates = await deps.templates(command.shopId);
-        const template = templates.find((candidate) => candidate.id === command.payload.templateId);
-        if (!template || template.state !== 'APPROVED')
-          return { ok: false, code: 'template_not_approved' };
+      if (principal.role !== 'OWNER') throw new AdminAuthorizationError('permission_forbidden');
+      if (
+        (command.type === 'event-rule.set' && command.payload.enabled) ||
+        (command.type === 'preferences.update' && command.payload.automationEnabled)
+      ) {
+        return { ok: false, code: 'whatsapp_manual_only' };
       }
       return deps.mutate(command, principal);
     },
@@ -268,6 +276,57 @@ const integer = (value: unknown): number =>
   typeof value === 'number' && Number.isSafeInteger(value) ? value : 0;
 const boolean = (value: unknown): boolean => value === true;
 
+const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function encodeCursor(row: Row, field: string): string {
+  return Buffer.from(JSON.stringify([nullable(row[field]), string(row['id'])])).toString(
+    'base64url',
+  );
+}
+
+function applyCursor(
+  query: URLSearchParams,
+  field: string,
+  cursor: string | null,
+  nullableDate: boolean,
+): void {
+  if (!cursor) return;
+  if (timestampPattern.test(cursor) && Number.isFinite(Date.parse(cursor))) {
+    // Older clients supplied only the timestamp; new responses always include the tie-break ID.
+    query.set(field, `lt.${cursor}`);
+    return;
+  }
+  let pair: unknown;
+  try {
+    pair = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+  } catch {
+    throw new Error('invalid_whatsapp_cursor');
+  }
+  if (
+    !Array.isArray(pair) ||
+    pair.length !== 2 ||
+    typeof pair[1] !== 'string' ||
+    !uuidPattern.test(pair[1]) ||
+    !(pair[0] === null
+      ? nullableDate
+      : typeof pair[0] === 'string' &&
+        timestampPattern.test(pair[0]) &&
+        Number.isFinite(Date.parse(pair[0])))
+  ) {
+    throw new Error('invalid_whatsapp_cursor');
+  }
+  const [date, id] = pair;
+  if (date === null) {
+    query.set(field, 'is.null');
+    query.set('id', `lt.${id}`);
+  } else {
+    query.set(
+      'or',
+      `(${field}.lt.${date},and(${field}.eq.${date},id.lt.${id})${nullableDate ? ',' + field + '.is.null' : ''})`,
+    );
+  }
+}
+
 async function preferences(
   client: AdminSupabaseClient,
   shopId: string,
@@ -277,7 +336,7 @@ async function preferences(
     'whatsapp_admin_preferences',
     new URLSearchParams({
       select:
-        'automation_enabled,channel_configured,webhook_health,last_webhook_at,last_outbound_at,last_error_code,version',
+        'automation_enabled,channel_configured,webhook_health,last_webhook_at,last_outbound_at,last_error_code,version,verified_channel_id',
       business_id: `eq.${businessId}`,
       shop_id: `eq.${shopId}`,
       limit: '1',
@@ -369,7 +428,7 @@ export function createSupabaseWhatsAppAdminDependencies(
         order: 'last_message_at.desc.nullslast,id.desc',
         limit: String(limit + 1),
       });
-      if (cursor) query.set('last_message_at', `lt.${cursor}`);
+      applyCursor(query, 'last_message_at', cursor, true);
       const rows = await client.select<Row[]>('whatsapp_conversations', query);
       const page = rows.slice(0, limit);
       return {
@@ -381,10 +440,10 @@ export function createSupabaseWhatsAppAdminDependencies(
           lastMessageAt: nullable(row['last_message_at']),
           linkedOrderId: null,
         })),
-        nextCursor: rows.length > limit ? nullable(page.at(-1)?.['last_message_at']) : null,
+        nextCursor: rows.length > limit ? encodeCursor(page.at(-1)!, 'last_message_at') : null,
       };
     },
-    async conversation(shopId, conversationId) {
+    async conversation(shopId, conversationId, cursor = null, limit = 20) {
       const conversations = await client.select<Row[]>(
         'whatsapp_conversations',
         new URLSearchParams({
@@ -396,18 +455,17 @@ export function createSupabaseWhatsAppAdminDependencies(
       );
       const source = conversations[0];
       if (!source) return null;
+      const messageQuery = new URLSearchParams({
+        select:
+          'id,direction,kind,text,status,sender_kind,sent_by_worker_id,failure_code,created_at,system_event_intent_id',
+        shop_id: `eq.${shopId}`,
+        conversation_id: `eq.${conversationId}`,
+        order: 'created_at.desc,id.desc',
+        limit: String(limit + 1),
+      });
+      applyCursor(messageQuery, 'created_at', cursor, false);
       const [messageRows, links, workers, intents] = await Promise.all([
-        client.select<Row[]>(
-          'whatsapp_messages',
-          new URLSearchParams({
-            select:
-              'id,direction,kind,text,status,sender_kind,sent_by_worker_id,failure_code,created_at,system_event_intent_id',
-            shop_id: `eq.${shopId}`,
-            conversation_id: `eq.${conversationId}`,
-            order: 'created_at.asc,id.asc',
-            limit: '200',
-          }),
-        ),
+        client.select<Row[]>('whatsapp_messages', messageQuery),
         client.select<Row[]>(
           'whatsapp_conversation_order_links',
           new URLSearchParams({
@@ -445,22 +503,27 @@ export function createSupabaseWhatsAppAdminDependencies(
           customerId: nullable(source['customer_contact_id']),
         },
         orderIds,
-        messages: messageRows.map((row) => {
-          const intentStatus = intentStates.get(string(row['system_event_intent_id']));
-          return {
-            id: string(row['id']),
-            direction: string(row['direction']) as MessageSource['direction'],
-            kind: string(row['kind']) as MessageSource['kind'],
-            text: nullable(row['text']),
-            status: (intentStatus === 'UNCERTAIN'
-              ? 'UNCERTAIN'
-              : string(row['status'])) as MessageSource['status'],
-            senderKind: nullable(row['sender_kind']) as MessageSource['senderKind'],
-            workerName: workerNames.get(string(row['sent_by_worker_id'])) ?? null,
-            failureCode: nullable(row['failure_code']),
-            createdAt: string(row['created_at']),
-          };
-        }),
+        nextCursor:
+          messageRows.length > limit ? encodeCursor(messageRows[limit - 1]!, 'created_at') : null,
+        messages: messageRows
+          .slice(0, limit)
+          .reverse()
+          .map((row) => {
+            const intentStatus = intentStates.get(string(row['system_event_intent_id']));
+            return {
+              id: string(row['id']),
+              direction: string(row['direction']) as MessageSource['direction'],
+              kind: string(row['kind']) as MessageSource['kind'],
+              text: nullable(row['text']),
+              status: (intentStatus === 'UNCERTAIN'
+                ? 'UNCERTAIN'
+                : string(row['status'])) as MessageSource['status'],
+              senderKind: nullable(row['sender_kind']) as MessageSource['senderKind'],
+              workerName: workerNames.get(string(row['sent_by_worker_id'])) ?? null,
+              failureCode: nullable(row['failure_code']),
+              createdAt: string(row['created_at']),
+            };
+          }),
       };
     },
     templates: listTemplates,
@@ -581,17 +644,20 @@ export function createSupabaseWhatsAppAdminDependencies(
             select: 'id',
             shop_id: `eq.${shopId}`,
             active: 'eq.true',
-            limit: '1',
+            limit: '2',
           }),
         ),
       ]);
+      const verified =
+        channels.length === 1 &&
+        nullable(pref?.['verified_channel_id']) === string(channels[0]?.['id']);
       return {
         configured: channels.length === 1,
-        state: (string(pref?.['webhook_health']) || 'UNKNOWN') as
+        state: (verified ? string(pref?.['webhook_health']) || 'UNKNOWN' : 'UNKNOWN') as
           'UNKNOWN' | 'HEALTHY' | 'STALE' | 'ERROR',
-        lastWebhookAt: nullable(pref?.['last_webhook_at']),
-        lastOutboundAt: nullable(pref?.['last_outbound_at']),
-        lastErrorCode: nullable(pref?.['last_error_code']),
+        lastWebhookAt: verified ? nullable(pref?.['last_webhook_at']) : null,
+        lastOutboundAt: verified ? nullable(pref?.['last_outbound_at']) : null,
+        lastErrorCode: verified ? nullable(pref?.['last_error_code']) : null,
       };
     },
     async mutate(command, principal) {

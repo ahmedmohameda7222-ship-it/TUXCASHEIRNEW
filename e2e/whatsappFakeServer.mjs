@@ -26,6 +26,7 @@ const conversation = {
   context: 'DIRECT',
   linkedOrderId: null,
   unreadCount: 1,
+  readVersion: 1,
   archived: false,
   followUp: false,
   lastMessageAt: STARTED_AT,
@@ -57,7 +58,7 @@ function initialMessages() {
 let policy = 'FREE_FORM';
 let messages = initialMessages();
 const sentByIntent = new Map();
-const counters = { sendMessage: 0, sendTemplate: 0 };
+const counters = { sendMessage: 0, sendTemplate: 0, markRead: 0 };
 
 function resetScenario(nextPolicy) {
   policy = nextPolicy;
@@ -65,6 +66,9 @@ function resetScenario(nextPolicy) {
   sentByIntent.clear();
   counters.sendMessage = 0;
   counters.sendTemplate = 0;
+  counters.markRead = 0;
+  conversation.unreadCount = 1;
+  conversation.readVersion = 1;
 }
 
 function writeJson(response, status, body) {
@@ -182,6 +186,19 @@ async function handleApi(request, response, url) {
   const body = await readJson(request);
   if (body.action === 'RESOLVE_TARGET') {
     writeJson(response, 200, { target: target() });
+    return true;
+  }
+  if (body.action === 'MARK_READ') {
+    if (body.conversationId !== CONVERSATION || !Number.isSafeInteger(body.readVersion)) {
+      writeJson(response, 400, { error: 'invalid_whatsapp_read_version' });
+      return true;
+    }
+    counters.markRead += 1;
+    if (conversation.readVersion === body.readVersion && conversation.unreadCount > 0) {
+      conversation.unreadCount = 0;
+      conversation.readVersion += 1;
+    }
+    writeJson(response, 200, { status: 'OK' });
     return true;
   }
   if (body.action === 'SEND_MESSAGE') {

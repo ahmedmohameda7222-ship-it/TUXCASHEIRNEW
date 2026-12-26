@@ -216,6 +216,7 @@ function unavailableWhatsAppRemote(): WhatsAppRemoteGateway {
     sendTemplate: unavailable,
     retryFailedMessage: unavailable,
     getMediaAccess: unavailable,
+    markRead: unavailable,
     markUnread: unavailable,
     archive: unavailable,
     setFollowUp: unavailable,

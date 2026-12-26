@@ -268,6 +268,10 @@ export class VercelBrowserWhatsAppRemote implements WhatsAppRemoteGateway {
     return parseMediaAccess(payload['mediaAccess']);
   }
 
+  async markRead(conversationId: string, readVersion: number): Promise<void> {
+    await mutate({ action: 'MARK_READ', conversationId, readVersion });
+  }
+
   async markUnread(conversationId: string): Promise<void> {
     await mutate({ action: 'MARK_UNREAD', conversationId });
   }

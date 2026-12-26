@@ -55,6 +55,7 @@ export interface WhatsAppConversation {
   readonly context: WhatsAppConversationContext;
   readonly linkedOrderId: OrderId | null;
   readonly unreadCount: number;
+  readonly readVersion?: number;
   readonly archived: boolean;
   readonly followUp: boolean;
   readonly lastMessageAt: Instant | null;
@@ -85,6 +86,7 @@ export interface WhatsAppMessage {
   readonly providerMessageId: string | null;
   readonly outboundIntentKey: string | null;
   readonly direction: WhatsAppMessageDirection;
+  readonly senderKind?: 'WORKER' | 'SYSTEM' | 'BUSINESS_APP';
   readonly kind: WhatsAppMessageKind;
   readonly text: string | null;
   readonly mediaRef: string | null;
@@ -98,12 +100,14 @@ export interface WhatsAppMessage {
 }
 
 export type WhatsAppQuickReplyCategory =
-  'PREPARATION' | 'DELIVERY' | 'ADDRESS' | 'PAYMENT' | 'DELAY' | 'THANKS';
+  'PREPARATION' | 'DELIVERY' | 'ADDRESS' | 'PAYMENT' | 'DELAY' | 'THANKS' | 'GENERAL';
 
 export interface WhatsAppQuickReply {
   readonly id: string;
   readonly shopId: ShopId;
   readonly category: WhatsAppQuickReplyCategory;
+  readonly title?: string;
+  readonly sortPosition?: number;
   readonly language: 'ar-EG' | 'en';
   readonly text: string;
   readonly usageCount: number;
@@ -163,6 +167,7 @@ export function assertWhatsAppMessageInvariant(message: WhatsAppMessage): void {
 
   if (message.direction === 'INBOUND') {
     if (
+      message.senderKind !== undefined ||
       message.outboundIntentKey !== null ||
       message.sentByWorkerId !== null ||
       message.initiatedByDeviceId !== null ||
@@ -175,10 +180,34 @@ export function assertWhatsAppMessageInvariant(message: WhatsAppMessage): void {
     return;
   }
 
+  if (message.senderKind === 'BUSINESS_APP') {
+    if (
+      !message.providerMessageId?.trim() ||
+      message.outboundIntentKey !== null ||
+      message.sentByWorkerId !== null ||
+      message.initiatedByDeviceId !== null ||
+      message.initiatedAt !== null ||
+      message.status === 'PENDING'
+    ) {
+      throw new DomainInvariantError(
+        'Business App echoes require genuine provider identity and no TUX worker attribution.',
+      );
+    }
+    return;
+  }
   if (message.outboundIntentKey === null || message.outboundIntentKey.trim().length === 0) {
     throw new DomainInvariantError('Outbound WhatsApp messages require a durable intent key.');
   }
 
+  if (message.senderKind === 'SYSTEM') {
+    if (
+      message.sentByWorkerId !== null ||
+      message.initiatedByDeviceId !== null ||
+      message.initiatedAt === null
+    )
+      throw new DomainInvariantError('Historical system messages cannot carry worker attribution.');
+    return;
+  }
   if (
     message.sentByWorkerId === null ||
     message.initiatedByDeviceId === null ||

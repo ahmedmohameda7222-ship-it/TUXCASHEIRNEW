@@ -10,6 +10,7 @@ export function sanitizeWhatsAppMessageForCache(message: WhatsAppMessage): Whats
     providerMessageId: message.providerMessageId,
     outboundIntentKey: message.outboundIntentKey,
     direction: message.direction,
+    ...(message.senderKind === undefined ? {} : { senderKind: message.senderKind }),
     kind: message.kind,
     text: message.text,
     mediaRef: message.mediaRef,

@@ -119,3 +119,25 @@ describe('WhatsApp customer identity uses the shared Egyptian phone contract', (
     expect(result.valid).toBe(false);
   });
 });
+
+describe('Business App echo attribution', () => {
+  it('accepts a known provider echo only without invented intents or workers', () => {
+    const echo: WhatsAppMessage = {
+      ...validOutbound,
+      senderKind: 'BUSINESS_APP',
+      providerMessageId: 'wamid.echo',
+      outboundIntentKey: null,
+      sentByWorkerId: null,
+      initiatedByDeviceId: null,
+      initiatedAt: null,
+      status: 'SENT',
+    };
+    expect(() => assertWhatsAppMessageInvariant(echo)).not.toThrow();
+    expect(() => assertWhatsAppMessageInvariant({ ...echo, providerMessageId: null })).toThrow();
+    expect(() =>
+      assertWhatsAppMessageInvariant({ ...echo, sentByWorkerId: validOutbound.sentByWorkerId }),
+    ).toThrow();
+    expect(() => assertWhatsAppMessageInvariant({ ...echo, status: 'PENDING' })).toThrow();
+    expect(() => assertWhatsAppMessageInvariant({ ...echo, direction: 'INBOUND' })).toThrow();
+  });
+});

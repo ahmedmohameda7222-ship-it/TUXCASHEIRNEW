@@ -316,6 +316,9 @@ function ActiveShell({
     useState<OrdersPrefillIntent | null>(null);
   const [pendingWhatsAppOpenIntent, setPendingWhatsAppOpenIntent] =
     useState<WhatsAppOpenIntent | null>(null);
+  const [whatsappFocusConversationId, setWhatsAppFocusConversationId] = useState<string | null>(
+    null,
+  );
   const [pendingOrdersBoardFocusId, setPendingOrdersBoardFocusId] = useState<OrderId | null>(null);
   const [menuLayoutExitController, setMenuLayoutExitController] =
     useState<MenuLayoutExitController>(CLOSED_MENU_LAYOUT_EXIT_CONTROLLER);
@@ -519,6 +522,7 @@ function ActiveShell({
     );
     if (conversation === undefined) return;
     void whatsappController.selectConversation(conversation.id);
+    setWhatsAppFocusConversationId(conversation.id);
     setPendingWhatsAppOpenIntent(null);
   }, [area, pendingWhatsAppOpenIntent, whatsappController, whatsappState.snapshot]);
 
@@ -543,7 +547,7 @@ function ActiveShell({
   }
 
   return (
-    <div className="operations-shell">
+    <div className="operations-shell" data-operations-area={area}>
       <header className="operations-header">
         <div className="operations-brand-slot">
           <Brand />
@@ -568,6 +572,7 @@ function ActiveShell({
             className={area === 'WHATSAPP' ? 'nav-item nav-item-active' : 'nav-item'}
             onClick={() =>
               requestProtectedTransition(() => {
+                setWhatsAppFocusConversationId(null);
                 setArea('WHATSAPP');
               })
             }
@@ -744,6 +749,7 @@ function ActiveShell({
         <WhatsAppWorkspace
           controller={whatsappController}
           state={whatsappState}
+          focusConversationId={whatsappFocusConversationId}
           onCreateOrderFromChat={(context) =>
             requestProtectedTransition(() => {
               setPendingOrdersPrefillIntent({

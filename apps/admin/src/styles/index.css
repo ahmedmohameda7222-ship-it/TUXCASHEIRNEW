@@ -392,6 +392,7 @@ select {
         .admin-orders-master-detail,
         .admin-staff-master-detail,
         .admin-customers-master-detail,
+        .admin-whatsapp-master-detail,
         .home-restaurant
       )[data-detail-active='true']
     )
@@ -403,6 +404,7 @@ select {
         .admin-orders-master-detail,
         .admin-staff-master-detail,
         .admin-customers-master-detail,
+        .admin-whatsapp-master-detail,
         .home-restaurant
       )[data-detail-active='true']
     )

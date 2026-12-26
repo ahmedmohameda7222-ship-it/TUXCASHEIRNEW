@@ -285,6 +285,13 @@ export class OperationsWhatsAppService {
     return this.#messaging.getMediaAccess(messageId);
   }
 
+  async markRead(conversationId: string, readVersion: number): Promise<Result<void, ApplicationError>> {
+    if (!Number.isSafeInteger(readVersion) || readVersion < 0 || !this.#remote.markRead)
+      return err(conflict('WhatsApp read acknowledgement is unavailable.'));
+    const operation = this.#remote.markRead.bind(this.#remote);
+    return this.#remoteMutation(() => operation(conversationId, readVersion));
+  }
+
   async markUnread(conversationId: string): Promise<Result<void, ApplicationError>> {
     return this.#remoteMutation(() => this.#remote.markUnread(conversationId));
   }

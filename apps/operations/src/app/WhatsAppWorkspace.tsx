@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { WhatsAppCustomerOrderContext } from '@tux/application';
 import type { OrderId, WhatsAppConversation, WhatsAppMessage } from '@tux/domain';
 import type { WhatsAppInboxController, WhatsAppInboxUiState } from './whatsappInboxController';
@@ -19,7 +20,6 @@ export type WhatsAppWorkspaceController = Pick<
   | 'selectConversation'
   | 'insertQuickReply'
   | 'insertMenuReply'
-  | 'sendSelectedTemplate'
   | 'setComposerText'
   | 'sendCurrentText'
   | 'selectMediaFile'
@@ -35,13 +35,15 @@ export type WhatsAppWorkspaceController = Pick<
   | 'setArchived'
   | 'setFollowUp'
   | 'linkSelectedOrder'
->;
+> &
+  Partial<Pick<WhatsAppInboxController, 'acknowledgeVisibleConversation'>>;
 
 interface WhatsAppWorkspaceProps {
   readonly controller: WhatsAppWorkspaceController;
   readonly state: WhatsAppInboxUiState;
   readonly onCreateOrderFromChat?: (context: WhatsAppCustomerOrderContext) => void;
   readonly onViewOrder?: (orderId: OrderId) => void;
+  readonly focusConversationId?: string | null;
 }
 
 const FILTERS: readonly { value: WhatsAppInboxFilter; label: string }[] = [
@@ -259,19 +261,33 @@ function MessageBubble({
       ) : (
         <p className="whatsapp-message-placeholder">{whatsAppMessageKindLabel(message.kind)}</p>
       )}
+      {!system ? (
+        <time className="whatsapp-message-time" dateTime={message.createdAt}>
+          {formatConversationTime(message.createdAt)}
+        </time>
+      ) : null}
       {message.direction === 'OUTBOUND' && !system ? (
         <div className="whatsapp-message-delivery">
+          {message.senderKind === 'BUSINESS_APP' ? (
+            <span className="whatsapp-message-status">WhatsApp app</span>
+          ) : null}
           <span
             className={`whatsapp-message-status whatsapp-message-status-${message.status.toLowerCase()}`}
           >
             {whatsAppStatusLabel(message.status)}
           </span>
-          {message.status === 'FAILED' ? (
+          {message.status === 'FAILED' &&
+          message.senderKind !== 'BUSINESS_APP' &&
+          message.senderKind !== 'SYSTEM' ? (
             <button
               type="button"
               className="quiet-action"
               data-whatsapp-retry-message={message.id}
-              disabled={state.sendBusy}
+              disabled={
+                state.sendBusy ||
+                state.networkOffline ||
+                state.messagingTarget?.mode !== 'FREE_FORM'
+              }
               onClick={() => void controller.retryFailedMessage(message.id)}
             >
               Retry
@@ -347,8 +363,12 @@ function CustomerOrderContextCard({
     >
       <div className="whatsapp-order-context-heading">
         <div>
-          <p className="eyebrow">Customer / Order</p>
-          <strong dir="auto">{presentation.customerName}</strong>
+          <strong>Customer / Order</strong>
+          {presentation.address === null ? null : (
+            <span className="whatsapp-order-context-address" dir="auto">
+              {presentation.address}
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -358,11 +378,6 @@ function CustomerOrderContextCard({
         >
           Create Order from Chat
         </button>
-      </div>
-
-      <div className="whatsapp-order-context-customer">
-        <span dir="ltr">{presentation.displayPhone}</span>
-        {presentation.address === null ? null : <span dir="auto">{presentation.address}</span>}
       </div>
 
       {presentation.activeOrderCount === 0 ? (
@@ -390,15 +405,18 @@ function FreeFormMediaComposer({
   const fileControls = (
     <>
       <label className="quiet-action whatsapp-media-file-action">
-        Attachment
+        Attach file
         <input
           type="file"
           accept={MEDIA_ACCEPT}
           data-whatsapp-attachment={true}
           disabled={state.sendBusy}
+          aria-label="Attach file"
           onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             if (file === undefined) return;
+            event.currentTarget.value = '';
+            event.currentTarget.closest('details')?.removeAttribute('open');
             void file.arrayBuffer().then((buffer) => {
               controller.selectMediaFile({
                 bytes: new Uint8Array(buffer),
@@ -414,7 +432,10 @@ function FreeFormMediaComposer({
         className="quiet-action"
         data-whatsapp-record-voice={true}
         disabled={state.sendBusy}
-        onClick={() => void controller.startVoiceRecording()}
+        onClick={(event) => {
+          event?.currentTarget.closest('details')?.removeAttribute('open');
+          void controller.startVoiceRecording();
+        }}
       >
         Record voice
       </button>
@@ -514,32 +535,63 @@ function FreeFormMediaComposer({
   }
 
   return (
-    <div className="whatsapp-media-composer" aria-label="WhatsApp media and location">
-      {mediaState.kind === 'RECORDING' || mediaState.kind === 'AUDIO_READY' ? null : (
-        <div className="whatsapp-media-composer-actions">{fileControls}</div>
-      )}
+    <>
       {mediaPreview}
-      <div className="whatsapp-media-composer-actions">
-        <button
-          type="button"
-          className="quiet-action"
-          data-whatsapp-store-location={true}
-          disabled={state.sendBusy || state.messagingTarget?.config.storeLocation === null}
-          onClick={() => void controller.sendStoreLocation()}
+      {mediaState.kind === 'RECORDING' || mediaState.kind === 'AUDIO_READY' ? null : (
+        <details
+          className="whatsapp-attachment-menu"
+          data-whatsapp-attachment-menu="true"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}
         >
-          Store Location
-        </button>
-        <button
-          type="button"
-          className="quiet-action"
-          data-whatsapp-current-location={true}
-          disabled={state.sendBusy}
-          onClick={() => void controller.sendCurrentLocation()}
-        >
-          Current Location
-        </button>
-      </div>
-    </div>
+          <summary aria-label="Attachments and location" className="whatsapp-icon-button">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </summary>
+          <div className="whatsapp-attachment-actions" aria-label="WhatsApp media and location">
+            {fileControls}
+            <button
+              type="button"
+              className="quiet-action"
+              data-whatsapp-store-location={true}
+              disabled={state.sendBusy || state.messagingTarget?.config.storeLocation === null}
+              onClick={(event) => {
+                event?.currentTarget.closest('details')?.removeAttribute('open');
+                void controller.sendStoreLocation();
+              }}
+            >
+              Store Location
+            </button>
+            <button
+              type="button"
+              className="quiet-action"
+              data-whatsapp-current-location={true}
+              disabled={state.sendBusy}
+              onClick={(event) => {
+                event?.currentTarget.closest('details')?.removeAttribute('open');
+                void controller.sendCurrentLocation();
+              }}
+            >
+              Current Location
+            </button>
+          </div>
+        </details>
+      )}
+    </>
   );
 }
 
@@ -549,10 +601,16 @@ function ConversationPanel({
   conversation,
   onCreateOrderFromChat,
   onViewOrder,
+  onBack,
+  historyRef,
+  headingRef,
 }: {
   readonly controller: WhatsAppWorkspaceController;
   readonly state: WhatsAppInboxUiState;
   readonly conversation: WhatsAppConversation | null;
+  readonly onBack: () => void;
+  readonly historyRef?: Ref<HTMLDivElement> | undefined;
+  readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
   readonly onCreateOrderFromChat: ((context: WhatsAppCustomerOrderContext) => void) | undefined;
   readonly onViewOrder: ((orderId: OrderId) => void) | undefined;
 }) {
@@ -579,10 +637,31 @@ function ConversationPanel({
       data-whatsapp-pane="detail"
     >
       <header className="whatsapp-conversation-header" data-whatsapp-region="conversation-header">
+        <button
+          type="button"
+          className="whatsapp-back-button whatsapp-icon-button"
+          aria-label="Back to conversations"
+          onClick={onBack}
+        >
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M15 5l-7 7 7 7" />
+          </svg>
+        </button>
         <div className="whatsapp-conversation-identity">
           <div>
-            <p className="eyebrow">{whatsAppConversationLabel(conversation)}</p>
-            <h2 dir="auto">{whatsAppConversationDisplayName(conversation)}</h2>
+            <h2 dir="auto" ref={headingRef} tabIndex={-1}>
+              {whatsAppConversationDisplayName(conversation)}
+            </h2>
           </div>
           <p>{conversation.displayPhone}</p>
           {conversation.linkedOrderId === null ? null : (
@@ -590,17 +669,18 @@ function ConversationPanel({
           )}
         </div>
         <div className="whatsapp-conversation-actions" aria-label="Conversation actions">
-          <button
-            type="button"
-            className="secondary-action"
-            data-whatsapp-action="follow-up"
-            onClick={() => void controller.setFollowUp(conversation.id, !conversation.followUp)}
-          >
-            {conversation.followUp ? 'Remove follow-up' : 'Follow-up'}
-          </button>
           <details className="whatsapp-conversation-overflow" data-whatsapp-overflow={true}>
             <summary aria-label="More conversation actions">…</summary>
             <div className="whatsapp-conversation-overflow-menu">
+              <button
+                type="button"
+                className="quiet-action"
+                data-whatsapp-action="follow-up"
+                onClick={() => void controller.setFollowUp(conversation.id, !conversation.followUp)}
+              >
+                {conversation.followUp ? 'Remove follow-up' : 'Follow-up'}
+              </button>
+
               <button
                 type="button"
                 className="quiet-action"
@@ -622,6 +702,16 @@ function ConversationPanel({
         </div>
       </header>
 
+      {state.networkOffline ? (
+        <p className="whatsapp-chat-status" role="status">
+          Offline · cached conversation. Reconnect to send.
+        </p>
+      ) : null}
+      {state.errorMessage ? (
+        <p className="whatsapp-chat-status whatsapp-chat-error" role="alert">
+          {state.errorMessage}
+        </p>
+      ) : null}
       <CustomerOrderContextCard
         controller={controller}
         state={state}
@@ -632,6 +722,8 @@ function ConversationPanel({
 
       <div
         className="whatsapp-message-history"
+        ref={historyRef}
+        role="log"
         aria-label="Message history"
         data-whatsapp-region="message-history"
       >
@@ -642,62 +734,33 @@ function ConversationPanel({
         )}
       </div>
 
-      {state.messagingTarget?.mode === 'BLOCKED' ? (
+      {state.messagingTarget?.mode === 'BLOCKED' ||
+      state.messagingTarget?.mode === 'TEMPLATE_ONLY' ? (
         <div
           className="whatsapp-composer-zone whatsapp-policy-blocked"
           data-whatsapp-region="composer"
-          data-whatsapp-policy="BLOCKED"
+          data-whatsapp-policy={state.messagingTarget.mode}
           role="status"
         >
-          <strong>Messaging unavailable</strong>
-          <span>No approved WhatsApp template is available for this customer right now.</span>
-        </div>
-      ) : state.messagingTarget?.mode === 'TEMPLATE_ONLY' ? (
-        <div
-          className="whatsapp-composer-zone whatsapp-policy-template-only"
-          data-whatsapp-region="composer"
-          data-whatsapp-policy="TEMPLATE_ONLY"
-        >
-          <div className="whatsapp-policy-note" role="status">
-            The free-form messaging window is closed. Choose an approved template to restart chat.
-          </div>
-          <div className="whatsapp-template-list" aria-label="Approved WhatsApp templates">
-            {state.messagingTarget.templates.length === 0 ? (
-              <span className="whatsapp-empty-copy">
-                No approved WhatsApp template is available.
-              </span>
-            ) : (
-              state.messagingTarget.templates.map((template) => (
-                <button
-                  type="button"
-                  className="whatsapp-template-action"
-                  key={template.id}
-                  data-template-id={template.id}
-                  disabled={state.sendBusy}
-                  onClick={() => void controller.sendSelectedTemplate(template.id)}
-                >
-                  <strong>{template.label}</strong>
-                  <span dir="auto">{template.previewText}</span>
-                </button>
-              ))
-            )}
-          </div>
-          <label className="whatsapp-composer-label" htmlFor="whatsapp-composer">
-            Saved draft
-          </label>
-          <textarea
-            id="whatsapp-composer"
-            className="whatsapp-composer"
-            data-whatsapp-composer={true}
-            rows={3}
-            value={state.composerText}
-            disabled={true}
-            readOnly={true}
-            aria-describedby="whatsapp-template-only-note"
-          />
-          <span id="whatsapp-template-only-note" className="whatsapp-explicit-send-note">
-            Your draft is preserved until free-form messaging is available again.
+          <strong>The 24-hour reply window is closed.</strong>
+          <span>
+            Wait for the customer to message you again. Manual replies only; paid template messages
+            are disabled.
           </span>
+          {state.composerText.trim() !== '' ? (
+            <label className="whatsapp-saved-draft">
+              Saved draft
+              <textarea
+                id="whatsapp-composer"
+                className="whatsapp-composer"
+                data-whatsapp-composer={true}
+                value={state.composerText}
+                rows={1}
+                disabled
+                readOnly
+              />
+            </label>
+          ) : null}
         </div>
       ) : (
         <div
@@ -706,54 +769,51 @@ function ConversationPanel({
           data-whatsapp-policy="FREE_FORM"
         >
           <div className="whatsapp-quick-replies" aria-label="Quick replies">
-            {quickReplies.length === 0 ? (
-              <span className="whatsapp-empty-copy">No saved quick replies.</span>
-            ) : (
-              quickReplies.map((reply) => (
-                <button
-                  type="button"
-                  className="whatsapp-quick-reply"
-                  key={reply.id}
-                  data-quick-reply-id={reply.id}
-                  onClick={() => controller.insertQuickReply(reply.text)}
-                >
-                  {reply.text}
-                </button>
-              ))
-            )}
             <button
               type="button"
               className="whatsapp-quick-reply"
               data-whatsapp-send-menu={true}
-              disabled={state.messagingTarget === null}
+              disabled={state.messagingTarget === null || state.networkOffline || state.sendBusy}
               onClick={() => controller.insertMenuReply()}
             >
               Send Menu
             </button>
+            {quickReplies.map((reply) => (
+              <button
+                type="button"
+                className="whatsapp-quick-reply"
+                key={reply.id}
+                data-quick-reply-id={reply.id}
+                disabled={state.networkOffline || state.sendBusy}
+                onClick={() => controller.insertQuickReply(reply.text)}
+              >
+                {typeof reply.title === 'string' && reply.title.trim() ? reply.title : reply.text}
+              </button>
+            ))}
           </div>
-          {state.networkOffline ? null : FreeFormMediaComposer({ controller, state })}
-          <label className="whatsapp-composer-label" htmlFor="whatsapp-composer">
-            Message
-          </label>
-          <textarea
-            id="whatsapp-composer"
-            className="whatsapp-composer"
-            data-whatsapp-composer={true}
-            rows={3}
-            value={state.composerText}
-            onChange={(event) => controller.setComposerText(event.target.value)}
-            placeholder="Write a WhatsApp message"
-          />
-          <div className="whatsapp-composer-footer">
-            <span className="whatsapp-explicit-send-note">
-              Messages send only when you press Send.
-            </span>
+          <div className="whatsapp-composer-row">
+            {state.networkOffline || state.messagingTarget === null
+              ? null
+              : FreeFormMediaComposer({ controller, state })}
+            <label className="whatsapp-visually-hidden" htmlFor="whatsapp-composer">
+              Message
+            </label>
+            <textarea
+              id="whatsapp-composer"
+              className="whatsapp-composer"
+              data-whatsapp-composer={true}
+              rows={Math.min(3, Math.max(1, state.composerText.split('\n').length))}
+              value={state.composerText}
+              onChange={(event) => controller.setComposerText(event.target.value)}
+              placeholder="Message"
+            />
             <button
               type="button"
               className="primary-action whatsapp-send-action"
               data-whatsapp-send={true}
               disabled={
                 state.messagingTarget?.mode !== 'FREE_FORM' ||
+                state.networkOffline ||
                 state.sendBusy ||
                 state.composerText.trim().length === 0
               }
@@ -768,12 +828,25 @@ function ConversationPanel({
   );
 }
 
-export function WhatsAppWorkspace({
+export function WhatsAppWorkspaceView({
   controller,
   state,
   onCreateOrderFromChat,
   onViewOrder,
-}: WhatsAppWorkspaceProps) {
+  mobileConversationId = null,
+  onBack = () => undefined,
+  onSelect = (id: string) => void controller.selectConversation(id),
+  workspaceRef,
+  historyRef,
+  headingRef,
+}: WhatsAppWorkspaceProps & {
+  readonly mobileConversationId?: string | null;
+  readonly onBack?: () => void;
+  readonly onSelect?: (id: string) => void;
+  readonly workspaceRef?: Ref<HTMLElement> | undefined;
+  readonly historyRef?: Ref<HTMLDivElement> | undefined;
+  readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
+}) {
   const snapshotMessages = state.snapshot?.messages ?? [];
   const selectedConversation =
     state.selectedConversationId === null
@@ -783,12 +856,21 @@ export function WhatsAppWorkspace({
         ) ?? null);
 
   return (
-    <section className="whatsapp-workspace" aria-label="WhatsApp inbox">
+    <section
+      className="whatsapp-workspace"
+      ref={workspaceRef}
+      aria-label="WhatsApp inbox"
+      data-mobile-chat={
+        selectedConversation !== null && selectedConversation.id === mobileConversationId
+      }
+    >
       <aside className="whatsapp-conversation-rail" data-whatsapp-pane="rail">
         <header className="whatsapp-rail-heading">
           <div>
-            <p className="eyebrow">Worker inbox</p>
             <h1>WhatsApp</h1>
+            <span className="whatsapp-inbox-meta">
+              {state.totalUnread > 0 ? `${state.totalUnread} unread` : 'Inbox'}
+            </span>
           </div>
           {state.refreshing ? <span className="whatsapp-refreshing">Refreshing…</span> : null}
         </header>
@@ -849,7 +931,7 @@ export function WhatsAppWorkspace({
                 conversation,
                 messages: snapshotMessages,
                 selected: conversation.id === state.selectedConversationId,
-                onSelect: () => void controller.selectConversation(conversation.id),
+                onSelect: () => onSelect(conversation.id),
               }),
             )
           )}
@@ -862,7 +944,141 @@ export function WhatsAppWorkspace({
         conversation: selectedConversation,
         onCreateOrderFromChat,
         onViewOrder,
+        onBack,
+        historyRef,
+        headingRef,
       })}
     </section>
   );
+}
+
+/** Mobile list/detail is presentation state. Desktop always keeps its two panes.
+ * An explicit order-origin request may open the matching conversation; auto-selected
+ * controller data never opens mobile chat by itself. */
+export function WhatsAppWorkspace(props: WhatsAppWorkspaceProps) {
+  const [mobileConversationId, setMobileConversationId] = useState<string | null>(null);
+  const workspaceRef = useRef<HTMLElement>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const restoreFocus = useRef(false);
+  const previous = useRef({
+    conversationId: null as string | null,
+    messageId: null as string | null,
+    nearBottom: true,
+  });
+  const { state, controller, focusConversationId } = props;
+  const selectedId = state.selectedConversationId;
+  const latest = state.selectedMessages.at(-1);
+  const chatOpen = selectedId !== null && selectedId === mobileConversationId;
+  const selected = state.snapshot?.conversations.find((item) => item.id === selectedId);
+  const readAttempt = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    const history = historyRef.current;
+    if (
+      !controller.acknowledgeVisibleConversation ||
+      !history ||
+      !selected ||
+      !chatOpen ||
+      history.clientHeight === 0 ||
+      state.refreshing ||
+      state.contextBusy ||
+      state.networkOffline ||
+      document.hidden ||
+      selected.unreadCount === 0 ||
+      selected.readVersion === undefined ||
+      state.selectedReadVersion !== selected.readVersion ||
+      state.selectedMessages.length === 0
+    )
+      return;
+    const acknowledge = () => {
+      if (
+        document.hidden ||
+        history.clientHeight === 0 ||
+        history.scrollHeight - history.scrollTop - history.clientHeight > 72
+      )
+        return;
+      const key = `${selected.id}:${selected.readVersion}`;
+      if (readAttempt.current === key) return;
+      readAttempt.current = key;
+      void controller.acknowledgeVisibleConversation?.(selected.id, selected.readVersion!);
+    };
+    // Queue after layout/scroll restoration; acknowledge only history actually visible at its end.
+    const frame = window.requestAnimationFrame(acknowledge);
+    history.addEventListener('scroll', acknowledge, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      history.removeEventListener('scroll', acknowledge);
+    };
+  }, [
+    chatOpen,
+    selected?.id,
+    selected?.readVersion,
+    selected?.unreadCount,
+    state.selectedReadVersion,
+    state.selectedMessages.length,
+    state.refreshing,
+    state.contextBusy,
+    state.networkOffline,
+    state.lastRefreshedAt,
+    controller,
+  ]);
+
+  useLayoutEffect(() => {
+    if (focusConversationId && selectedId === focusConversationId)
+      setMobileConversationId(focusConversationId);
+  }, [focusConversationId, selectedId]);
+
+  useLayoutEffect(() => {
+    if (!chatOpen && restoreFocus.current) {
+      restoreFocus.current = false;
+      const row = Array.from(
+        workspaceRef.current?.querySelectorAll<HTMLButtonElement>('[data-conversation-id]') ?? [],
+      ).find((button) => button.dataset['conversationId'] === selectedId);
+      (
+        row ?? workspaceRef.current?.querySelector<HTMLInputElement>('[data-whatsapp-search]')
+      )?.focus();
+    }
+    if (chatOpen && window.matchMedia('(max-width: 54rem)').matches) headingRef.current?.focus();
+  }, [chatOpen, selectedId]);
+
+  useLayoutEffect(() => {
+    const history = historyRef.current;
+    if (!history || history.clientHeight === 0) return;
+    const entry = previous.current;
+    if (
+      entry.conversationId !== selectedId ||
+      (latest?.id !== entry.messageId && (entry.nearBottom || latest?.direction === 'OUTBOUND'))
+    ) {
+      history.scrollTop = history.scrollHeight;
+    }
+    previous.current = {
+      conversationId: selectedId,
+      messageId: latest?.id ?? null,
+      nearBottom: history.scrollHeight - history.scrollTop - history.clientHeight < 72,
+    };
+    const onScroll = () => {
+      previous.current.nearBottom =
+        history.scrollHeight - history.scrollTop - history.clientHeight < 72;
+    };
+    history.addEventListener('scroll', onScroll, { passive: true });
+    return () => history.removeEventListener('scroll', onScroll);
+  }, [selectedId, latest?.id, latest?.direction, chatOpen]);
+
+  return WhatsAppWorkspaceView({
+    ...props,
+    mobileConversationId,
+    workspaceRef,
+    historyRef,
+    headingRef,
+    onSelect: (id) => {
+      readAttempt.current = null;
+      void controller.selectConversation(id);
+      setMobileConversationId(id);
+    },
+    onBack: () => {
+      restoreFocus.current = true;
+      setMobileConversationId(null);
+    },
+  });
 }

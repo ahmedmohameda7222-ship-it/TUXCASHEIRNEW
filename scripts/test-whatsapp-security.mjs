@@ -112,7 +112,7 @@ if (!desktopRemote.includes("'x-tux-device-id': deviceId")) {
 const eventHandler = await source('server/whatsappEventDispatchHandler.ts');
 for (const expected of [
   'timingSafeEqual',
-  "TUX_WHATSAPP_EVENT_DISPATCH_ENABLED']?.trim() === '1'",
+  'const enabled = false;',
   'TUX_WHATSAPP_EVENT_DISPATCH_SECRET',
   'expected.length < 32',
 ]) {

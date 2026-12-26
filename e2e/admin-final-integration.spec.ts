@@ -244,7 +244,9 @@ test('keeps the canonical Menu order consistent through Operations and scoped Ad
   await expect(page.getByRole('button', { name: /send/i })).toHaveCount(0);
 
   await page.goto('/whatsapp/automatic-messages');
-  await expect(page.getByText('No canonical delivery event source is available.')).toBeVisible();
+  await expect(page).toHaveURL(/\/whatsapp$/);
+  await expect(page.getByRole('heading', { name: 'Conversations' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Turn on' })).toHaveCount(0);
 
   const shopSwitcher = page.locator('.shop-switcher select');
   await shopSwitcher.selectOption(SHOP_B);

@@ -99,6 +99,7 @@ export interface WhatsAppRemoteGateway {
 
   getMediaAccess(messageId: string): Promise<WhatsAppMediaAccess>;
 
+  markRead?(conversationId: string, readVersion: number): Promise<void>;
   markUnread(conversationId: string): Promise<void>;
   archive(conversationId: string, archived?: boolean): Promise<void>;
   setFollowUp(conversationId: string, followUp: boolean): Promise<void>;

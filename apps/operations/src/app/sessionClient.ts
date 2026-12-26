@@ -147,9 +147,9 @@ const LEGACY_BROWSER_E2E =
     window.location.hostname.endsWith('.localhost'));
 
 let browserRuntimePromise: Promise<BrowserRuntime> | null = null;
-let browserWhatsAppPromise: Promise<TuxWhatsAppApi> | null = null;
+let browserWhatsAppPromise: Promise<OperationsWhatsAppService> | null = null;
 
-async function browserWhatsAppRuntime(): Promise<TuxWhatsAppApi> {
+async function browserWhatsAppRuntime(): Promise<OperationsWhatsAppService> {
   if (browserWhatsAppPromise === null) {
     browserWhatsAppPromise = (async () => {
       const store = new IndexedDbWhatsAppStore('tux-operations-v2');
@@ -914,6 +914,8 @@ export function createOperationsWhatsAppClient(): OperationsWhatsAppClient {
     sendLocation: async (input) => (await browserWhatsAppRuntime()).sendLocation(input),
     retryFailedMessage: async (input) => (await browserWhatsAppRuntime()).retryFailedMessage(input),
     getMediaAccess: async (messageId) => (await browserWhatsAppRuntime()).getMediaAccess(messageId),
+    markRead: async (conversationId, readVersion) =>
+      (await browserWhatsAppRuntime()).markRead(conversationId, readVersion),
     markUnread: async (conversationId) =>
       (await browserWhatsAppRuntime()).markUnread(conversationId),
     archive: async (conversationId, archived) =>

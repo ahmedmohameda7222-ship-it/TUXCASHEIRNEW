@@ -155,6 +155,12 @@ export interface WhatsAppOperationsRepository {
     readonly failureMessage: string;
   }): Promise<void>;
 
+  markConversationRead(input: {
+    readonly shopId: ShopId;
+    readonly conversationId: string;
+    readonly readVersion: number;
+  }): Promise<void>;
+
   setConversationState(input: {
     readonly shopId: ShopId;
     readonly conversationId: string;
@@ -345,6 +351,9 @@ function parseMessage(value: unknown): {
     providerMessageId: nullableString(source['provider_message_id']),
     outboundIntentKey: nullableString(source['outbound_intent_key']),
     direction: enumValue<WhatsAppMessageDirection>(source['direction'], ['INBOUND', 'OUTBOUND']),
+    ...(source['sender_kind'] === 'BUSINESS_APP' || source['sender_kind'] === 'SYSTEM'
+      ? { senderKind: source['sender_kind'] }
+      : {}),
     kind: enumValue<WhatsAppMessageKind>(source['kind'], [
       'TEXT',
       'IMAGE',
@@ -412,6 +421,9 @@ function parseConversation(
     ]),
     linkedOrderId: orders.length === 1 ? (orders[0] ?? null) : null,
     unreadCount: integerValue(source['unread_count']),
+    ...(source['read_version'] === undefined
+      ? {}
+      : { readVersion: integerValue(source['read_version']) }),
     archived: booleanValue(source['archived']),
     followUp: booleanValue(source['follow_up']),
     lastMessageAt: parseNullableInstant(source['last_message_at']),
@@ -430,9 +442,14 @@ function parseQuickReply(value: unknown): WhatsAppQuickReply {
       'PAYMENT',
       'DELAY',
       'THANKS',
+      'GENERAL',
     ]),
     language: enumValue(source['language'], ['ar-EG', 'en'] as const),
     text: stringValue(source['text']),
+    ...(source['title'] === undefined ? {} : { title: stringValue(source['title']) }),
+    ...(source['sort_position'] === undefined
+      ? {}
+      : { sortPosition: integerValue(source['sort_position']) }),
     usageCount: integerValue(source['usage_count']),
     active: booleanValue(source['active']),
   };
@@ -800,6 +817,18 @@ export class SupabaseWhatsAppOperationsRepository implements WhatsAppOperationsR
       p_message_id: input.messageId,
       p_failure_code: input.failureCode,
       p_failure_message: input.failureMessage,
+    });
+  }
+
+  async markConversationRead(input: {
+    readonly shopId: ShopId;
+    readonly conversationId: string;
+    readonly readVersion: number;
+  }): Promise<void> {
+    await this.#callRpc('mark_tux_whatsapp_conversation_read_v1', {
+      p_shop_id: input.shopId,
+      p_conversation_id: input.conversationId,
+      p_read_version: input.readVersion,
     });
   }
 

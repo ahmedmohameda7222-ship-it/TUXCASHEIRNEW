@@ -140,7 +140,14 @@ test('restricted MANAGER uses the only active assigned shop and cannot see inact
   await page.goto('/');
   const switcher = page.locator('.shop-switcher select');
   await expect(switcher).toHaveCount(0);
-  await expect(page.getByText('TUX Maadi', { exact: true })).toBeVisible();
+  const orderReads: string[] = [];
+  await page.route('**/api/admin/orders?*', (route) => {
+    orderReads.push(new URL(route.request().url()).searchParams.get('shopId') ?? '');
+    return route.fulfill({ status: 403, json: { error: 'test_fixture' } });
+  });
+  await page.goto('/orders');
+  await expect.poll(() => orderReads.length).toBeGreaterThan(0);
+  expect([...new Set(orderReads)]).toEqual(['shop-a']);
   await expect(page.getByText('TUX Zamalek', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Unauthorized Branch', { exact: false })).toHaveCount(0);
   expect(settingsReads).toEqual([]);
@@ -274,13 +281,18 @@ test('P01 keeps shop selection in memory and rejects revoked assignment on reloa
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockSession(page);
+  const homeReads: string[] = [];
+  await page.route('**/api/admin/reports?*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('view') === 'home')
+      homeReads.push(url.searchParams.get('shopId') ?? '');
+    return route.fulfill({ status: 403, json: { error: 'test_fixture' } });
+  });
   await page.goto('/');
   const shop = page.locator('.shop-switcher select');
   await shop.selectOption('shop-b');
   await expect(shop).toHaveValue('shop-b');
-  await expect(page.getByRole('region', { name: 'Current business context' })).toContainText(
-    'TUX Zamalek',
-  );
+  await expect.poll(() => homeReads.includes('shop-b')).toBe(true);
   await page.screenshot({ path: 'test-results/p01-shop-selection-390.png' });
 
   // Shop selection is memory-only: reloading requires revalidating the
@@ -304,9 +316,14 @@ test('P01 keeps shop selection in memory and rejects revoked assignment on reloa
     }),
   );
   await page.reload();
-  await expect(page.getByRole('region', { name: 'Current business context' })).toContainText(
-    'TUX Maadi',
-  );
+  const orderReads: string[] = [];
+  await page.route('**/api/admin/orders?*', (route) => {
+    orderReads.push(new URL(route.request().url()).searchParams.get('shopId') ?? '');
+    return route.fulfill({ status: 403, json: { error: 'test_fixture' } });
+  });
+  await page.goto('/orders');
+  await expect.poll(() => orderReads.length).toBeGreaterThan(0);
+  expect([...new Set(orderReads)]).toEqual(['shop-a']);
   await expect(page.locator('.shop-switcher select')).toHaveCount(0);
   await expect(page.getByText('TUX Zamalek')).toHaveCount(0);
 });

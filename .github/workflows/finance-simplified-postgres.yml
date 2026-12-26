@@ -21,6 +21,8 @@ on:
       - 'scripts/test-admin-daily-close-postgres.mjs'
       - 'scripts/test-simple-home-postgres.mjs'
       - 'scripts/fixtures/simple-home*.sql'
+      - 'scripts/fixtures/whatsapp-manual-inbox-assertions.sql'
+      - 'scripts/test-whatsapp-manual-inbox-postgres.mjs'
       - 'packages/admin-contracts/src/home.ts'
       - 'supabase/migrations/**'
       - '.github/workflows/finance-simplified-postgres.yml'
@@ -62,7 +64,7 @@ jobs:
         run: node scripts/test-admin-finance-simplified-postgres.mjs
       - name: Verify the four authoritative owner reports and their permission boundaries
         run: node scripts/test-simple-owner-reports-postgres.mjs
-      - name: Verify the full migration chain and all four actual report RPC schemas
+      - name: Verify full migration chain, report RPCs and WhatsApp manual inbox invariants
         run: node scripts/test-simple-owner-reports-full-postgres.mjs
       - name: Verify direct restaurant publication preserves unrelated published and draft configuration
         run: node scripts/test-admin-restaurant-control-postgres.mjs

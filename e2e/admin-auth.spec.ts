@@ -135,7 +135,16 @@ test('archived owner branches remain historically authorized but are excluded fr
   );
   await page.goto('/');
   await expect(page.getByLabel('Shop')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'TUX Maadi' })).toBeVisible();
+  // The simplified one-shop Home intentionally does not repeat the branch name.
+  // Prove the actual routed order query uses the remaining authorized shop.
+  const reads: string[] = [];
+  await page.route('**/api/admin/orders?*', (route) => {
+    reads.push(new URL(route.request().url()).searchParams.get('shopId') ?? '');
+    return route.fulfill({ status: 403, json: { error: 'test_fixture' } });
+  });
+  await page.goto('/orders');
+  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  expect([...new Set(reads)]).toEqual(['maadi']);
   await expect(page.getByText('Old branch A')).toHaveCount(0);
   await expect(page.getByText('All Shops', { exact: true })).toHaveCount(0);
 });

@@ -310,6 +310,31 @@ describe('WhatsApp inbox view model', () => {
     expect(sorted.slice(0, 2).map((reply) => reply.id)).toEqual(['prep-high', 'prep-low']);
   });
 
+  it('uses Admin-defined sort position for canonical GENERAL replies', () => {
+    const fixtures = [
+      quickReply({
+        id: 'later',
+        category: 'GENERAL',
+        text: 'Later',
+        sortPosition: 20,
+        title: 'Later',
+      }),
+      quickReply({
+        id: 'first',
+        category: 'GENERAL',
+        text: 'First',
+        sortPosition: 10,
+        title: 'First',
+      }),
+      quickReply({ id: 'legacy', category: 'PREPARATION', text: 'Legacy' }),
+    ];
+    expect(sortActiveQuickReplies(fixtures).map((reply) => reply.id)).toEqual([
+      'first',
+      'later',
+      'legacy',
+    ]);
+  });
+
   it('uses deterministic text then ID tie-breaks for otherwise equal quick replies', () => {
     const fixtures = [
       quickReply({ id: 'z-id', category: 'DELIVERY', text: 'Beta', usageCount: 4 }),

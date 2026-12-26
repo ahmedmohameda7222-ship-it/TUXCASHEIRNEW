@@ -2,6 +2,8 @@
 
 Status: **PENDING REAL META ACCEPTANCE**
 
+Manual-only single TUX number approved 26 December 2026; no automated messages, marketing, or paid template sends.
+
 Repository-side PR #54 governance authority: `docs/superpowers/specs/2026-09-08-whatsapp-pr54-closeout-authority.md`.
 
 This runbook is the production-acceptance authority for the implemented TUX Operations WhatsApp subsystem after repository CI is GREEN. Fake-provider tests, migration smoke, rendered E2E, and package/security gates are necessary but are not sufficient to classify the subsystem as production-ready. A real Meta Business Platform acceptance pass is required.
@@ -12,7 +14,9 @@ Do not record access tokens, app secrets, Supabase service-role keys, worker PIN
 
 Before starting the real-provider pass, verify all of the following:
 
-- A Meta test business phone number/channel is configured for the intended TUX shop.
+- A Meta test business phone number/channel is configured for the intended TUX shop. Do not register, migrate, unlink, or activate the real restaurant phone number before owner approval and provider readiness.
+- For reuse of an already active WhatsApp Business app number, check eligibility for official Meta Coexistence/Embedded Signup, partner access, authorized Meta business portfolio and app, verified webhook, account sharing and history-sync consent. Existing companion devices may require relinking; individual chat history sync is optional, groups do not sync. Preserve the existing account until the approved onboarding flow is actually available.
+- Current [Meta pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing#free-tier-of-monthly-service-messages) provides the first 1,000 delivered service replies per phone number/month free, as of 1 October 2026. Inbound messages are not billed. Do not enable billing, send paid templates or attempt to bypass pricing. The owner must explicitly approve any paid sending.
 - Server-side Meta/Supabase configuration is present in the production server environment and absent from renderer/browser/client bundles.
 - The canonical HTTPS storefront URL and canonical store location configuration are present for the shop.
 - The private Supabase Storage bucket `tux-whatsapp-media` exists and is not public.
@@ -50,13 +54,13 @@ Record the following for each acceptance session without including secrets or cu
 
 Every item below must be explicitly executed and recorded.
 
-1. **Meta webhook verification succeeds.** Complete the real provider webhook verification flow against the deployed TUX endpoint.
+1. **Meta webhook verification succeeds.** Complete the real provider webhook verification flow against the deployed TUX endpoint, with exact signed app/account configuration. For Coexistence, separately verify account linkage, status updates, app-originated outgoing message echoes, permitted history/contact synchronization, and disconnect events using the [official onboarding guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users).
 
 2. **Real inbound text appears exactly once in the intended shop.** Send a real inbound text through Meta and verify one canonical TUX message, correct shop scoping, and no duplicate materialization.
 
-3. **Real outbound free-form text succeeds inside the open 24-hour customer-service window.** Verify the server-authorized `FREE_FORM` path and provider delivery.
+3. **Real outbound manual free-form text succeeds inside the open 24-hour customer-service window and verified free allowance.** Verify the server-authorized `FREE_FORM` path, explicit worker action, provider delivery and pricing callback. Never authorize a paid test implicitly.
 
-4. **Outside the free-form window, template behavior is deterministic.** If an approved configured starter template exists, verify the template-only path works. If no approved template exists, verify server and UI reject outbound messaging deterministically rather than attempting a doomed free-form send.
+4. **Outside the free-form window, paid sending is disabled.** Verify the manual-only server and UI block free-form and template sends outside the authorized window, preserve the draft and clearly explain that the customer must message again (or use the official WhatsApp Business app). Verify free-tier exhaustion or uncertain quota cannot initiate a paid send.
 
 5. **Image send works.** Send an allowed real image through the private-media flow and verify provider delivery plus canonical TUX history.
 
