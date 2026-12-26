@@ -181,7 +181,8 @@ Deno.serve(async (request) => {
     return jsonResponse(500, { error: 'inventory_feed_lookup_failed' });
   }
 
-  const feedRows = feedResult.data ?? [];
+  // RPC read_operations_inventory_feed_page_v1 returns sequence bigint and movement_id uuid.
+  const feedRows: { sequence: number | string; movement_id: string }[] = feedResult.data ?? [];
   const hasMore = feedRows.length > PAGE_SIZE;
   const pageRows = feedRows.slice(0, PAGE_SIZE);
   const movementIds = pageRows.map((row) => String(row.movement_id));

@@ -42,17 +42,15 @@ describe('Operations purchases', () => {
   });
   it('uses trusted reconciliation context without reacquiring worker session lock', async () => {
     const identity = vi.fn().mockRejectedValue(new Error('would reacquire lock'));
-    const transport = vi
-      .fn()
-      .mockResolvedValue({
-        shopId: 'shop',
-        businessDayId: 'day',
-        suppliers: [],
-        inventoryItems: [],
-        purchases: [],
-        purchasePaymentsMinor: 12000,
-        purchaseCashPaymentsMinor: 8000,
-      });
+    const transport = vi.fn().mockResolvedValue({
+      shopId: 'shop',
+      businessDayId: 'day',
+      suppliers: [],
+      inventoryItems: [],
+      purchases: [],
+      purchasePaymentsMinor: 12000,
+      purchaseCashPaymentsMinor: 8000,
+    });
     const service = new OperationsPurchasesService(identity, transport);
     const context = {
       shopId: 'shop',

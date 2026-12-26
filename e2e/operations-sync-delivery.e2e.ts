@@ -26,6 +26,7 @@ async function routeRemoteRuntime(
   route: Route,
   capture: {
     orderRow: Readonly<Record<string, unknown>> | null;
+    paymentRows: Map<string, Readonly<Record<string, unknown>>>;
     orderPosts: number;
     orderEventIds: string[];
     orderIds: string[];
@@ -149,6 +150,9 @@ async function routeRemoteRuntime(
     if (orderMutation !== undefined) {
       capture.orderPosts += 1;
       capture.orderRow = orderMutation.row;
+      for (const payment of plan.mutations.filter((mutation) => mutation.table === 'payments')) {
+        capture.paymentRows.set(String(payment.row['id']), payment.row);
+      }
       capture.orderEventIds.push(String(envelope.eventId));
       capture.orderIds.push(String(orderMutation.row['id']));
       expect(request.headers()['x-tux-event-id']).toBe(envelope.eventId);
@@ -184,12 +188,14 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
   );
   const capture: {
     orderRow: Readonly<Record<string, unknown>> | null;
+    paymentRows: Map<string, Readonly<Record<string, unknown>>>;
     orderPosts: number;
     orderEventIds: string[];
     orderIds: string[];
     auxiliaryUnavailablePaths: string[];
   } = {
     orderRow: null,
+    paymentRows: new Map(),
     orderPosts: 0,
     orderEventIds: [],
     orderIds: [],
@@ -246,9 +252,24 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
   expect(new Set(capture.orderEventIds).size).toBe(1);
   expect(new Set(capture.orderIds).size).toBe(1);
 
-  const select = async (table: string) => {
+  expect(capture.paymentRows.size).toBe(1);
+  expect([...capture.paymentRows.values()]).toEqual([
+    expect.objectContaining({
+      shop_id: SHOP,
+      order_id: capture.orderRow?.['id'],
+      payment_method_label_snapshot: 'Cash',
+      allocated_minor: capture.orderRow?.['total_minor'],
+    }),
+  ]);
+
+  const select = async (table: string, query: URLSearchParams) => {
     if (table === 'business_shops') return [{ shop_id: SHOP }];
     if (table === 'orders') return [capture.orderRow];
+    if (table === 'payments') {
+      expect(query.get('shop_id')).toBe(`eq.${SHOP}`);
+      expect(query.get('order_id')).toBe(`in.(${String(capture.orderRow?.['id'])})`);
+      return [...capture.paymentRows.values()];
+    }
     throw new Error(`unexpected_table:${table}`);
   };
   const adminOrders = createOrderStore({ select } as unknown as AdminSupabaseClient);
@@ -265,6 +286,7 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
     status: 'ACTIVE',
     source: 'POS',
     displayOrderLabel: '#1',
+    paymentMethodLabels: ['Cash'],
   });
   const allowedUnavailable = new Set([
     '/api/worker-menu-layout',
