@@ -2,10 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import {
-  handleCatalogPublicRequest,
-  type PublicCatalogStore,
-} from './catalog';
+import { handleCatalogPublicRequest, type PublicCatalogStore } from './catalog';
 import type { PublishedPublicOrderingProjection } from './published-ordering';
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
@@ -73,6 +70,73 @@ describe('catalog-public V2 HTTP contract', () => {
     expect(response.headers.get('etag')).toBe(`\"${body.revision}\"`);
   });
 
+  it('serves imported modifier identities without rewriting keys and rejects orphan relations', async () => {
+    const categoryId = '22222222-2222-4222-8222-222222222222';
+    const productId = '33333333-3333-4333-8333-333333333333';
+    const modifierId = '12345678-9abc-0def-1234-56789abcdef0';
+    const legacyStore: V2Store = {
+      ...store(projection()),
+      listCategories: async () => [
+        {
+          id: categoryId,
+          shop_id: SHOP_ID,
+          slug: 'burgers',
+          name: 'Burgers',
+          description: null,
+          active: true,
+          sort_order: 0,
+        },
+      ],
+      listProducts: async () => [
+        {
+          id: productId,
+          shop_id: SHOP_ID,
+          category_id: categoryId,
+          slug: 'burger',
+          name: 'Burger',
+          description: null,
+          price_minor: 10000,
+          image_key: null,
+          family: null,
+          best_seller: false,
+          active: true,
+          sold_out: false,
+          is_combo: false,
+          sort_order: 0,
+        },
+      ],
+      listModifiers: async () => [
+        {
+          id: modifierId,
+          shop_id: SHOP_ID,
+          name: 'Cheese',
+          price_minor: 1000,
+          standalone_product_id: null,
+          active: true,
+          sort_order: 0,
+        },
+      ],
+      listProductModifierLinks: async () => [
+        {
+          shop_id: SHOP_ID,
+          product_id: productId,
+          modifier_id: modifierId,
+          max_quantity: 2,
+          sort_order: 0,
+        },
+      ],
+    };
+    for (const version of [1, 2]) {
+      const response = await handleCatalogPublicRequest(request(version), legacyStore);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.modifiers[0].id).toBe(modifierId);
+      expect(body.productModifierLinks[0].modifierId).toBe(modifierId);
+    }
+    const orphan: V2Store = { ...legacyStore, listModifiers: async () => [] };
+    expect((await handleCatalogPublicRequest(request(2), orphan)).status).toBe(503);
+  });
+
   it('starts the ordering RPC without waiting for the catalog RPC to finish', async () => {
     let unblockCategories: (() => void) | undefined;
     const categoryGate = new Promise<void>((resolve) => {
@@ -134,10 +198,7 @@ describe('catalog-public V2 HTTP contract', () => {
   });
 
   it('wires the V2 store to the reviewed narrow public ordering RPC without replacing V1', () => {
-    const indexSource = readFileSync(
-      fileURLToPath(new URL('./index.ts', import.meta.url)),
-      'utf8',
-    );
+    const indexSource = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
 
     expect(indexSource).toContain("client.rpc('read_catalog_public_v1'");
     expect(indexSource).toContain("client.rpc('read_catalog_public_ordering_v2'");

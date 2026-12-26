@@ -260,6 +260,22 @@ function requiredUuid(value: unknown, path: string): string {
   return value.toLowerCase();
 }
 
+// Historical imported modifier identities are PostgreSQL UUID values, not all
+// RFC-versioned UUIDs. Preserve these opaque keys and their references; shop,
+// product, new modifier and command identities keep the stricter UUID contract.
+const EXISTING_MODIFIER_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function requiredExistingModifierId(value: unknown, path: string): string {
+  if (
+    typeof value !== 'string' ||
+    !EXISTING_MODIFIER_ID_PATTERN.test(value) ||
+    value === '00000000-0000-0000-0000-000000000000'
+  ) {
+    throw new CatalogContractError(`${path} must be a valid modifier UUID`);
+  }
+  return value.toLowerCase();
+}
+
 function nullableUuid(value: unknown, path: string): string | null {
   if (value === null) return null;
   return requiredUuid(value, path);
@@ -387,7 +403,7 @@ function parseModifier(value: unknown, path: string): PublicCatalogModifierV1 {
   const row = asObject(value, path);
   exactKeys(row, ['id', 'name', 'priceMinor', 'standaloneProductId', 'active', 'sortOrder'], path);
   return {
-    id: requiredUuid(row.id, `${path}.id`),
+    id: requiredExistingModifierId(row.id, `${path}.id`),
     name: requiredText(row.name, `${path}.name`, 200),
     priceMinor: nonNegativeInteger(row.priceMinor, `${path}.priceMinor`),
     standaloneProductId: nullableUuid(row.standaloneProductId, `${path}.standaloneProductId`),
@@ -401,7 +417,7 @@ function parseProductModifierLink(value: unknown, path: string): PublicProductMo
   exactKeys(row, ['productId', 'modifierId', 'maxQuantity', 'sortOrder'], path);
   return {
     productId: requiredUuid(row.productId, `${path}.productId`),
-    modifierId: requiredUuid(row.modifierId, `${path}.modifierId`),
+    modifierId: requiredExistingModifierId(row.modifierId, `${path}.modifierId`),
     maxQuantity: positiveIntegerOrNull(row.maxQuantity, `${path}.maxQuantity`),
     sortOrder: nonNegativeInteger(row.sortOrder, `${path}.sortOrder`),
   };
@@ -765,7 +781,7 @@ function parseCommand(value: unknown): CatalogAdminCommandPayloadV1 {
       exactKeys(command, ['type', 'modifierId', 'patch'], 'request.command');
       return {
         type,
-        modifierId: requiredUuid(command.modifierId, 'request.command.modifierId'),
+        modifierId: requiredExistingModifierId(command.modifierId, 'request.command.modifierId'),
         patch: parsePatch(command.patch, 'request.command.patch', {
           name: (v, p) => requiredText(v, p, 200),
           priceMinor: nonNegativeInteger,
@@ -775,7 +791,10 @@ function parseCommand(value: unknown): CatalogAdminCommandPayloadV1 {
       } as CatalogAdminCommandPayloadV1;
     case 'modifier.retire':
       exactKeys(command, ['type', 'modifierId'], 'request.command');
-      return { type, modifierId: requiredUuid(command.modifierId, 'request.command.modifierId') };
+      return {
+        type,
+        modifierId: requiredExistingModifierId(command.modifierId, 'request.command.modifierId'),
+      };
     case 'product_modifier_link.set':
       exactKeys(
         command,
@@ -785,7 +804,7 @@ function parseCommand(value: unknown): CatalogAdminCommandPayloadV1 {
       return {
         type,
         productId: requiredUuid(command.productId, 'request.command.productId'),
-        modifierId: requiredUuid(command.modifierId, 'request.command.modifierId'),
+        modifierId: requiredExistingModifierId(command.modifierId, 'request.command.modifierId'),
         maxQuantity: positiveIntegerOrNull(command.maxQuantity, 'request.command.maxQuantity'),
         sortOrder: nonNegativeInteger(command.sortOrder, 'request.command.sortOrder'),
       };
@@ -794,7 +813,7 @@ function parseCommand(value: unknown): CatalogAdminCommandPayloadV1 {
       return {
         type,
         productId: requiredUuid(command.productId, 'request.command.productId'),
-        modifierId: requiredUuid(command.modifierId, 'request.command.modifierId'),
+        modifierId: requiredExistingModifierId(command.modifierId, 'request.command.modifierId'),
       };
     case 'combo_beverage_option.set':
       exactKeys(
