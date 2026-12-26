@@ -1,6 +1,7 @@
 import { OperationsBulkStockService, type ApplicationCommandCoordinator } from '@tux/application';
 import {
   parseEntityId,
+  parseStoredCatalogId,
   type Instant,
   type InventoryItemId,
   type InventoryMovementId,
@@ -89,7 +90,7 @@ export class BulkStockIpcRuntime {
         throw new TypeError('Finished 1 IPC payload is invalid.');
       }
       return this.#service.finishOne({
-        itemId: parseEntityId<InventoryItemId>(input['itemId']),
+        itemId: parseStoredCatalogId<InventoryItemId>(input['itemId']),
         commandId: input['commandId'],
       });
     });
@@ -105,7 +106,7 @@ export class BulkStockIpcRuntime {
         throw new TypeError('Add Stock IPC payload is invalid.');
       }
       return this.#service.addStock({
-        itemId: parseEntityId<InventoryItemId>(input['itemId']),
+        itemId: parseStoredCatalogId<InventoryItemId>(input['itemId']),
         commandId: input['commandId'],
         units: input['units'],
       });

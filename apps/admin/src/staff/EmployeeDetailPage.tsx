@@ -38,7 +38,7 @@ export function EmployeeDetailPage({
   const [profileBusy, setProfileBusy] = useState(false),
     [profileError, setProfileError] = useState<string | null>(null),
     [profileSaved, setProfileSaved] = useState(false);
-  const [mode, setMode] = useState<'pin' | 'status' | 'restore' | null>(null),
+  const [mode, setMode] = useState<'pin' | 'status' | 'restore' | 'provision' | null>(null),
     [pin, setPin] = useState(''),
     [repeatPin, setRepeatPin] = useState(''),
     [busy, setBusy] = useState(false),
@@ -48,6 +48,9 @@ export function EmployeeDetailPage({
   const isEmployee = employee.role !== 'OWNER';
   const inactive = employee.operationsIdentities.find(
     (i): i is Linked => i.kind === 'LINKED' && i.shopId === shopId && !i.workerActive,
+  );
+  const setupRequired = employee.operationsIdentities.some(
+    (i) => i.kind === 'SETUP_REQUIRED' && i.shopId === shopId,
   );
   function clear() {
     setMode(null);
@@ -85,16 +88,18 @@ export function EmployeeDetailPage({
                 shopId,
                 expectedVersion: employee.profileVersion,
               }
-            : inactive
-              ? {
-                  type: 'employee.reactivate-worker',
-                  employeeId: employee.id,
-                  shopId,
-                  workerId: inactive.workerId,
-                  expectedEmployeeCredentialVersion: employee.credentialVersion,
-                  expectedWorkerCredentialVersion: inactive.credentialVersion,
-                }
-              : { type: 'invalid' };
+            : mode === 'provision' && setupRequired && employee.active && employee.pinConfigured
+              ? { type: 'employee.provision-worker', employeeId: employee.id, shopId }
+              : inactive && mode === 'restore'
+                ? {
+                    type: 'employee.reactivate-worker',
+                    employeeId: employee.id,
+                    shopId,
+                    workerId: inactive.workerId,
+                    expectedEmployeeCredentialVersion: employee.credentialVersion,
+                    expectedWorkerCredentialVersion: inactive.credentialVersion,
+                  }
+                : { type: 'invalid' };
       if (command.type === 'invalid') throw new Error('Refresh employee access and retry.');
       await onSensitiveCommand(command);
       clear();
@@ -171,13 +176,28 @@ export function EmployeeDetailPage({
                         ? 'Set an employee PIN to enable access.'
                         : inactive
                           ? 'Access needs to be restored.'
-                          : 'Ready'}
+                          : setupRequired
+                            ? 'Operations access not enabled.'
+                            : employee.operationsIdentities.some(
+                                  (i) =>
+                                    i.kind === 'LINKED' && i.shopId === shopId && i.workerActive,
+                                )
+                              ? 'Ready'
+                              : 'Operations access unavailable.'}
                   </p>
                   {canManage && isEmployee ? (
                     <div className="admin-staff-actions">
                       <button className="admin-secondary-button" onClick={() => setMode('pin')}>
                         Reset employee PIN
                       </button>
+                      {setupRequired && employee.active && employee.pinConfigured ? (
+                        <button
+                          className="admin-secondary-button"
+                          onClick={() => setMode('provision')}
+                        >
+                          Enable Operations access
+                        </button>
+                      ) : null}
                       {inactive && employee.active ? (
                         <button
                           className="admin-secondary-button"
@@ -313,11 +333,13 @@ export function EmployeeDetailPage({
         title={
           mode === 'pin'
             ? 'Reset employee PIN'
-            : mode === 'restore'
-              ? 'Restore employee access'
-              : employee.active
-                ? 'Deactivate employee'
-                : 'Reactivate employee'
+            : mode === 'provision'
+              ? 'Enable Operations access'
+              : mode === 'restore'
+                ? 'Restore employee access'
+                : employee.active
+                  ? 'Deactivate employee'
+                  : 'Reactivate employee'
         }
         destructive={mode === 'status' && employee.active}
         onOpenChange={(open) => {

@@ -1,6 +1,7 @@
 import { DomainInvariantError } from './errors.js';
 import {
   parseEntityId,
+  parseStoredCatalogId,
   type BusinessDayId,
   type DeliveryZoneId,
   type DraftLineId,
@@ -90,7 +91,9 @@ function parseModifiers(value: unknown, path: string): DraftOrderLine['modifiers
   return value.map((entry, index) => {
     const item = record(entry, `${path}[${index}]`);
     return {
-      modifierId: entityId<ModifierId>(item['modifierId'], `${path}[${index}].modifierId`),
+      modifierId: parseStoredCatalogId<ModifierId>(
+        stringValue(item['modifierId'], `${path}[${index}].modifierId`, false),
+      ),
       label: stringValue(item['label'], `${path}[${index}].label`, false),
       unitPriceMinor: moneyMinor(
         safeInteger(item['unitPriceMinor'], `${path}[${index}].unitPriceMinor`),

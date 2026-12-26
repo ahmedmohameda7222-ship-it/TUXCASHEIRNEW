@@ -15,6 +15,7 @@ import { isPendingApprovalResult } from '../lib/retainedCommandIds';
 import { OwnerProfiles } from './OwnerProfiles';
 import { EmployeeDetailPage, type StaffDetailSection } from './EmployeeDetailPage';
 import { parseStaffMoneyMinor } from './staffMoney';
+import { ensureEmployeeOperationsAccess } from './employeeOperationsAccess';
 import { useStaff, type StaffApiCommandDraft } from './useStaff';
 import './staff.css';
 
@@ -194,6 +195,18 @@ export function StaffPage() {
         });
         completed.pin.current = true;
       }
+      const employeeId = id;
+      await ensureEmployeeOperationsAccess(
+        employeeId,
+        shopId,
+        async () => {
+          const { employee } = await adminFetch<{ employee: EmployeeDetail }>(
+            `/api/admin/staff?shopId=${encodeURIComponent(shopId)}&employeeId=${encodeURIComponent(employeeId)}`,
+          );
+          return employee;
+        },
+        verified,
+      );
       setPendingId(null);
       setCreateOpen(false);
       clearCreate();
