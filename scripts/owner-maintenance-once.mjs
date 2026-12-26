@@ -13,7 +13,7 @@ if (requested.owners.some((row,i)=>row.name!==names[i] || typeof row.pin!=='stri
 const lookup = pin => createHmac('sha256', secret).update(`tux-admin-pin-v1:${pin}`).digest('hex');
 const encode = pin => {const salt=randomBytes(16);return `pbkdf2-sha256$210000$${salt.toString('hex')}$${pbkdf2Sync(pin,salt,210000,32,'sha256').toString('hex')}`};
 function matches(pin, value){try {const [prefix,it,s,d]=value.split('$'); if(prefix!=='pbkdf2-sha256'||!/^\d+$/.test(it)||!(/^[a-f0-9]{32}$/i.test(s))||!(/^[a-f0-9]{64}$/i.test(d))||Number(it)<100000||Number(it)>1000000)return false;return timingSafeEqual(pbkdf2Sync(pin,Buffer.from(s,'hex'),Number(it),32,'sha256'),Buffer.from(d,'hex'));}catch{return false;}}
-async function request(path, options={}) {const res=await fetch(new URL(`/rest/v1/${path}`,url),{...options,headers:{apikey:service,authorization:`Bearer ${service}`,'content-type':'application/json',...options.headers}}); if(!res.ok) throw Error(`maintenance_database_http_${res.status}`);return res.status===204?null:await res.json();}
+async function request(path, options={}) {const res=await fetch(new URL(`/rest/v1/${path}`,url),{...options,headers:{apikey:service,authorization:`Bearer ${service}`,'content-type':'application/json',...options.headers}}); if(!res.ok) throw Error(`maintenance_database_http_${res.status}`);const body=await res.text();return body.trim()?JSON.parse(body):null;}
 const select='id,business_id,display_name,role,active,pin_lookup_hash,pin_hash,credential_version,profile_version';
 const rows=await request(`business_employees?business_id=eq.${business}&active=eq.true&role=eq.OWNER&select=${select}`);
 const targetLookups=pins.map(lookup);
