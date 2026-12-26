@@ -98,8 +98,8 @@ function initialTheme(): ThemePreference {
   }
 }
 
-function Brand() {
-  return <img className="tux-brand" src="/favicon.svg" alt="TUX" />;
+export function Brand() {
+  return <img className="tux-brand" src={`${import.meta.env.BASE_URL}favicon.svg`} alt="TUX" />;
 }
 
 function PinForm({

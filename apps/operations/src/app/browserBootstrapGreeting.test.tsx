@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { OperationsSessionState } from '@tux/application';
 import { App } from './App';
 
@@ -44,6 +44,17 @@ describe('fresh browser bootstrap greeting handoff', () => {
     expect(html).toContain('greeting-shell');
     expect(html).toContain('Glad you made it in safely.');
     expect(html).not.toContain('aria-label="Operations"');
+  });
+
+  it('renders the logo relative to the installed file URL rather than the filesystem root', () => {
+    vi.stubEnv('BASE_URL', './');
+    try {
+      const html = renderToStaticMarkup(<App initialAuthenticatedSession={activeSession} />);
+      expect(html).toContain('src="./favicon.svg"');
+      expect(gateSource).not.toContain('src="/favicon.svg"');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('requires BrowserBootstrapGate to preserve the ACTIVE authentication transition for App', () => {

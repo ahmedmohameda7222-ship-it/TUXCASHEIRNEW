@@ -14,6 +14,10 @@ try {
     throw new Error('Legacy setup appeared.');
   if (await page.getByRole('combobox', { name: 'Branch' }).count())
     throw new Error('Branch selector appeared.');
+  await page.getByAltText('TUX', { exact: true }).waitFor();
+  await page.waitForFunction(() =>
+    [...document.images].every((img) => img.complete && img.naturalWidth > 0),
+  );
   const metadata = await application.evaluate(({ app }) => ({
     version: app.getVersion(),
     userData: app.getPath('userData'),

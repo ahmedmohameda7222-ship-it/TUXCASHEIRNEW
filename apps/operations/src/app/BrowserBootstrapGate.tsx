@@ -1,6 +1,6 @@
 import { type OperationsSessionState } from '@tux/application';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { App } from './App';
+import { App, Brand } from './App';
 import { createOperationsSessionClient } from './sessionClient';
 
 type ActiveSession = Extract<OperationsSessionState, { status: 'ACTIVE' }>;
@@ -69,7 +69,7 @@ export function BrowserBootstrapGate() {
   return (
     <main className="entry-shell">
       <section className="entry-card" aria-labelledby="worker-sign-in-title">
-        <img className="tux-brand" src="/favicon.svg" alt="TUX" />
+        <Brand />
         <h1 id="worker-sign-in-title">TUX Operations</h1>
         <p className="entry-state">Worker sign in</p>
         <form className="pin-form" onSubmit={submit}>
