@@ -1172,3 +1172,24 @@ button:not(:disabled) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.business-day-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tux-space-3);
+  padding: var(--tux-space-3) var(--tux-space-5);
+  border-bottom: 1px solid var(--tux-destructive);
+  background: var(--tux-surface-raised);
+}
+.business-day-recovery strong {
+  color: var(--tux-destructive);
+}
+.business-day-recovery p {
+  color: var(--tux-text-secondary);
+  margin: var(--tux-space-1) 0 0;
+}
+.business-day-recovery button {
+  flex-shrink: 0;
+}

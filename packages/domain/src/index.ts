@@ -13,6 +13,8 @@ export {
 } from './bulkStock.js';
 export {
   allocateDisplayOrderNo,
+  businessDayRequiresRecovery,
+  BUSINESS_DAY_RECOVERY_MESSAGE,
   closeBusinessDay,
   createOpenBusinessDay,
   type BusinessDay,

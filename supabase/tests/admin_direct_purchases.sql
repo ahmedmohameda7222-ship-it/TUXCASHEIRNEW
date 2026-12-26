@@ -48,6 +48,17 @@ begin
  cmd:=jsonb_build_object('type','purchase.create','commandId','worker-purchase','supplierId',null,'note',null,'lines',lines,'paidFrom','CASH','sessionId',ws);
  r:=public.operations_direct_purchase_command_v1(a,d,s,ws,w,cmd);
  if r->>'ok' is distinct from 'true' then raise exception 'worker create %',r;end if;ops_po:=(r->>'purchaseId')::uuid;
+ -- A forgotten day cannot gain new purchases, but an already-committed
+ -- receipt remains recoverable and the reconciliation read stays available.
+ update public.business_days set started_at=now()-interval '25 hours' where id=bd;
+ r:=public.operations_direct_purchase_command_v1(a,d,s,ws,w,cmd);
+ if r->>'idempotentReplay' is distinct from 'true' or r->>'purchaseId'<>ops_po::text then raise exception 'stale purchase replay %',r;end if;
+ r:=public.operations_direct_purchase_command_v1(a,d,s,ws,w,cmd||'{"commandId":"forgotten-day-worker-purchase"}');
+ if r->>'code' is distinct from 'business_day_recovery_required' or exists(select 1 from private.direct_purchase_commands where shop_id=s and command_id='forgotten-day-worker-purchase') then raise exception 'stale purchase guard %',r;end if;
+ r:=public.operations_direct_purchase_workspace_v1(a,d,s,ws,w);
+ if r->>'purchaseCashPaymentsMinor' is distinct from '12500' then raise exception 'stale reconciliation projection changed %',r;end if;
+ update public.business_days set started_at=now()-interval '10 minutes' where id=bd;
+
  r:=public.operations_direct_purchase_command_v1(a,d,s,ws,w,cmd||'{"paidAmountMinor":0,"commandId":"worker-credit"}');
  if r->>'code' is distinct from 'owner_required' then raise exception 'worker credit %',r;end if;
  r:=public.operations_direct_purchase_workspace_v1(a,d,s,ws,w);

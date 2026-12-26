@@ -3,7 +3,12 @@ import {
   type OrdersCustomerPrefill,
   type WhatsAppCustomerOrderContext,
 } from '@tux/application';
-import { parseSystemAccentColor, type OrderId, type SystemAccentColor } from '@tux/domain';
+import {
+  businessDayRequiresRecovery,
+  parseSystemAccentColor,
+  type OrderId,
+  type SystemAccentColor,
+} from '@tux/domain';
 import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PurchasesWorkspace } from './PurchasesWorkspace';
 import { BulkStockWorkspace } from './BulkStockWorkspace';
@@ -244,6 +249,18 @@ function ActiveShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [endDayOpen, setEndDayOpen] = useState(false);
+  const [recoveryRequired, setRecoveryRequired] = useState(() =>
+    businessDayRequiresRecovery(session.businessDayStartedAt, new Date().toISOString()),
+  );
+  useEffect(() => {
+    const refresh = () =>
+      setRecoveryRequired(
+        businessDayRequiresRecovery(session.businessDayStartedAt, new Date().toISOString()),
+      );
+    refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => window.clearInterval(timer);
+  }, [session.businessDayStartedAt]);
   const [theme, setTheme] = useState<ThemePreference>(initialTheme);
   const [area, setArea] = useState<OperationsArea>('ORDERS');
   const [pendingOrdersPrefillIntent, setPendingOrdersPrefillIntent] =
@@ -657,6 +674,31 @@ function ActiveShell({
           </div>
         </div>
       </header>
+
+      {recoveryRequired ? (
+        <section
+          className="business-day-recovery"
+          role="status"
+          aria-label="Previous business day requires closing"
+        >
+          <div>
+            <strong>Previous Business Day is still open</strong>
+            <p>Finish existing orders and reconcile before recording new activity.</p>
+          </div>
+          <button
+            type="button"
+            className="primary-action"
+            onClick={() =>
+              requestProtectedTransition(() => {
+                setMenuOpen(false);
+                setEndDayOpen(true);
+              })
+            }
+          >
+            End Day
+          </button>
+        </section>
+      ) : null}
 
       {area === 'ORDERS' ? (
         <OrdersWorkspace

@@ -72,3 +72,34 @@ export function closeBusinessDay(
   }
   return { ...day, status: 'CLOSED', endedAt, endedByWorkerId };
 }
+
+/** A forgotten close is never a calendar-midnight rollover. For a daily restaurant,
+ * keep genuine overnight service open until at least 06:00 Cairo on a later date
+ * AND twelve hours after opening. Multi-day abandoned days always need recovery.
+ * Existing orders may still be settled and the operator can reconcile explicitly.
+ */
+const cairoBusinessClock = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+function cairoDayAndHour(value: number) {
+  const parts = Object.fromEntries(
+    cairoBusinessClock.formatToParts(new Date(value)).map((part) => [part.type, part.value]),
+  );
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
+}
+export function businessDayRequiresRecovery(startedAt: string, now: string): boolean {
+  const start = Date.parse(startedAt),
+    current = Date.parse(now);
+  if (!Number.isFinite(start) || !Number.isFinite(current) || current - start < 12 * 60 * 60 * 1000)
+    return false;
+  const began = cairoDayAndHour(start),
+    clock = cairoDayAndHour(current);
+  return current - start >= 24 * 60 * 60 * 1000 || (clock.day > began.day && clock.hour >= 6);
+}
+export const BUSINESS_DAY_RECOVERY_MESSAGE =
+  'Previous Business Day is still open. Complete End Day before recording new activity.';

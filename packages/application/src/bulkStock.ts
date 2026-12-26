@@ -1,6 +1,8 @@
 import {
   BULK_STOCK_UNDO_WINDOW_MS,
   DomainInvariantError,
+  businessDayRequiresRecovery,
+  BUSINESS_DAY_RECOVERY_MESSAGE,
   bulkStockBalance,
   bulkStockWholeUnitCount,
   canUndoBulkMovement,
@@ -98,6 +100,7 @@ export type BulkStockMutationResult = Result<BulkStockMutation, ApplicationError
 interface MutationContext {
   readonly shopId: ShopId;
   readonly businessDayId: BusinessDayId;
+  readonly businessDayStartedAt: Instant;
   readonly operator: Worker;
 }
 
@@ -215,6 +218,8 @@ export class OperationsBulkStockService {
         }
         await this.#requireCurrentItem(context.shopId, input.itemId);
         const now = this.#runtime.now();
+        if (businessDayRequiresRecovery(context.businessDayStartedAt, now))
+          return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
         const movement: InventoryMovement = {
           id: movementId,
           shopId: context.shopId,
@@ -252,6 +257,8 @@ export class OperationsBulkStockService {
         }
         await this.#requireCurrentItem(context.shopId, input.itemId);
         const now = this.#runtime.now();
+        if (businessDayRequiresRecovery(context.businessDayStartedAt, now))
+          return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
         const movement: InventoryMovement = {
           id: movementId,
           shopId: context.shopId,
@@ -472,7 +479,12 @@ export class OperationsBulkStockService {
       if (worker === null || !worker.active || worker.shopId !== shop.id) {
         return err({ code: 'CONFLICT_ERROR', message: 'The Current Operator is unavailable.' });
       }
-      return ok({ shopId: shop.id, businessDayId: day.id, operator: worker });
+      return ok({
+        shopId: shop.id,
+        businessDayId: day.id,
+        businessDayStartedAt: day.startedAt,
+        operator: worker,
+      });
     } catch (cause) {
       return err(persistenceError('Could not resolve the current Bulk Stock session.', cause));
     }
