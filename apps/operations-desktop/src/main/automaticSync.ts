@@ -32,6 +32,7 @@ import {
   type SupabaseDeviceSessionRecord,
 } from '@tux/sync';
 import { app } from 'electron';
+import { desktopPublicConfig } from './desktopPublicConfig';
 import { ElectronSafeStorageDeviceSessionStore } from './secureDeviceSessionStore';
 
 interface DesktopWorkerPreferenceSessionManager {
@@ -279,16 +280,21 @@ export class SupabaseDesktopWorkerUiPreferencesGateway
   }
 }
 
+export function desktopDeviceSessionStore(): ElectronSafeStorageDeviceSessionStore {
+  return new ElectronSafeStorageDeviceSessionStore(
+    path.join(app.getPath('userData'), 'tux-device-session.bin'),
+  );
+}
+
 function createSessionManager(): SupabaseDeviceSessionManager | null {
-  const projectUrl = process.env['TUX_SUPABASE_URL']?.trim();
-  const publishableKey = process.env['TUX_SUPABASE_PUBLISHABLE_KEY']?.trim();
+  const deployment = desktopPublicConfig(app.isPackaged);
+  const projectUrl = deployment?.projectUrl;
+  const publishableKey = deployment?.publishableKey;
   if (!projectUrl || !publishableKey) return null;
   return new SupabaseDeviceSessionManager({
     projectUrl,
     publishableKey,
-    store: new ElectronSafeStorageDeviceSessionStore(
-      path.join(app.getPath('userData'), 'tux-device-session.bin'),
-    ),
+    store: desktopDeviceSessionStore(),
   });
 }
 
@@ -298,19 +304,7 @@ export async function ensureDesktopSupabaseDeviceSession(
   const existing = await manager.currentSession();
   if (existing !== null) return existing;
 
-  const enrollmentCode = process.env['TUX_DEVICE_ENROLLMENT_CODE']?.trim();
-  const deviceId = process.env['TUX_DEVICE_ID']?.trim();
-  const deviceLabel = process.env['TUX_DEVICE_LABEL']?.trim();
-  if (!enrollmentCode || !deviceId) {
-    throw new Error(
-      'TUX Operations remote integration requires an enrolled device or first-run enrollment credentials.',
-    );
-  }
-  return manager.enroll({
-    enrollmentCode,
-    deviceId,
-    ...(deviceLabel ? { deviceLabel } : {}),
-  });
+  throw new Error('Sign in with a worker PIN to activate this device.');
 }
 
 export function createDesktopSupabaseDeviceSessionManager(): SupabaseDeviceSessionManager | null {
@@ -332,8 +326,8 @@ export function startDesktopAutomaticSync(input: {
   readonly onStart?: () => void;
   readonly onResult?: (result: OutboxSyncSummary | Error) => void;
 }): DesktopAutomaticSyncHandle | null {
-  const explicitEndpoint = process.env['TUX_SYNC_ENDPOINT']?.trim();
-  const supabaseUrl = process.env['TUX_SUPABASE_URL']?.trim();
+  const explicitEndpoint = app.isPackaged ? undefined : process.env['TUX_SYNC_ENDPOINT']?.trim();
+  const supabaseUrl = desktopPublicConfig(app.isPackaged)?.projectUrl;
   const endpoint =
     explicitEndpoint && explicitEndpoint.length > 0
       ? explicitEndpoint

@@ -1,0 +1,68 @@
+import { access, mkdir } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { backup, DatabaseSync } from 'node:sqlite';
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await access(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+/** Runs before any normal services or renderer start, under the single-instance lock.
+ * Unknown or unreadable local state must defer updates, never discard work. */
+export async function canUpdateBeforeStartup(file: string): Promise<boolean> {
+  let db: DatabaseSync | undefined;
+  try {
+    if (!(await exists(file))) return true;
+    db = new DatabaseSync(file, { readOnly: true, timeout: 1000 });
+    const tables = new Set(
+      (
+        db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]
+      ).map((r) => r.name),
+    );
+    for (const required of [
+      'business_days',
+      'worker_sessions',
+      'outbox_events',
+      'order_drafts',
+      'parked_order_drafts',
+    ])
+      if (!tables.has(required)) return false;
+    const checks: Record<string, string> = {
+      business_days: "status='OPEN'",
+      worker_sessions: 'ended_at IS NULL',
+      outbox_events: 'delivered_at IS NULL',
+      order_drafts: '1=1',
+      parked_order_drafts: "state='PARKED'",
+      worker_ui_preferences: "sync_state='DIRTY'",
+      worker_menu_layouts: "sync_state='DIRTY'",
+      whatsapp_drafts: 'length(trim(text))>0',
+    };
+    for (const [table, predicate] of Object.entries(checks))
+      if (
+        tables.has(table) &&
+        db.prepare(`SELECT 1 FROM ${table} WHERE ${predicate} LIMIT 1`).get()
+      )
+        return false;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+export async function backupBeforeUpdate(file: string, directory: string): Promise<void> {
+  if (!(await exists(file))) return;
+  await mkdir(directory, { recursive: true });
+  const target = join(directory, `${basename(file)}-${Date.now()}.backup`);
+  if (dirname(target) !== directory) throw new Error('Invalid backup destination.');
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 1000 });
+  try {
+    await backup(db, target);
+  } finally {
+    db.close();
+  }
+}

@@ -74,7 +74,6 @@ export interface OperationsSessionClient {
   submitPin(pin: string): Promise<OperationsSessionResult>;
   signOut(): Promise<OperationsSessionResult>;
   shouldCloseDayOnSignOut?(): Promise<boolean>;
-  enrollDevice?(pin: string): Promise<OperationsSessionResult>;
 }
 
 export type OperationsWorkerMenuLayoutClient = TuxWorkerMenuLayoutApi;
@@ -941,7 +940,6 @@ export function createOperationsSessionClient(): OperationsSessionClient {
     submitPin: async (pin: string) => (await browserRuntime()).submitPin(pin),
     signOut: async () => (await browserRuntime()).signOut(),
     shouldCloseDayOnSignOut: async () => (await browserRuntime()).shouldCloseDayOnSignOut(),
-    enrollDevice: async (pin: string) => (await browserRuntime()).submitPin(pin),
   };
 }
 

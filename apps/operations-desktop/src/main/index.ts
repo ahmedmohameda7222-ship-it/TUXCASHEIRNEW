@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -54,12 +55,19 @@ import {
 import { app, BrowserWindow, ipcMain, Notification } from 'electron';
 import {
   createDesktopSupabaseDeviceSessionManager,
+  desktopDeviceSessionStore,
   ensureDesktopSupabaseDeviceSession,
   startDesktopAutomaticSync,
   type DesktopAutomaticSyncHandle,
   SupabaseDesktopWorkerMenuLayoutGateway,
   SupabaseDesktopWorkerUiPreferencesGateway,
 } from './automaticSync';
+import { DesktopPinActivation } from './desktopPinActivation';
+import { bootstrapDesktopDevice } from './desktopBootstrap';
+import { desktopPublicConfig } from './desktopPublicConfig';
+import { desktopDeviceId } from './desktopDeviceId';
+import { tryStartupUpdate } from './startupUpdater';
+import { backupBeforeUpdate, canUpdateBeforeStartup } from './startupUpdateDatabase';
 import { BulkStockIpcRuntime } from './bulkStockIpc';
 import { DesktopWhatsAppRemote, parseTuxOperationsApiOrigin } from './desktopWhatsAppRemote';
 import { EndDayIpcRuntime } from './endDayIpc';
@@ -112,6 +120,7 @@ let workerMenuLayoutStore: SqliteWorkerMenuLayoutStore | null = null;
 let onlineOrderInboxStore: SqliteOnlineOrderInboxStore | null = null;
 let sessionService: CoordinatedOperationsSessionService | null = null;
 let workerAuthenticationService: OperationsWorkerAuthenticationService | null = null;
+let desktopPinActivation: DesktopPinActivation | null = null;
 let ordersService: OperationsOrdersService | null = null;
 let ordersBoardService: OperationsOrdersBoardService | null = null;
 let expensesIpcRuntime: ExpensesIpcRuntime | null = null;
@@ -241,7 +250,9 @@ async function initializeOperationsServices(): Promise<void> {
   };
   const coordinator = new ApplicationCommandCoordinator();
   const remoteSessionManager = createDesktopSupabaseDeviceSessionManager();
-  const supabaseUrl = process.env['TUX_SUPABASE_URL']?.trim();
+  const deployment = desktopPublicConfig(app.isPackaged);
+  const supabaseUrl = deployment?.projectUrl;
+  let activateConfiguration: ((shopId: ShopId) => Promise<boolean>) | null = null;
   if (remoteSessionManager !== null && supabaseUrl) {
     const configurationService = new OperationsConfigurationSyncService(
       operationsDatabase,
@@ -251,6 +262,12 @@ async function initializeOperationsServices(): Promise<void> {
         session: remoteSessionManager,
       }),
     );
+    activateConfiguration = async (shopId) => {
+      const result = await configurationService.sync(shopId);
+      return (
+        (result.status === 'APPLIED' || result.status === 'UP_TO_DATE') && result.version !== null
+      );
+    };
     let configurationInFlight = false;
     const synchronizeConfiguration = async () => {
       if (configurationInFlight) return;
@@ -285,7 +302,7 @@ async function initializeOperationsServices(): Promise<void> {
         configurationInFlight = false;
       }
     };
-    await synchronizeConfiguration();
+    void synchronizeConfiguration();
     configurationSyncTimer = setInterval(() => void synchronizeConfiguration(), 15_000);
   }
 
@@ -334,6 +351,38 @@ async function initializeOperationsServices(): Promise<void> {
     workerCredentialStore,
   );
 
+  desktopPinActivation =
+    remoteSessionManager && deployment && activateConfiguration
+      ? new DesktopPinActivation({
+          session: sessionService,
+          authenticateActivated: (pin) => currentWorkerAuthenticationService().submitPin(pin),
+          closeLocalSession: () => currentSessionService().signOut(),
+          authenticator: workerAuthenticator,
+          resolveDevice: () => remoteSessionManager.resolveSession(),
+          bootstrap: async (pin, existingDeviceId) =>
+            bootstrapDesktopDevice({
+              origin: deployment.operationsOrigin,
+              deviceId:
+                existingDeviceId ??
+                (await desktopDeviceId(path.join(app.getPath('userData'), 'tux-device-id'))),
+              pin,
+            }),
+          saveDevice: (session) => desktopDeviceSessionStore().save(session),
+          installShop: async (shop) => {
+            const activeShops = await operatorReadModel!.listActiveShops();
+            await operationsDatabase!.transaction(async (transaction) => {
+              for (const prior of activeShops) {
+                if (prior.id !== shop.id)
+                  throw new Error('This device already belongs to another restaurant.');
+              }
+              await transaction.shops.put(shop);
+            });
+          },
+          syncConfiguration: activateConfiguration,
+          listActiveShops: () => operatorReadModel!.listActiveShops(),
+        })
+      : null;
+
   onlineOrderInboxStore = new SqliteOnlineOrderInboxStore(databasePath);
   await onlineOrderInboxStore.initialize();
   const onlineOrderInboxRemote: OnlineOrderInboxRemoteGateway =
@@ -353,7 +402,7 @@ async function initializeOperationsServices(): Promise<void> {
   await whatsappStore.initialize();
   desktopWhatsAppRemote = null;
   let whatsappRemote: WhatsAppRemoteGateway = unavailableWhatsAppRemote();
-  const operationsApiOrigin = process.env['TUX_OPERATIONS_API_ORIGIN']?.trim();
+  const operationsApiOrigin = deployment?.operationsOrigin;
   if (remoteSessionManager !== null && operationsApiOrigin) {
     try {
       desktopWhatsAppRemote = new DesktopWhatsAppRemote({
@@ -376,7 +425,9 @@ async function initializeOperationsServices(): Promise<void> {
     operationsDatabase,
   );
   whatsappIpcRuntime = new WhatsAppIpcRuntime({ service: whatsappService });
-  trackWorkerPersistenceIdentity(await sessionService.getState());
+  trackWorkerPersistenceIdentity(
+    await (desktopPinActivation?.getState() ?? sessionService.getState()),
+  );
 
   const preferencesRepository: WorkerUiPreferencesRepository = {
     get: (shopId, workerId) =>
@@ -441,7 +492,9 @@ async function initializeOperationsServices(): Promise<void> {
     );
     workerMenuLayoutRetry.start();
     workerUiPreferencesRetry.start();
-    trackWorkerPersistenceIdentity(await sessionService.getState());
+    trackWorkerPersistenceIdentity(
+      await (desktopPinActivation?.getState() ?? sessionService.getState()),
+    );
   }
 
   ordersService = new OperationsOrdersService(
@@ -658,14 +711,17 @@ function registerIpcHandlers(window: BrowserWindow): void {
   });
   ipcMain.handle(IPC_SESSION_GET_STATE, async (event) => {
     assertTrustedIpcSender(event, window.webContents.id);
-    const result = await currentSessionService().getState();
+    const result = await (desktopPinActivation?.getState() ?? currentSessionService().getState());
     trackWorkerPersistenceIdentity(result);
     return result;
   });
   ipcMain.handle(IPC_SESSION_SUBMIT_PIN, async (event, pin: unknown) => {
     assertTrustedIpcSender(event, window.webContents.id);
     if (typeof pin !== 'string') throw new TypeError('PIN IPC payload must be a string.');
-    const result = await currentWorkerAuthenticationService().submitPin(pin);
+    const result =
+      desktopPinActivation === null
+        ? await currentWorkerAuthenticationService().submitPin(pin)
+        : await desktopPinActivation.submitPin(pin);
     trackWorkerPersistenceIdentity(result);
     return result;
   });
@@ -931,7 +987,7 @@ async function createMainWindow(): Promise<BrowserWindow> {
     });
   }
 
-  const developmentUrl = process.env['TUX_OPERATIONS_DEV_URL'];
+  const developmentUrl = app.isPackaged ? undefined : process.env['TUX_OPERATIONS_DEV_URL'];
   if (developmentUrl === undefined || developmentUrl.trim() === '') {
     const rendererPath = path.join(__dirname, '../../../operations/dist/index.html');
     installOperationsPermissionHandlers(
@@ -953,14 +1009,98 @@ async function createMainWindow(): Promise<BrowserWindow> {
   return window;
 }
 
-app.whenReady().then(async () => {
-  await initializeOperationsServices();
-  await createMainWindow();
+let startupInProgress = true;
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createMainWindow();
+async function updateBeforeOpeningOperations(): Promise<boolean> {
+  const feed = desktopPublicConfig(app.isPackaged)?.updateFeed ?? null;
+  if (!app.isPackaged || process.platform !== 'win32' || feed === null) return false;
+  const root = app.getPath('userData');
+  const database = path.join(root, 'tux-operations-v2.sqlite3');
+  let updateWindow: BrowserWindow | null = null;
+  let latestProgress = 0;
+  const displayProgress = () => {
+    if (updateWindow && !updateWindow.isDestroyed() && !updateWindow.webContents.isLoading()) {
+      // Numeric progress only. No manifest text or URLs are rendered/executed.
+      void updateWindow.webContents
+        .executeJavaScript(
+          `document.querySelector('progress').value=${latestProgress}; document.querySelector('#percent').textContent='${latestProgress}%';`,
+        )
+        .catch(() => undefined);
+    }
+  };
+  const result = await tryStartupUpdate({
+    currentVersion: app.getVersion(),
+    feed,
+    directory: path.join(root, 'updates'),
+    isQuiet: () => canUpdateBeforeStartup(database),
+    backup: () => backupBeforeUpdate(database, path.join(root, 'update-backups')),
+    progress: (percent) => {
+      latestProgress = Math.max(0, Math.min(100, Math.floor(percent)));
+      if (!updateWindow) {
+        updateWindow = new BrowserWindow({
+          width: 400,
+          height: 224,
+          resizable: false,
+          closable: false,
+          minimizable: false,
+          backgroundColor: '#ffffff',
+          autoHideMenuBar: true,
+          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+        });
+        updateWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+        updateWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+        updateWindow.webContents.once('did-finish-load', displayProgress);
+        const html =
+          '<!doctype html><meta charset="utf-8"><title>TUX Operations update</title><style>body{font:15px system-ui;margin:32px;color:#171717}h1{font-size:21px;margin:0 0 12px}p{color:#555}progress{width:100%;height:13px;accent-color:#252525}#percent{font-weight:600;margin-top:8px}</style><h1>Updating TUX Operations</h1><p>Preparing your new version before opening.</p><progress max="100" value="0"></progress><p id="percent">0%</p>';
+        void updateWindow
+          .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+          .catch(() => undefined);
+      }
+      displayProgress();
+    },
+    launch: async (installer) => {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(installer, ['/S', '--updated', '--force-run'], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        child.once('error', reject);
+        child.once('spawn', () => {
+          child.unref();
+          resolve();
+        });
+      });
+    },
   });
-});
+  const window = updateWindow as BrowserWindow | null;
+  if (window && !window.isDestroyed()) window.destroy();
+  return result === 'INSTALLING';
+}
+
+const singleInstance = app.requestSingleInstanceLock();
+if (!singleInstance) app.quit();
+else {
+  app.on('second-instance', () => {
+    const window = BrowserWindow.getAllWindows()[0];
+    if (window) {
+      if (window.isMinimized()) window.restore();
+      window.focus();
+    }
+  });
+  void app.whenReady().then(async () => {
+    if (await updateBeforeOpeningOperations()) {
+      app.quit();
+      return;
+    }
+    await initializeOperationsServices();
+    await createMainWindow();
+    startupInProgress = false;
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) void createMainWindow();
+    });
+  });
+}
 
 app.on('before-quit', () => {
   if (configurationSyncTimer !== null) clearInterval(configurationSyncTimer);
@@ -1015,5 +1155,5 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (!startupInProgress && process.platform !== 'darwin') app.quit();
 });

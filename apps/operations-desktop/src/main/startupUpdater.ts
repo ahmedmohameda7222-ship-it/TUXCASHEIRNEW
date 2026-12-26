@@ -1,0 +1,192 @@
+import { createHash, createPublicKey, verify } from 'node:crypto';
+import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+
+export interface UpdateManifest {
+  version: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+  expiresAt: number;
+  signature: string;
+}
+export interface UpdateFeed {
+  manifestUrl: string;
+  publicKey: string;
+}
+const MAX_PACKAGE_BYTES = 512 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 16 * 1024;
+function versionParts(version: string): number[] {
+  if (!/^(0|[1-9]\d{0,6})\.(0|[1-9]\d{0,6})\.(0|[1-9]\d{0,6})$/.test(version))
+    throw new Error('Invalid update version.');
+  return version.split('.').map(Number);
+}
+function newer(version: string, current: string): boolean {
+  const v = versionParts(version),
+    c = versionParts(current);
+  for (let i = 0; i < 3; i++) {
+    if (v[i] !== c[i]) return v[i]! > c[i]!;
+  }
+  return false;
+}
+function safeUrl(value: string): URL {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash)
+    throw new Error('Invalid update URL.');
+  return url;
+}
+export function signedUpdatePayload(value: Omit<UpdateManifest, 'signature'>): Buffer {
+  return Buffer.from(
+    JSON.stringify([
+      'tux-operations-update:v1',
+      value.version,
+      value.url,
+      value.sha256,
+      value.bytes,
+      value.expiresAt,
+    ]),
+    'utf8',
+  );
+}
+export function validateUpdateManifest(
+  value: unknown,
+  feed: UpdateFeed,
+  current: string,
+  now: number,
+): UpdateManifest | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Invalid update manifest.');
+  const m = value as UpdateManifest;
+  if (
+    typeof m.version !== 'string' ||
+    typeof m.url !== 'string' ||
+    typeof m.sha256 !== 'string' ||
+    typeof m.signature !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(m.sha256) ||
+    !Number.isSafeInteger(m.bytes) ||
+    m.bytes <= 0 ||
+    m.bytes > MAX_PACKAGE_BYTES ||
+    !Number.isSafeInteger(m.expiresAt) ||
+    m.expiresAt <= now ||
+    m.expiresAt > now + 31 * 24 * 60 * 60
+  )
+    throw new Error('Invalid update manifest.');
+  const feedUrl = safeUrl(feed.manifestUrl),
+    url = safeUrl(m.url);
+  if (url.origin !== feedUrl.origin || !url.pathname.toLowerCase().endsWith('.exe'))
+    throw new Error('Update artifact must be a same-origin HTTPS installer.');
+  const publicKey = createPublicKey(feed.publicKey);
+  if (
+    publicKey.asymmetricKeyType !== 'ed25519' ||
+    !/^[A-Za-z0-9+/]{86}==$/.test(m.signature) ||
+    !verify(null, signedUpdatePayload(m), publicKey, Buffer.from(m.signature, 'base64'))
+  )
+    throw new Error('Update signature is invalid.');
+  return newer(m.version, current) ? m : null;
+}
+async function smallJson(response: Response): Promise<unknown> {
+  if (!response.ok || !response.body) throw new Error('Update manifest unavailable.');
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_MANIFEST_BYTES) throw new Error('Update manifest too large.');
+      parts.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown;
+}
+async function download(
+  m: UpdateManifest,
+  destination: string,
+  fetcher: typeof fetch,
+  progress: (percent: number) => void,
+): Promise<void> {
+  await mkdir(dirname(destination), { recursive: true });
+  const tmp = destination + '.part';
+  await rm(tmp, { force: true });
+  try {
+    const response = await fetcher(m.url, {
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(180000),
+    });
+    if (!response.ok || !response.body) throw new Error('Update download unavailable.');
+    const length = response.headers.get('content-length');
+    if (length !== null && Number(length) !== m.bytes)
+      throw new Error('Incorrect installer length.');
+    const file = await open(tmp, 'wx', 0o600);
+    const reader = response.body.getReader();
+    const hash = createHash('sha256');
+    let received = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > m.bytes) throw new Error('Incorrect installer size.');
+        hash.update(value);
+        await file.writeFile(value);
+        progress(Math.floor((received * 100) / m.bytes));
+      }
+      await file.sync();
+    } finally {
+      await reader.cancel().catch(() => {});
+      await file.close();
+    }
+    if (received !== m.bytes || hash.digest('hex') !== m.sha256)
+      throw new Error('Installer integrity check failed.');
+    await rm(destination, { force: true });
+    await rename(tmp, destination);
+  } finally {
+    await rm(tmp, { force: true });
+  }
+}
+export async function tryStartupUpdate(input: {
+  currentVersion: string;
+  feed: UpdateFeed | null;
+  directory: string;
+  isQuiet: () => Promise<boolean>;
+  backup: () => Promise<void>;
+  launch: (installer: string) => Promise<void>;
+  progress: (percent: number) => void;
+  fetcher?: typeof fetch;
+  now?: () => number;
+}): Promise<'INSTALLING' | 'CONTINUE'> {
+  if (!input.feed) return 'CONTINUE';
+  try {
+    if (!(await input.isQuiet())) return 'CONTINUE';
+    const fetcher = input.fetcher ?? fetch;
+    const manifest = validateUpdateManifest(
+      await smallJson(
+        await fetcher(input.feed.manifestUrl, {
+          cache: 'no-store',
+          redirect: 'error',
+          signal: AbortSignal.timeout(3000),
+        }),
+      ),
+      input.feed,
+      input.currentVersion,
+      (input.now ?? (() => Math.floor(Date.now() / 1000)))(),
+    );
+    if (!manifest) return 'CONTINUE';
+    const destination = join(input.directory, `TUX-Operations-${manifest.version}-x64.exe`);
+    input.progress(0);
+    await download(manifest, destination, fetcher, input.progress);
+    if (!(await input.isQuiet())) {
+      await rm(destination, { force: true });
+      return 'CONTINUE';
+    }
+    await input.backup();
+    await input.launch(destination);
+    return 'INSTALLING';
+  } catch {
+    return 'CONTINUE';
+  }
+}

@@ -150,71 +150,6 @@ function PinForm({
   );
 }
 
-function DeviceSetupScreen({
-  message,
-  busy,
-  error,
-  canEnroll,
-  onEnroll,
-}: {
-  readonly message: string;
-  readonly busy: boolean;
-  readonly error: string | null;
-  readonly canEnroll: boolean;
-  readonly onEnroll: (enrollmentCode: string) => Promise<void>;
-}) {
-  const [enrollmentCode, setEnrollmentCode] = useState('');
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || !canEnroll) return;
-    await onEnroll(enrollmentCode);
-  }
-
-  return (
-    <main className="entry-shell">
-      <section className="entry-card" aria-labelledby="configuration-title">
-        <Brand />
-        <h1 id="configuration-title">TUX Operations</h1>
-        <p className="entry-state">Device setup required</p>
-        <p className="configuration-note">{message}</p>
-        {canEnroll ? (
-          <form className="pin-form" onSubmit={submit}>
-            <label htmlFor="device-enrollment-code">Device enrollment code</label>
-            <input
-              id="device-enrollment-code"
-              name="device-enrollment-code"
-              type="password"
-              autoComplete="off"
-              value={enrollmentCode}
-              onChange={(event) => setEnrollmentCode(event.target.value.trim())}
-              disabled={busy}
-              autoFocus
-              aria-describedby={error === null ? undefined : 'device-enrollment-error'}
-            />
-            {error === null ? null : (
-              <p className="form-error" id="device-enrollment-error" role="alert">
-                {error}
-              </p>
-            )}
-            <button
-              className="primary-action"
-              type="submit"
-              disabled={busy || enrollmentCode.length === 0}
-            >
-              {busy ? 'Connecting…' : 'Enroll Device'}
-            </button>
-          </form>
-        ) : error === null ? null : (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-      </section>
-    </main>
-  );
-}
-
 function EntryScreen({
   session,
   busy,
@@ -954,19 +889,6 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
     return true;
   }
 
-  async function enrollDevice(enrollmentCode: string): Promise<void> {
-    if (client.enrollDevice === undefined) return;
-    setBusy(true);
-    setError(null);
-    const result = await client.enrollDevice(enrollmentCode);
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error.message);
-      return;
-    }
-    setScreen({ kind: 'SESSION', session: result.value });
-  }
-
   async function signOut(): Promise<'END_DAY_REQUIRED' | 'DONE'> {
     setBusy(true);
     setError(null);
@@ -1041,13 +963,20 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
       );
     }
     return (
-      <DeviceSetupScreen
-        message={screen.session.message}
-        busy={busy}
-        error={error}
-        canEnroll={client.enrollDevice !== undefined}
-        onEnroll={enrollDevice}
-      />
+      <main className="entry-shell">
+        <section className="entry-card" aria-labelledby="desktop-entry-title">
+          <Brand />
+          <h1 id="desktop-entry-title">TUX Operations</h1>
+          <PinForm
+            purpose="SIGN_IN"
+            busy={busy}
+            error={error}
+            onSubmit={async (pin) => {
+              await applyPin(pin);
+            }}
+          />
+        </section>
+      </main>
     );
   }
   if (screen.session.status === 'NO_ACTIVE_DAY' || screen.session.status === 'SIGN_IN_REQUIRED') {
