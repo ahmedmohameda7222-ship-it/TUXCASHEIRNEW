@@ -1,55 +1,29 @@
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-
-const directory = dirname(fileURLToPath(import.meta.url));
-const read = (file: string) => readFileSync(join(directory, file), 'utf8');
-
-describe('staff Round 2 presentation', () => {
-  it('uses canonical shop names and the complete employee IA', () => {
-    const page = read('StaffPage.tsx');
-    const detail = read('EmployeeDetailPage.tsx');
-    expect(page).toContain('workspaceQuery.data?.shops');
-    expect(page).not.toContain('`Shop ${index + 1}`');
-    expect(page).not.toContain('{employee.role}');
-    for (const label of [
-      'Overview',
-      'Schedule',
-      'Attendance',
-      'Leave',
-      'Pay / Compensation',
-      'Access & Permissions',
-    ]) {
-      expect(detail).toContain(`label: '${label}'`);
-    }
+const dir = 'apps/admin/src/staff';
+const read = (name: string) => readFileSync(resolve(dir, name), 'utf8');
+describe('TUX staff-only presentation', () => {
+  it('uses the owner-approved employee and owner workflows without duplicating owners or enterprise tabs', () => {
+    const page = read('StaffPage.tsx'),
+      detail = read('EmployeeDetailPage.tsx');
+    expect(page).toContain("row.role !== 'OWNER'");
+    expect(page).toContain("label: 'Owners'");
+    expect(page).toContain("label: 'Employees'");
+    for (const tab of ['Overview', 'Attendance', 'Payroll'])
+      expect(detail).toContain(`label: '${tab}'`);
+    for (const tab of ['Schedule', 'Leave', 'Access & Permissions'])
+      expect(detail).not.toContain(`label: '${tab}'`);
+    for (const file of ['SchedulePage.tsx', 'LeavePage.tsx', 'PermissionsEditor.tsx'])
+      expect(existsSync(resolve(dir, file))).toBe(false);
   });
-
-  it('uses focused sensitive confirmations instead of a permanent actor PIN', () => {
-    const detail = read('EmployeeDetailPage.tsx');
-    expect(detail).toContain('<AdminDialog');
-    expect(detail).not.toContain('<span>Your Admin PIN</span>');
-    expect(detail).toContain('Change role');
+  it('separates self-owner PIN from employee reset and keeps sensitive input in a dialog', () => {
+    const detail = read('EmployeeDetailPage.tsx'),
+      owners = read('OwnerProfiles.tsx');
     expect(detail).toContain('Reset employee PIN');
-    expect(detail).toContain('Restore Operations access');
-  });
-
-  it('groups permissions under human-readable labels', () => {
-    const permissions = read('PermissionsEditor.tsx');
-    expect(permissions).toContain('permissionGroups');
-    expect(permissions).toContain('Role default');
-    expect(permissions).toContain('Not allowed');
-    expect(permissions).toContain('Confirm permission change');
-    expect(permissions).toContain('onSensitiveCommand');
-    expect(permissions).not.toContain('<strong>{permission}</strong>');
-  });
-
-  it('uses business attendance, leave, and pay copy', () => {
-    expect(read('AttendancePage.tsx')).toContain(
-      'Original clock events are preserved. Corrections are recorded separately for audit history.',
-    );
-    expect(read('StaffPaymentPage.tsx')).not.toContain('Admin PIN for approval policy');
-    expect(read('LeavePage.tsx')).not.toContain('{request.status}');
+    expect(detail).toContain("employee.role !== 'OWNER'");
+    expect(owners).toContain('owner.employeeId === principal.employeeId');
+    expect(owners).toContain('Change PIN');
+    expect(owners).not.toContain('Reset owner PIN');
   });
 });

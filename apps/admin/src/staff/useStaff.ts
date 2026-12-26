@@ -34,7 +34,13 @@ export function createEphemeralStaffCommandIds(createId: () => string = () => cr
   };
 }
 export function staffCommandErrorIsTerminal(error: unknown): boolean {
-  return error instanceof AdminApiError;
+  return (
+    error instanceof AdminApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 408 &&
+    error.status !== 429
+  );
 }
 function csrfToken(session: ReturnType<typeof useAdminSession>): string {
   if (session.state.status !== 'authenticated') throw new Error('session_required');

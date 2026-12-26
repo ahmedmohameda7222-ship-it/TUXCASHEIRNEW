@@ -31,7 +31,11 @@ function effectiveEventTime(
   event: AttendanceEvent,
   latestCorrectionByEvent: ReadonlyMap<string, AttendanceCorrection>,
 ): string {
-  return latestCorrectionByEvent.get(event.id)?.correctedOccurredAt ?? event.occurredAt;
+  return (
+    latestCorrectionByEvent.get(event.id)?.correctedOccurredAt ??
+    event.canonicalOccurredAt ??
+    event.occurredAt
+  );
 }
 
 function latestCorrectionMap(
@@ -52,6 +56,8 @@ function latestCorrectionMap(
 
 type SessionFacts = {
   workerSessionId: string;
+  businessDayId?: string | undefined;
+  businessDayStartedAt?: string | undefined;
   start: string | null;
   end: string | null;
 };
@@ -71,6 +77,8 @@ function sessionFacts(
     const occurredAt = effectiveEventTime(event, latestCorrectionByEvent);
     sessions.set(event.workerSessionId, {
       ...current,
+      businessDayId: event.businessDayId ?? current.businessDayId,
+      businessDayStartedAt: event.businessDayStartedAt ?? current.businessDayStartedAt,
       ...(event.eventType === 'SESSION_START' ? { start: occurredAt } : { end: occurredAt }),
     });
   }
@@ -121,6 +129,10 @@ function summaryForSession(
     plannedBreakMinutes: breakMinutes,
     actualStartsAt: facts.start,
     actualEndsAt: facts.end,
+    workerSessionId: facts.workerSessionId,
+    businessDayId: facts.businessDayId,
+    businessDayStartedAt: facts.businessDayStartedAt,
+    actualWorkedMinutes: grossWorked,
     workedMinutes,
     lateMinutes:
       shift && facts.start

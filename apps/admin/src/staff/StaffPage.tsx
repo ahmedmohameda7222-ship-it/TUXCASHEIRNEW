@@ -1,1115 +1,538 @@
-import { type AdminPermission, type EmployeeDetail } from '@tux/admin-contracts';
-import { useMemo, useState } from 'react';
+import type { EmployeeDetail, StaffCommandResult } from '@tux/admin-contracts';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useSearch } from 'wouter';
-
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
-import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminDialog } from '../components/overlay/AdminDialog';
-import { EDITABLE_ADMIN_PERMISSIONS } from './editableAdminPermissions';
+import { AdminTabs } from '../components/navigation/AdminTabs';
 import { useShopScope } from '../shops/ShopScopeProvider';
-import { isPendingApprovalResult } from '../lib/retainedCommandIds';
+import { useAdminSession } from '../auth/useAdminSession';
 import { adminFetch } from '../lib/adminApi';
+import { isPendingApprovalResult } from '../lib/retainedCommandIds';
 import { OwnerProfiles } from './OwnerProfiles';
 import { EmployeeDetailPage, type StaffDetailSection } from './EmployeeDetailPage';
-import { staffSummaryMetrics } from './staffSummaryMetrics';
 import { parseStaffMoneyMinor } from './staffMoney';
-import { businessLocalDateTimeToIso } from './businessTime';
 import { useStaff, type StaffApiCommandDraft } from './useStaff';
 import './staff.css';
 
-function readableError(error: unknown): string | null {
-  if (!error) return null;
-  const raw = error instanceof Error ? error.message : String(error);
-  return raw.trim().replaceAll('_', ' ').replaceAll('-', ' ') || 'Staff action failed';
-}
-
-function employeeInitials(displayName: string): string {
-  return displayName
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((name) => name.charAt(0).toLocaleUpperCase())
-    .join('');
-}
-
-function roleLabel(role: string): string {
-  return role === 'OWNER'
-    ? 'Owner'
-    : role === 'ADMIN'
-      ? 'Administrator'
-      : role === 'MANAGER'
-        ? 'Manager'
-        : 'Staff';
-}
-
+export const STAFF_PIN_PATTERN = /^\d{4,12}$/;
+export const cairoDate = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 export function staffSectionFromSearch(search: string): StaffDetailSection {
-  const candidate = new URLSearchParams(search).get('section');
-  switch (candidate) {
-    case 'schedule':
-    case 'attendance':
-    case 'leave':
-    case 'pay':
-    case 'permissions':
-      return candidate;
-    default:
-      return 'profile';
-  }
+  const section = new URLSearchParams(search).get('section');
+  return section === 'attendance' || section === 'pay' ? section : 'profile';
 }
-
-type EmployeeOnboardingStep = 'identity' | 'shops' | 'employment' | 'review';
-
-function optionalCompensationMinor(raw: string): number | null {
-  if (!raw.trim()) return null;
-  const minor = parseStaffMoneyMinor(raw);
-  if (minor === null) throw new Error('invalid_compensation_rate');
-  return minor;
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message.replaceAll('_', ' ') : 'Could not save. Try again.';
 }
-
-function validateInitialShift(
-  starts: string,
-  ends: string,
-  breaks: string,
-): { startsAt: string; endsAt: string; plannedBreakMinutes: number } | null {
-  if (!starts && !ends) return null;
-  if (!starts || !ends) throw new Error('Both initial shift times are required');
-  const startsAt = businessLocalDateTimeToIso(starts);
-  const endsAt = businessLocalDateTimeToIso(ends);
-  const minutes = Number(breaks);
-  if (
-    (breaks.trim() !== '' && !/^\d+$/.test(breaks)) ||
-    !Number.isSafeInteger(minutes) ||
-    Date.parse(endsAt) <= Date.parse(startsAt) ||
-    minutes >= (Date.parse(endsAt) - Date.parse(startsAt)) / 60000
-  ) {
-    throw new Error('Invalid initial shift times or break minutes');
-  }
-  return { startsAt, endsAt, plannedBreakMinutes: minutes };
+export function assertApplied(result: StaffCommandResult) {
+  if (!result.ok || isPendingApprovalResult(result))
+    throw new Error('Change not applied. Retry safely.');
+  return result;
 }
-
-function readPendingOnboarding(search: string, shopId: string | undefined): string | null {
-  const params = new URLSearchParams(search);
-  const employeeId = params.get('pendingEmployee');
-  return employeeId && params.get('pendingShop') === shopId && /^[0-9a-f-]{36}$/i.test(employeeId)
-    ? employeeId
-    : null;
+function pendingEmployee(search: string, shopId?: string) {
+  const p = new URLSearchParams(search);
+  const id = p.get('pendingEmployee');
+  return id && p.get('pendingShop') === shopId && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
 }
-
 export function StaffPage() {
   const { scope, principal } = useShopScope();
+  const session = useAdminSession();
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
   const [location, navigate] = useLocation();
   const search = useSearch();
-  const selectedSection = staffSectionFromSearch(search);
-  const selectedId = detailIdFromPath(location, '/staff');
-  const [createOpen, setCreateOpen] = useState(false);
-  const [onboardingStep, setOnboardingStep] = useState<EmployeeOnboardingStep>('identity');
-  const [onboardingShopIds, setOnboardingShopIds] = useState<string[]>(shopId ? [shopId] : []);
-  const [createdEmployeeId, setCreatedEmployeeId] = useState<string | null>(() =>
-    readPendingOnboarding(search, shopId),
+  const owners = location === '/staff/owners';
+  const selectedId = owners ? null : detailIdFromPath(location, '/staff');
+  const section = staffSectionFromSearch(search);
+  const staff = useStaff(shopId, selectedId);
+  const [filter, setFilter] = useState('');
+  const [pendingId, setPendingId] = useState<string | null>(() => pendingEmployee(search, shopId));
+  const [createOpen, setCreateOpen] = useState(false),
+    [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState<string | null>(null),
+    [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState(''),
+    [phone, setPhone] = useState(''),
+    [pin, setPin] = useState(''),
+    [confirmPin, setConfirmPin] = useState(''),
+    [actorPin, setActorPin] = useState('');
+  const [payType, setPayType] = useState<'HOURLY' | 'PER_SHIFT'>('HOURLY'),
+    [rate, setRate] = useState(''),
+    [payDay, setPayDay] = useState('');
+  const completed = { pin: useRef(false), pay: useRef(false), pinId: useRef(crypto.randomUUID()) };
+  const inFlight = useRef(false);
+  useEffect(() => {
+    setFilter('');
+    setPendingId(pendingEmployee(search, shopId));
+    setCreateOpen(false);
+  }, [shopId]);
+  const all = staff.workspaceQuery.data?.employees.rows ?? [],
+    employees = all.filter((row) => row.role !== 'OWNER');
+  const visible = employees.filter((e) =>
+    `${e.displayName} ${e.phone ?? ''}`.toLowerCase().includes(filter.trim().toLowerCase()),
   );
-  const [assignedShopIds, setAssignedShopIds] = useState<string[]>([]);
-  const [employeePinApplied, setEmployeePinApplied] = useState(false);
-  const [compensationConfigured, setCompensationConfigured] = useState(false);
-  const [newEmployeePin, setNewEmployeePin] = useState('');
-  const [confirmEmployeePin, setConfirmEmployeePin] = useState('');
-  const [setupAdminPin, setSetupAdminPin] = useState('');
-  const [newEmployeePinCommandId, setNewEmployeePinCommandId] = useState(() => crypto.randomUUID());
-  const [onboardingBusy, setOnboardingBusy] = useState(false);
-  const [onboardingError, setOnboardingError] = useState<string | null>(null);
-  const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
-  const [newEmployeeRole, setNewEmployeeRole] = useState<'STAFF' | 'MANAGER' | 'ADMIN'>('STAFF');
-  const [newEmployeePermissionOverrides, setNewEmployeePermissionOverrides] = useState<
-    Partial<Record<AdminPermission, 'ALLOW' | 'DENY'>>
-  >({});
-  const [newEmployeeCompensationType, setNewEmployeeCompensationType] = useState<
-    'MONTHLY' | 'HOURLY'
-  >('MONTHLY');
-  const [newEmployeeRate, setNewEmployeeRate] = useState('');
-  const [newEmployeeEffectiveFrom, setNewEmployeeEffectiveFrom] = useState('');
-  const [initialShiftStartsAt, setInitialShiftStartsAt] = useState('');
-  const [initialShiftEndsAt, setInitialShiftEndsAt] = useState('');
-  const [initialShiftBreakMinutes, setInitialShiftBreakMinutes] = useState('');
-  const [initialShiftCreated, setInitialShiftCreated] = useState(false);
-  const [employeeSearch, setEmployeeSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [newEmployeeName, setNewEmployeeName] = useState('');
-  const [newEmployeePhone, setNewEmployeePhone] = useState('');
-  const [newEmployeeHireDate, setNewEmployeeHireDate] = useState('');
-  const [newEmployeeNotes, setNewEmployeeNotes] = useState('');
-  const staff = useStaff(shopId, selectedId ?? createdEmployeeId);
-  const shopChoices = useMemo(
-    () => staff.workspaceQuery.data?.shops ?? [],
-    [staff.workspaceQuery.data?.shops],
-  );
-
-  const onboardingShops = shopChoices.filter((shop) => principal.shopIds.includes(shop.id));
-
-  const rows = useMemo(
-    () => staff.workspaceQuery.data?.employees.rows ?? [],
-    [staff.workspaceQuery.data],
-  );
-  const visibleRows = useMemo(() => {
-    const term = employeeSearch.trim().toLocaleLowerCase();
-    return rows.filter((employee) => {
-      if (roleFilter !== 'all' && employee.role !== roleFilter) return false;
-      if (statusFilter === 'active' && !employee.active) return false;
-      if (statusFilter === 'suspended' && employee.active) return false;
-      return (
-        !term ||
-        [employee.displayName, employee.phone ?? '', roleLabel(employee.role)].some((value) =>
-          value.toLocaleLowerCase().includes(term),
-        )
-      );
-    });
-  }, [rows, employeeSearch, roleFilter, statusFilter]);
-  const hasMoreStaff = staff.workspaceQuery.data?.employees.nextCursor != null;
-
-  const detail = staff.detailQuery.data;
-  const staffPanel = useRecordPanelTabs(
-    shopId,
+  const detail =
+    staff.detailQuery.data?.id === selectedId && staff.detailQuery.data.role !== 'OWNER'
+      ? staff.detailQuery.data
+      : undefined;
+  const panel = useRecordPanelTabs(
+    owners ? undefined : shopId,
     selectedId,
-    (detail?.id === selectedId ? detail : rows.find((employee) => employee.id === selectedId))
-      ?.displayName ?? null,
+    (detail ?? employees.find((row) => row.id === selectedId))?.displayName ?? null,
     (id) => navigate(id ? detailPath('/staff', id) : '/staff'),
   );
-  if (!shopId) {
-    return (
-      <PageScaffold
-        eyebrow="Workforce"
-        title="Staff"
-        description="Select a shop to manage staff, attendance, leave, schedules and pay."
-      />
-    );
+  const canManage = principal.role === 'OWNER' && principal.permissions.includes('staff.manage'),
+    canPay = principal.permissions.includes('staff.payments');
+  async function verified(draft: StaffApiCommandDraft) {
+    return assertApplied(await staff.command.mutateAsync(draft));
   }
-
-  const canManage = principal.permissions.includes('staff.manage');
-  const canProvisionWorker =
-    canManage && (principal.role === 'OWNER' || principal.role === 'ADMIN');
-  const canPay = principal.permissions.includes('staff.payments');
-  const actionError =
-    readableError(staff.sensitiveCommand.error) ?? readableError(staff.command.error);
-
-  const execute = (command: StaffApiCommandDraft) => staff.command.mutate(command);
-  const executeSensitive = async (command: StaffApiCommandDraft, pin: string) => {
-    setApprovalNotice(null);
-    const result = await staff.sensitiveCommand.mutateAsync({ draft: command, pin });
-    if (command.type !== 'payment.record' && isPendingApprovalResult(result)) {
-      setApprovalNotice('Server workflow update required; the change has not been applied.');
-    }
-    return result;
-  };
-
-  async function createEmployee() {
-    const displayName = newEmployeeName.trim();
-    if (!displayName || onboardingBusy || !shopId) return;
-    if (!canProvisionWorker) {
-      setOnboardingError('An Owner or Admin must authorize the employee PIN.');
+  async function verifiedSensitive(draft: StaffApiCommandDraft, ownerPin: string) {
+    return assertApplied(await staff.sensitiveCommand.mutateAsync({ draft, pin: ownerPin }));
+  }
+  function clearCreate() {
+    setName('');
+    setPhone('');
+    setPin('');
+    setConfirmPin('');
+    setActorPin('');
+    setRate('');
+    setPayDay('');
+    setPayType('HOURLY');
+    setError(null);
+    completed.pin.current = false;
+    completed.pay.current = false;
+    completed.pinId.current = crypto.randomUUID();
+  }
+  async function openCreate() {
+    if (inFlight.current || !shopId) return;
+    setNotice(null);
+    setError(null);
+    if (!pendingId) {
+      clearCreate();
+      setCreateOpen(true);
       return;
     }
-    if (!/^\d{4,12}$/.test(newEmployeePin) || newEmployeePin !== confirmEmployeePin) {
-      setOnboardingError('Enter matching 4–12 digit employee Operations PINs.');
-      return;
-    }
-    if (!/^\d{4,12}$/.test(setupAdminPin)) {
-      setOnboardingError('Enter your Admin PIN to authorize the new employee PIN.');
-      return;
-    }
-    setOnboardingBusy(true);
-    setOnboardingError(null);
     try {
-      const rateMinor = optionalCompensationMinor(newEmployeeRate);
-      const initialShift = validateInitialShift(
-        initialShiftStartsAt,
-        initialShiftEndsAt,
-        initialShiftBreakMinutes,
+      setBusy(true);
+      const { employee } = await adminFetch<{ employee: EmployeeDetail }>(
+        `/api/admin/staff?shopId=${encodeURIComponent(shopId)}&employeeId=${encodeURIComponent(pendingId)}`,
       );
-      if (rateMinor !== null && !newEmployeeEffectiveFrom) {
-        throw new Error('compensation_effective_date_required');
+      if (employee.role === 'OWNER' || employee.id !== pendingId)
+        throw new Error('invalid employee setup');
+      setName(employee.displayName);
+      setPhone(employee.phone ?? '');
+      completed.pin.current = Boolean(employee.pinConfigured);
+      const comp = employee.compensation[0];
+      completed.pay.current = Boolean(comp);
+      if (comp) {
+        setRate((comp.rateMinor / 100).toFixed(2));
+        setPayType(comp.compensationType === 'PER_SHIFT' ? 'PER_SHIFT' : 'HOURLY');
+        setPayDay(comp.paydayOfMonth ? String(comp.paydayOfMonth) : '');
       }
-      let employeeId = createdEmployeeId;
-      if (!employeeId) {
-        const result = await staff.command.mutateAsync({
+      setCreateOpen(true);
+    } catch (e) {
+      setNotice(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const rateMinor = parseStaffMoneyMinor(rate),
+    day = Number(payDay);
+  const valid =
+    name.trim().length > 0 &&
+    (completed.pin.current ||
+      (STAFF_PIN_PATTERN.test(pin) && pin === confirmPin && STAFF_PIN_PATTERN.test(actorPin))) &&
+    (completed.pay.current ||
+      (rateMinor !== null && rateMinor > 0 && /^\d{1,2}$/.test(payDay) && day >= 1 && day <= 31));
+  async function create() {
+    if (!valid || !shopId || inFlight.current || session.state.status !== 'authenticated') return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      // Reauthenticate before creating a record so a mistyped owner PIN cannot leave a partial employee.
+      if (!completed.pin.current) await session.reauthenticate(actorPin);
+      let id = pendingId;
+      if (!id) {
+        const result = await verified({
           type: 'employee.create',
           shopId,
-          displayName,
-          phone: newEmployeePhone.trim() || null,
-          hireDate: newEmployeeHireDate || null,
-          notes: newEmployeeNotes.trim() || null,
+          displayName: name.trim(),
+          phone: phone.trim() || null,
+          hireDate: null,
+          notes: null,
           role: 'STAFF',
         });
-        if (!result.ok || !result.employeeId || result.state === 'PENDING_APPROVAL') {
-          throw new Error('employee_creation_unconfirmed');
-        }
-        employeeId = result.employeeId;
-        setCreatedEmployeeId(employeeId);
+        if (!result.ok || !result.employeeId) throw new Error('employee creation not confirmed');
+        id = result.employeeId;
+        setPendingId(id);
         window.history.replaceState(
           window.history.state,
           '',
-          `/staff?pendingEmployee=${encodeURIComponent(employeeId)}&pendingShop=${encodeURIComponent(shopId)}`,
+          `/staff?pendingEmployee=${encodeURIComponent(id)}&pendingShop=${encodeURIComponent(shopId)}`,
         );
       }
-
-      const completed = new Set(assignedShopIds);
-      for (const assignedShopId of onboardingShopIds) {
-        if (assignedShopId === shopId || completed.has(assignedShopId)) continue;
-        const result = await staff.command.mutateAsync({
-          type: 'employee.assign-shop',
-          employeeId,
-          shopId: assignedShopId,
-        });
-        if (!result.ok || result.state === 'PENDING_APPROVAL') {
-          throw new Error('employee_assignment_unconfirmed');
-        }
-        completed.add(assignedShopId);
-        setAssignedShopIds([...completed]);
-      }
-
-      if (rateMinor !== null && !compensationConfigured) {
-        const result = await staff.command.mutateAsync({
+      if (!completed.pay.current) {
+        await verified({
           type: 'compensation.set',
-          employeeId,
+          employeeId: id,
           shopId,
-          compensationType: newEmployeeCompensationType,
+          compensationType: payType,
           rateMinor,
-          effectiveFrom: newEmployeeEffectiveFrom,
+          effectiveFrom: cairoDate(),
+          paydayOfMonth: day,
         });
-        if (!result.ok || result.state === 'PENDING_APPROVAL') {
-          throw new Error('compensation_setup_unconfirmed');
-        }
-        setCompensationConfigured(true);
+        completed.pay.current = true;
       }
-      if (!employeePinApplied) {
-        const pinResult = await staff.sensitiveCommand.mutateAsync({
-          draft: {
+      if (!completed.pin.current) {
+        await verifiedSensitive(
+          {
             type: 'employee.pin',
-            employeeId,
+            employeeId: id,
             shopId,
-            newPin: newEmployeePin,
-            commandId: newEmployeePinCommandId,
+            newPin: pin,
+            commandId: completed.pinId.current,
           },
-          pin: setupAdminPin,
-        });
-        if (!pinResult.ok || isPendingApprovalResult(pinResult)) {
-          throw new Error('Employee PIN was not applied; Operations access is not ready.');
-        }
-        setEmployeePinApplied(true);
-      }
-      // Verify every requested elevated access change against the server's authoritative
-      // employee version. Non-applied commands must not complete the creation flow.
-      const overrides = Object.entries(newEmployeePermissionOverrides).filter(
-        (entry): entry is [AdminPermission, 'ALLOW' | 'DENY'] =>
-          entry[1] === 'ALLOW' || entry[1] === 'DENY',
-      );
-      if (newEmployeeRole !== 'STAFF' || overrides.length > 0) {
-        const readAccess = async (): Promise<EmployeeDetail> => {
-          const result = await adminFetch<{ employee: EmployeeDetail }>(
-            `/api/admin/staff?shopId=${encodeURIComponent(shopId)}&employeeId=${encodeURIComponent(employeeId)}`,
-          );
-          return result.employee;
-        };
-        let actual = await readAccess();
-        if (actual.role !== newEmployeeRole) {
-          const result = await staff.sensitiveCommand.mutateAsync({
-            draft: {
-              type: 'employee.role',
-              employeeId,
-              shopId,
-              role: newEmployeeRole,
-              expectedVersion: actual.profileVersion,
-            },
-            pin: setupAdminPin,
-          });
-          if (!result.ok || isPendingApprovalResult(result)) {
-            throw new Error('Role change was not applied');
-          }
-          actual = await readAccess();
-          if (actual.role !== newEmployeeRole) {
-            throw new Error('Employee role is not yet confirmed by the server');
-          }
-        }
-        for (const [permissionKey, effect] of overrides) {
-          const currentEffect = actual.customPermissions.includes(permissionKey)
-            ? 'ALLOW'
-            : actual.customDeniedPermissions?.includes(permissionKey)
-              ? 'DENY'
-              : 'INHERIT';
-          if (currentEffect === effect) continue;
-          const result = await staff.sensitiveCommand.mutateAsync({
-            draft: {
-              type: 'employee.permission',
-              employeeId,
-              shopId,
-              permissionKey,
-              effect,
-              expectedVersion: actual.profileVersion,
-            },
-            pin: setupAdminPin,
-          });
-          if (!result.ok || isPendingApprovalResult(result)) {
-            throw new Error('Permission change was not applied');
-          }
-          actual = await readAccess();
-          const confirmed =
-            effect === 'ALLOW'
-              ? actual.customPermissions.includes(permissionKey)
-              : actual.customDeniedPermissions?.includes(permissionKey);
-          if (!confirmed) {
-            throw new Error('Employee permission is not yet confirmed by the server');
-          }
-        }
-      }
-
-      if (initialShift && !initialShiftCreated) {
-        const detail = await adminFetch<{ employee: EmployeeDetail }>(
-          `/api/admin/staff?shopId=${encodeURIComponent(shopId)}&employeeId=${encodeURIComponent(employeeId)}`,
+          actorPin,
         );
-        const alreadyScheduled = detail.employee.shifts.some(
-          (shift) =>
-            shift.shopId === shopId &&
-            shift.status !== 'CANCELLED' &&
-            shift.startsAt === initialShift.startsAt &&
-            shift.endsAt === initialShift.endsAt &&
-            shift.plannedBreakMinutes === initialShift.plannedBreakMinutes,
-        );
-        if (!alreadyScheduled) {
-          const result = await staff.command.mutateAsync({
-            type: 'shift.create',
-            employeeId,
-            shopId,
-            ...initialShift,
-          });
-          if (!result.ok || isPendingApprovalResult(result)) {
-            throw new Error('Initial shift setup unconfirmed');
-          }
-        }
-        setInitialShiftCreated(true);
+        completed.pin.current = true;
       }
-
+      setPendingId(null);
       setCreateOpen(false);
-      setOnboardingStep('identity');
-      setCreatedEmployeeId(null);
-      setAssignedShopIds([]);
-      setEmployeePinApplied(false);
-      setCompensationConfigured(false);
-      setNewEmployeePin('');
-      setConfirmEmployeePin('');
-      setSetupAdminPin('');
-      setNewEmployeePinCommandId(crypto.randomUUID());
-      setNewEmployeeRole('STAFF');
-      setNewEmployeePermissionOverrides({});
-      setNewEmployeeName('');
-      setNewEmployeePhone('');
-      setNewEmployeeHireDate('');
-      setNewEmployeeNotes('');
-      setNewEmployeeRate('');
-      setNewEmployeeEffectiveFrom('');
-      setInitialShiftStartsAt('');
-      setInitialShiftEndsAt('');
-      setInitialShiftBreakMinutes('');
-      setInitialShiftCreated(false);
-      // Clear the incomplete-onboarding marker only after every trusted setup
-      // command succeeds. Back navigation must not resurrect a completed draft.
+      clearCreate();
       window.history.replaceState(window.history.state, '', '/staff');
-      navigate(`${detailPath('/staff', employeeId)}?section=permissions`);
-    } catch (error) {
-      setOnboardingError(readableError(error) ?? 'Employee onboarding could not be completed');
+      navigate(detailPath('/staff', id));
+      setNotice('Employee added.');
+    } catch (e) {
+      setError(errorText(e));
     } finally {
-      setOnboardingBusy(false);
+      setBusy(false);
+      inFlight.current = false;
     }
   }
-
-  function advanceOnboarding() {
-    setOnboardingError(null);
-    if (onboardingStep === 'identity') {
-      if (!newEmployeeName.trim()) return;
-      setOnboardingStep('shops');
-    } else if (onboardingStep === 'shops') {
-      if (!onboardingShopIds.includes(shopId!)) {
-        setOnboardingError('The current shop must remain assigned');
-        return;
-      }
-      setOnboardingStep('employment');
-    } else if (onboardingStep === 'employment') {
-      try {
-        const rate = optionalCompensationMinor(newEmployeeRate);
-        validateInitialShift(initialShiftStartsAt, initialShiftEndsAt, initialShiftBreakMinutes);
-        if (rate !== null && !newEmployeeEffectiveFrom) {
-          throw new Error('compensation_effective_date_required');
-        }
-        if (!/^\d{4,12}$/.test(newEmployeePin)) {
-          throw new Error('Employee Operations PIN must be 4–12 digits');
-        }
-        if (newEmployeePin !== confirmEmployeePin) {
-          throw new Error('PINs do not match');
-        }
-        if (!/^\d{4,12}$/.test(setupAdminPin)) {
-          throw new Error('Admin PIN must be 4–12 digits');
-        }
-        if (!canProvisionWorker) {
-          throw new Error('Owner or Admin authorization is required to set an employee PIN');
-        }
-        setOnboardingStep('review');
-      } catch (error) {
-        setOnboardingError(readableError(error) ?? 'Invalid employee or PIN details');
-      }
-    } else {
-      void createEmployee();
-    }
-  }
-
+  if (!shopId)
+    return (
+      <PageScaffold title="Staff" description="Staff is unavailable without an active shop." />
+    );
   return (
     <PageScaffold
-      eyebrow="Workforce"
       title="Staff"
-      description="Manage staff profiles, Operations access, schedules, attendance, leave and recorded pay."
+      className="admin-staff-page"
       primaryAction={
-        canManage ? (
+        !owners && canManage ? (
           <button
             className="admin-primary-button"
             type="button"
-            disabled={
-              Boolean(createdEmployeeId && !newEmployeeName.trim()) &&
-              (staff.detailQuery.isLoading || staff.detailQuery.isError)
-            }
-            onClick={() => {
-              if (createdEmployeeId && !newEmployeeName.trim()) {
-                const pending = staff.detailQuery.data;
-                if (!pending || pending.id !== createdEmployeeId) {
-                  setOnboardingError('Saved employee could not be verified. Reload and retry.');
-                  return;
-                }
-                setNewEmployeeName(pending.displayName);
-                setNewEmployeePhone(pending.phone ?? '');
-                setNewEmployeeHireDate(pending.hireDate ?? '');
-                setNewEmployeeNotes(pending.notes ?? '');
-                const linked = pending.assignments
-                  .filter((assignment) => assignment.assigned)
-                  .map((assignment) => assignment.shopId);
-                setOnboardingShopIds([...new Set([shopId, ...linked])]);
-                setAssignedShopIds(linked.filter((id) => id !== shopId));
-                setCompensationConfigured(pending.compensation.length > 0);
-                setNewEmployeeRate('');
-                setNewEmployeeEffectiveFrom('');
-                setInitialShiftStartsAt('');
-                setInitialShiftEndsAt('');
-                setInitialShiftBreakMinutes('');
-                setInitialShiftCreated(false);
-                setEmployeePinApplied(false);
-                setSetupAdminPin('');
-                setNewEmployeePin('');
-                setConfirmEmployeePin('');
-                setNewEmployeePinCommandId(crypto.randomUUID());
-                setOnboardingError(null);
-                setOnboardingStep('employment');
-                setCreateOpen(true);
-                return;
-              }
-              if (createdEmployeeId) {
-                setOnboardingStep('review');
-                setOnboardingError(null);
-                setCreateOpen(true);
-                return;
-              }
-              setOnboardingStep('identity');
-              setNewEmployeeRole('STAFF');
-              setNewEmployeePermissionOverrides({});
-              setOnboardingShopIds([shopId]);
-              setAssignedShopIds([]);
-              setInitialShiftStartsAt('');
-              setInitialShiftEndsAt('');
-              setInitialShiftBreakMinutes('');
-              setInitialShiftCreated(false);
-              setOnboardingError(null);
-              setCreateOpen(true);
-            }}
+            disabled={busy}
+            onClick={() => void openCreate()}
           >
-            {createdEmployeeId && !newEmployeeName.trim()
-              ? 'Complete employee setup'
-              : 'Add employee'}
+            {pendingId ? 'Complete employee setup' : 'Add Employee'}
           </button>
         ) : undefined
       }
     >
-      {actionError && !createOpen ? <p role="alert">{actionError}</p> : null}
-      {approvalNotice ? <p role="status">{approvalNotice}</p> : null}
-
-      {staff.workspaceQuery.isSuccess ? (
-        <AdminMetricStrip
-          className="admin-staff-summary"
-          label="Staff summary"
-          metrics={staffSummaryMetrics(
-            rows,
-            shopId,
-            staff.workspaceQuery.data.employees.nextCursor === null,
-            staff.workspaceQuery.data.pendingLeaveCount ?? null,
-          )}
-        />
+      {notice ? (
+        <p role="status" className="admin-staff-notice">
+          {notice}
+        </p>
       ) : null}
-
-      <div
-        className={
-          selectedId
-            ? 'admin-staff-workspace admin-staff-workspace--inspecting'
-            : 'admin-staff-workspace'
-        }
-      >
-        <ResponsiveMasterDetail
-          {...staffPanel}
-          listLabel="Employees"
-          detailLabel="Employee detail"
-          detailActive={selectedId !== null}
-          backHref="/staff"
-          list={
-            <div className="admin-staff-list-stack">
-              {principal.role === 'OWNER' ? (
-                <OwnerProfiles
-                  key={`${principal.businessId}:${principal.employeeId}`}
-                  principal={principal}
-                  shopId={shopId}
-                />
-              ) : null}
-              <div className="admin-record-list">
-                <div className="admin-staff-directory__toolbar">
-                  <strong>Team directory</strong>
-                  <span>Select an employee to view their workspace</span>
-                  <input
-                    type="search"
-                    aria-label="Search employees (loaded results)"
-                    placeholder="Search name, role or phone..."
-                    value={employeeSearch}
-                    onChange={(event) => setEmployeeSearch(event.currentTarget.value)}
-                  />
-                  <div className="admin-staff-directory__filters">
-                    <label>
-                      <span>Role</span>
-                      <select
-                        aria-label="Role (loaded results)"
-                        value={roleFilter}
-                        onChange={(event) => setRoleFilter(event.currentTarget.value)}
-                      >
-                        <option value="all">All roles</option>
-                        <option value="OWNER">Owner</option>
-                        <option value="ADMIN">Administrator</option>
-                        <option value="MANAGER">Manager</option>
-                        <option value="STAFF">Staff</option>
-                      </select>
-                    </label>
-                    <label>
-                      <span>Status</span>
-                      <select
-                        aria-label="Status (loaded results)"
-                        value={statusFilter}
-                        onChange={(event) => setStatusFilter(event.currentTarget.value)}
-                      >
-                        <option value="all">All statuses</option>
-                        <option value="active">Active</option>
-                        <option value="suspended">Suspended</option>
-                      </select>
-                    </label>
-                  </div>
-                  {hasMoreStaff ? <p>Loaded results only</p> : null}
-                </div>
-                {staff.workspaceQuery.isLoading ? <LoadingState title="Loading staff" /> : null}
-                {staff.workspaceQuery.isError ? (
-                  <ErrorState
-                    title="Staff could not be loaded"
-                    action={
-                      <button
-                        className="admin-secondary-button"
-                        type="button"
-                        onClick={() => void staff.workspaceQuery.refetch()}
-                      >
-                        Retry
-                      </button>
-                    }
-                  />
-                ) : null}
-                {rows.length === 0 &&
-                !staff.workspaceQuery.isLoading &&
-                !staff.workspaceQuery.isError ? (
-                  <EmptyState
-                    title="No employees assigned to this shop"
-                    description="Add or assign a staff profile to begin."
-                  />
-                ) : null}
-                {visibleRows.length === 0 && rows.length > 0 && !staff.workspaceQuery.isLoading ? (
-                  <EmptyState
-                    title="No employees match search"
-                    description="Try another name, role or phone from the loaded staff."
-                  />
-                ) : null}
-                {visibleRows.map((employee) => (
-                  <button
-                    className={
-                      employee.id === selectedId
-                        ? 'admin-record-row admin-record-row--button is-selected'
-                        : 'admin-record-row admin-record-row--button'
-                    }
-                    aria-current={employee.id === selectedId ? 'true' : undefined}
-                    key={employee.id}
-                    type="button"
-                    onClick={() => navigate(detailPath('/staff', employee.id))}
-                  >
-                    <span className="admin-staff-person">
-                      <span className="admin-staff-person__avatar" aria-hidden="true">
-                        {employeeInitials(employee.displayName)}
-                      </span>
-                      <span className="admin-staff-person__text">
-                        <strong>{employee.displayName}</strong>
-                        <small>
-                          {roleLabel(employee.role)} · {employee.shopIds.length} shop
-                          {employee.shopIds.length === 1 ? '' : 's'}
-                        </small>
-                      </span>
-                    </span>
-                    <span className="admin-staff-row__states">
-                      <span className="admin-staff-status-chip" data-active={employee.active}>
-                        {employee.active ? 'Active' : 'Suspended'}
-                      </span>
-                      {!employee.pinConfigured && employee.active ? (
-                        <span
-                          className="admin-staff-row__setup"
-                          title="Employee PIN is required for sign in"
+      <AdminTabs<'employees' | 'owners'>
+        label="Staff workspace"
+        value={owners ? 'owners' : 'employees'}
+        onChange={(next) => navigate(next === 'owners' ? '/staff/owners' : '/staff')}
+        tabs={[
+          {
+            id: 'employees',
+            label: 'Employees',
+            content: (
+              <ResponsiveMasterDetail
+                {...panel}
+                className="admin-staff-master-detail"
+                listLabel="Employees"
+                detailLabel="Employee detail"
+                detailActive={selectedId !== null}
+                backHref="/staff"
+                list={
+                  <section className="admin-staff-directory" aria-label="Employees">
+                    <div className="admin-staff-directory__toolbar">
+                      <label className="admin-field">
+                        <span className="sr-only">Search employees</span>
+                        <input
+                          type="search"
+                          placeholder="Search employees"
+                          value={filter}
+                          onChange={(e) => setFilter(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    {staff.workspaceQuery.isLoading ? (
+                      <LoadingState title="Loading employees" />
+                    ) : staff.workspaceQuery.isError ? (
+                      <ErrorState
+                        title="Employees could not be loaded"
+                        action={
+                          <button
+                            className="admin-secondary-button"
+                            onClick={() => void staff.workspaceQuery.refetch()}
+                          >
+                            Retry
+                          </button>
+                        }
+                      />
+                    ) : visible.length === 0 ? (
+                      <EmptyState
+                        title="No employees"
+                        description={filter ? 'Try another name.' : 'Add your first employee.'}
+                      />
+                    ) : (
+                      <ul className="admin-staff-list">
+                        {visible.map((employee) => (
+                          <li key={employee.id}>
+                            <button
+                              className={
+                                employee.id === selectedId
+                                  ? 'admin-staff-employee-row is-selected'
+                                  : 'admin-staff-employee-row'
+                              }
+                              type="button"
+                              onClick={() => navigate(detailPath('/staff', employee.id))}
+                            >
+                              <span className="admin-staff-avatar" aria-hidden="true">
+                                {employee.displayName
+                                  .split(/\s+/)
+                                  .slice(0, 2)
+                                  .map((p) => p[0])
+                                  .join('')
+                                  .toUpperCase()}
+                              </span>
+                              <span className="admin-staff-row-main">
+                                <strong>{employee.displayName}</strong>
+                                {employee.phone ? <small>{employee.phone}</small> : null}
+                              </span>
+                              <span className="admin-staff-status">
+                                {!employee.active
+                                  ? 'Inactive'
+                                  : !employee.pinConfigured
+                                    ? 'PIN required'
+                                    : 'Active'}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {staff.workspaceQuery.data?.employees.nextCursor ? (
+                      <p className="admin-staff-muted">
+                        Showing loaded employees. Additional records exist.
+                      </p>
+                    ) : null}
+                  </section>
+                }
+                detail={
+                  staff.detailQuery.isLoading ? (
+                    <LoadingState title="Loading employee" />
+                  ) : staff.detailQuery.isError ? (
+                    <ErrorState
+                      title="Employee unavailable"
+                      action={
+                        <button
+                          className="admin-secondary-button"
+                          onClick={() => void staff.detailQuery.refetch()}
                         >
-                          PIN required
-                        </span>
-                      ) : null}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          }
-          detail={
-            staff.detailQuery.isLoading ? (
-              <LoadingState title="Loading employee" />
-            ) : staff.detailQuery.isError ? (
-              <ErrorState
-                title="Employee unavailable"
-                description="This employee may not exist or may not be available in your current shop scope."
+                          Retry
+                        </button>
+                      }
+                    />
+                  ) : detail ? (
+                    <EmployeeDetailPage
+                      key={detail.id}
+                      employee={detail}
+                      section={section}
+                      onSectionChange={(next) =>
+                        navigate(
+                          `${detailPath('/staff', detail.id)}${next === 'profile' ? '' : `?section=${next}`}`,
+                        )
+                      }
+                      shopId={shopId}
+                      canManage={canManage}
+                      canPay={canPay}
+                      financeAccounts={staff.workspaceQuery.data?.financeAccounts ?? []}
+                      onVerifiedCommand={verified}
+                      onSensitiveCommand={verifiedSensitive}
+                    />
+                  ) : (
+                    <EmptyState title="Employee unavailable" />
+                  )
+                }
               />
-            ) : detail ? (
-              <EmployeeDetailPage
-                key={`${detail.id}:${shopId}`}
-                employee={detail}
-                section={selectedSection}
-                onSectionChange={(section) => {
-                  if (!selectedId) return;
-                  const path = detailPath('/staff', selectedId);
-                  navigate(section === 'profile' ? path : `${path}?section=${section}`);
-                }}
-                shopId={shopId}
-                canManage={canManage}
-                canProvisionWorker={canProvisionWorker}
-                canPay={canPay}
-                financeAccounts={staff.workspaceQuery.data?.financeAccounts ?? []}
-                workers={staff.workspaceQuery.data?.workers ?? []}
-                shops={shopChoices}
-                onCommand={execute}
-                onVerifiedScheduleCommand={(command) => staff.command.mutateAsync(command)}
-                onVerifiedStaffCommand={(command) => staff.command.mutateAsync(command)}
-                onSensitiveCommand={executeSensitive}
-              />
-            ) : (
-              <EmptyState
-                title="Employee unavailable"
-                description="Choose another employee from the list."
-              />
-            )
+            ),
+          },
+          {
+            id: 'owners',
+            label: 'Owners',
+            content: <OwnerProfiles principal={principal} shopId={shopId} />,
+          },
+        ]}
+      />
+      <AdminDialog
+        open={createOpen}
+        variant="sheet"
+        title={pendingId ? 'Complete employee setup' : 'Add Employee'}
+        onOpenChange={(open) => {
+          if (!open && !busy) {
+            setCreateOpen(false);
+            setPin('');
+            setConfirmPin('');
+            setActorPin('');
+            if (!pendingId) clearCreate();
           }
-          emptyDetail={
-            <EmptyState
-              title="Select an employee"
-              description="Review profile, schedule, attendance, leave, pay and permissions."
-            />
-          }
-        />
-      </div>
-
-      {canManage ? (
-        <AdminDialog
-          open={createOpen}
-          variant="sheet"
-          title="Add employee"
-          description="Add the employee, assign shops and set their PIN. They can sign in on any browser after setup."
-          onOpenChange={(open) => {
-            if (!onboardingBusy && !staff.command.isPending) setCreateOpen(open);
+        }}
+      >
+        <form
+          className="admin-staff-employee-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create();
           }}
         >
-          <form
-            className="admin-form-grid"
-            onSubmit={(event) => {
-              event.preventDefault();
-              advanceOnboarding();
-            }}
-          >
-            <nav className="admin-staff-onboarding-steps" aria-label="Employee onboarding steps">
-              {(['identity', 'shops', 'employment', 'review'] as const).map((step, index) => (
-                <span key={step} aria-current={onboardingStep === step ? 'step' : undefined}>
-                  {index + 1}. {step.charAt(0).toUpperCase() + step.slice(1)}
-                </span>
-              ))}
-            </nav>
-            {onboardingStep === 'identity' ? (
-              <>
-                <h3>Identity</h3>
-                <label className="admin-field">
-                  <span>Name</span>
-                  <input
-                    autoFocus
-                    value={newEmployeeName}
-                    disabled={Boolean(createdEmployeeId)}
-                    onChange={(event) => setNewEmployeeName(event.target.value)}
-                    required
-                  />
-                </label>
-                <label className="admin-field">
-                  <span>Phone</span>
-                  <input
-                    value={newEmployeePhone}
-                    disabled={Boolean(createdEmployeeId)}
-                    onChange={(event) => setNewEmployeePhone(event.target.value)}
-                  />
-                </label>
-                <label className="admin-field">
-                  <span>Hire date</span>
-                  <input
-                    type="date"
-                    value={newEmployeeHireDate}
-                    disabled={Boolean(createdEmployeeId)}
-                    onChange={(event) => setNewEmployeeHireDate(event.currentTarget.value)}
-                  />
-                </label>
-                <label className="admin-field">
-                  <span>Internal notes</span>
-                  <textarea
-                    maxLength={2000}
-                    value={newEmployeeNotes}
-                    disabled={Boolean(createdEmployeeId)}
-                    onChange={(event) => setNewEmployeeNotes(event.currentTarget.value)}
-                  />
-                </label>
-                <p>
-                  New employees start as Staff. Any selected elevated role is applied through a
-                  protected command during the same Save.
-                </p>
-              </>
-            ) : null}
-            {onboardingStep === 'shops' ? (
-              <fieldset className="admin-staff-onboarding-shops">
-                <legend>Select assigned shops</legend>
-                <p>Only shops in your authorized scope are available.</p>
-                {onboardingShops.map((shop) => (
-                  <label key={shop.id}>
+          <label className="admin-field">
+            <span>Name</span>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Employee name"
+              disabled={busy || !!pendingId}
+              required
+            />
+          </label>
+          <label className="admin-field">
+            <span>Phone (optional)</span>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Phone number"
+              disabled={busy || !!pendingId}
+            />
+          </label>
+          {!completed.pin.current ? (
+            <>
+              <label className="admin-field">
+                <span>Employee PIN</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  maxLength={12}
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="4–12 digits"
+                  disabled={busy}
+                  required
+                />
+              </label>
+              <label className="admin-field">
+                <span>Confirm PIN</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  maxLength={12}
+                  value={confirmPin}
+                  onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                  disabled={busy}
+                  required
+                />
+              </label>
+              {confirmPin && pin !== confirmPin ? <p role="alert">PINs do not match.</p> : null}
+            </>
+          ) : null}
+          {!completed.pay.current ? (
+            <>
+              <fieldset className="admin-staff-pay-type">
+                <legend>Pay type</legend>
+                {(['HOURLY', 'PER_SHIFT'] as const).map((type) => (
+                  <label key={type}>
                     <input
-                      type="checkbox"
-                      checked={onboardingShopIds.includes(shop.id)}
-                      disabled={onboardingBusy || shop.id === shopId || Boolean(createdEmployeeId)}
-                      onChange={(event) => {
-                        const checked = event.currentTarget.checked;
-                        setOnboardingShopIds((current) =>
-                          checked
-                            ? [...new Set([...current, shop.id])]
-                            : current.filter((id) => id !== shop.id),
-                        );
-                      }}
+                      type="radio"
+                      name="pay-type"
+                      checked={payType === type}
+                      onChange={() => setPayType(type)}
+                      disabled={busy}
                     />
-                    {shop.name}
+                    {type === 'HOURLY' ? 'Hourly' : 'Per shift'}
                   </label>
                 ))}
-                {onboardingShops.length === 0 ? <p>Current shop only.</p> : null}
               </fieldset>
-            ) : null}
-            {onboardingStep === 'employment' ? (
-              <>
-                <h3>Employment setup</h3>
-                <p>Compensation is optional here and can be configured later in the Pay tab.</p>
-                <label className="admin-field">
-                  <span>Compensation type</span>
-                  <select
-                    value={newEmployeeCompensationType}
-                    disabled={Boolean(createdEmployeeId && compensationConfigured)}
-                    onChange={(event) =>
-                      setNewEmployeeCompensationType(event.target.value as 'MONTHLY' | 'HOURLY')
-                    }
-                  >
-                    <option value="MONTHLY">Monthly</option>
-                    <option value="HOURLY">Hourly</option>
-                  </select>
-                </label>
-                <label className="admin-field">
-                  <span>Rate (EGP, optional)</span>
-                  <input
-                    inputMode="decimal"
-                    value={newEmployeeRate}
-                    placeholder="0.00"
-                    disabled={Boolean(createdEmployeeId && compensationConfigured)}
-                    onChange={(event) => setNewEmployeeRate(event.target.value)}
-                  />
-                </label>
-                <label className="admin-field">
-                  <span>Effective from</span>
-                  <input
-                    type="date"
-                    value={newEmployeeEffectiveFrom}
-                    disabled={Boolean(createdEmployeeId && compensationConfigured)}
-                    onChange={(event) => setNewEmployeeEffectiveFrom(event.target.value)}
-                  />
-                </label>
-                <fieldset className="admin-staff-onboarding-shops">
-                  <legend>Initial shift (optional)</legend>
-                  <p>Schedule the first shift in Cairo local time during Add employee.</p>
-                  <label className="admin-field">
-                    <span>Initial shift starts</span>
-                    <input
-                      type="datetime-local"
-                      value={initialShiftStartsAt}
-                      disabled={Boolean(createdEmployeeId && initialShiftCreated)}
-                      onChange={(event) => setInitialShiftStartsAt(event.currentTarget.value)}
-                    />
-                  </label>
-                  <label className="admin-field">
-                    <span>Initial shift ends</span>
-                    <input
-                      type="datetime-local"
-                      value={initialShiftEndsAt}
-                      disabled={Boolean(createdEmployeeId && initialShiftCreated)}
-                      onChange={(event) => setInitialShiftEndsAt(event.currentTarget.value)}
-                    />
-                  </label>
-                  <label className="admin-field">
-                    <span>Initial shift break minutes</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={initialShiftBreakMinutes}
-                      placeholder="0"
-                      disabled={Boolean(createdEmployeeId && initialShiftCreated)}
-                      onChange={(event) => setInitialShiftBreakMinutes(event.currentTarget.value)}
-                    />
-                  </label>
-                </fieldset>
-                <section
-                  className="admin-staff-onboarding-security"
-                  aria-label="Operations access setup"
-                >
-                  <h3>Operations access — ready on save</h3>
-                  <p>
-                    Set the employee PIN now. Your Admin PIN confirms secure setup; neither PIN is
-                    stored in browser storage.
-                  </p>
-                  <label className="admin-field">
-                    <span>Employee Operations PIN</span>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="new-password"
-                      minLength={4}
-                      maxLength={12}
-                      value={newEmployeePin}
-                      onChange={(event) => {
-                        setNewEmployeePin(event.target.value);
-                        setEmployeePinApplied(false);
-                        setNewEmployeePinCommandId(crypto.randomUUID());
-                      }}
-                      required
-                    />
-                  </label>
-                  <label className="admin-field">
-                    <span>Confirm Operations PIN</span>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="new-password"
-                      minLength={4}
-                      maxLength={12}
-                      value={confirmEmployeePin}
-                      onChange={(event) => setConfirmEmployeePin(event.target.value)}
-                      required
-                    />
-                  </label>
-                  <label className="admin-field">
-                    <span>Admin PIN for employee setup</span>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      minLength={4}
-                      maxLength={12}
-                      value={setupAdminPin}
-                      onChange={(event) => setSetupAdminPin(event.target.value)}
-                      required
-                    />
-                  </label>
-                  {!canProvisionWorker ? (
-                    <p role="alert">
-                      An Owner or Admin must create employees who can immediately log in to
-                      Operations.
-                    </p>
-                  ) : null}
-                </section>
-                {canProvisionWorker ? (
-                  <fieldset className="admin-staff-onboarding-access">
-                    <legend>Role and module access</legend>
-                    <label className="admin-field">
-                      <span>Employee role</span>
-                      <select
-                        value={newEmployeeRole}
-                        onChange={(event) =>
-                          setNewEmployeeRole(
-                            event.currentTarget.value as 'STAFF' | 'MANAGER' | 'ADMIN',
-                          )
-                        }
-                      >
-                        <option value="STAFF">Staff</option>
-                        <option value="MANAGER">Manager</option>
-                        <option value="ADMIN">Administrator</option>
-                      </select>
-                    </label>
-                    <details>
-                      <summary>Customize module permissions</summary>
-                      <div className="admin-staff-onboarding-permissions">
-                        {EDITABLE_ADMIN_PERMISSIONS.map((permission) => {
-                          const [module = 'Other', action = 'View'] = permission.split('.');
-                          return (
-                            <label className="admin-field" key={permission}>
-                              <span>
-                                {module.charAt(0).toUpperCase() + module.slice(1)} ·{' '}
-                                {(action ?? '')
-                                  .replaceAll('_', ' ')
-                                  .replace(/^./, (c) => c.toUpperCase())}
-                              </span>
-                              <select
-                                value={newEmployeePermissionOverrides[permission] ?? 'INHERIT'}
-                                onChange={(event) => {
-                                  const effect = event.currentTarget.value;
-                                  setNewEmployeePermissionOverrides((current) => {
-                                    const next = { ...current };
-                                    if (effect === 'INHERIT') delete next[permission];
-                                    else next[permission] = effect as 'ALLOW' | 'DENY';
-                                    return next;
-                                  });
-                                }}
-                              >
-                                <option value="INHERIT">Role default</option>
-                                <option value="ALLOW">Allowed</option>
-                                <option value="DENY">Not allowed</option>
-                              </select>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </details>
-                    <p>
-                      Your own Admin PIN confirms role and permission changes. Save completes when
-                      access is confirmed.
-                    </p>
-                  </fieldset>
-                ) : null}
-              </>
-            ) : null}
-            {onboardingStep === 'review' ? (
-              <section
-                className="admin-staff-onboarding-review"
-                aria-label="Employee onboarding review"
-              >
-                <h3>Review employee setup</h3>
-                <p>
-                  <strong>{newEmployeeName.trim()}</strong> · {newEmployeeRole}
-                </p>
-                <p>{newEmployeePhone.trim() || 'No phone provided'}</p>
-                <p>{newEmployeeHireDate || 'Hire date not provided'}</p>
-                <p>
-                  Assigned shops:{' '}
-                  {onboardingShopIds
-                    .map(
-                      (id) =>
-                        onboardingShops.find((shop) => shop.id === id)?.name ?? 'Current shop',
-                    )
-                    .join(', ')}
-                </p>
-                <p>
-                  {newEmployeeRate.trim()
-                    ? 'Compensation will be recorded using the selected rate and effective date.'
-                    : 'Compensation will be configured later.'}
-                </p>
-                <p>
-                  Initial shift:{' '}
-                  {initialShiftStartsAt && initialShiftEndsAt
-                    ? 'Scheduled within this Save'
-                    : 'No initial shift requested'}
-                  .
-                </p>
-                <p>
-                  Operations access will be ready in all selected shops after the employee PIN is
-                  verified and workers are provisioned. If setup fails, save remains incomplete and
-                  the draft can be resumed without creating a second employee.
-                </p>
-                <p>
-                  Requested role: {newEmployeeRole}. Explicit module permissions:{' '}
-                  {Object.keys(newEmployeePermissionOverrides).length}. These changes are confirmed
-                  against the server before Save finishes.
-                </p>
-                {createdEmployeeId ? (
-                  <p>
-                    Profile created. Resume remaining setup without creating a duplicate employee.
-                  </p>
-                ) : null}
-              </section>
-            ) : null}
-            {onboardingError || staff.command.isError ? (
-              <p role="alert">{onboardingError ?? readableError(staff.command.error)}</p>
-            ) : null}
-            <div className="admin-inline-actions">
-              <button
-                className="admin-secondary-button"
-                type="button"
-                disabled={onboardingBusy}
-                onClick={() => setCreateOpen(false)}
-              >
-                Cancel
-              </button>
-              {onboardingStep !== 'identity' ? (
-                <button
-                  className="admin-secondary-button"
-                  type="button"
-                  disabled={onboardingBusy || Boolean(createdEmployeeId)}
-                  onClick={() =>
-                    setOnboardingStep(
-                      onboardingStep === 'review'
-                        ? 'employment'
-                        : onboardingStep === 'employment'
-                          ? 'shops'
-                          : 'identity',
-                    )
-                  }
-                >
-                  Back
-                </button>
-              ) : null}
-              <button
-                className="admin-primary-button"
-                type="submit"
-                disabled={
-                  onboardingBusy || (onboardingStep === 'identity' && !newEmployeeName.trim())
-                }
-              >
-                {onboardingStep === 'review'
-                  ? onboardingBusy
-                    ? 'Saving…'
-                    : 'Save employee & enable Operations'
-                  : 'Continue'}
-              </button>
-            </div>
-          </form>
-        </AdminDialog>
-      ) : null}
+              <label className="admin-field">
+                <span>Rate (EGP {payType === 'HOURLY' ? '/ hour' : '/ shift'})</span>
+                <input
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value)}
+                  placeholder="Amount"
+                  disabled={busy}
+                  required
+                />
+              </label>
+              <label className="admin-field">
+                <span>Pay day of month</span>
+                <input
+                  inputMode="numeric"
+                  value={payDay}
+                  onChange={(e) => setPayDay(e.target.value)}
+                  placeholder="1–31"
+                  disabled={busy}
+                  required
+                />
+              </label>
+            </>
+          ) : null}
+          {!completed.pin.current ? (
+            <label className="admin-field">
+              <span>Your Admin PIN</span>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                maxLength={12}
+                value={actorPin}
+                onChange={(e) => setActorPin(e.target.value.replace(/\D/g, ''))}
+                placeholder="Confirm your PIN"
+                disabled={busy}
+                required
+              />
+            </label>
+          ) : null}
+          {error ? <p role="alert">{error}</p> : null}
+          <div className="admin-dialog__actions">
+            <button
+              className="admin-secondary-button"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setCreateOpen(false);
+                setPin('');
+                setConfirmPin('');
+                setActorPin('');
+              }}
+            >
+              Cancel
+            </button>
+            <button className="admin-primary-button" type="submit" disabled={!valid || busy}>
+              {busy ? 'Saving…' : pendingId ? 'Complete setup' : 'Add Employee'}
+            </button>
+          </div>
+        </form>
+      </AdminDialog>
     </PageScaffold>
   );
 }

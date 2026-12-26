@@ -45,6 +45,8 @@ jobs:
         run: node scripts/test-admin-first-operations-worker-provision-postgres.mjs
       - name: Verify Admin and Operations share the canonical worker PIN verifier
         run: node scripts/test-admin-worker-pin-compatibility.mjs
+      - name: Verify actual attendance, monthly payroll and salary posting
+        run: node scripts/test-admin-workforce-monthly-payroll-postgres.mjs
 
   tenant-scope:
     name: Staff PIN command tenant isolation PostgreSQL

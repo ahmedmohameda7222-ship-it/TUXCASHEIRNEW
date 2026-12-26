@@ -590,6 +590,7 @@ for (const fixture of [
   'admin_inventory_delete.sql',
   'admin_catalog_delete.sql',
   'admin_owner_profiles.sql',
+  'admin_owner_credentials.sql',
   'admin_inventory_units.sql',
   'admin_inventory_free_text_reasons.sql',
   'admin_client_table_grants.sql',

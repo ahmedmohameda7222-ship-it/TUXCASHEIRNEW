@@ -76,7 +76,7 @@ const movementLabels: Readonly<Record<string, string>> = {
   BANK_FEE: 'Bank fee',
   OWNER_CONTRIBUTION: 'Owner contribution',
   OWNER_WITHDRAWAL: 'Owner withdrawal',
-  STAFF_PAYMENT: 'Staff payment',
+  STAFF_PAYMENT: 'Employee salary',
   ADJUSTMENT: 'Adjustment',
 };
 

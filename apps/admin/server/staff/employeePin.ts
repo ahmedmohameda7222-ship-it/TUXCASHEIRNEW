@@ -4,6 +4,7 @@ export type EmployeeCredentialState = {
   readonly businessId: string;
   readonly employeeId: string;
   readonly active: boolean;
+  readonly role: string;
   readonly credentialVersion: number;
 };
 
@@ -117,6 +118,7 @@ export async function prepareEmployeePinChange(
     return { ok: false, code: 'employee_not_found' };
   }
   if (!state.active) return { ok: false, code: 'employee_inactive' };
+  if (state.role === 'OWNER') return { ok: false, code: 'owner_pin_change_forbidden' };
 
   if (
     await store.hasEmployeeLookupCollision({

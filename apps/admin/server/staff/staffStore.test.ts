@@ -102,6 +102,121 @@ describe('staffStore', () => {
     });
   });
 
+  it('writes rate and payday together through the versioned compensation RPC', async () => {
+    const rpc = vi.fn(async () => ({ ok: true, version: 2 }));
+    const store = createSupabaseStaffStore({ rpc } as unknown as AdminSupabaseClient);
+    const result = await store.setCompensation({
+      actorEmployeeId: EMPLOYEE_ID,
+      employeeId: EMPLOYEE_ID,
+      shopId: SHOP_ID,
+      commandId: 'monthly-pay-config',
+      compensationType: 'PER_SHIFT',
+      rateMinor: 22000,
+      effectiveFrom: '2026-02-01',
+      paydayOfMonth: 25,
+    });
+    expect(result).toMatchObject({ ok: true, version: 2 });
+    expect(rpc).toHaveBeenCalledWith('set_employee_compensation_v2', {
+      p_actor_employee_id: EMPLOYEE_ID,
+      p_employee_id: EMPLOYEE_ID,
+      p_shop_id: SHOP_ID,
+      p_command_id: 'monthly-pay-config',
+      p_compensation_type: 'PER_SHIFT',
+      p_rate_minor: 22000,
+      p_effective_from: '2026-02-01',
+      p_payday_of_month: 25,
+    });
+  });
+
+  it('reads canonical business-day identity, actual timestamps and payday without schedule deductions', async () => {
+    const select = vi.fn(async (table: string) => {
+      if (table === 'business_employees') return [employeeRow()];
+      if (table === 'employee_shop_assignments')
+        return [{ employee_id: EMPLOYEE_ID, shop_id: SHOP_ID }];
+      if (table === 'employee_compensation')
+        return [
+          {
+            id: 'comp',
+            employee_id: EMPLOYEE_ID,
+            compensation_type: 'PER_SHIFT',
+            rate_minor: '12000',
+            payday_of_month: 31,
+            effective_from: '2026-02-01',
+            version: 2,
+            created_at: '2026-02-01',
+          },
+        ];
+      if (table === 'attendance_events')
+        return ['SESSION_START', 'SESSION_END'].map((event_type, i) => ({
+          id: `event-${i}`,
+          employee_id: EMPLOYEE_ID,
+          shop_id: SHOP_ID,
+          worker_id: WORKER_ID,
+          worker_session_id: 'session',
+          event_type,
+          occurred_at: i ? '2026-02-28T23:00:00Z' : '2026-02-28T21:00:00Z',
+          created_at: '2026-02-28',
+          session: { business_day_id: 'day', day: { started_at: '2026-02-28T18:00:00Z' } },
+        }));
+      return [];
+    });
+    const store = createSupabaseStaffStore({ select } as unknown as AdminSupabaseClient);
+    const detail = await store.loadEmployeeDetail({
+      employeeId: EMPLOYEE_ID,
+      shopId: SHOP_ID,
+      businessId: BUSINESS_ID,
+      visibleShopIds: [SHOP_ID],
+    });
+    expect(detail?.compensation[0]).toMatchObject({
+      compensationType: 'PER_SHIFT',
+      paydayOfMonth: 31,
+    });
+    expect(detail?.attendanceSummaries[0]).toMatchObject({
+      businessDayId: 'day',
+      businessDayStartedAt: '2026-02-28T18:00:00Z',
+      workerSessionId: 'session',
+      actualWorkedMinutes: 120,
+    });
+  });
+
+  it('does not count the same immutable payment twice if a concurrent page shifts', async () => {
+    const payment = (id: string) => ({
+      id,
+      employee_id: EMPLOYEE_ID,
+      shop_id: SHOP_ID,
+      pay_period_start: '2026-02-01',
+      pay_period_end: '2026-02-28',
+      expected_amount_minor: 20000,
+      paid_amount_minor: 5000,
+      finance_account_id: 'account',
+      finance_movement_id: `movement-${id}`,
+      payment_date: '2026-02-28',
+      note: null,
+      reference: null,
+      actor_employee_id: EMPLOYEE_ID,
+      created_at: '2026-02-28T15:00:00Z',
+    });
+    const page = Array.from({ length: 1000 }, (_, i) => payment(`payment-${i}`));
+    const select = vi.fn(async (table: string, q: URLSearchParams) => {
+      if (table === 'business_employees') return [employeeRow()];
+      if (table === 'employee_shop_assignments')
+        return [{ employee_id: EMPLOYEE_ID, shop_id: SHOP_ID }];
+      if (table === 'staff_payment_records')
+        return q.get('offset') === '0' ? page : [page[999], payment('payment-new')];
+      return [];
+    });
+    const result = await createSupabaseStaffStore({
+      select,
+    } as unknown as AdminSupabaseClient).loadEmployeeDetail({
+      employeeId: EMPLOYEE_ID,
+      shopId: SHOP_ID,
+      businessId: BUSINESS_ID,
+      visibleShopIds: [SHOP_ID],
+    });
+    expect(result?.payments).toHaveLength(1001);
+    expect(new Set(result?.payments.map((payment) => payment.id)).size).toBe(1001);
+  });
+
   it('exposes only active finance accounts compatible with the current business/shop scope', async () => {
     const select = vi.fn(async (table: string, params: URLSearchParams) => {
       if (table === 'business_employees') return [employeeRow()];

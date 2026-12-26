@@ -27,7 +27,7 @@ export function ShopSwitcher() {
       .map((shop) => [shop.id, shop]),
   );
   const activeIds = activeShopIds(principal);
-  if (activeIds.length === 0 || (activeIds.length <= 1 && principal.role !== 'OWNER')) return null;
+  if (activeIds.length <= 1) return null;
 
   return (
     <>

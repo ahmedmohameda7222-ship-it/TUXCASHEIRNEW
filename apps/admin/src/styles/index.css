@@ -344,10 +344,24 @@ select {
   font-size: 13px;
 }
 @media (max-width: 767px) {
-  .admin-shell:has(.admin-orders-master-detail[data-detail-active='true']) .admin-mobile-tabs {
+  .admin-shell:has(
+      :is(
+        .admin-orders-master-detail,
+        .admin-staff-master-detail,
+        .admin-customers-master-detail
+      )[data-detail-active='true']
+    )
+    .admin-mobile-tabs {
     display: none;
   }
-  .admin-shell:has(.admin-orders-master-detail[data-detail-active='true']) .admin-shell__content {
+  .admin-shell:has(
+      :is(
+        .admin-orders-master-detail,
+        .admin-staff-master-detail,
+        .admin-customers-master-detail
+      )[data-detail-active='true']
+    )
+    .admin-shell__content {
     padding-bottom: calc(20px + env(safe-area-inset-bottom));
   }
 }

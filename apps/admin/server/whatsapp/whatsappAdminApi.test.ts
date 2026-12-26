@@ -24,6 +24,7 @@ const context: AdminSessionContext = {
     display_name: 'Owner',
     role: 'OWNER',
     pin_hash: null,
+    credential_version: 1,
     active: true,
   },
   session: {
@@ -34,6 +35,7 @@ const context: AdminSessionContext = {
     expires_at: '2026-12-01T00:00:00Z',
     revoked_at: null,
     reauthenticated_at: null,
+    credential_version: 1,
   },
 };
 

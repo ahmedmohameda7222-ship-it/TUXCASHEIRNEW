@@ -115,7 +115,7 @@ export function ExpensesPage() {
     <PageScaffold
       eyebrow="Finance"
       title="Expenses"
-      description="Record business expenses against the canonical ledger. Staff payments remain separate source events."
+      description="Recorded business expenses and employee salaries."
       primaryAction={
         canPost ? (
           <button

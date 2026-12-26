@@ -37,12 +37,39 @@ const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const isoTimestampSchema = z.string().datetime({ offset: true });
 const nullableTextSchema = z.string().trim().max(500).nullable();
 const roleSchema = z.enum(['OWNER', 'ADMIN', 'MANAGER', 'STAFF']);
-const compensationTypeSchema = z.enum(['HOURLY', 'MONTHLY']);
+const compensationTypeSchema = z.enum(['HOURLY', 'PER_SHIFT', 'MONTHLY']);
 const leaveTypeSchema = z.enum(['VACATION', 'SICK', 'UNPAID', 'OTHER']);
 const permissionSchema = z.custom<AdminPermission>(
   (value) => typeof value === 'string' && isAdminPermission(value),
   'invalid_admin_permission',
 );
+
+export const staffCompensationCommandSchema = z
+  .object({
+    type: z.literal('compensation.set'),
+    employeeId: uuidSchema,
+    shopId: uuidSchema,
+    compensationType: compensationTypeSchema,
+    rateMinor: z.number().int().safe().nonnegative(),
+    effectiveFrom: isoDateSchema,
+    paydayOfMonth: z.number().int().min(1).max(31).nullable().optional(),
+    commandId: commandIdSchema,
+  })
+  .strict();
+
+export function requiresRecentStaffReauth(type: string): boolean {
+  return [
+    'owner.create',
+    'owner.remove',
+    'employee.pin',
+    'employee.role',
+    'employee.permission',
+    'employee.suspend',
+    'employee.reactivate',
+    'employee.reactivate-worker',
+    'payment.record',
+  ].includes(type);
+}
 
 const commandSchema = z.discriminatedUnion('type', [
   z
@@ -176,17 +203,7 @@ const commandSchema = z.discriminatedUnion('type', [
       commandId: commandIdSchema,
     })
     .strict(),
-  z
-    .object({
-      type: z.literal('compensation.set'),
-      employeeId: uuidSchema,
-      shopId: uuidSchema,
-      compensationType: compensationTypeSchema,
-      rateMinor: z.number().int().safe().nonnegative(),
-      effectiveFrom: isoDateSchema,
-      commandId: commandIdSchema,
-    })
-    .strict(),
+  staffCompensationCommandSchema,
   z
     .object({
       type: z.literal('shift.create'),
@@ -407,16 +424,7 @@ export async function handleStaffRequest(
     const command = commandSchema.parse(await readJsonObject(request));
     const context = await loadContext(request, client, true);
 
-    if (
-      command.type === 'owner.create' ||
-      command.type === 'owner.remove' ||
-      command.type === 'employee.pin' ||
-      command.type === 'employee.role' ||
-      command.type === 'employee.permission' ||
-      command.type === 'employee.suspend' ||
-      command.type === 'employee.reactivate' ||
-      command.type === 'employee.reactivate-worker'
-    ) {
+    if (requiresRecentStaffReauth(command.type)) {
       requireRecentReauth(context.session, 300);
     }
 

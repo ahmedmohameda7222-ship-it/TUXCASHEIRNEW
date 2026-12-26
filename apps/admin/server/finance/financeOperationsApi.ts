@@ -252,6 +252,76 @@ function errorResponse(response: AdminResponse, error: unknown, request: AdminRe
 function selectQuery(args: Record<string, string>): URLSearchParams {
   return new URLSearchParams(args);
 }
+/** Salary payments already have an immutable staff-payment expense fact and a ledger movement.
+ * Present those records in the existing Finance history without inserting another expense. */
+export async function readPostedExpenses(
+  client: AdminSupabaseClient,
+  businessId: string,
+  shopId: string,
+  canViewStaffIdentity: boolean,
+): Promise<Array<Record<string, unknown>>> {
+  type Salary = {
+    id: string;
+    shop_id: string;
+    paid_amount_minor: number | string;
+    payment_date: string;
+    created_at: string;
+    employee?: { display_name: string } | null;
+  };
+  const [manual, salaries] = await Promise.all([
+    client.select<Array<Record<string, unknown>>>(
+      'expenses',
+      selectQuery({
+        select:
+          'id,shop_id,business_day_id,description,kind,amount_minor,paid_from,created_at,created_by_worker_id,created_by_employee_id,deleted_at',
+        shop_id: `eq.${shopId}`,
+        kind: 'eq.MANUAL',
+        deleted_at: 'is.null',
+        order: 'created_at.desc,id.desc',
+        limit: '50',
+      }),
+    ),
+    client.select<Salary[]>(
+      'staff_payment_records',
+      selectQuery({
+        select:
+          'id,shop_id,paid_amount_minor,payment_date,created_at' +
+          (canViewStaffIdentity
+            ? ',employee:business_employees!staff_payment_records_business_employee_fkey(display_name)'
+            : ''),
+        business_id: `eq.${businessId}`,
+        shop_id: `eq.${shopId}`,
+        order: 'created_at.desc,id.desc',
+        limit: '50',
+      }),
+    ),
+  ]);
+  const rows: Array<Record<string, unknown>> = manual.map((row) => ({ ...row, source: 'MANUAL' }));
+  for (const salary of salaries) {
+    const amount = Number(salary.paid_amount_minor);
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('salary_amount_out_of_range');
+    const name = canViewStaffIdentity ? salary.employee?.display_name : null;
+    rows.push({
+      id: salary.id,
+      shop_id: salary.shop_id,
+      business_day_id: null,
+      description: name ? `Employee salary — ${name}` : 'Employee salary',
+      kind: 'STAFF_PAYMENT',
+      amount_minor: amount,
+      created_at: salary.created_at,
+      payment_date: salary.payment_date,
+      source: 'EMPLOYEE_SALARY',
+    });
+  }
+  return rows
+    .sort(
+      (a, b) =>
+        Date.parse(String(b['created_at'])) - Date.parse(String(a['created_at'])) ||
+        String(b['id']).localeCompare(String(a['id'])),
+    )
+    .slice(0, 50);
+}
+
 function sendCommandResponse(response: AdminResponse, result: Record<string, unknown>) {
   if (result['ok'] === true) {
     sendJson(response, 200, result);
@@ -343,19 +413,13 @@ export async function handleAdvancedFinance(
         return;
       }
       if (view === 'expenses') {
-        const rows = await client.select<Array<Record<string, unknown>>>(
-          'expenses',
-          selectQuery({
-            select:
-              'id,shop_id,business_day_id,description,kind,amount_minor,paid_from,created_at,created_by_worker_id,created_by_employee_id,deleted_at',
-            shop_id: `eq.${shopId}`,
-            kind: 'eq.MANUAL',
-            deleted_at: 'is.null',
-            order: 'created_at.desc,id.desc',
-            limit: '50',
-          }),
+        const expenses = await readPostedExpenses(
+          client,
+          principal.businessId,
+          shopId,
+          principal.permissions.includes('staff.payments'),
         );
-        sendJson(response, 200, { expenses: rows });
+        sendJson(response, 200, { expenses });
         return;
       }
       if (view === 'settlements') {

@@ -23,6 +23,7 @@ function storeFixture(overrides: Partial<EmployeePinStore> = {}): EmployeePinSto
       employeeId: EMPLOYEE_ID,
       active: true,
       credentialVersion: 7,
+      role: 'STAFF',
     })),
     listAssignedShopIds: vi.fn(async () => [SHOP_B, SHOP_A]),
     hasEmployeeLookupCollision: vi.fn(async () => false),
@@ -61,6 +62,24 @@ describe('employee PIN coherence', () => {
       code: 'invalid_pin_format',
     });
     expect(store.stageCredentialCommand).not.toHaveBeenCalled();
+  });
+
+  it('never stages an OWNER target, including an owner with a legacy Operations assignment', async () => {
+    const store = storeFixture({
+      loadEmployeeCredentialState: vi.fn(async () => ({
+        businessId: BUSINESS_ID,
+        employeeId: EMPLOYEE_ID,
+        active: true,
+        credentialVersion: 7,
+        role: 'OWNER',
+      })),
+    });
+    expect(await prepareEmployeePinChange(request(), store)).toEqual({
+      ok: false,
+      code: 'owner_pin_change_forbidden',
+    });
+    expect(store.stageCredentialCommand).not.toHaveBeenCalled();
+    expect(store.listAssignedShopIds).not.toHaveBeenCalled();
   });
 
   it('rejects another active business employee lookup collision', async () => {

@@ -1,3 +1,4 @@
+import { capturePremiumScreenshot, premiumVisualViewports } from './premiumVisualEvidence';
 import { expect, test, type Page } from '@playwright/test';
 const shopId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const otherShopId = '99999999-9999-4999-8999-999999999999';
@@ -151,10 +152,13 @@ async function mock(
   });
   return { calls, commands };
 }
-for (const width of [360, 390, 768, 1024, 1440])
+for (const viewport of premiumVisualViewports(
+  [360, 390, 768, 1024, 1440].map((width) => ({ width, height: 900 })),
+)) {
+  const { width, height } = viewport;
   test(`customer list and real history stay usable at ${width}px`, async ({ page }) => {
     const { calls } = await mock(page);
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height });
     await page.goto('/customers');
     const list = page.getByRole('region', { name: 'Customer directory' });
     await expect(list.getByRole('button', { name: /Mona Saleh/ })).toBeVisible();
@@ -177,9 +181,11 @@ for (const width of [360, 390, 768, 1024, 1440])
       true,
     );
     expect(calls.every((v) => ['directory', 'profile'].includes(v))).toBe(true);
+    await capturePremiumScreenshot(page, 'crm');
     if (process.env['CUSTOMER_SCREENSHOTS'] && [390, 1440].includes(width))
       await page.screenshot({ path: `/tmp/tux-customers-detail-${width}.png`, fullPage: true });
   });
+}
 test('legacy CRM settings link returns to customer directory without CRM requests', async ({
   page,
 }) => {

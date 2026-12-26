@@ -1,6 +1,6 @@
-import type { AdminPermission, AdminRole, AdminSessionPrincipal } from '@tux/admin-contracts';
+import type { AdminSessionPrincipal } from '@tux/admin-contracts';
 
-import { ADMIN_PERMISSIONS, isAdminPermission, isAdminRole } from './adminContractRuntime.js';
+import { ADMIN_PERMISSIONS } from './adminContractRuntime.js';
 
 import type { AdminServerEnv } from './env.js';
 import {
@@ -27,6 +27,7 @@ export type AdminEmployeeRow = {
   role: string;
   pin_hash: string | null;
   active: boolean;
+  credential_version: number | string;
 };
 
 export type AdminSessionRow = {
@@ -37,6 +38,7 @@ export type AdminSessionRow = {
   expires_at: string;
   revoked_at: string | null;
   reauthenticated_at: string | null;
+  credential_version: number | string;
 };
 
 export type AdminSessionContext = {
@@ -65,9 +67,11 @@ function query(entries: Readonly<Record<string, string>>): URLSearchParams {
   return new URLSearchParams(entries);
 }
 
-function requireRole(role: string): AdminRole {
-  if (!isAdminRole(role)) throw new AdminAuthError('authorization_state_invalid', 500);
-  return role;
+export function credentialVersion(value: number | string): number {
+  const version = Number(value);
+  if (!Number.isSafeInteger(version) || version < 1)
+    throw new AdminAuthError('authorization_state_invalid', 500);
+  return version;
 }
 
 async function resolvePrincipal(
@@ -75,59 +79,12 @@ async function resolvePrincipal(
   client: AdminSupabaseClient,
   includeShopSummaries = false,
 ): Promise<AdminSessionPrincipal> {
-  const role = requireRole(employee.role);
-  const shopIds = new Set<string>();
-
-  if (role === 'OWNER') {
-    const rows = await client.select<Array<{ shop_id: string }>>(
-      'business_shops',
-      query({ select: 'shop_id', business_id: `eq.${employee.business_id}` }),
-    );
-    for (const row of rows) shopIds.add(row.shop_id);
-  } else {
-    const rows = await client.select<Array<{ shop_id: string }>>(
-      'employee_shop_assignments',
-      query({
-        select: 'shop_id',
-        business_id: `eq.${employee.business_id}`,
-        employee_id: `eq.${employee.id}`,
-      }),
-    );
-    for (const row of rows) shopIds.add(row.shop_id);
-  }
-
-  const granted = new Set<AdminPermission>();
-  if (role === 'OWNER') {
-    for (const permission of ADMIN_PERMISSIONS) granted.add(permission);
-  } else {
-    const presetRows = await client.select<Array<{ permission_key: string }>>(
-      'admin_role_permissions',
-      query({
-        select: 'permission_key',
-        business_id: `eq.${employee.business_id}`,
-        role: `eq.${role}`,
-      }),
-    );
-    for (const row of presetRows) {
-      if (isAdminPermission(row.permission_key)) granted.add(row.permission_key);
-    }
-
-    const overrides = await client.select<
-      Array<{ permission_key: string; effect: 'ALLOW' | 'DENY' }>
-    >(
-      'admin_employee_permissions',
-      query({
-        select: 'permission_key,effect',
-        business_id: `eq.${employee.business_id}`,
-        employee_id: `eq.${employee.id}`,
-      }),
-    );
-    for (const override of overrides) {
-      if (!isAdminPermission(override.permission_key)) continue;
-      if (override.effect === 'ALLOW') granted.add(override.permission_key);
-      else granted.delete(override.permission_key);
-    }
-  }
+  if (employee.role !== 'OWNER') throw new AdminAuthError('session_required', 401);
+  const rows = await client.select<Array<{ shop_id: string }>>(
+    'business_shops',
+    query({ select: 'shop_id', business_id: `eq.${employee.business_id}` }),
+  );
+  const shopIds = new Set(rows.map((row) => row.shop_id));
 
   // These labels are strictly display metadata, not a new authorization scope.
   // Filter the service-role read to IDs that the principal is already entitled
@@ -182,8 +139,8 @@ async function resolvePrincipal(
     employeeId: employee.id,
     displayName: employee.display_name,
     businessId: employee.business_id,
-    role,
-    permissions: ADMIN_PERMISSIONS.filter((permission) => granted.has(permission)),
+    role: 'OWNER',
+    permissions: [...ADMIN_PERMISSIONS],
     shopIds: authorizedIds,
     shopSummaries,
   };
@@ -207,14 +164,20 @@ export async function loginAdmin(
   const employees = await client.select<AdminEmployeeRow[]>(
     'business_employees',
     query({
-      select: 'id,business_id,display_name,role,pin_hash,active',
+      select: 'id,business_id,display_name,role,pin_hash,active,credential_version',
       pin_lookup_hash: `eq.${lookupHash}`,
       active: 'eq.true',
+      role: 'eq.OWNER',
       limit: '2',
     }),
   );
   const employee = employees.length === 1 ? employees[0] : undefined;
-  if (!employee?.pin_hash || !(await verifyPin(pin, employee.pin_hash))) {
+  if (
+    !employee?.active ||
+    employee.role !== 'OWNER' ||
+    !employee.pin_hash ||
+    !(await verifyPin(pin, employee.pin_hash))
+  ) {
     throw new AdminAuthError('invalid_pin', 401);
   }
 
@@ -225,6 +188,7 @@ export async function loginAdmin(
     employee_id: employee.id,
     token_hash: material.tokenHash,
     csrf_token_hash: material.csrfTokenHash,
+    credential_version: credentialVersion(employee.credential_version),
     expires_at: material.expiresAt.toISOString(),
   });
   await clearAdminPinAttempts(rateKey, limiter);
@@ -241,7 +205,8 @@ export async function loadAdminSession(
   const sessions = await client.select<AdminSessionRow[]>(
     'admin_sessions',
     query({
-      select: 'id,business_id,employee_id,csrf_token_hash,expires_at,revoked_at,reauthenticated_at',
+      select:
+        'id,business_id,employee_id,csrf_token_hash,expires_at,revoked_at,reauthenticated_at,credential_version',
       token_hash: `eq.${tokenHash}`,
       limit: '1',
     }),
@@ -255,14 +220,23 @@ export async function loadAdminSession(
   const employees = await client.select<AdminEmployeeRow[]>(
     'business_employees',
     query({
-      select: 'id,business_id,display_name,role,pin_hash,active',
+      select: 'id,business_id,display_name,role,pin_hash,active,credential_version',
       id: `eq.${session.employee_id}`,
       business_id: `eq.${session.business_id}`,
       limit: '1',
     }),
   );
   const employee = employees[0];
-  if (!employee?.active) throw new AdminAuthError('employee_inactive', 403);
+  if (!employee?.active || employee.role !== 'OWNER')
+    throw new AdminAuthError('session_required', 401);
+  if (
+    employee.id !== session.employee_id ||
+    employee.business_id !== session.business_id ||
+    !employee.pin_hash ||
+    credentialVersion(employee.credential_version) !== credentialVersion(session.credential_version)
+  ) {
+    throw new AdminAuthError('session_required', 401);
+  }
   const principal = await resolvePrincipal(employee, client, includeShopSummaries);
   return { session, employee, principal };
 }

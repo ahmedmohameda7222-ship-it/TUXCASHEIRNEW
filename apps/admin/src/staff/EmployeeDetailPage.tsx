@@ -1,434 +1,208 @@
-import type {
-  AdminRole,
-  EmployeeDetail,
-  StaffFinanceAccountChoice,
-  StaffWorkerChoice,
-} from '@tux/admin-contracts';
-import { useState } from 'react';
-
+import type { EmployeeDetail, StaffFinanceAccountChoice } from '@tux/admin-contracts';
+import { useRef, useState } from 'react';
 import { AdminTabs } from '../components/navigation/AdminTabs';
 import { AdminDialog } from '../components/overlay/AdminDialog';
 import { AttendancePage } from './AttendancePage';
-import { LeavePage } from './LeavePage';
-import { PermissionsEditor } from './PermissionsEditor';
-import { SchedulePage, type StaffCommandDraft } from './SchedulePage';
-import { StaffMetricsPanel } from './StaffMetricsPanel';
 import { StaffPaymentPage } from './StaffPaymentPage';
-import { formatStaffMoney, parseStaffMoneyMinor } from './staffMoney';
-
-export type StaffDetailSection =
-  'profile' | 'schedule' | 'attendance' | 'leave' | 'pay' | 'permissions';
-type StaffShopChoice = { id: string; name: string };
-
-type LinkedOperationsIdentity = Extract<
-  EmployeeDetail['operationsIdentities'][number],
-  { kind: 'LINKED' }
->;
-
-type SensitiveAction =
-  | { kind: 'role' }
-  | { kind: 'pin' }
-  | { kind: 'status' }
-  | { kind: 'restore'; identity: LinkedOperationsIdentity }
-  | null;
-
-function isInactiveLinkedOperationsIdentity(
-  identity: EmployeeDetail['operationsIdentities'][number],
-): identity is LinkedOperationsIdentity {
-  return identity.kind === 'LINKED' && !identity.workerActive;
+import type { StaffApiCommandDraft } from './useStaff';
+export type StaffDetailSection = 'profile' | 'attendance' | 'pay';
+const PIN = /^\d{4,12}$/;
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message.replaceAll('_', ' ') : 'Could not save. Try again.';
 }
-
-function roleLabel(role: AdminRole): string {
-  return role === 'OWNER'
-    ? 'Owner'
-    : role === 'ADMIN'
-      ? 'Administrator'
-      : role === 'MANAGER'
-        ? 'Manager'
-        : 'Staff';
-}
-
+type Linked = Extract<EmployeeDetail['operationsIdentities'][number], { kind: 'LINKED' }>;
 export function EmployeeDetailPage({
   employee,
   section,
   onSectionChange,
-  shopId = employee.assignments[0]?.shopId ?? '',
+  shopId,
   canManage,
   canPay,
   financeAccounts,
-  shops,
-  onCommand,
-  onVerifiedScheduleCommand,
-  onVerifiedStaffCommand,
+  onVerifiedCommand,
   onSensitiveCommand,
 }: {
   employee: EmployeeDetail;
   section: StaffDetailSection;
   onSectionChange(section: StaffDetailSection): void;
-  shopId?: string;
+  shopId: string;
   canManage: boolean;
-  canProvisionWorker?: boolean;
   canPay: boolean;
   financeAccounts: readonly StaffFinanceAccountChoice[];
-  workers: readonly StaffWorkerChoice[];
-  shops: readonly StaffShopChoice[];
-  onCommand(command: StaffCommandDraft): void;
-  onVerifiedScheduleCommand?(command: StaffCommandDraft): Promise<unknown>;
-  onVerifiedStaffCommand?(command: StaffCommandDraft): Promise<unknown>;
-  onSensitiveCommand(command: StaffCommandDraft, pin: string): Promise<unknown> | void;
+  onVerifiedCommand(command: StaffApiCommandDraft): Promise<unknown>;
+  onSensitiveCommand(command: StaffApiCommandDraft, pin: string): Promise<unknown>;
 }) {
-  const [sensitiveAction, setSensitiveAction] = useState<SensitiveAction>(null);
-  const [actorPin, setActorPin] = useState('');
-  const [sensitiveBusy, setSensitiveBusy] = useState(false);
-  const [sensitiveError, setSensitiveError] = useState<string | null>(null);
-  const [newPin, setNewPin] = useState('');
-  const [pinCommandId, setPinCommandId] = useState(() => crypto.randomUUID());
-  const [roleDraft, setRoleDraft] = useState<AdminRole>(employee.role);
-  const [displayName, setDisplayName] = useState(employee.displayName);
-  const [phone, setPhone] = useState(employee.phone ?? '');
-  const [hireDate, setHireDate] = useState(employee.hireDate ?? '');
-  const [notes, setNotes] = useState(employee.notes ?? '');
-  const latestCompensation = employee.compensation[0] ?? null;
-  const [compensationType, setCompensationType] = useState<'HOURLY' | 'MONTHLY'>(
-    latestCompensation?.compensationType ?? 'MONTHLY',
+  const [name, setName] = useState(employee.displayName),
+    [phone, setPhone] = useState(employee.phone ?? '');
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false),
+    [profileError, setProfileError] = useState<string | null>(null),
+    [profileSaved, setProfileSaved] = useState(false);
+  const [mode, setMode] = useState<'pin' | 'status' | 'restore' | null>(null),
+    [actorPin, setActorPin] = useState(''),
+    [pin, setPin] = useState(''),
+    [repeatPin, setRepeatPin] = useState(''),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState<string | null>(null);
+  const pinId = useRef(crypto.randomUUID());
+  const lock = useRef(false);
+  const isEmployee = employee.role !== 'OWNER';
+  const inactive = employee.operationsIdentities.find(
+    (i): i is Linked => i.kind === 'LINKED' && i.shopId === shopId && !i.workerActive,
   );
-  const [compensationRate, setCompensationRate] = useState(
-    latestCompensation ? formatStaffMoney(latestCompensation.rateMinor) : '',
-  );
-  const [compensationEffectiveFrom, setCompensationEffectiveFrom] = useState('');
-  const compensationRateMinor = parseStaffMoneyMinor(compensationRate);
-  const availableShopIds = shops.map((shop) => shop.id);
-  const unassignedShopIds = availableShopIds.filter(
-    (candidate) => !employee.assignments.some((assignment) => assignment.shopId === candidate),
-  );
-  const [assignShopId, setAssignShopId] = useState(unassignedShopIds[0] ?? '');
-  const inactiveOperationsIdentities = employee.operationsIdentities.filter(
-    isInactiveLinkedOperationsIdentity,
-  );
-  // Readiness depends only on employee PIN and shop assignment, never worker setup.
-  const operationsHealthy =
-    employee.active &&
-    Boolean(employee.pinConfigured) &&
-    !inactiveOperationsIdentities.some((identity) => identity.shopId === shopId);
-  const shopName = (id: string) => shops.find((shop) => shop.id === id)?.name ?? 'Authorized shop';
-  const initials = employee.displayName
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part.charAt(0).toLocaleUpperCase())
-    .join('');
-
-  const profileContent = (
-    <>
-      <section className="admin-staff-section">
-        <h3>Profile</h3>
-        <dl>
-          <dt>Phone</dt>
-          <dd>{employee.phone ?? 'Not set'}</dd>
-          <dt>Hire date</dt>
-          <dd>{employee.hireDate ?? 'Not set'}</dd>
-          <dt>Assigned shops</dt>
-          <dd>
-            {employee.assignments.map((assignment) => shopName(assignment.shopId)).join(', ') ||
-              'None'}
-          </dd>
-        </dl>
-        {canManage ? (
-          <section className="admin-staff-section is-compact">
-            <h4>Edit profile</h4>
-            <label className="admin-field">
-              <span>Name</span>
-              <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
-            </label>
-            <label className="admin-field">
-              <span>Phone</span>
-              <input value={phone} onChange={(event) => setPhone(event.target.value)} />
-            </label>
-            <label className="admin-field">
-              <span>Hire date</span>
-              <input
-                type="date"
-                value={hireDate}
-                onChange={(event) => setHireDate(event.target.value)}
-              />
-            </label>
-            <label className="admin-field">
-              <span>Notes</span>
-              <textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
-            </label>
-            <button
-              className="admin-primary-button"
-              type="button"
-              disabled={!displayName.trim()}
-              onClick={() =>
-                onCommand({
-                  type: 'employee.update',
+  function clear() {
+    setMode(null);
+    setActorPin('');
+    setPin('');
+    setRepeatPin('');
+    setError(null);
+    pinId.current = crypto.randomUUID();
+  }
+  async function access() {
+    if (
+      !mode ||
+      !isEmployee ||
+      !canManage ||
+      lock.current ||
+      !PIN.test(actorPin) ||
+      (mode === 'pin' && (!PIN.test(pin) || pin !== repeatPin))
+    )
+      return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const command: StaffApiCommandDraft =
+        mode === 'pin'
+          ? {
+              type: 'employee.pin',
+              employeeId: employee.id,
+              shopId,
+              newPin: pin,
+              commandId: pinId.current,
+            }
+          : mode === 'status'
+            ? {
+                type: employee.active ? 'employee.suspend' : 'employee.reactivate',
+                employeeId: employee.id,
+                shopId,
+                expectedVersion: employee.profileVersion,
+              }
+            : inactive
+              ? {
+                  type: 'employee.reactivate-worker',
                   employeeId: employee.id,
                   shopId,
-                  expectedVersion: employee.profileVersion,
-                  displayName: displayName.trim(),
-                  phone: phone.trim() || null,
-                  hireDate: hireDate || null,
-                  notes: notes.trim() || null,
-                })
-              }
-            >
-              Save profile
-            </button>
-          </section>
-        ) : null}
-
-        {canManage && unassignedShopIds.length > 0 ? (
-          <section className="admin-staff-section is-compact">
-            <h4>Assign another shop</h4>
-            <label className="admin-field">
-              <span>Shop</span>
-              <select
-                value={assignShopId}
-                onChange={(event) => setAssignShopId(event.target.value)}
-              >
-                {unassignedShopIds.map((candidate) => (
-                  <option key={candidate} value={candidate}>
-                    {shopName(candidate)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              className="admin-secondary-button"
-              type="button"
-              disabled={!assignShopId}
-              onClick={() =>
-                onCommand({
-                  type: 'employee.assign-shop',
-                  employeeId: employee.id,
-                  shopId: assignShopId,
-                })
-              }
-            >
-              Assign shop
-            </button>
-          </section>
-        ) : null}
-      </section>
-    </>
-  );
-
-  const compensationContent = (
-    <>
-      <section className="admin-staff-section is-compact">
-        <h3>Compensation</h3>
-        {latestCompensation ? (
-          <p>
-            Current: {latestCompensation.compensationType === 'HOURLY' ? 'Hourly' : 'Monthly'} ·{' '}
-            {formatStaffMoney(latestCompensation.rateMinor)} EGP · effective{' '}
-            {latestCompensation.effectiveFrom}
-          </p>
-        ) : (
-          <p>No compensation record yet.</p>
-        )}
-        {canManage ? (
-          <>
-            <label className="admin-field">
-              <span>Compensation type</span>
-              <select
-                value={compensationType}
-                onChange={(event) =>
-                  setCompensationType(event.target.value as 'HOURLY' | 'MONTHLY')
+                  workerId: inactive.workerId,
+                  expectedEmployeeCredentialVersion: employee.credentialVersion,
+                  expectedWorkerCredentialVersion: inactive.credentialVersion,
                 }
-              >
-                <option value="HOURLY">Hourly</option>
-                <option value="MONTHLY">Monthly</option>
-              </select>
-            </label>
-            <label className="admin-field">
-              <span>Rate (EGP)</span>
-              <input
-                inputMode="decimal"
-                value={compensationRate}
-                placeholder="0.00"
-                onChange={(event) => setCompensationRate(event.target.value)}
-              />
-            </label>
-            <label className="admin-field">
-              <span>Effective from</span>
-              <input
-                type="date"
-                value={compensationEffectiveFrom}
-                onChange={(event) => setCompensationEffectiveFrom(event.target.value)}
-              />
-            </label>
-            <button
-              className="admin-secondary-button"
-              type="button"
-              disabled={!compensationEffectiveFrom || compensationRateMinor === null}
-              onClick={() =>
-                compensationRateMinor !== null &&
-                onCommand({
-                  type: 'compensation.set',
-                  employeeId: employee.id,
-                  shopId,
-                  compensationType,
-                  rateMinor: compensationRateMinor,
-                  effectiveFrom: compensationEffectiveFrom,
-                })
-              }
-            >
-              Record compensation
-            </button>
-          </>
-        ) : null}
-      </section>
-      <StaffPaymentPage
-        employee={employee}
-        shopId={shopId}
-        canPay={canPay}
-        financeAccounts={financeAccounts}
-        onSensitiveCommand={onSensitiveCommand}
-      />
-    </>
-  );
-
-  const accessContent = (
-    <>
-      <header className="admin-staff-access-heading">
-        <h3>Access &amp; permissions</h3>
-        <p>Shop assignments, PIN access and explicit permission overrides</p>
-      </header>
-      <section className="admin-staff-section" aria-labelledby="staff-operations-access">
-        <h3 id="staff-operations-access">Operations access</h3>
-        <p>
-          Staff can sign in from any browser: select an assigned shop and enter the employee PIN. No
-          Operations setup or device registration is needed.
-        </p>
-        {!employee.pinConfigured && canManage ? (
-          <p>Employee PIN not set. Use Reset employee PIN to enable sign in.</p>
-        ) : null}
-
-        {inactiveOperationsIdentities.length > 0 ? (
-          <div className="admin-staff-readiness-state">
-            <strong>Operations access disabled</strong>
-            <span>
-              Restoring access requires your Admin PIN and the preserved linked worker identity.
-            </span>
-            {inactiveOperationsIdentities.map((identity) => (
-              <article className="admin-more-card" key={identity.shopId}>
-                <strong>{identity.workerName}</strong>
-                <span>{shopName(identity.shopId)} · Operations access disabled</span>
-                {canManage && employee.active ? (
-                  <button
-                    className="admin-secondary-button"
-                    type="button"
-                    onClick={() => setSensitiveAction({ kind: 'restore', identity })}
-                  >
-                    Restore Operations access
-                  </button>
-                ) : canManage ? (
-                  <span>Reactivate the employee before restoring Operations access.</span>
-                ) : null}
-              </article>
-            ))}
-          </div>
-        ) : null}
-
-        {operationsHealthy ? <p>Operations access: Ready</p> : null}
-      </section>
-
-      {canManage ? (
-        <section
-          className="admin-staff-section is-compact"
-          aria-labelledby="staff-sensitive-actions"
-        >
-          <h3 id="staff-sensitive-actions">Sensitive access actions</h3>
-          <p>Each access change opens its own confirmation and asks for your Admin PIN.</p>
-          <div className="admin-actions">
-            <button
-              className="admin-secondary-button"
-              type="button"
-              onClick={() => setSensitiveAction({ kind: 'role' })}
-            >
-              Change role
-            </button>
-            <button
-              className="admin-secondary-button"
-              type="button"
-              onClick={() => setSensitiveAction({ kind: 'pin' })}
-            >
-              Reset employee PIN
-            </button>
-            <button
-              className={employee.active ? 'admin-destructive-button' : 'admin-secondary-button'}
-              type="button"
-              onClick={() => setSensitiveAction({ kind: 'status' })}
-            >
-              {employee.active ? 'Suspend employee' : 'Reactivate employee'}
-            </button>
-          </div>
-        </section>
-      ) : null}
-      <section
-        id="staff-permission-policy"
-        className="admin-staff-section admin-staff-access-policy"
-      >
-        <PermissionsEditor
-          employee={employee}
-          shopId={shopId}
-          canManage={canManage}
-          onCommand={onCommand}
-          onSensitiveCommand={onSensitiveCommand}
-        />
-      </section>
-      <StaffMetricsPanel employee={employee} />
-    </>
-  );
-
+              : { type: 'invalid' };
+      if (command.type === 'invalid') throw new Error('Refresh employee access and retry.');
+      await onSensitiveCommand(command, actorPin);
+      clear();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+      lock.current = false;
+    }
+  }
   return (
-    <article className="admin-staff-inspector" aria-label={`Employee ${employee.displayName}`}>
-      <header className="admin-staff-inspector__header">
-        <span className="admin-staff-inspector__avatar" aria-hidden="true">
-          {initials}
+    <article className="admin-staff-detail" aria-label={`Employee ${employee.displayName}`}>
+      <header className="admin-staff-detail__header">
+        <span className="admin-staff-avatar" aria-hidden="true">
+          {employee.displayName
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((p) => p[0])
+            .join('')
+            .toUpperCase()}
         </span>
-        <div className="admin-staff-inspector__identity">
+        <div>
           <h2>{employee.displayName}</h2>
           <p>
-            {employee.phone || 'No phone'} · {employee.assignments.length} assigned shop(s)
+            {!employee.active ? 'Inactive' : employee.pinConfigured ? 'Active' : 'PIN required'}
           </p>
-          <div className="admin-staff-inspector__badges">
-            <span className="admin-staff-status-chip">{roleLabel(employee.role)}</span>
-            <span className="admin-staff-status-chip" data-active={employee.active}>
-              {employee.active ? 'Active' : 'Suspended'}
-            </span>
-            <span
-              className="admin-staff-status-chip"
-              data-ready={operationsHealthy && employee.active}
-            >
-              {operationsHealthy && employee.active
-                ? 'Operations ready'
-                : employee.active
-                  ? 'PIN required'
-                  : 'Access disabled'}
-            </span>
-          </div>
         </div>
       </header>
-
       <AdminTabs<StaffDetailSection>
-        label="Employee detail sections"
+        label="Employee sections"
         value={section}
         onChange={onSectionChange}
         tabs={[
-          { id: 'profile', label: 'Overview', content: profileContent },
           {
-            id: 'schedule',
-            label: 'Schedule',
+            id: 'profile',
+            label: 'Overview',
             content: (
-              <SchedulePage
-                employee={employee}
-                shopId={shopId}
-                canManage={canManage}
-                onCommand={onCommand}
-                onVerifiedCommand={onVerifiedScheduleCommand}
-              />
+              <div className="admin-staff-detail-body">
+                <section className="admin-staff-section">
+                  <div className="admin-staff-section-heading">
+                    <div>
+                      <h3>Contact</h3>
+                      {employee.phone ? (
+                        <a className="admin-staff-phone" href={`tel:${employee.phone}`}>
+                          {employee.phone}
+                        </a>
+                      ) : (
+                        <p className="admin-staff-muted">No phone saved</p>
+                      )}
+                    </div>
+                    {canManage && isEmployee ? (
+                      <button
+                        className="admin-secondary-button"
+                        type="button"
+                        onClick={() => {
+                          setName(employee.displayName);
+                          setPhone(employee.phone ?? '');
+                          setProfileError(null);
+                          setProfileOpen(true);
+                        }}
+                      >
+                        Edit details
+                      </button>
+                    ) : null}
+                  </div>
+                  {profileSaved ? <p role="status">Profile saved.</p> : null}
+                </section>
+                <section className="admin-staff-section">
+                  <h3>Operations access</h3>
+                  <p className="admin-staff-muted">
+                    {!employee.active
+                      ? 'Access inactive'
+                      : !employee.pinConfigured
+                        ? 'Set an employee PIN to enable access.'
+                        : inactive
+                          ? 'Access needs to be restored.'
+                          : 'Ready'}
+                  </p>
+                  {canManage && isEmployee ? (
+                    <div className="admin-staff-actions">
+                      <button className="admin-secondary-button" onClick={() => setMode('pin')}>
+                        Reset employee PIN
+                      </button>
+                      {inactive && employee.active ? (
+                        <button
+                          className="admin-secondary-button"
+                          onClick={() => setMode('restore')}
+                        >
+                          Restore access
+                        </button>
+                      ) : null}
+                      <button
+                        className={
+                          employee.active
+                            ? 'admin-secondary-button admin-staff-danger'
+                            : 'admin-secondary-button'
+                        }
+                        onClick={() => setMode('status')}
+                      >
+                        {employee.active ? 'Deactivate employee' : 'Reactivate employee'}
+                      </button>
+                    </div>
+                  ) : null}
+                </section>
+              </div>
             ),
           },
           {
@@ -438,194 +212,198 @@ export function EmployeeDetailPage({
               <AttendancePage
                 employee={employee}
                 shopId={shopId}
-                canManage={canManage}
-                onCommand={onCommand}
-                onVerifiedCommand={onVerifiedStaffCommand}
-              />
-            ),
-          },
-          {
-            id: 'leave',
-            label: 'Leave',
-            content: (
-              <LeavePage
-                employee={employee}
-                shopId={shopId}
-                canManage={canManage}
-                onCommand={onCommand}
-                onVerifiedCommand={onVerifiedStaffCommand}
+                canManage={canManage && isEmployee}
+                onVerifiedCommand={onVerifiedCommand}
               />
             ),
           },
           {
             id: 'pay',
-            label: 'Pay / Compensation',
-            content: compensationContent,
-          },
-          {
-            id: 'permissions',
-            label: 'Access & Permissions',
-            content: accessContent,
+            label: 'Payroll',
+            content: (
+              <StaffPaymentPage
+                employee={employee}
+                shopId={shopId}
+                financeAccounts={financeAccounts}
+                canPay={canPay && isEmployee}
+                canManage={canManage && isEmployee}
+                onVerifiedCommand={onVerifiedCommand}
+                onSensitiveCommand={onSensitiveCommand}
+              />
+            ),
           },
         ]}
       />
-
       <AdminDialog
-        open={sensitiveAction !== null}
+        open={profileOpen}
         variant="sheet"
-        title={
-          sensitiveAction?.kind === 'role'
-            ? 'Change role'
-            : sensitiveAction?.kind === 'pin'
-              ? 'Reset employee PIN'
-              : sensitiveAction?.kind === 'restore'
-                ? 'Restore Operations access'
-                : employee.active
-                  ? 'Suspend employee'
-                  : 'Reactivate employee'
-        }
-        description="Confirm this access change with your own Admin PIN."
+        title="Edit employee"
         onOpenChange={(open) => {
-          if (!open && !sensitiveBusy) {
-            setSensitiveAction(null);
-            setActorPin('');
-            setSensitiveError(null);
-          }
+          if (!profileBusy) setProfileOpen(open);
         }}
       >
-        {sensitiveAction?.kind === 'role' ? (
+        <form
+          className="admin-staff-employee-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (profileBusy || !name.trim()) return;
+            setProfileBusy(true);
+            setProfileError(null);
+            setProfileSaved(false);
+            try {
+              await onVerifiedCommand({
+                type: 'employee.update',
+                employeeId: employee.id,
+                shopId,
+                expectedVersion: employee.profileVersion,
+                displayName: name.trim(),
+                phone: phone.trim() || null,
+                hireDate: employee.hireDate,
+                notes: employee.notes,
+              });
+              setProfileSaved(true);
+              setProfileOpen(false);
+            } catch (e) {
+              setProfileError(errorText(e));
+            } finally {
+              setProfileBusy(false);
+            }
+          }}
+        >
           <label className="admin-field">
-            <span>New role</span>
-            <select
-              value={roleDraft}
-              onChange={(event) => setRoleDraft(event.target.value as AdminRole)}
-            >
-              <option value="OWNER">Owner</option>
-              <option value="ADMIN">Administrator</option>
-              <option value="MANAGER">Manager</option>
-              <option value="STAFF">Staff</option>
-            </select>
-          </label>
-        ) : null}
-        {sensitiveAction?.kind === 'pin' ? (
-          <label className="admin-field">
-            <span>New employee PIN</span>
+            <span>Name</span>
             <input
-              inputMode="numeric"
-              type="password"
-              value={newPin}
-              onChange={(event) => {
-                setNewPin(event.target.value);
-                setPinCommandId(crypto.randomUUID());
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setProfileSaved(false);
               }}
+              disabled={profileBusy}
+              required
             />
           </label>
-        ) : null}
-        <label className="admin-field">
-          <span>Confirm with your Admin PIN</span>
-          <input
-            aria-label="Admin PIN for staff changes"
-            inputMode="numeric"
-            type="password"
-            value={actorPin}
-            onChange={(event) => setActorPin(event.target.value)}
-          />
-        </label>
-        {sensitiveError ? <p role="alert">{sensitiveError}</p> : null}
-        <div className="admin-dialog__actions">
+          <label className="admin-field">
+            <span>Phone (optional)</span>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                setProfileSaved(false);
+              }}
+              placeholder="Phone number"
+              disabled={profileBusy}
+            />
+          </label>
+          {profileError ? <p role="alert">{profileError}</p> : null}
+
           <button
-            className="admin-secondary-button"
-            type="button"
-            onClick={() => setSensitiveAction(null)}
-          >
-            Cancel
-          </button>
-          <button
-            className={
-              sensitiveAction?.kind === 'status' && employee.active
-                ? 'admin-destructive-button'
-                : 'admin-primary-button'
-            }
-            type="button"
+            className="admin-primary-button"
+            type="submit"
             disabled={
-              sensitiveBusy ||
-              !actorPin ||
-              (sensitiveAction?.kind === 'role' && roleDraft === employee.role) ||
-              (sensitiveAction?.kind === 'pin' && !/^\d{4,12}$/.test(newPin))
+              profileBusy ||
+              !name.trim() ||
+              (name.trim() === employee.displayName && (phone.trim() || null) === employee.phone)
             }
-            onClick={async () => {
-              if (!sensitiveAction || sensitiveBusy) return;
-              setSensitiveError(null);
-              setSensitiveBusy(true);
-              try {
-                if (sensitiveAction.kind === 'role')
-                  await onSensitiveCommand(
-                    {
-                      type: 'employee.role',
-                      employeeId: employee.id,
-                      shopId,
-                      role: roleDraft,
-                      expectedVersion: employee.profileVersion,
-                    },
-                    actorPin,
-                  );
-                if (sensitiveAction.kind === 'pin')
-                  await onSensitiveCommand(
-                    {
-                      type: 'employee.pin',
-                      employeeId: employee.id,
-                      shopId,
-                      newPin,
-                      commandId: pinCommandId,
-                    },
-                    actorPin,
-                  );
-                if (sensitiveAction.kind === 'status')
-                  await onSensitiveCommand(
-                    employee.active
-                      ? {
-                          type: 'employee.suspend',
-                          employeeId: employee.id,
-                          shopId,
-                          expectedVersion: employee.profileVersion,
-                        }
-                      : {
-                          type: 'employee.reactivate',
-                          employeeId: employee.id,
-                          shopId,
-                          expectedVersion: employee.profileVersion,
-                        },
-                    actorPin,
-                  );
-                if (sensitiveAction.kind === 'restore')
-                  await onSensitiveCommand(
-                    {
-                      type: 'employee.reactivate-worker',
-                      employeeId: employee.id,
-                      shopId: sensitiveAction.identity.shopId,
-                      workerId: sensitiveAction.identity.workerId,
-                      expectedEmployeeCredentialVersion: employee.credentialVersion,
-                      expectedWorkerCredentialVersion: sensitiveAction.identity.credentialVersion,
-                    },
-                    actorPin,
-                  );
-                setSensitiveAction(null);
-                setActorPin('');
-                setNewPin('');
-              } catch (error) {
-                setSensitiveError(
-                  error instanceof Error
-                    ? error.message.replaceAll('_', ' ')
-                    : 'Access change failed',
-                );
-              } finally {
-                setSensitiveBusy(false);
-              }
-            }}
           >
-            Confirm change
+            {profileBusy ? 'Saving…' : 'Save changes'}
           </button>
-        </div>
+        </form>{' '}
+      </AdminDialog>
+      <AdminDialog
+        open={mode !== null}
+        variant="sheet"
+        title={
+          mode === 'pin'
+            ? 'Reset employee PIN'
+            : mode === 'restore'
+              ? 'Restore employee access'
+              : employee.active
+                ? 'Deactivate employee'
+                : 'Reactivate employee'
+        }
+        destructive={mode === 'status' && employee.active}
+        onOpenChange={(open) => {
+          if (!open && !busy) clear();
+        }}
+      >
+        <form
+          className="admin-staff-employee-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void access();
+          }}
+        >
+          {mode === 'pin' ? (
+            <>
+              <label className="admin-field">
+                <span>New employee PIN</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  maxLength={12}
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                  required
+                  disabled={busy}
+                />
+              </label>
+              <label className="admin-field">
+                <span>Confirm PIN</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  maxLength={12}
+                  value={repeatPin}
+                  onChange={(e) => setRepeatPin(e.target.value.replace(/\D/g, ''))}
+                  required
+                  disabled={busy}
+                />
+              </label>
+            </>
+          ) : null}
+          <label className="admin-field">
+            <span>Your Admin PIN</span>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="current-password"
+              maxLength={12}
+              value={actorPin}
+              onChange={(e) => setActorPin(e.target.value.replace(/\D/g, ''))}
+              required
+              disabled={busy}
+            />
+          </label>
+          {error ? <p role="alert">{error}</p> : null}
+          <div className="admin-dialog__actions">
+            <button
+              className="admin-secondary-button"
+              type="button"
+              disabled={busy}
+              onClick={clear}
+            >
+              Cancel
+            </button>
+            <button
+              className={
+                mode === 'status' && employee.active
+                  ? 'admin-destructive-button'
+                  : 'admin-primary-button'
+              }
+              type="submit"
+              disabled={
+                busy ||
+                !PIN.test(actorPin) ||
+                (mode === 'pin' && (!PIN.test(pin) || pin !== repeatPin))
+              }
+            >
+              {busy ? 'Saving…' : mode === 'pin' ? 'Reset PIN' : 'Confirm'}
+            </button>
+          </div>
+        </form>
       </AdminDialog>
     </article>
   );

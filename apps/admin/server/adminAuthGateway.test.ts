@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { handleAdminReauth, type AdminRequest, type AdminResponse } from './adminAuthGateway';
-import { hashPin } from './pin';
+import {
+  handleAdminReauth,
+  handleAdminSession,
+  type AdminRequest,
+  type AdminResponse,
+} from './adminAuthGateway';
+import { hashPin, verifyPin } from './pin';
 import { deriveAdminCsrfToken, sha256Hex } from './session';
 
 const sessionToken = 'ab'.repeat(32);
@@ -13,6 +18,9 @@ type FetchState = {
   rateAllowed: boolean;
   retryAfterSeconds?: number;
   calls: Array<{ path: string; method: string }>;
+  pinChangePayload?: Record<string, unknown>;
+  pinChangeFailure?: string;
+  role?: string;
 };
 
 function request(pin: string): AdminRequest {
@@ -84,6 +92,7 @@ function installSupabaseFake(state: FetchState): void {
             expires_at: '2099-01-01T00:00:00.000Z',
             revoked_at: null,
             reauthenticated_at: null,
+            credential_version: 1,
           },
         ]);
       }
@@ -93,8 +102,9 @@ function installSupabaseFake(state: FetchState): void {
             id: 'employee-1',
             business_id: 'business-1',
             display_name: 'Owner',
-            role: 'OWNER',
+            role: state.role ?? 'OWNER',
             pin_hash: pinHash,
+            credential_version: 1,
             active: true,
           },
         ]);
@@ -112,6 +122,12 @@ function installSupabaseFake(state: FetchState): void {
       }
       if (url.pathname.endsWith('/rest/v1/rpc/clear_tux_admin_pin_attempts')) {
         return Response.json(null);
+      }
+      if (url.pathname.endsWith('/rest/v1/rpc/change_own_owner_pin_v1')) {
+        state.pinChangePayload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return Response.json(
+          state.pinChangeFailure ? { ok: false, code: state.pinChangeFailure } : { ok: true },
+        );
       }
       if (url.pathname.endsWith('/rest/v1/admin_sessions') && method === 'PATCH') {
         return Response.json([]);
@@ -188,5 +204,80 @@ describe('Admin reauthentication HTTP boundary', () => {
     expect(state.calls.some((call) => call.path.includes('clear_tux_admin_pin_attempts'))).toBe(
       true,
     );
+  });
+});
+
+function changePinRequest(body: Record<string, unknown>, csrf = csrfToken): AdminRequest {
+  const base = request('');
+  return {
+    ...base,
+    body,
+    headers: { ...base.headers, 'x-tux-admin-csrf': csrf },
+  } as unknown as AdminRequest;
+}
+describe('owner PIN rotation HTTP boundary', () => {
+  const newPin = '57390218'; // synthetic test-only credential
+  it('uses the trusted owner identity and current PIN, sends only derived secrets and clears the session', async () => {
+    const state: FetchState = { rateAllowed: true, calls: [] };
+    installSupabaseFake(state);
+    const capture = responseCapture();
+    await handleAdminSession(changePinRequest({ currentPin: '482731', newPin }), capture.response);
+    expect(capture.status()).toBe(200);
+    expect(capture.body()).toEqual({ ok: true, reauthenticationRequired: true });
+    expect(capture.header('set-cookie')).toContain('Max-Age=0');
+    expect(state.pinChangePayload).toMatchObject({
+      p_actor_employee_id: 'employee-1',
+      p_session_id: 'session-1',
+      p_expected_credential_version: 1,
+      p_expected_pin_hash: pinHash,
+      p_pin_lookup_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(await verifyPin(newPin, String(state.pinChangePayload?.['p_pin_hash']))).toBe(true);
+    expect(JSON.stringify(state.pinChangePayload)).not.toContain(`"${newPin}"`);
+    expect(JSON.stringify(state.pinChangePayload)).not.toContain('"482731"');
+  });
+  for (const [name, body, csrf, role, expectedStatus] of [
+    ['wrong current PIN', { currentPin: '482732', newPin }, csrfToken, 'OWNER', 401],
+    ['bad CSRF', { currentPin: '482731', newPin }, 'bad', 'OWNER', 403],
+    ['non-owner', { currentPin: '482731', newPin }, csrfToken, 'STAFF', 401],
+    [
+      'foreign owner identifier',
+      { currentPin: '482731', newPin, employeeId: 'foreign' },
+      csrfToken,
+      'OWNER',
+      400,
+    ],
+    ['unchanged PIN', { currentPin: '482731', newPin: '482731' }, csrfToken, 'OWNER', 400],
+  ] as const) {
+    it(`rejects ${name} without entering the credential mutation`, async () => {
+      const state: FetchState = { rateAllowed: true, calls: [], role };
+      installSupabaseFake(state);
+      const capture = responseCapture();
+      await handleAdminSession(changePinRequest(body, csrf), capture.response);
+      expect(capture.status()).toBe(expectedStatus);
+      expect(state.pinChangePayload).toBeUndefined();
+    });
+  }
+  it('rate limits before verification', async () => {
+    const state: FetchState = { rateAllowed: false, retryAfterSeconds: 90, calls: [] };
+    installSupabaseFake(state);
+    const capture = responseCapture();
+    await handleAdminSession(changePinRequest({ currentPin: '482731', newPin }), capture.response);
+    expect(capture.status()).toBe(429);
+    expect(capture.header('retry-after')).toBe('90');
+    expect(state.pinChangePayload).toBeUndefined();
+  });
+  it('propagates stale generation without reporting success or clearing the session', async () => {
+    const state: FetchState = {
+      rateAllowed: true,
+      calls: [],
+      pinChangeFailure: 'stale_credential',
+    };
+    installSupabaseFake(state);
+    const capture = responseCapture();
+    await handleAdminSession(changePinRequest({ currentPin: '482731', newPin }), capture.response);
+    expect(capture.status()).toBe(409);
+    expect(capture.body()).toEqual({ error: 'stale_credential' });
+    expect(capture.header('set-cookie')).toBeUndefined();
   });
 });
