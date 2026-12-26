@@ -29,7 +29,7 @@ describe('owner-approved retired Admin workspaces', () => {
       ADMIN_NAV_GROUPS.flatMap((g) => [...g.paths]).some((path) => removed.includes(path)),
     ).toBe(false);
   });
-  it('preserves the integrated business workspaces and shop settings', () => {
+  it('preserves integrated business workspaces without a Settings destination', () => {
     for (const path of [
       '/orders',
       '/catalog/products',
@@ -37,10 +37,11 @@ describe('owner-approved retired Admin workspaces', () => {
       '/purchasing',
       '/finance',
       '/finance/end-day',
-      '/settings',
       '/whatsapp',
     ]) {
       expect(routeIsPermitted(owner, path)).toBe(true);
     }
+    expect(routeIsPermitted(owner, '/settings')).toBe(false);
+    expect(ADMIN_ROUTES.some((r) => r.path === '/settings')).toBe(false);
   });
 });

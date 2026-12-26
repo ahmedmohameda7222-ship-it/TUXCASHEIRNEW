@@ -47,7 +47,7 @@ async function routeRemoteRuntime(
   if (url.pathname === '/api/device-bootstrap' && request.method() === 'POST') {
     const body = request.postDataJSON() as { pin?: string; shopId?: string };
     expect(body.pin).toBe('1234');
-    expect(body.shopId).toBe(SHOP);
+    expect(body.shopId).toBeUndefined();
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -208,7 +208,6 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
   await page.route(`${REMOTE_ORIGIN}/**`, (route) => routeRemoteRuntime(route, capture));
 
   await page.goto(REMOTE_ORIGIN);
-  await page.getByRole('combobox', { name: 'Branch' }).selectOption(SHOP);
   await page.getByLabel('Enter PIN to Sign In').fill('1234');
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   await page.waitForFunction(

@@ -5,8 +5,7 @@ import { AdminSessionProvider } from '../auth/AdminSessionProvider';
 import { useAdminSession } from '../auth/useAdminSession';
 import { AdminShell } from '../components/shell/AdminShell';
 import { LoadingState } from '../components/feedback/AdminStates';
-import { ShopScopeProvider } from '../shops/ShopScopeProvider';
-import { ShopSwitcher } from '../shops/ShopSwitcher';
+import { ShopScopeProvider, initialShopScope } from '../shops/ShopScopeProvider';
 import { AdminRoutes } from './routes';
 
 function AdminAppContent() {
@@ -24,13 +23,28 @@ function AdminAppContent() {
   if (session.state.status === 'unauthenticated') return <LoginPage login={session.login} />;
 
   const principal = session.state.session.principal;
+  if (initialShopScope(principal).kind !== 'shop')
+    return (
+      <main className="admin-entry">
+        <section className="admin-entry__card">
+          <h1>Restaurant unavailable</h1>
+          <p role="alert">
+            No unique active restaurant is available for this account. Sign in again or contact the
+            owner.
+          </p>
+          <button
+            className="admin-secondary-button"
+            type="button"
+            onClick={() => void session.logout()}
+          >
+            Sign out
+          </button>
+        </section>
+      </main>
+    );
   return (
     <ShopScopeProvider principal={principal}>
-      <AdminShell
-        principal={principal}
-        shopControl={<ShopSwitcher />}
-        onLogout={() => void session.logout()}
-      >
+      <AdminShell principal={principal} onLogout={() => void session.logout()}>
         <Suspense fallback={<LoadingState title="Loading management workspace" />}>
           <AdminRoutes principal={principal} />
         </Suspense>

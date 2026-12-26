@@ -29,7 +29,8 @@ function authorized(received: string, expected: string): boolean {
 function productionDependencies(
   environment: NodeJS.ProcessEnv = process.env,
 ): WhatsAppEventDispatchHandlerDependencies {
-  const enabled = environment['TUX_WHATSAPP_EVENT_DISPATCH_ENABLED']?.trim() === '1';
+  // Manual inbox: a stale deployment environment must never re-enable paid automation.
+  const enabled = false;
   const secret = environment['TUX_WHATSAPP_EVENT_DISPATCH_SECRET']?.trim() ?? null;
   return {
     enabled,

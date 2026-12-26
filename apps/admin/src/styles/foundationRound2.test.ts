@@ -15,7 +15,7 @@ describe('Admin Round 2 shared visual contract', () => {
     const adminStyles = [
       source('apps/admin/src/styles/index.css'),
       source('apps/admin/src/styles/hardening.css'),
-      source('apps/admin/src/settings/settings.css'),
+      source('apps/admin/src/dashboard/homeDashboard.css'),
       source('apps/admin/src/inventory/inventory.css'),
     ].join('\n');
 

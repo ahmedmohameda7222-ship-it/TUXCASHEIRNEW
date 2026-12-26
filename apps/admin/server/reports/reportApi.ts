@@ -1,3 +1,4 @@
+import { authorizeHomeSnapshot } from './homeSnapshot.js';
 import { z } from 'zod';
 import { AdminAuthError, loadAdminSession, requireSessionCsrf } from '../adminAuthService.js';
 import { AdminAuthorizationError, requirePermission } from '../authorization.js';
@@ -22,8 +23,7 @@ import {
 } from './reportAuthorization.js';
 import { maskDashboardMetrics } from './dashboardAuthorization.js';
 import { enrichReportDrilldowns } from './reportDrilldowns.js';
-import { collectAuthorizedReportExport, type ExportQueryResponse } from './reportPdfExport.js';
-import { renderAuthorizedReportPdf } from './reportPdfRenderer.js';
+import { handleSimpleReportRead, handleSimpleReportPdf } from './simpleReportApi.js';
 
 const uuid = z.string().uuid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -50,76 +50,6 @@ const area = z.enum([
   'promotions',
   'segments',
   'attendance',
-]);
-const exportContextSchema = z
-  .object({
-    orderTypeId: uuid.optional(),
-    paymentMethodId: uuid.optional(),
-    workerId: uuid.optional(),
-    employeeId: uuid.optional(),
-    customerId: uuid.optional(),
-    productId: uuid.optional(),
-    categoryId: uuid.optional(),
-    promotionId: uuid.optional(),
-    supplierId: uuid.optional(),
-    deliveryZoneId: uuid.optional(),
-    status: z
-      .string()
-      .regex(/^[A-Z_]{2,40}$/)
-      .optional(),
-  })
-  .strict();
-const exportRequestSchema = z
-  .object({
-    view: z.literal('pdf-export'),
-    kind: z.enum(['current', 'all-authorized']),
-    shopId: uuid,
-    shopIds: z.array(uuid).min(1).max(50),
-    area,
-    fromDate: isoDate,
-    toDate: isoDate,
-    source: z.enum(['POS', 'ONLINE']).nullable(),
-    context: exportContextSchema,
-    comparePrevious: z.boolean().default(false),
-    comparisonRange: z.enum(['previous', 'week', 'month', 'year']).optional(),
-  })
-  .strict();
-
-const commandSchema = z.discriminatedUnion('type', [
-  z
-    .object({
-      type: z.literal('report.view.save'),
-      shopId: uuid,
-      id: uuid.nullable(),
-      expectedVersion: z.number().int().nonnegative(),
-      name: z.string().trim().min(1).max(100),
-      reportArea: area,
-      filters: z.record(z.string(), z.unknown()),
-      layout: z.record(z.string(), z.unknown()),
-      commandId: uuid,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('report.view.delete'),
-      shopId: uuid,
-      id: uuid,
-      expectedVersion: z.number().int().positive(),
-      commandId: uuid,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('report.target.set'),
-      shopId: uuid,
-      metric: z.enum(['NET_SALES', 'ORDER_COUNT', 'FOOD_COST_PERCENT', 'WASTE']),
-      periodStart: isoDate,
-      periodEnd: isoDate,
-      targetValue: z.number().int().safe().nonnegative(),
-      expectedVersion: z.number().int().nonnegative(),
-      commandId: uuid,
-    })
-    .strict(),
 ]);
 function respondError(response: AdminResponse, error: unknown, request: AdminRequest) {
   if (error instanceof AdminAuthError) sendJson(response, error.status, { error: error.code });
@@ -179,8 +109,24 @@ export async function handleReportsRequest(
     const principal = context.principal;
     if (request.method === 'GET') {
       const query = new URL(request.url ?? '/', 'http://admin.local').searchParams;
+      if (query.get('view') === 'simple' || query.get('view') === 'simple-orders') {
+        await handleSimpleReportRead(client, principal, query, response);
+        return;
+      }
       const shopId = uuid.parse(query.get('shopId'));
       requirePermission(principal, 'reports.view', shopId);
+      if (query.get('view') === 'home') {
+        const result = await client.rpc<Record<string, unknown>>('read_admin_home_v1', {
+          p_actor_employee_id: principal.employeeId,
+          p_shop_id: shopId,
+        });
+        if (result['ok'] !== true) {
+          rpcFailure(response, result);
+          return;
+        }
+        sendJson(response, 200, authorizeHomeSnapshot(principal, shopId, result));
+        return;
+      }
       if (query.get('view') === 'configuration') {
         const data = await client.rpc<Record<string, unknown>>('admin_report_config_query_v1', {
           p_actor_employee_id: principal.employeeId,
@@ -473,127 +419,22 @@ export async function handleReportsRequest(
     }
     if (!requireSameOrigin(request, response)) return;
     const body = await readJsonObject(request);
-    if (body['view'] === 'pdf-export') {
-      const input = exportRequestSchema.parse(body);
+    if (body['view'] === 'simple-pdf') {
       requireSessionCsrf(context, firstHeader(request.headers['x-tux-admin-csrf']).trim());
-      requirePermission(principal, 'reports.view', input.shopId);
-      if (!input.shopIds.includes(input.shopId)) {
-        sendJson(response, 400, { error: 'report_shop_scope_invalid' });
-        return;
-      }
-      const exportInput = {
-        kind: input.kind,
-        area: input.area,
-        shopIds: input.shopIds,
-        fromDate: input.fromDate,
-        toDate: input.toDate,
-        source: input.source,
-        comparePrevious: input.comparePrevious,
-        ...(input.comparisonRange ? { comparisonRange: input.comparisonRange } : {}),
-        context: Object.fromEntries(
-          Object.entries(input.context).filter(
-            (entry): entry is [string, string] => typeof entry[1] === 'string',
-          ),
-        ),
-      };
-      const exported = await collectAuthorizedReportExport(exportInput, principal, async (args) => {
-        const result = await client.rpc<Record<string, unknown>>('admin_finance_report_query_v2', {
-          p_actor_employee_id: principal.employeeId,
-          p_shop_ids: args.shopIds,
-          p_area: args.area,
-          p_start_date: args.fromDate,
-          p_end_date: args.toDate,
-          p_page_limit: args.pageSize,
-          p_offset: args.offset,
-          p_source: args.source,
-          p_context: args.context,
-        });
-        if (result['ok'] !== true) {
-          throw new Error('report_export_query_failed');
-        }
-        return result as unknown as ExportQueryResponse;
-      });
-      const shopRows = await client.select<Array<{ id: string; name: string }>>(
-        'shops',
-        new URLSearchParams({
-          select: 'id,name',
-          id: `in.(${input.shopIds.join(',')})`,
-          limit: '50',
-        }),
-      );
-      const shopNames = Object.fromEntries(shopRows.map((shop) => [shop.id, shop.name]));
-      const pdf = renderAuthorizedReportPdf(exported, {
-        generatedAt: new Date().toISOString(),
-        shopNames,
-      });
-      response.statusCode = 200;
-      response.setHeader('content-type', 'application/pdf');
-      response.setHeader(
-        'content-disposition',
-        `attachment; filename="tux-reports-${input.kind}-${input.fromDate}-${input.toDate}.pdf"`,
-      );
-      response.setHeader('cache-control', 'private, no-store');
-      response.setHeader('x-content-type-options', 'nosniff');
-      response.end(pdf);
+      await handleSimpleReportPdf(client, principal, body, response);
       return;
     }
-    const command = commandSchema.parse(body);
+    // Saved views/targets and legacy 22-area PDF export were retired. Historical
+    // report reads stay available to real Home/internal consumers.
     requireSessionCsrf(context, firstHeader(request.headers['x-tux-admin-csrf']).trim());
-    requirePermission(
-      principal,
-      command.type === 'report.target.set' ? 'settings.manage' : 'reports.view',
-      command.shopId,
-    );
-    if (command.type === 'report.target.set') {
-      if (command.metric === 'FOOD_COST_PERCENT')
-        requirePermission(principal, 'finance.view', command.shopId);
-      if (command.metric === 'WASTE')
-        requirePermission(principal, 'inventory.view', command.shopId);
-    }
-    if (command.type === 'report.view.save') {
-      requireReportArea(principal, command.reportArea, command.shopId);
-      requireReportContextPermissions(principal, command.filters, command.shopId);
-      const savedScope = command.filters['shopIds'];
-      if (savedScope !== undefined) {
-        if (!Array.isArray(savedScope) || savedScope.length === 0) {
-          throw new AdminAuthorizationError('shop_forbidden');
-        }
-        for (const selectedShop of savedScope) {
-          if (typeof selectedShop !== 'string') {
-            throw new AdminAuthorizationError('shop_forbidden');
-          }
-          requireReportArea(principal, command.reportArea, selectedShop);
-          requireReportContextPermissions(principal, command.filters, selectedShop);
-        }
-      }
-    }
-    const action =
-      command.type === 'report.view.save'
-        ? 'SAVE_VIEW'
-        : command.type === 'report.view.delete'
-          ? 'DELETE_VIEW'
-          : 'SET_TARGET';
-    const {
-      type: ignored,
-      shopId: ignoredShopId,
-      commandId: ignoredCommandId,
-      ...payload
-    } = command;
-    void ignored;
-    void ignoredShopId;
-    void ignoredCommandId;
-    const result = await client.rpc<Record<string, unknown>>('admin_report_config_command_v1', {
-      p_actor_employee_id: principal.employeeId,
-      p_shop_id: command.shopId,
-      p_action: action,
-      p_payload: payload,
-      p_command_id: command.commandId,
-    });
-    if (result['ok'] !== true) {
-      rpcFailure(response, result);
+    if (
+      body['view'] === 'pdf-export' ||
+      ['report.view.save', 'report.view.delete', 'report.target.set'].includes(String(body['type']))
+    ) {
+      sendJson(response, 410, { error: 'report_feature_retired' });
       return;
     }
-    sendJson(response, 200, result);
+    sendJson(response, 400, { error: 'report_request_invalid' });
   } catch (error) {
     respondError(response, error, request);
   }

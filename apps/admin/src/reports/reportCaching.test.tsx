@@ -9,8 +9,7 @@ import {
 
 const mock = vi.hoisted(() => ({
   queries: [] as Array<{ queryKey: unknown[]; staleTime?: number; enabled?: boolean }>,
-  invalidate: vi.fn(),
-  onSuccess: undefined as undefined | (() => Promise<unknown>),
+  mutation: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-query', () => ({
@@ -18,11 +17,7 @@ vi.mock('@tanstack/react-query', () => ({
     mock.queries.push(options);
     return { data: undefined };
   },
-  useQueryClient: () => ({ invalidateQueries: mock.invalidate }),
-  useMutation: (options: { onSuccess: () => Promise<unknown> }) => {
-    mock.onSuccess = options.onSuccess;
-    return { mutate: vi.fn() };
-  },
+  useMutation: mock.mutation,
 }));
 vi.mock('../auth/useAdminSession', () => ({
   useAdminSession: () => ({ state: { status: 'unauthenticated' } }),
@@ -45,7 +40,7 @@ function ReportsConsumer({ optionsEnabled }: { optionsEnabled: boolean }) {
 
 beforeEach(() => {
   mock.queries.length = 0;
-  mock.invalidate.mockClear();
+  mock.mutation.mockClear();
 });
 
 describe('Reports configuration and filter metadata caching', () => {
@@ -65,12 +60,8 @@ describe('Reports configuration and filter metadata caching', () => {
     );
   });
 
-  it('invalidates only the relevant config cache after a mutation', async () => {
+  it('retains a read-only Home hook without mounting retired report mutations', () => {
     renderToStaticMarkup(<ReportsConsumer optionsEnabled={false} />);
-    await mock.onSuccess?.();
-    expect(mock.invalidate).toHaveBeenCalledTimes(1);
-    expect(mock.invalidate).toHaveBeenCalledWith({
-      queryKey: expect.arrayContaining(['admin', 'reports', 'config']),
-    });
+    expect(mock.mutation).not.toHaveBeenCalled();
   });
 });

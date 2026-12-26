@@ -47,9 +47,10 @@ describe('adaptive Admin shell', () => {
     expect(html).toContain('aria-current="page"');
   });
 
-  it('gives the phone logout action an explicit accessible name', () => {
-    const html = renderToStaticMarkup(<AdminTopBar onLogout={() => undefined} />);
-    expect(html).toContain('aria-label="Log out"');
+  it('uses a named user-menu button without a separate logout action', () => {
+    const html = renderToStaticMarkup(<AdminTopBar principal={owner} onLogout={() => undefined} />);
+    expect(html).toContain('aria-label="User menu"');
+    expect(html).not.toContain('aria-label="Log out"');
   });
 
   it('removes a primary destination when the principal lacks its permission', () => {

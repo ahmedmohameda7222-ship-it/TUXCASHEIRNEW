@@ -1,4 +1,6 @@
-import type { MoneyMinor, OrderSnapshot, PaymentPart } from '@tux/domain';
+import type { MoneyMinor, OrderSnapshot } from '@tux/domain';
+
+import { LEGACY_DELIVERY_LOGO, LEGACY_TUX_LOGO, MENU_QR } from './receiptAssets';
 
 function escapeHtml(value: string): string {
   return value
@@ -9,28 +11,74 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#039;');
 }
 
-function formatMoney(value: MoneyMinor): string {
+function currency(value: MoneyMinor | bigint): string {
   const minor = BigInt(value);
-  const negative = minor < 0n;
-  const absolute = negative ? -minor : minor;
-  const pounds = absolute / 100n;
-  const cents = (absolute % 100n).toString().padStart(2, '0');
-  return `${negative ? '-' : ''}${pounds.toString()}.${cents}`;
+  const absolute = minor < 0n ? -minor : minor;
+  return `${minor < 0n ? '-' : ''}E£${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
 }
 
 function formatBasisPointsPercent(basisPoints: number): string {
   const wholePercent = Math.floor(basisPoints / 100);
   const fractional = basisPoints % 100;
   if (fractional === 0) return `${wholePercent}%`;
-  const fraction = String(fractional).padStart(2, '0').replace(/0$/, '');
-  return `${wholePercent}.${fraction}%`;
+  return `${wholePercent}.${String(fractional).padStart(2, '0').replace(/0$/, '')}%`;
 }
 
-function paymentDescription(payment: PaymentPart): string {
-  if (payment.receivedMinor !== null && payment.changeMinor !== null) {
-    return `${payment.method.label}: ${formatMoney(payment.allocatedMinor)} · received ${formatMoney(payment.receivedMinor)} · change ${formatMoney(payment.changeMinor)}`;
-  }
-  return `${payment.method.label}: ${formatMoney(payment.allocatedMinor)}`;
+const cairoDate = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Cairo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
+const cairoTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Cairo',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+// Keep each numeric cell on one line. The conservative 0.65em character estimate
+// shrinks only unusually long values; normal amounts use the legacy-sized type.
+function numericCell(
+  className: string,
+  value: string,
+  availableWidthMm: number,
+  baseFontPt: number,
+): string {
+  const fittingFontPt =
+    Math.floor((((availableWidthMm * 72) / 25.4 - 0.5) / (value.length * 0.65)) * 10) / 10;
+  const style = fittingFontPt < baseFontPt ? ` style="font-size:${fittingFontPt}pt"` : '';
+  return `<div class="td ${className}"${style}>${escapeHtml(value)}</div>`;
+}
+
+function tableRow(
+  item: string,
+  quantity: bigint,
+  price: string,
+  total: string,
+  narrow: boolean,
+  extra = false,
+): string {
+  const [quantityWidth, priceWidth, totalWidth] = narrow
+    ? ([6, 13, 14] as const)
+    : ([7, 17, 18] as const);
+  const baseFont = narrow ? 7 : 9;
+  return `<div class="tr">
+    <div class="td c-item${extra ? ' extra' : ''}">${escapeHtml(item)}</div>
+    ${numericCell('c-qty', String(quantity), quantityWidth, baseFont)}
+    ${numericCell('c-price', price, priceWidth, baseFont)}
+    ${numericCell('c-total', total, totalWidth, baseFont)}
+  </div>`;
+}
+
+function totalRow(label: string, value: string, total = false): string {
+  return `<div class="row${total ? ' total' : ''}"><div>${escapeHtml(label)}</div><div>${escapeHtml(value)}</div></div>`;
+}
+
+function noteBlock(label: string, note: string | null): string {
+  return note?.trim()
+    ? `<div class="note"><div class="label">${escapeHtml(label)}</div><div class="body">${escapeHtml(note)}</div></div>`
+    : '';
 }
 
 export interface ReceiptRenderOptions {
@@ -43,110 +91,194 @@ export function renderOrderReceiptHtml(
 ): string {
   const receiptSnapshot = order.receiptSnapshot;
   const orderLabel = order.displayOrderLabel ?? `#${order.displayOrderNo}`;
-  const shopDisplayName = receiptSnapshot?.shopDisplayName ?? 'TUX';
-  const receiptIdentity = [receiptSnapshot?.address, receiptSnapshot?.contactPhone]
-    .filter((value): value is string => value !== null && value !== undefined && value.length > 0)
-    .map((value) => `<div>${escapeHtml(value)}</div>`)
+  const paperWidthMm = options.paperWidthMm === 58 ? 58 : 80;
+  const narrow = paperWidthMm === 58;
+  const shopDisplayName = receiptSnapshot?.shopDisplayName;
+  const configuredShopName =
+    shopDisplayName && !['TUX', 'TUX — Burger Truck'].includes(shopDisplayName)
+      ? `<div class="meta address">${escapeHtml(shopDisplayName)}</div>`
+      : '';
+  const address = receiptSnapshot?.address;
+  const receiptIdentity = [address, receiptSnapshot?.contactPhone]
+    .filter((value): value is string => !!value)
+    .map((value) => `<div class="meta address">${escapeHtml(value)}</div>`)
     .join('');
-  const configuredFooter =
-    receiptSnapshot?.footer === null || receiptSnapshot?.footer === undefined
-      ? ''
-      : `<div>${escapeHtml(receiptSnapshot.footer)}</div>`;
-  const serviceChargeBps = order.checkoutSnapshot?.serviceChargeBps ?? 0;
-  const taxBps = order.checkoutSnapshot?.taxBps ?? 0;
-  const serviceChargeRow =
-    serviceChargeBps > 0 && order.serviceChargeMinor !== undefined
-      ? `<div class="row"><span>Service charge (${formatBasisPointsPercent(serviceChargeBps)})</span><span>${formatMoney(order.serviceChargeMinor)}</span></div>`
-      : '';
-  const taxRow =
-    taxBps > 0 && order.taxMinor !== undefined
-      ? `<div class="row"><span>Tax (${formatBasisPointsPercent(taxBps)})</span><span>${formatMoney(order.taxMinor)}</span></div>`
-      : '';
-  const paperWidthMm = options.paperWidthMm ?? 80;
-  const contentWidthMm = paperWidthMm - 8;
+  const configuredFooter = receiptSnapshot?.footer
+    ? `<div>${escapeHtml(receiptSnapshot.footer)}</div>`
+    : '';
+
   const itemRows = order.items
     .map((item) => {
-      const modifiers = item.modifiers
-        .map(
-          (modifier) =>
-            `<div class="detail">+ ${escapeHtml(modifier.label)} × ${modifier.quantity}</div>`,
-        )
+      const quantity = BigInt(item.quantity);
+      const base = tableRow(
+        item.productName,
+        quantity,
+        currency(item.unitPriceMinor),
+        currency(BigInt(item.unitPriceMinor) * quantity),
+        narrow,
+      );
+      // Each combo snapshot entry is already one included beverage for one purchased combo.
+      // Group repeated beverage IDs without multiplying by the parent quantity a second time.
+      const included = new Map<string, { label: string; quantity: bigint }>();
+      for (const beverage of item.comboBeverages) {
+        const existing = included.get(beverage.productId);
+        included.set(beverage.productId, {
+          label: beverage.label,
+          quantity: (existing?.quantity ?? 0n) + 1n,
+        });
+      }
+      const drinks = Array.from(included.values(), (drink) =>
+        tableRow(`+ ${drink.label}`, drink.quantity, 'Included', 'Included', narrow, true),
+      ).join('');
+      const extras = item.modifiers
+        .map((modifier) => {
+          const extraQuantity = quantity * BigInt(modifier.quantity);
+          return tableRow(
+            `+ ${modifier.label}`,
+            extraQuantity,
+            currency(modifier.unitPriceMinor),
+            currency(BigInt(modifier.unitPriceMinor) * extraQuantity),
+            narrow,
+            true,
+          );
+        })
         .join('');
-      const beverages = item.comboBeverages
-        .map((beverage) => `<div class="detail">Drink: ${escapeHtml(beverage.label)}</div>`)
-        .join('');
-      const note =
-        item.itemNote === null
-          ? ''
-          : `<div class="detail note">Note: ${escapeHtml(item.itemNote)}</div>`;
-      return `<div class="item">
-        <div class="row"><strong>${escapeHtml(item.productName)} × ${item.quantity}</strong><span>${formatMoney(item.unitPriceMinor)}</span></div>
-        ${modifiers}${beverages}${note}
-      </div>`;
+      return base + drinks + extras + noteBlock('Item Note', item.itemNote);
     })
     .join('');
 
-  const delivery =
+  const deliveryInfo =
     order.fulfillment.behavior === 'DELIVERY'
-      ? `<section class="block">
-          <div><strong>${escapeHtml(order.fulfillment.delivery.customerName)}</strong></div>
-          <div>${escapeHtml(order.fulfillment.delivery.normalizedPhone)}</div>
-          <div>${escapeHtml(order.fulfillment.delivery.zoneLabel)}</div>
-          <div>${escapeHtml(order.fulfillment.delivery.address)}</div>
-        </section>`
+      ? `<div class="cust">
+        <div class="meta"><strong>Customer:</strong> ${escapeHtml(order.fulfillment.delivery.customerName)}</div>
+        <div class="meta"><strong>Phone:</strong> ${escapeHtml(order.fulfillment.delivery.normalizedPhone)}</div>
+        <div class="meta"><strong>Address:</strong> ${escapeHtml(order.fulfillment.delivery.address)}</div>
+        <div class="meta"><strong>Zone:</strong> ${escapeHtml(order.fulfillment.delivery.zoneLabel)}</div>
+      </div>`
       : '';
-
-  const orderNote =
-    order.orderNote === null
-      ? ''
-      : `<section class="block note"><strong>Order note</strong><div>${escapeHtml(order.orderNote)}</div></section>`;
+  const paymentLabel =
+    order.payments.length > 1 ? 'Split' : (order.payments[0]?.method.label ?? '—');
   const paymentRows = order.payments
-    .map((payment) => `<div>${escapeHtml(paymentDescription(payment))}</div>`)
+    .map((payment) => totalRow(payment.method.label, currency(payment.allocatedMinor)))
     .join('');
+  const cash = order.payments.filter(
+    (payment) => payment.receivedMinor !== null && payment.changeMinor !== null,
+  );
+  const cashReceived = cash.reduce((sum, payment) => sum + BigInt(payment.receivedMinor ?? 0), 0n);
+  const cashChange = cash.reduce((sum, payment) => sum + BigInt(payment.changeMinor ?? 0), 0n);
+  const cashRows = cash.length
+    ? totalRow('Cash Received', currency(cashReceived)) + totalRow('Change', currency(cashChange))
+    : '';
+  const serviceChargeBps = order.checkoutSnapshot?.serviceChargeBps ?? 0;
+  const taxBps = order.checkoutSnapshot?.taxBps ?? 0;
+  const serviceCharge = order.serviceChargeMinor ?? order.checkoutSnapshot?.serviceChargeMinor;
+  const tax = order.taxMinor ?? order.checkoutSnapshot?.taxMinor;
+  // Display only actual immutable amounts, including legacy nonzero charges with no percentage snapshot.
+  const chargeRow = (label: string, rate: number, amount: MoneyMinor | undefined) =>
+    amount !== undefined && amount !== 0
+      ? totalRow(
+          rate > 0 ? `${label} (${formatBasisPointsPercent(rate)})` : label,
+          currency(amount),
+        )
+      : '';
+  const orderDate = new Date(order.createdAt);
 
   return `<!doctype html>
 <html>
 <head>
-<meta charset="utf-8" />
-<title>${escapeHtml(shopDisplayName)} Order ${escapeHtml(orderLabel)}</title>
+<meta charset="utf-8">
+<title>Customer Receipt</title>
 <style>
-  @page { margin: 4mm; }
+  @page { margin: 0; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; color: #000; background: #fff; font-family: Arial, sans-serif; }
-  body { width: ${contentWidthMm}mm; padding: 2mm; font-size: 11px; line-height: 1.35; }
-  h1 { margin: 0; font-size: 19px; letter-spacing: 0.14em; text-align: center; }
-  .meta { margin-top: 2mm; text-align: center; font-size: 10px; }
-  .block { padding: 2mm 0; border-top: 1px dashed #666; }
-  .item { padding: 1.5mm 0; border-top: 1px dotted #aaa; }
-  .row { display: flex; justify-content: space-between; gap: 3mm; }
-  .detail { padding-left: 3mm; font-size: 10px; }
-  .note { white-space: pre-wrap; }
-  .totals { margin-top: 1mm; padding-top: 2mm; border-top: 1px dashed #444; }
-  .total { margin-top: 1mm; padding-top: 1mm; border-top: 1px solid #000; font-size: 14px; font-weight: 700; }
-  .footer { margin-top: 3mm; padding-top: 2mm; border-top: 1px dashed #666; text-align: center; font-size: 9px; }
+  html, body { margin: 0; padding: 0; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .receipt {
+    width: ${paperWidthMm}mm;
+    padding: 4mm 4mm 2mm;
+    font: ${narrow ? '9pt' : '11pt'}/1.35 "Segoe UI", Arial, sans-serif;
+    color: #000;
+    background: #fff;
+    overflow-wrap: anywhere;
+  }
+  .brand img {
+    display: block;
+    margin: 0 auto 1mm;
+    width: 68%;
+    height: auto;
+    object-fit: contain;
+  }
+  .title { font-weight: 700; text-align: center; font-size: ${narrow ? '11pt' : '13pt'}; margin: 1mm 0 .5mm; }
+  .meta.address { text-align: center; }
+  .meta { text-align: left; font-size: 9pt; color: #000; }
+  .time { display: inline-block; }
+  .sep { border-top: 1px dashed #000; margin: 2mm 0; }
+  .note { margin: 1mm 0 2mm; padding: 1.5mm; border: 1px dashed #666; border-radius: 4px; background: #fff; }
+  .note .label { font-weight: 700; font-size: 9pt; margin-bottom: 1mm; }
+  .note .body { font-size: ${narrow ? '9pt' : '10pt'}; white-space: pre-wrap; }
+  .table { display: grid; grid-auto-rows: auto; row-gap: 1mm; }
+  .thead, .tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) ${narrow ? '6mm 13mm 14mm' : '7mm 17mm 18mm'};
+    column-gap: ${narrow ? '1mm' : '2mm'};
+    align-items: end;
+  }
+  .thead { font-weight: 700; font-size: ${narrow ? '8pt' : '10pt'}; border-bottom: 1px dashed #000; padding-bottom: 1mm; }
+  .tr { border-bottom: 1px dashed #666; padding-bottom: 1mm; break-inside: avoid; }
+  .c-qty, .c-price, .c-total { text-align: right; font-size: ${narrow ? '7pt' : '9pt'}; font-variant-numeric: tabular-nums; min-width: 0; white-space: nowrap; overflow-wrap: normal; }
+  .c-item { word-break: break-word; min-width: 0; }
+  .extra { font-size: ${narrow ? '8pt' : '10pt'}; }
+  .totals { display: grid; gap: 1mm; margin-top: 1mm; }
+  .totals .row { display: flex; justify-content: space-between; gap: 4mm; font-weight: 600; }
+  .totals .row > div:last-child { text-align: right; }
+  .total { font-size: ${narrow ? '12pt' : '13pt'}; font-weight: 900; }
+  .footer { margin-top: 2mm; break-inside: avoid; }
+  .thanks { text-align: center; font-size: 9pt; margin-bottom: 6mm; white-space: pre-line; }
+  .logos { display: flex; justify-content: space-between; align-items: center; gap: 3mm; }
+  .logos img { display: block; object-fit: contain; height: auto; min-width: 0; }
+  .logos img.menu { width: 42%; image-rendering: pixelated; }
+  .logos img.delivery { width: 52%; }
+  @media screen { body { background: #f6f6f6; } .receipt { box-shadow: 0 0 6px rgba(0,0,0,.12); margin: 8px auto; } }
+  @media print { .receipt { box-shadow: none; margin: 0; } }
 </style>
 </head>
 <body>
-  <h1>${escapeHtml(shopDisplayName)}</h1>
-  <div class="meta">
-    <div><strong>Order ${escapeHtml(orderLabel)}</strong> · ${escapeHtml(order.fulfillment.orderTypeLabel)}</div>
-    ${receiptIdentity}
-    <div>${escapeHtml(order.createdAt)}</div>
-    <div>Operator: ${escapeHtml(order.operatorName)}</div>
+  <div class="receipt">
+    <div class="brand"><img src="${LEGACY_TUX_LOGO}" alt="TUX logo"></div>
+    <div class="title">TUX — Burger Truck</div>
+    ${configuredShopName}${receiptIdentity}
+    <div class="meta">Order No: <strong>${escapeHtml(orderLabel)}</strong></div>
+    <div class="meta">Order Date: <strong>${cairoDate.format(orderDate)}</strong> <span class="time">• Time: <strong>${cairoTime.format(orderDate)}</strong></span></div>
+    <div class="meta">Worker: ${escapeHtml(order.operatorName)} • Payment: ${escapeHtml(paymentLabel)} • Type: ${escapeHtml(order.fulfillment.orderTypeLabel)}</div>
+    ${noteBlock('Order Note', order.orderNote)}
+    ${deliveryInfo}
+    <div class="sep"></div>
+    <div class="table">
+      <div class="thead">
+        <div class="th c-item">Item</div><div class="th c-qty">Qty</div><div class="th c-price">Price</div><div class="th c-total">Total</div>
+      </div>
+      ${itemRows}
+    </div>
+    <div class="sep"></div>
+    <div class="totals">
+      ${totalRow('Items Subtotal', currency(order.itemsSubtotalMinor))}
+      ${order.deliveryFeeMinor !== 0 ? totalRow('Delivery Fee', currency(order.deliveryFeeMinor)) : ''}
+      ${order.discountMinor !== 0 ? totalRow('Discount', currency(-BigInt(order.discountMinor))) : ''}
+      ${chargeRow('Service charge', serviceChargeBps, serviceCharge)}
+      ${chargeRow('Tax', taxBps, tax)}
+      ${totalRow('TOTAL', currency(order.totalMinor), true)}
+      ${paymentRows ? totalRow('Paid by', '') + paymentRows : ''}
+      ${cashRows}
+    </div>
+    <div class="footer">
+      <div class="thanks">Thank you for choosing TUX
+See you soon${configuredFooter}</div>
+      <div class="logos">
+        <img class="menu" src="${MENU_QR}" alt="Menu QR">
+        <img class="delivery" src="${LEGACY_DELIVERY_LOGO}" alt="Delivery">
+      </div>
+    </div>
   </div>
-  ${delivery}
-  <section class="block">${itemRows}</section>
-  ${orderNote}
-  <section class="totals">
-    <div class="row"><span>Items</span><span>${formatMoney(order.itemsSubtotalMinor)}</span></div>
-    ${order.discountMinor === 0 ? '' : `<div class="row"><span>Discount</span><span>-${formatMoney(order.discountMinor)}</span></div>`}
-    ${order.deliveryFeeMinor === 0 ? '' : `<div class="row"><span>Delivery</span><span>${formatMoney(order.deliveryFeeMinor)}</span></div>`}
-    ${serviceChargeRow}
-    ${taxRow}
-    <div class="row total"><span>Total EGP</span><span>${formatMoney(order.totalMinor)}</span></div>
-  </section>
-  <section class="block">${paymentRows}</section>
-  <div class="footer">${configuredFooter}<div>Saved locally before printing · ${escapeHtml(order.id)}</div></div>
 </body>
 </html>`;
 }

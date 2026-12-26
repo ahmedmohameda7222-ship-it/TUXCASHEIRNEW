@@ -1,305 +1,379 @@
-import type { AdminReportArea } from '@tux/admin-contracts';
-import { useEffect, useRef, useState } from 'react';
-
-import { ErrorState, LoadingState } from '../components/feedback/AdminStates';
-import { VarianceReport } from '../inventory/VarianceReport';
-import { useInventory } from '../inventory/useInventory';
-import '../inventory/inventory.css';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'wouter';
+import { ChevronRight } from 'lucide-react';
+import type {
+  SimpleReportResponse,
+  SimpleReportArea,
+  SimpleSalesOrders,
+} from '@tux/admin-contracts';
 import { useAdminSession } from '../auth/useAdminSession';
 import { PageScaffold } from '../components/layout/PageScaffold';
-import { TargetsPanel } from '../dashboard/TargetsPanel';
-import { OwnerSummaryCard } from '../dashboard/OwnerSummaryCard';
-import { activeShopIds, useShopScope } from '../shops/ShopScopeProvider';
-
-import { REPORT_LABELS, ReportFilters } from './ReportFilters';
-import { ReportExportActions } from './ReportExportActions';
-import { OrderReportExtras } from './OrderReportExtras';
-import { cairoReportToday, reportDatePreset, validReportDateRange } from './reportDateRange';
-import { supportsOrderSource } from './reportAreaTransition';
-import { scopeReportFilters } from './reportScope';
-import { ReportView } from './ReportView';
-import { SavedViews } from './SavedViews';
+import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import {
-  useReports,
-  type ReportFilters as ReportFilterState,
-  type SavedReportViewRow,
-} from './useReports';
+  EmptyState,
+  ErrorState,
+  InlineError,
+  LoadingState,
+} from '../components/feedback/AdminStates';
+import { useShopScope } from '../shops/ShopScopeProvider';
+import { adminFetch } from '../lib/adminApi';
+import { formatEgp } from '../finance/money';
+import { ReportExportActions } from './ReportExportActions';
+import {
+  cairoReportToday,
+  simpleReportPeriod,
+  validReportDateRange,
+  type SimpleReportPeriod,
+} from './reportDateRange';
+import {
+  SimpleReportContent,
+  ReportItemDetail,
+  reportLabels,
+  type ReportSelection,
+} from './SimpleReportContent';
 import './reports.css';
 
+const periods: readonly SimpleReportPeriod[] = ['today', 'week', 'month', 'year', 'custom'];
+const areas = Object.keys(reportLabels) as SimpleReportArea[];
+export function ReportNavigation({
+  area,
+  onChange,
+  disabledAreas = [],
+}: {
+  area: SimpleReportArea;
+  disabledAreas?: readonly SimpleReportArea[];
+  onChange(area: SimpleReportArea): void;
+}) {
+  return (
+    <nav className="tux-report-nav" aria-label="Reports sections">
+      {areas.map((value) => (
+        <button
+          type="button"
+          key={value}
+          disabled={disabledAreas.includes(value)}
+          aria-current={area === value ? 'page' : undefined}
+          onClick={() => onChange(value)}
+        >
+          {reportLabels[value]}
+        </button>
+      ))}
+    </nav>
+  );
+}
+export function ReportPeriodPicker({
+  period,
+  range,
+  onPeriod,
+  onRange,
+}: {
+  period: SimpleReportPeriod;
+  range: { fromDate: string; toDate: string };
+  onPeriod(period: SimpleReportPeriod): void;
+  onRange(range: { fromDate: string; toDate: string }): void;
+}) {
+  return (
+    <section className="tux-report-period" aria-label="Report period">
+      <div className="tux-report-presets">
+        {periods.map((value) => (
+          <button
+            type="button"
+            aria-pressed={period === value}
+            key={value}
+            onClick={() => onPeriod(value)}
+          >
+            {value.charAt(0).toUpperCase() + value.slice(1)}
+          </button>
+        ))}
+      </div>
+      {period === 'custom' ? (
+        <div className="tux-report-dates">
+          <label>
+            From
+            <input
+              type="date"
+              value={range.fromDate}
+              onChange={(e) => onRange({ ...range, fromDate: e.target.value })}
+            />
+          </label>
+          <label>
+            To
+            <input
+              type="date"
+              value={range.toDate}
+              onChange={(e) => onRange({ ...range, toDate: e.target.value })}
+            />
+          </label>
+        </div>
+      ) : (
+        <span className="tux-report-period-label">
+          {new Date(range.fromDate + 'T12:00:00Z').toLocaleDateString('en-GB', {
+            timeZone: 'Africa/Cairo',
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          })}
+          {range.fromDate === range.toDate
+            ? ''
+            : ' – ' +
+              new Date(range.toDate + 'T12:00:00Z').toLocaleDateString('en-GB', {
+                timeZone: 'Africa/Cairo',
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+              })}
+        </span>
+      )}
+    </section>
+  );
+}
 export function ReportsPage() {
   const session = useAdminSession();
   const { scope, principal } = useShopScope();
-  const activeIds = activeShopIds(principal);
-  const shopId = scope.kind === 'shop' ? scope.shopId : activeIds[0];
-  const [filters, setFilters] = useState<ReportFilterState>(() => ({
-    area: 'sales',
-    ...reportDatePreset(cairoReportToday(), 7),
-    source: null,
-    shopIds: scope.kind === 'all-shops' ? activeIds : shopId ? [shopId] : [],
-    comparePrevious: false,
-    comparisonRange: 'previous',
-    context: {},
-    offset: 0,
-  }));
-  const [filterOptionsExpanded, setFilterOptionsExpanded] = useState(false);
-  const [showVariance, setShowVariance] = useState(false);
-  const [saveOpenRequest, setSaveOpenRequest] = useState(0);
-  const [targetOpenRequest, setTargetOpenRequest] = useState(0);
-  const scopeKey = scope.kind === 'shop' ? `shop:${scope.shopId}` : 'all-shops';
-  const previousScopeKey = useRef(scopeKey);
-  const scopeChanged = previousScopeKey.current !== scopeKey;
-  const scopedFilters = scopeReportFilters(
-    filters,
-    scope.kind === 'shop' ? { kind: 'shop', shopId: scope.shopId } : { kind: 'all-shops' },
-    activeIds,
-    scopeChanged,
-    principal.role === 'OWNER',
+  const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
+  const disabledAreas = areas.filter((a) =>
+    a === 'products'
+      ? !principal.permissions.includes('catalog.view')
+      : a === 'profit'
+        ? !principal.permissions.includes('finance.view')
+        : a === 'inventory-consumption'
+          ? !(
+              principal.permissions.includes('inventory.view') &&
+              principal.permissions.includes('purchasing.view')
+            )
+          : false,
   );
-  useEffect(() => {
-    if (!scopeChanged) return;
-    previousScopeKey.current = scopeKey;
-    setFilters(scopedFilters);
-  }, [scopeChanged, scopeKey, scopedFilters]);
-  const hasContextFilters = Object.values(scopedFilters.context ?? {}).some(Boolean);
-  const reports = useReports(shopId, scopedFilters, filterOptionsExpanded || hasContextFilters);
-  const canViewVariance =
-    scope.kind === 'shop' &&
-    principal.permissions.includes('inventory.view') &&
-    principal.permissions.includes('finance.view');
-  const variance = useInventory(shopId, {
-    directory: false,
-    stocktake: false,
-    intelligence:
-      canViewVariance && showVariance && scopedFilters.area === 'inventory-consumption'
-        ? 'variance'
-        : false,
+  const canDrillOrders = principal.permissions.includes('orders.view');
+  const [area, setArea] = useState<SimpleReportArea>('sales'),
+    [period, setPeriod] = useState<SimpleReportPeriod>('today'),
+    [range, setRange] = useState(() => simpleReportPeriod('today', cairoReportToday()));
+  const [selection, setSelection] = useState<ReportSelection | null>(null),
+    [category, setCategory] = useState('__all__'),
+    [offset, setOffset] = useState(0);
+  const valid = validReportDateRange(range.fromDate, range.toDate);
+  const namespace = `${principal.businessId}:${principal.employeeId}`;
+  const auth = session.state.status === 'authenticated';
+  const query = useQuery({
+    queryKey: ['admin', 'reports', namespace, 'simple', shopId, area, range],
+    enabled: !!shopId && valid && auth,
+    refetchInterval: period === 'today' ? 30000 : false,
+    refetchIntervalInBackground: false,
+    queryFn: async () => {
+      const data = await adminFetch<SimpleReportResponse>(
+        '/api/admin/reports?' +
+          new URLSearchParams({
+            view: 'simple',
+            shopId: shopId!,
+            area,
+            from: range.fromDate,
+            to: range.toDate,
+          }),
+      );
+      if (
+        data.ok !== true ||
+        data.area !== area ||
+        data.shopId !== shopId ||
+        data.fromDate !== range.fromDate ||
+        data.toDate !== range.toDate
+      )
+        throw new Error('Report scope mismatch.');
+      return data;
+    },
   });
-  const config = reports.configQuery.data;
-
-  if (!shopId)
-    return (
-      <PageScaffold
-        eyebrow="Business intelligence"
-        title="Reports"
-        description="No authorized shop is available to view reports."
-      />
-    );
-
-  function applySavedView(view: SavedReportViewRow) {
-    const source = view.filters['source'];
-    const rawShopIds = view.filters['shopIds'];
-    const savedShops = Array.isArray(rawShopIds)
-      ? rawShopIds.filter((id): id is string => typeof id === 'string' && activeIds.includes(id))
-      : [shopId!];
-    const area = view.reportArea;
-    if (!(area in REPORT_LABELS)) return;
-    const fromDate = view.filters['fromDate'];
-    const toDate = view.filters['toDate'];
-    const iso = /^\d{4}-\d{2}-\d{2}$/;
-    setFilters({
-      area: area as AdminReportArea,
-      fromDate: typeof fromDate === 'string' && iso.test(fromDate) ? fromDate : cairoReportToday(),
-      toDate: typeof toDate === 'string' && iso.test(toDate) ? toDate : cairoReportToday(),
-      source:
-        supportsOrderSource(area) && (source === 'POS' || source === 'ONLINE') ? source : null,
-      shopIds: savedShops.length > 0 ? savedShops : [shopId!],
-      comparePrevious: view.filters['comparePrevious'] === true,
-      comparisonRange:
-        view.filters['comparisonRange'] === 'week' ||
-        view.filters['comparisonRange'] === 'month' ||
-        view.filters['comparisonRange'] === 'year'
-          ? view.filters['comparisonRange']
-          : 'previous',
-      context: Object.fromEntries(
-        Object.entries(
-          view.filters['context'] &&
-            typeof view.filters['context'] === 'object' &&
-            !Array.isArray(view.filters['context'])
-            ? (view.filters['context'] as Record<string, unknown>)
-            : {},
-        ).filter(
-          (entry): entry is [string, string] =>
-            typeof entry[1] === 'string' && /^(?:[0-9a-f-]{36}|[A-Z_]{2,40})$/i.test(entry[1]),
-        ),
+  const salesSelection = selection?.type === 'sales' ? selection : null;
+  const orders = useQuery({
+    queryKey: [
+      'admin',
+      'reports',
+      namespace,
+      'simple-orders',
+      shopId,
+      range,
+      salesSelection,
+      offset,
+    ],
+    enabled: !!shopId && valid && auth && canDrillOrders && area === 'sales' && !!salesSelection,
+    queryFn: () =>
+      adminFetch<SimpleSalesOrders>(
+        '/api/admin/reports?' +
+          new URLSearchParams({
+            view: 'simple-orders',
+            shopId: shopId!,
+            area: 'sales',
+            from: range.fromDate,
+            to: range.toDate,
+            groupType: salesSelection!.groupType,
+            ...(salesSelection!.groupKey ? { groupKey: salesSelection!.groupKey } : {}),
+            offset: String(offset),
+          }),
       ),
-      offset: 0,
-    });
+  });
+  function close() {
+    setSelection(null);
+    setOffset(0);
   }
-
+  function changeArea(value: SimpleReportArea) {
+    close();
+    setCategory('__all__');
+    setArea(value);
+  }
+  function changePeriod(value: SimpleReportPeriod) {
+    close();
+    setCategory('__all__');
+    setPeriod(value);
+    if (value !== 'custom') setRange(simpleReportPeriod(value));
+  }
+  function changeRange(value: typeof range) {
+    close();
+    setCategory('__all__');
+    setRange(value);
+  }
+  function select(value: ReportSelection) {
+    setOffset(0);
+    setSelection(value);
+  }
   return (
     <PageScaffold
-      eyebrow="Business intelligence"
       title="Reports"
-      description="See what's changing, understand why, and open the original source records."
+      className="tux-simple-reports"
       primaryAction={
-        <div className="tux-reports-header-actions">
-          <button
-            className="admin-secondary-button"
-            type="button"
-            disabled={!config}
-            onClick={() => document.getElementById('tux-reports-saved-views')?.scrollIntoView()}
-          >
-            Saved views
-          </button>
-          <button
-            className="admin-primary-button"
-            type="button"
-            aria-label="Save this report view"
-            disabled={!config}
-            onClick={() => setSaveOpenRequest((value) => value + 1)}
-          >
-            Save report
-          </button>
-        </div>
+        shopId ? (
+          <ReportExportActions
+            filters={{
+              area,
+              ...range,
+              ...(area === 'products' && category !== '__all__'
+                ? { category: category === '__none__' ? null : category }
+                : {}),
+            }}
+            shopId={shopId}
+            csrfToken={
+              session.state.status === 'authenticated' ? session.state.session.csrfToken : null
+            }
+            disabled={!query.isSuccess || query.isError}
+          />
+        ) : undefined
       }
     >
-      <ReportFilters
-        value={scopedFilters}
-        onChange={setFilters}
-        canCompareShops={principal.role === 'OWNER' && activeIds.length > 1}
-        allShopIds={activeIds}
-        shopNames={Object.fromEntries(
-          (principal.shopSummaries ?? []).map((shop) => [shop.id, shop.name]),
-        )}
-        options={reports.optionsQuery.data?.options ?? {}}
-        onExpand={() => setFilterOptionsExpanded(true)}
+      <ReportNavigation area={area} onChange={changeArea} disabledAreas={disabledAreas} />
+      <ReportPeriodPicker
+        period={period}
+        range={range}
+        onPeriod={changePeriod}
+        onRange={changeRange}
       />
-      {!validReportDateRange(scopedFilters.fromDate, scopedFilters.toDate) ? (
-        <p className="admin-inline-error" role="alert">
-          Select a valid From/To date range in ascending order, no longer than 730 days.
-        </p>
+      {!valid ? (
+        <InlineError>
+          Choose a valid date range in ascending order, no longer than 730 days.
+        </InlineError>
       ) : null}
-      <ReportView
-        shopNames={Object.fromEntries(
-          (principal.shopSummaries ?? []).map((shop) => [shop.id, shop.name]),
-        )}
-        exportActions={
-          <div className="tux-reports-report-actions">
-            {principal.permissions.includes('finance.view') ? (
-              <button
-                type="button"
-                className="admin-secondary-button"
-                onClick={() =>
-                  document.getElementById('tux-reports-owner-summary')?.scrollIntoView()
-                }
-              >
-                Owner summary
-              </button>
-            ) : null}
-            {config && principal.permissions.includes('settings.manage') ? (
-              <button
-                type="button"
-                className="admin-secondary-button"
-                onClick={() => setTargetOpenRequest((value) => value + 1)}
-              >
-                Set target
-              </button>
-            ) : null}
-            <ReportExportActions
-              filters={scopedFilters}
-              shopId={shopId}
-              csrfToken={
-                session.state.status === 'authenticated' ? session.state.session.csrfToken : null
-              }
-            />
-          </div>
-        }
-        data={reports.reportQuery.data}
-        filters={scopedFilters}
-        loading={reports.reportQuery.isLoading}
-        error={reports.reportQuery.isError}
-        retry={() => void reports.reportQuery.refetch()}
-        onOffset={(offset) => setFilters((previous) => ({ ...previous, offset }))}
-      />
-      {scopedFilters.area === 'inventory-consumption' && canViewVariance ? (
-        showVariance ? (
-          variance.intelligenceQuery.isLoading ? (
-            <LoadingState title="Loading inventory variance" />
-          ) : variance.intelligenceQuery.isError || !variance.intelligenceQuery.data ? (
-            <ErrorState
-              title="Inventory variance unavailable"
-              action={
-                <button
-                  type="button"
-                  className="admin-secondary-button"
-                  onClick={() => void variance.intelligenceQuery.refetch()}
-                >
-                  Retry
-                </button>
-              }
-            />
-          ) : (
-            <VarianceReport
-              periodLabel={variance.intelligenceQuery.data.periodLabel}
-              variances={variance.intelligenceQuery.data.variances}
-              marginAlerts={variance.intelligenceQuery.data.marginAlerts}
-              onBack={() => setShowVariance(false)}
-            />
-          )
-        ) : (
-          <button
-            type="button"
-            className="admin-secondary-button"
-            onClick={() => setShowVariance(true)}
-          >
-            Inventory variance &amp; margins
-          </button>
-        )
-      ) : null}
-      {scopedFilters.area === 'sales' && principal.permissions.includes('orders.view') ? (
-        <OrderReportExtras
-          filters={scopedFilters}
-          shopId={shopId}
-          namespace={`${principal.businessId}:${principal.employeeId}`}
-          canViewFinance={principal.permissions.includes('finance.view')}
-        />
-      ) : null}
-      {reports.configQuery.isLoading ? (
-        <LoadingState title="Loading saved report settings" />
-      ) : null}
-      {reports.configQuery.isError ? (
-        <ErrorState
-          title="Saved report settings unavailable"
-          action={
-            <button
-              className="admin-secondary-button"
-              type="button"
-              onClick={() => void reports.configQuery.refetch()}
-            >
-              Retry
-            </button>
+      {!shopId ? (
+        <EmptyState title="No authorized shop available" />
+      ) : (
+        <ResponsiveMasterDetail
+          className="admin-reports-master-detail"
+          listLabel="Reports"
+          detailLabel="Report detail"
+          detailActive={!!selection}
+          backHref="/reports"
+          onClosePanel={close}
+          list={
+            <div className="tux-report-flow">
+              {query.isLoading ? <LoadingState title="Loading report" /> : null}
+              {query.isError ? (
+                <ErrorState
+                  title="Report unavailable"
+                  action={
+                    <button className="admin-secondary-button" onClick={() => void query.refetch()}>
+                      Retry
+                    </button>
+                  }
+                />
+              ) : null}
+              {query.isSuccess ? (
+                <SimpleReportContent
+                  data={query.data}
+                  category={category}
+                  onCategory={setCategory}
+                  onSelect={select}
+                  canDrillOrders={canDrillOrders}
+                />
+              ) : null}
+            </div>
+          }
+          detail={
+            salesSelection ? (
+              <section className="tux-report-detail">
+                <h2>{salesSelection.label}</h2>
+                <p className="tux-report-muted">
+                  {orders.isSuccess
+                    ? `${orders.data.totalCount} orders with payment or refund activity`
+                    : 'Payment and refund activity'}
+                </p>
+                {orders.isLoading ? <LoadingState title="Loading orders" /> : null}
+                {orders.isError ? (
+                  <ErrorState
+                    title="Order drill-down unavailable"
+                    action={
+                      <button
+                        className="admin-secondary-button"
+                        onClick={() => void orders.refetch()}
+                      >
+                        Retry
+                      </button>
+                    }
+                  />
+                ) : null}
+                {orders.isSuccess && orders.data.orders.length === 0 ? (
+                  <EmptyState title="No payment or refund activity" />
+                ) : null}
+                <ul className="tux-report-order-list">
+                  {orders.data?.orders.map((row) => (
+                    <li key={row.orderId}>
+                      <Link href={'/orders/' + encodeURIComponent(row.orderId)}>
+                        <span>
+                          <strong>Order #{row.orderNo}</strong>
+                          <small>
+                            {new Date(row.occurredAt).toLocaleString('en-EG', {
+                              timeZone: 'Africa/Cairo',
+                            })}{' '}
+                            · {row.status.replaceAll('_', ' ')}
+                          </small>
+                        </span>
+                        <b>{formatEgp(row.netMinor)}</b>
+                        <ChevronRight size={17} aria-hidden="true" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                {orders.data && orders.data.totalCount > orders.data.orders.length ? (
+                  <div className="tux-report-pagination">
+                    <small>
+                      {offset + 1}–{offset + orders.data.orders.length} of {orders.data.totalCount}
+                    </small>
+                    <button
+                      className="admin-secondary-button"
+                      disabled={offset === 0}
+                      onClick={() => setOffset(Math.max(0, offset - 50))}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      className="admin-secondary-button"
+                      disabled={offset + orders.data.orders.length >= orders.data.totalCount}
+                      onClick={() => setOffset(offset + orders.data.orders.length)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                ) : null}
+              </section>
+            ) : selection && selection.type !== 'sales' ? (
+              <ReportItemDetail selection={selection} />
+            ) : null
           }
         />
-      ) : null}
-      {config ? (
-        <TargetsPanel
-          targets={config.targets}
-          filters={scopedFilters}
-          summary={reports.reportQuery.data?.summary}
-        />
-      ) : null}
-      {principal.permissions.includes('finance.view') ? (
-        <div id="tux-reports-owner-summary">
-          <OwnerSummaryCard shopId={shopId} />
-        </div>
-      ) : null}
-      {config ? (
-        <SavedViews
-          shopId={shopId}
-          saveOpenRequest={saveOpenRequest}
-          targetOpenRequest={targetOpenRequest}
-          views={config.savedViews}
-          targets={config.targets}
-          filters={scopedFilters}
-          canSetTargets={principal.permissions.includes('settings.manage')}
-          pending={reports.command.isPending}
-          error={reports.command.error}
-          onCommand={async (draft) => {
-            await reports.command.mutateAsync(draft);
-          }}
-          onApply={applySavedView}
-        />
-      ) : null}
+      )}
     </PageScaffold>
   );
 }

@@ -28,6 +28,7 @@ export interface WhatsAppInboxUiState {
   readonly visibleConversations: readonly WhatsAppConversation[];
   readonly selectedConversationId: string | null;
   readonly selectedMessages: readonly WhatsAppMessage[];
+  readonly selectedReadVersion?: number | null;
   readonly filter: WhatsAppInboxFilter;
   readonly search: string;
   readonly totalUnread: number;
@@ -111,6 +112,9 @@ export class WhatsAppInboxController {
   #refreshPending = false;
 
   #selectionGeneration = 0;
+  #readInFlight = new Set<string>();
+  #readSuppressedConversationId: string | null = null;
+  #readSelectionId: string | null = null;
 
   #draftTimer: unknown = null;
   #pendingDraft: PendingDraft | null = null;
@@ -130,6 +134,7 @@ export class WhatsAppInboxController {
       snapshot: null,
       visibleConversations: [],
       selectedConversationId: null,
+      selectedReadVersion: null,
       selectedMessages: [],
       filter: 'ALL',
       search: '',
@@ -235,12 +240,14 @@ export class WhatsAppInboxController {
 
   setFilter(filter: WhatsAppInboxFilter): void {
     if (this.#state.filter === filter) return;
+    this.#readSelectionId = null;
     this.#publish({ filter });
     void this.#recomputeVisibleAndSelection();
   }
 
   setSearch(search: string): void {
     if (this.#state.search === search) return;
+    this.#readSelectionId = null;
     this.#publish({ search });
     void this.#recomputeVisibleAndSelection();
   }
@@ -254,6 +261,8 @@ export class WhatsAppInboxController {
     if (!this.#state.snapshot?.conversations.some((item) => item.id === conversationId)) return;
 
     const generation = ++this.#selectionGeneration;
+    this.#readSuppressedConversationId = null;
+    this.#readSelectionId = null;
     if (previousConversationId !== conversationId) {
       this.#sendAttempt = null;
       this.#resetTransientMedia();
@@ -261,6 +270,7 @@ export class WhatsAppInboxController {
 
     this.#publish({
       selectedConversationId: conversationId,
+      selectedReadVersion: null,
       ...(previousConversationId === conversationId
         ? {}
         : {
@@ -290,7 +300,10 @@ export class WhatsAppInboxController {
     if (!this.#selectionIsCurrent(generation, conversationId)) return;
 
     if (messagesResult.ok) {
-      this.#publish({ selectedMessages: [...messagesResult.value] });
+      this.#publish({
+        selectedMessages: [...messagesResult.value],
+        selectedReadVersion: selectedConversation.readVersion ?? null,
+      });
     } else {
       this.#publish({ errorMessage: messagesResult.error.message });
     }
@@ -482,9 +495,20 @@ export class WhatsAppInboxController {
   }
 
   async retryFailedMessage(messageId: string): Promise<void> {
-    if (this.#state.sendBusy) return;
+    if (
+      this.#state.sendBusy ||
+      this.#state.networkOffline ||
+      this.#state.messagingTarget?.mode !== 'FREE_FORM'
+    )
+      return;
     const message = this.#state.selectedMessages.find((item) => item.id === messageId);
-    if (message?.direction !== 'OUTBOUND' || message.status !== 'FAILED') return;
+    if (
+      message?.direction !== 'OUTBOUND' ||
+      message.status !== 'FAILED' ||
+      message.senderKind === 'BUSINESS_APP' ||
+      message.senderKind === 'SYSTEM'
+    )
+      return;
 
     this.#publish({ sendBusy: true, errorMessage: null });
     let result: Awaited<ReturnType<TuxWhatsAppApi['retryFailedMessage']>>;
@@ -535,40 +559,17 @@ export class WhatsAppInboxController {
     });
   }
 
-  async sendSelectedTemplate(templateId: string): Promise<void> {
-    const target = this.#state.messagingTarget;
-    const conversationId = this.#state.selectedConversationId;
-    if (target?.mode !== 'TEMPLATE_ONLY' || conversationId === null || this.#state.sendBusy) return;
-    if (!target.templates.some((template) => template.id === templateId)) return;
-    const conversation = this.#state.snapshot?.conversations.find(
-      (item) => item.id === conversationId,
-    );
-    if (conversation === undefined) return;
-
-    this.#publish({ sendBusy: true, errorMessage: null });
-    try {
-      const result = await this.#client.sendTemplate({
-        normalizedPhone: conversation.normalizedPhone,
-        displayPhone: conversation.displayPhone,
-        templateId,
-        outboundIntentKey: this.#environment.createIntentKey(),
-      });
-      if (!result.ok) {
-        this.#publish({ sendBusy: false, errorMessage: result.error.message });
-        return;
-      }
-      this.#publish({ sendBusy: false });
-      await this.refresh();
-    } catch {
-      this.#publish({ sendBusy: false, errorMessage: 'WhatsApp template send failed.' });
-    }
-  }
-
   async sendCurrentText(): Promise<void> {
     const initialConversationId = this.#state.selectedConversationId;
     const initialText = this.#state.composerText;
 
-    if (initialConversationId === null || this.#state.sendBusy || initialText.trim().length === 0) {
+    if (
+      initialConversationId === null ||
+      this.#state.sendBusy ||
+      this.#state.networkOffline ||
+      this.#state.messagingTarget?.mode !== 'FREE_FORM' ||
+      initialText.trim().length === 0
+    ) {
       return;
     }
 
@@ -577,7 +578,9 @@ export class WhatsAppInboxController {
     if (
       this.#state.selectedConversationId !== initialConversationId ||
       this.#state.composerText !== initialText ||
-      this.#state.sendBusy
+      this.#state.sendBusy ||
+      this.#state.networkOffline ||
+      this.#state.messagingTarget?.mode !== 'FREE_FORM'
     ) {
       return;
     }
@@ -708,7 +711,41 @@ export class WhatsAppInboxController {
     }
   }
 
+  async acknowledgeVisibleConversation(conversationId: string, readVersion: number): Promise<void> {
+    const conversation = this.#state.snapshot?.conversations.find(
+      (item) => item.id === conversationId,
+    );
+    if (
+      !this.#client.markRead ||
+      this.#environment.isDocumentHidden() ||
+      !this.#environment.isOnline() ||
+      this.#state.refreshing ||
+      this.#state.contextBusy ||
+      this.#state.selectedConversationId !== conversationId ||
+      this.#state.selectedReadVersion !== readVersion ||
+      conversation?.readVersion !== readVersion ||
+      conversation.unreadCount < 1 ||
+      this.#readSuppressedConversationId === conversationId
+    )
+      return;
+    const key = `${conversationId}:${readVersion}`;
+    if (this.#readInFlight.has(key)) return;
+    this.#readInFlight.add(key);
+    try {
+      const result = await this.#client.markRead(conversationId, readVersion);
+      if (result.ok) {
+        this.#readSelectionId = conversationId;
+        await this.refresh();
+      }
+    } catch {
+      /* Leave unread untouched and retry on a subsequent visible refresh. */
+    } finally {
+      this.#readInFlight.delete(key);
+    }
+  }
+
   async markUnread(conversationId: string): Promise<void> {
+    this.#readSuppressedConversationId = conversationId;
     await this.#runMutation(() => this.#client.markUnread(conversationId));
   }
 
@@ -816,6 +853,7 @@ export class WhatsAppInboxController {
       return;
     }
 
+    const previousSnapshot = this.#state.snapshot;
     const nextSnapshot = result.value;
     const visibleConversations = this.#visibleConversations(nextSnapshot);
     this.#publish({
@@ -826,7 +864,44 @@ export class WhatsAppInboxController {
       errorMessage: null,
     });
 
-    await this.#synchronizeSelection(visibleConversations);
+    const selected = this.#state.selectedConversationId;
+    if (
+      selected !== null &&
+      (visibleConversations.some((item) => item.id === selected) ||
+        (this.#state.filter === 'UNREAD' &&
+          this.#readSelectionId === selected &&
+          nextSnapshot.conversations.some((item) => item.id === selected)))
+    ) {
+      // A polling snapshot updates the cache; refresh the open chat without reselecting it
+      // or reloading its unsent draft. Ignore replies from a superseded selection.
+      const previousForChat =
+        previousSnapshot?.messages.filter((message) => message.conversationId === selected) ?? [];
+      const nextForChat = nextSnapshot.messages.filter(
+        (message) => message.conversationId === selected,
+      );
+      if (JSON.stringify(previousForChat) === JSON.stringify(nextForChat)) return;
+      const conversation = nextSnapshot.conversations.find((item) => item.id === selected);
+      const generation = this.#selectionGeneration;
+      try {
+        const messages = await this.#client.loadConversation(selected);
+        if (messages.ok && this.#selectionIsCurrent(generation, selected)) {
+          const previousInbound = this.#state.selectedMessages
+            .filter((message) => message.direction === 'INBOUND')
+            .at(-1)?.id;
+          const nextInbound = messages.value
+            .filter((message) => message.direction === 'INBOUND')
+            .at(-1)?.id;
+          this.#publish({
+            selectedMessages: [...messages.value],
+            selectedReadVersion: conversation?.readVersion ?? null,
+          });
+          if (nextInbound !== undefined && nextInbound !== previousInbound)
+            await this.#refreshSelectedMessagingTarget(selected);
+        }
+      } catch {
+        // Keep the last confirmed conversation visible; polling may recover on the next pass.
+      }
+    } else await this.#synchronizeSelection(visibleConversations);
   }
 
   #visibleConversations(snapshot: WhatsAppInboxSnapshot): readonly WhatsAppConversation[] {
@@ -882,6 +957,7 @@ export class WhatsAppInboxController {
     this.#resetTransientMedia();
     this.#publish({
       selectedConversationId: null,
+      selectedReadVersion: null,
       selectedMessages: [],
       composerText: '',
       customerOrderContext: null,

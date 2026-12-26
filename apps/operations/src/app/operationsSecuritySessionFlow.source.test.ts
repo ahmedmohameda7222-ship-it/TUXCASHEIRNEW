@@ -16,11 +16,11 @@ function functionBody(name: string, nextName: string): string {
 describe('Operations browser security session flow', () => {
   it('requires remote PIN before opening an unconfigured browser session', () => {
     const bootstrap = functionBody('bootstrapWithPin', 'submitPin');
-    const remotePin = bootstrap.indexOf('remoteGateway.bootstrap(pin, shopId)');
+    const remotePin = bootstrap.indexOf('remoteGateway.bootstrap(pin)');
     const persistBoth = bootstrap.indexOf(
-      'selectBrowserShop(database, readModel, bootstrap.shop, bootstrap.worker)',
+      'activateBrowserRestaurant(database, readModel, bootstrap.shop, bootstrap.worker)',
     );
-    const localPin = bootstrap.indexOf('session.submitPin(pin)');
+    const localPin = bootstrap.indexOf('session.submitAuthenticatedWorker(pin, bootstrap.worker)');
     const backgroundSync = bootstrap.indexOf('startRemoteRuntime(signedIn.value.shopId)');
 
     expect(remotePin).toBeGreaterThanOrEqual(0);

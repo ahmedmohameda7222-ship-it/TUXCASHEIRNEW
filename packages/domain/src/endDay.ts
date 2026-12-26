@@ -43,7 +43,9 @@ export function endDayReconciliationMethods(
       (method) =>
         method.active &&
         method.requiresReconciliation &&
-        (method.logicType === 'CASH' || method.logicType === 'DIGITAL'),
+        (method.logicType === 'CASH' ||
+          method.logicType === 'DIGITAL' ||
+          method.logicType === 'CARD'),
     )
     .sort((left, right) => {
       const leftPriority = left.logicType === 'CASH' ? 0 : 1;

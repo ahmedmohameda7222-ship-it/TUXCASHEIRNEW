@@ -113,6 +113,7 @@ const IPC_WHATSAPP_SEND_MEDIA = 'tux:whatsapp:send-media';
 const IPC_WHATSAPP_SEND_LOCATION = 'tux:whatsapp:send-location';
 const IPC_WHATSAPP_RETRY_FAILED = 'tux:whatsapp:retry-failed';
 const IPC_WHATSAPP_GET_MEDIA_ACCESS = 'tux:whatsapp:get-media-access';
+const IPC_WHATSAPP_MARK_READ = 'tux:whatsapp:mark-read';
 const IPC_WHATSAPP_MARK_UNREAD = 'tux:whatsapp:mark-unread';
 const IPC_WHATSAPP_ARCHIVE = 'tux:whatsapp:archive';
 const IPC_WHATSAPP_SET_FOLLOW_UP = 'tux:whatsapp:set-follow-up';
@@ -435,6 +436,10 @@ const api: TuxDesktopApi = Object.freeze({
         (await ipcRenderer.invoke(IPC_WHATSAPP_GET_MEDIA_ACCESS, messageId)) as unknown,
       );
     },
+    markRead: async (conversationId: string, readVersion: number) =>
+      assertWhatsAppVoidResult(
+        (await ipcRenderer.invoke(IPC_WHATSAPP_MARK_READ, conversationId, readVersion)) as unknown,
+      ),
     markUnread: async (conversationId: string) =>
       assertWhatsAppVoidResult(
         (await ipcRenderer.invoke(IPC_WHATSAPP_MARK_UNREAD, conversationId)) as unknown,

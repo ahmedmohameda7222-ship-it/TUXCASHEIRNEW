@@ -22,7 +22,6 @@ import {
   type AdminRequest,
   type AdminResponse,
 } from '../http.js';
-import { AdminRecentReauthError, requireRecentReauth } from '../reauth.js';
 import { readAdminSessionToken } from '../session.js';
 import { createOwnerProfile, loadOwnerProfiles, removeOwnerProfile } from './ownerProfiles.js';
 import { prepareEmployeePinChange } from './employeePin.js';
@@ -37,12 +36,25 @@ const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const isoTimestampSchema = z.string().datetime({ offset: true });
 const nullableTextSchema = z.string().trim().max(500).nullable();
 const roleSchema = z.enum(['OWNER', 'ADMIN', 'MANAGER', 'STAFF']);
-const compensationTypeSchema = z.enum(['HOURLY', 'MONTHLY']);
+const compensationTypeSchema = z.enum(['HOURLY', 'PER_SHIFT', 'MONTHLY']);
 const leaveTypeSchema = z.enum(['VACATION', 'SICK', 'UNPAID', 'OTHER']);
 const permissionSchema = z.custom<AdminPermission>(
   (value) => typeof value === 'string' && isAdminPermission(value),
   'invalid_admin_permission',
 );
+
+export const staffCompensationCommandSchema = z
+  .object({
+    type: z.literal('compensation.set'),
+    employeeId: uuidSchema,
+    shopId: uuidSchema,
+    compensationType: compensationTypeSchema,
+    rateMinor: z.number().int().safe().nonnegative(),
+    effectiveFrom: isoDateSchema,
+    paydayOfMonth: z.number().int().min(1).max(31).nullable().optional(),
+    commandId: commandIdSchema,
+  })
+  .strict();
 
 const commandSchema = z.discriminatedUnion('type', [
   z
@@ -119,14 +131,12 @@ const commandSchema = z.discriminatedUnion('type', [
       employeeId: uuidSchema,
       shopId: uuidSchema,
       newPin: staffPinSchema,
-      requesterPin: staffPinSchema.optional(),
       commandId: commandIdSchema,
     })
     .strict(),
   z
     .object({
       type: z.literal('employee.role'),
-      requesterPin: staffPinSchema.optional(),
       employeeId: uuidSchema,
       shopId: uuidSchema,
       role: roleSchema,
@@ -137,7 +147,6 @@ const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('employee.permission'),
-      requesterPin: staffPinSchema.optional(),
       employeeId: uuidSchema,
       shopId: uuidSchema,
       permissionKey: permissionSchema,
@@ -149,7 +158,6 @@ const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('employee.suspend'),
-      requesterPin: staffPinSchema.optional(),
       employeeId: uuidSchema,
       shopId: uuidSchema,
       expectedVersion: z.number().int().positive(),
@@ -176,17 +184,7 @@ const commandSchema = z.discriminatedUnion('type', [
       commandId: commandIdSchema,
     })
     .strict(),
-  z
-    .object({
-      type: z.literal('compensation.set'),
-      employeeId: uuidSchema,
-      shopId: uuidSchema,
-      compensationType: compensationTypeSchema,
-      rateMinor: z.number().int().safe().nonnegative(),
-      effectiveFrom: isoDateSchema,
-      commandId: commandIdSchema,
-    })
-    .strict(),
+  staffCompensationCommandSchema,
   z
     .object({
       type: z.literal('shift.create'),
@@ -264,7 +262,6 @@ const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('payment.record'),
-      requesterPin: staffPinSchema.optional(),
       employeeId: uuidSchema,
       shopId: uuidSchema,
       payPeriodStart: isoDateSchema,
@@ -327,10 +324,6 @@ function failureStatus(result: StaffCommandResult): number {
 
 function handleFailure(response: AdminResponse, error: unknown): void {
   if (error instanceof AdminAuthError) {
-    sendJson(response, error.status, { error: error.code });
-    return;
-  }
-  if (error instanceof AdminRecentReauthError) {
     sendJson(response, error.status, { error: error.code });
     return;
   }
@@ -407,18 +400,8 @@ export async function handleStaffRequest(
     const command = commandSchema.parse(await readJsonObject(request));
     const context = await loadContext(request, client, true);
 
-    if (
-      command.type === 'owner.create' ||
-      command.type === 'owner.remove' ||
-      command.type === 'employee.pin' ||
-      command.type === 'employee.role' ||
-      command.type === 'employee.permission' ||
-      command.type === 'employee.suspend' ||
-      command.type === 'employee.reactivate' ||
-      command.type === 'employee.reactivate-worker'
-    ) {
-      requireRecentReauth(context.session, 300);
-    }
+    // A valid active Owner session and CSRF authenticate Staff commands; the
+    // command-specific permission, scope and version constraints still apply.
 
     let result: StaffCommandResult;
     switch (command.type) {

@@ -1,39 +1,9 @@
 import { lazy } from 'react';
 import type { AdminPermission, AdminSessionPrincipal } from '@tux/admin-contracts';
-import { Link, useLocation } from 'wouter';
+import { Link, Redirect, useLocation } from 'wouter';
 
 const WhatsAppPage = lazy(() =>
   import('../whatsapp/WhatsAppPage').then((module) => ({ default: module.WhatsAppPage })),
-);
-const ConversationsPage = lazy(() =>
-  import('../whatsapp/ConversationsPage').then((module) => ({ default: module.ConversationsPage })),
-);
-const ConversationDetailPage = lazy(() =>
-  import('../whatsapp/ConversationDetailPage').then((module) => ({
-    default: module.ConversationDetailPage,
-  })),
-);
-const TemplatesPage = lazy(() =>
-  import('../whatsapp/TemplatesPage').then((module) => ({ default: module.TemplatesPage })),
-);
-const QuickRepliesPage = lazy(() =>
-  import('../whatsapp/QuickRepliesPage').then((module) => ({ default: module.QuickRepliesPage })),
-);
-const AutomaticMessagesPage = lazy(() =>
-  import('../whatsapp/AutomaticMessagesPage').then((module) => ({
-    default: module.AutomaticMessagesPage,
-  })),
-);
-const AnalyticsPage = lazy(() =>
-  import('../whatsapp/AnalyticsPage').then((module) => ({ default: module.AnalyticsPage })),
-);
-const ChannelsPage = lazy(() =>
-  import('../whatsapp/ChannelsPage').then((module) => ({ default: module.ChannelsPage })),
-);
-const WhatsAppHealthPage = lazy(() =>
-  import('../whatsapp/WhatsAppHealthPage').then((module) => ({
-    default: module.WhatsAppHealthPage,
-  })),
 );
 const CatalogPage = lazy(() =>
   import('../catalog/CatalogPage').then((module) => ({ default: module.CatalogPage })),
@@ -60,16 +30,10 @@ const FinancePage = lazy(() =>
 const ExpensesPage = lazy(() =>
   import('../finance/ExpensesPage').then((module) => ({ default: module.ExpensesPage })),
 );
-const SettlementsPage = lazy(() =>
-  import('../finance/SettlementsPage').then((module) => ({ default: module.SettlementsPage })),
-);
 const FinanceReconciliationPage = lazy(() =>
   import('../finance/FinanceReconciliationPage').then((module) => ({
     default: module.FinanceReconciliationPage,
   })),
-);
-const EndDayPage = lazy(() =>
-  import('../finance/EndDayPage').then((module) => ({ default: module.EndDayPage })),
 );
 const OrdersPage = lazy(() =>
   import('../orders/OrdersPage').then((module) => ({ default: module.OrdersPage })),
@@ -79,9 +43,6 @@ const PurchasingPage = lazy(() =>
 );
 const ReportsPage = lazy(() =>
   import('../reports/ReportsPage').then((module) => ({ default: module.ReportsPage })),
-);
-const SettingsPage = lazy(() =>
-  import('../settings/SettingsPage').then((module) => ({ default: module.SettingsPage })),
 );
 const StaffPage = lazy(() =>
   import('../staff/StaffPage').then((module) => ({ default: module.StaffPage })),
@@ -105,7 +66,6 @@ export const ADMIN_ROUTES: readonly AdminRouteDefinition[] = [
   { path: '/finance', label: 'Finance', permission: 'finance.view' },
   { path: '/reports', label: 'Reports', permission: 'reports.view' },
   { path: '/whatsapp', label: 'WhatsApp', permission: 'whatsapp.view' },
-  { path: '/settings', label: 'Settings', permission: 'settings.manage' },
   { path: '/more', label: 'More' },
 ] as const;
 
@@ -119,7 +79,6 @@ export const ADMIN_NAV_GROUPS = [
   { label: 'People', paths: ['/staff', '/customers'] },
   { label: 'Business', paths: ['/finance', '/reports'] },
   { label: 'Messaging', paths: ['/whatsapp'] },
-  { label: 'Administration', paths: ['/settings'] },
 ] as const;
 
 function routeForLocation(location: string): AdminRouteDefinition | undefined {
@@ -140,6 +99,8 @@ export function routeIsPermitted(principal: AdminSessionPrincipal, location: str
 
 export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal }) {
   const [location, navigate] = useLocation();
+  if (location === '/settings' || location.startsWith('/settings/'))
+    return <Redirect to="/" replace />;
   const route = routeForLocation(location);
   if (!route || !routeIsPermitted(principal, location)) {
     return (
@@ -159,22 +120,12 @@ export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal })
   if (location === '/catalog/products/publishing') return <PublishReviewPage />;
   if (route.path === '/') return <HomeDashboard />;
   if (route.path === '/catalog/products') return <CatalogPage />;
-  if (route.path === '/settings') return <SettingsPage />;
   if (route.path === '/whatsapp') {
-    if (location === '/whatsapp') return <WhatsAppPage />;
-    if (location === '/whatsapp/conversations') return <ConversationsPage />;
-    if (location.startsWith('/whatsapp/conversations/'))
-      return (
-        <ConversationDetailPage
-          conversationId={location.slice('/whatsapp/conversations/'.length)}
-        />
-      );
-    if (location === '/whatsapp/templates') return <TemplatesPage />;
-    if (location === '/whatsapp/quick-replies') return <QuickRepliesPage />;
-    if (location === '/whatsapp/automatic-messages') return <AutomaticMessagesPage />;
-    if (location === '/whatsapp/analytics') return <AnalyticsPage />;
-    if (location === '/whatsapp/channels') return <ChannelsPage />;
-    if (location === '/whatsapp/health') return <WhatsAppHealthPage />;
+    // Legacy separate WhatsApp screens now lead to the single workspace. Keep
+    // existing conversation detail URLs as stable, shop-authorized deep links.
+    if (location === '/whatsapp' || location.startsWith('/whatsapp/conversations/'))
+      return <WhatsAppPage />;
+    return <Redirect to="/whatsapp" replace />;
   }
   if (route.path === '/inventory') return <InventoryPage />;
   if (route.path === '/orders') return <OrdersPage />;
@@ -185,8 +136,8 @@ export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal })
   if (route.path === '/finance') {
     if (location === '/finance/reconciliation') return <FinanceReconciliationPage />;
     if (location.startsWith('/finance/expenses')) return <ExpensesPage />;
-    if (location.startsWith('/finance/settlements')) return <SettlementsPage />;
-    if (location.startsWith('/finance/end-day')) return <EndDayPage />;
+    if (location.startsWith('/finance/settlements')) return <FinanceReconciliationPage />;
+    if (location.startsWith('/finance/end-day')) return <FinanceReconciliationPage />;
     return <FinancePage />;
   }
   if (route.path === '/reports') return <ReportsPage />;

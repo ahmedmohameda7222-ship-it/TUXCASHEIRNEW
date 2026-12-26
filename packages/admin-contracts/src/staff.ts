@@ -1,6 +1,6 @@
 import type { AdminPermission, AdminRole } from './auth';
 
-export const STAFF_COMPENSATION_TYPES = ['HOURLY', 'MONTHLY'] as const;
+export const STAFF_COMPENSATION_TYPES = ['HOURLY', 'PER_SHIFT', 'MONTHLY'] as const;
 export type StaffCompensationType = (typeof STAFF_COMPENSATION_TYPES)[number];
 
 export const STAFF_SHIFT_STATUSES = ['SCHEDULED', 'CANCELLED', 'COMPLETED'] as const;
@@ -40,6 +40,8 @@ export type EmployeeCompensation = {
   readonly compensationType: StaffCompensationType;
   readonly rateMinor: number;
   readonly effectiveFrom: string;
+  /** Calendar day of the month, or null for a legacy rate with no payday. */
+  readonly paydayOfMonth?: number | null | undefined;
   readonly version: number;
   readonly createdAt: string;
 };
@@ -64,6 +66,10 @@ export type AttendanceEvent = {
   readonly shopId: string;
   readonly workerId: string;
   readonly workerSessionId: string;
+  readonly businessDayId?: string | undefined;
+  readonly businessDayStartedAt?: string | undefined;
+  /** Latest canonical timestamp from worker_sessions, not a rewrite of the immutable event. */
+  readonly canonicalOccurredAt?: string | undefined;
   readonly eventType: AttendanceEventType;
   readonly occurredAt: string;
   readonly createdAt: string;
@@ -90,6 +96,12 @@ export type AttendanceSummary = {
   readonly plannedBreakMinutes: number;
   readonly actualStartsAt: string | null;
   readonly actualEndsAt: string | null;
+  /** The canonical Operations session/day, absent only on legacy unmatched planned rows. */
+  readonly workerSessionId?: string | undefined;
+  readonly businessDayId?: string | undefined;
+  readonly businessDayStartedAt?: string | undefined;
+  /** Completed elapsed clock time, not reduced by a legacy planned break. */
+  readonly actualWorkedMinutes?: number | undefined;
   readonly workedMinutes: number;
   readonly lateMinutes: number;
   readonly leftEarlyMinutes: number;
@@ -333,6 +345,7 @@ export type SetCompensationInput = {
   readonly compensationType: StaffCompensationType;
   readonly rateMinor: number;
   readonly effectiveFrom: string;
+  readonly paydayOfMonth?: number | null | undefined;
   readonly commandId: string;
 };
 

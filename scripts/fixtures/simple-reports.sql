@@ -1,0 +1,43 @@
+-- Extends isolated daily-close facts fixture to cover canonical report fields.
+alter table public.orders add column source text not null default 'POS',add column order_type_behavior_snapshot text not null default 'TAKE_AWAY',add column configuration_version integer,add column cancellation_food_prepared boolean,add column discount_minor bigint not null default 0;
+update public.orders set source='ONLINE',order_type_behavior_snapshot='DELIVERY' where id='60000000-0000-4000-8000-000000000002';
+update public.orders set discount_minor=1000 where id='60000000-0000-4000-8000-000000000001';
+alter table public.admin_order_refunds add column created_at timestamptz not null default '2026-12-20 15:00Z';
+create or replace function public.resolve_admin_authorization_v1(p_employee_id uuid,p_shop_id uuid,p_permission text) returns table(authorized boolean,business_id uuid) language sql as $$select p_employee_id='10000000-0000-4000-8000-000000000001' and p_shop_id='20000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001'::uuid$$;
+create table public.order_items(id uuid,shop_id uuid,order_id uuid,product_id uuid,product_name_snapshot text,unit_price_minor bigint,quantity int,line_position int);
+create table public.order_item_modifiers(order_item_id uuid,shop_id uuid,unit_price_minor bigint,quantity int);
+create table public.products(id uuid,shop_id uuid,category_id uuid);
+create table public.menu_categories(id uuid,shop_id uuid,name text);
+create table public.admin_order_returns(id uuid,business_id uuid,shop_id uuid,order_id uuid,state text,created_at timestamptz);
+create table public.admin_order_return_items(return_id uuid,order_item_id uuid,quantity int,amount_minor bigint);
+create table public.inventory_movements(id uuid,shop_id uuid,inventory_item_id uuid,movement_type text,quantity_delta_micros bigint,unit_cost_minor numeric,created_at timestamptz);
+create table public.inventory_items(id uuid,shop_id uuid,name text,unit_label text);
+create table public.expenses(id uuid,shop_id uuid,kind text,amount_minor bigint,deleted_at timestamptz,created_at timestamptz,description text);
+create table public.admin_expense_finance_details(business_id uuid,shop_id uuid,expense_id uuid,expense_date date);
+create table public.staff_payment_records(business_id uuid,shop_id uuid,paid_amount_minor bigint,payment_date date);
+create table public.finance_movements(business_id uuid,shop_id uuid,movement_type text,amount_minor bigint,created_at timestamptz);
+create table private.direct_purchases(id uuid,business_id uuid,shop_id uuid,created_at timestamptz,cancelled_at timestamptz);
+create table private.direct_purchase_lines(id uuid,purchase_id uuid,inventory_item_id uuid,item_name text,unit_label text,base_micros bigint,base_unit_cost_minor numeric,total_minor bigint);
+create table private.direct_purchase_returns(id uuid,purchase_id uuid,created_at timestamptz);
+create table private.direct_purchase_return_lines(return_id uuid,purchase_line_id uuid,base_micros bigint,total_minor bigint);
+create function private.order_recipe_cost_coverage_missing_v1(uuid,uuid,integer) returns boolean language sql as $$select true$$;
+insert into public.order_items values('81000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','60000000-0000-4000-8000-000000000001','82000000-0000-4000-8000-000000000001','Burger',5000,2,0);
+insert into public.inventory_items values('83000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','Beef','kg');
+insert into private.direct_purchases values('84000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','2026-12-20 12:00Z',null);
+insert into private.direct_purchase_lines values(gen_random_uuid(),'84000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','Beef','kg',2000000,200,400);
+insert into public.staff_payment_records values('30000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',200,'2026-12-20');
+-- A split part timestamp can differ, but recognition is owned by the order.
+update public.payments set created_at='2026-12-21 01:00Z' where id='70000000-0000-4000-8000-000000000002';
+insert into public.admin_order_returns values('85000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','60000000-0000-4000-8000-000000000001','POSTED','2026-12-21 12:00Z');
+insert into public.admin_order_return_items values('85000000-0000-4000-8000-000000000001','81000000-0000-4000-8000-000000000001',1,5000);
+insert into private.direct_purchase_returns values('86000000-0000-4000-8000-000000000001','84000000-0000-4000-8000-000000000001','2026-12-21 12:00Z');
+insert into private.direct_purchase_return_lines select '86000000-0000-4000-8000-000000000001',id,1000000,200 from private.direct_purchase_lines limit 1;
+insert into private.direct_purchases values('84000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','2026-12-19 12:00Z',null);
+insert into private.direct_purchase_lines values(gen_random_uuid(),'84000000-0000-4000-8000-000000000002','83000000-0000-4000-8000-000000000001','Beef','kg',1000000,150,150);
+insert into public.inventory_movements values(gen_random_uuid(),'20000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','WASTE',-1000000,50,'2026-12-20 13:00Z'),(gen_random_uuid(),'20000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','ORDER_CONSUMPTION',-1000000,null,'2026-12-20 13:00Z');
+insert into public.expenses values(gen_random_uuid(),'20000000-0000-4000-8000-000000000001','MANUAL',100,null,'2026-12-20 14:00Z','Cleaning');
+create or replace function public.resolve_admin_authorization_v1(p_employee_id uuid,p_shop_id uuid,p_permission text) returns table(authorized boolean,business_id uuid) language sql as $$select p_shop_id='20000000-0000-4000-8000-000000000001' and (p_employee_id='10000000-0000-4000-8000-000000000001' or (p_employee_id='10000000-0000-4000-8000-000000000002' and p_permission='reports.view')),'30000000-0000-4000-8000-000000000001'::uuid$$;
+
+create table private.inventory_cancel_restock_claims(original_movement_id uuid,restock_movement_id uuid);
+insert into public.inventory_movements values('87000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','ORDER_CONSUMPTION',-1000000,150,'2026-12-19 10:00Z'),('87000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','CANCEL_RESTOCK',1000000,null,'2026-12-20 10:00Z');
+insert into private.inventory_cancel_restock_claims values('87000000-0000-4000-8000-000000000001','87000000-0000-4000-8000-000000000002');

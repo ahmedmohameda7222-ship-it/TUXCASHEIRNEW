@@ -17,6 +17,7 @@ const IPC_WHATSAPP_SEND_MEDIA = 'tux:whatsapp:send-media';
 const IPC_WHATSAPP_SEND_LOCATION = 'tux:whatsapp:send-location';
 const IPC_WHATSAPP_RETRY_FAILED = 'tux:whatsapp:retry-failed';
 const IPC_WHATSAPP_GET_MEDIA_ACCESS = 'tux:whatsapp:get-media-access';
+const IPC_WHATSAPP_MARK_READ = 'tux:whatsapp:mark-read';
 const IPC_WHATSAPP_MARK_UNREAD = 'tux:whatsapp:mark-unread';
 const IPC_WHATSAPP_ARCHIVE = 'tux:whatsapp:archive';
 const IPC_WHATSAPP_SET_FOLLOW_UP = 'tux:whatsapp:set-follow-up';
@@ -44,6 +45,7 @@ const CHANNELS = [
   IPC_WHATSAPP_RESOLVE_CUSTOMER_ORDER_CONTEXT,
   IPC_WHATSAPP_RESOLVE_MESSAGING_TARGET,
   IPC_WHATSAPP_SEND_TEMPLATE,
+  IPC_WHATSAPP_MARK_READ,
 ] as const;
 
 function objectPayload(value: unknown, label: string): Record<string, unknown> {
@@ -217,6 +219,20 @@ export class WhatsAppIpcRuntime {
         outboundIntentKey: nonEmpty(input['outboundIntentKey'], 'WhatsApp outbound intent key'),
       });
     });
+    ipcMain.handle(
+      IPC_WHATSAPP_MARK_READ,
+      async (event, rawConversationId: unknown, readVersion: unknown) => {
+        assertTrustedIpcSender(event, window.webContents.id);
+        if (
+          typeof readVersion !== 'number' ||
+          !Number.isSafeInteger(readVersion) ||
+          readVersion < 0 ||
+          !this.#service.markRead
+        )
+          throw new TypeError('WhatsApp read version is invalid or unavailable.');
+        return this.#service.markRead(conversationId(rawConversationId), readVersion);
+      },
+    );
   }
 
   close(): void {

@@ -12,6 +12,7 @@ type EmployeeCredentialRow = {
   id: string;
   business_id: string;
   active: boolean;
+  role: string;
   credential_version: number | string;
 };
 
@@ -48,7 +49,7 @@ export function createSupabaseEmployeePinStore(client: AdminSupabaseClient): Emp
       const rows = await client.select<EmployeeCredentialRow[]>(
         'business_employees',
         new URLSearchParams({
-          select: 'id,business_id,active,credential_version',
+          select: 'id,business_id,active,role,credential_version',
           business_id: `eq.${businessId}`,
           id: `eq.${employeeId}`,
           limit: '1',
@@ -60,6 +61,7 @@ export function createSupabaseEmployeePinStore(client: AdminSupabaseClient): Emp
         businessId: row.business_id,
         employeeId: row.id,
         active: row.active,
+        role: row.role,
         credentialVersion: safeInteger(row.credential_version),
       };
       return state;

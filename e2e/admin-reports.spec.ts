@@ -1,586 +1,364 @@
-import {
-  capturePremiumScreenshot,
-  premiumVisualViewports,
-  captureTargetedAcceptance,
-  verifyTargetedVisualLayout,
-} from './premiumVisualEvidence';
+import { capturePremiumScreenshot, premiumVisualViewports } from './premiumVisualEvidence';
 import { expect, test, type Page } from '@playwright/test';
-
-const shopId = '11111111-1111-4111-8111-111111111111';
-const csrfToken = 'r'.repeat(64);
+const shopId = '11111111-1111-4111-8111-111111111111',
+  csrfToken = 'r'.repeat(64),
+  recordId = '44444444-4444-4444-8444-444444444444';
 const session = {
   principal: {
     employeeId: '22222222-2222-4222-8222-222222222222',
     businessId: '33333333-3333-4333-8333-333333333333',
     role: 'OWNER',
-    permissions: ['reports.view', 'settings.manage'],
+    permissions: [
+      'reports.view',
+      'orders.view',
+      'catalog.view',
+      'inventory.view',
+      'finance.view',
+      'purchasing.view',
+    ],
     shopIds: [shopId],
     shopSummaries: [{ id: shopId, name: 'TUX Maadi', active: true, temporaryClosed: false }],
   },
   csrfToken,
 };
-
-async function mockReports(page: Page) {
+const group = (key: string, label: string, netSalesMinor: number, paidOrderCount: number) => ({
+  key,
+  label,
+  netSalesMinor,
+  paidOrderCount,
+});
+export async function mockReports(
+  page: Page,
+  opts: { failFirst?: boolean; empty?: boolean; missingCost?: boolean } = {},
+) {
   const queries: URLSearchParams[] = [];
-  const commands: Array<Record<string, unknown>> = [];
-  await page.route('**/api/admin/session', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(session),
-    });
-  });
+  const commands: Record<string, unknown>[] = [];
+  let failure = opts.failFirst ? 2 : 0;
+  await page.route('**/api/admin/session', (route) =>
+    route.fulfill({ status: 200, json: session }),
+  );
   await page.route('**/api/admin/reports**', async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    expect(url.pathname).toBe('/api/admin/reports');
-    if (request.method() === 'POST') {
-      expect(request.headers()['x-tux-admin-csrf']).toBe(csrfToken);
-      const command = request.postDataJSON() as Record<string, unknown>;
-      commands.push(command);
+    const req = route.request(),
+      url = new URL(req.url()),
+      p = url.searchParams;
+    if (req.method() === 'POST') {
+      expect(req.headers()['x-tux-admin-csrf']).toBe(csrfToken);
+      commands.push(req.postDataJSON());
+      await route.fulfill({ status: 200, contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF' });
+      return;
+    }
+    expect(p.get('shopId')).toBe(shopId);
+    queries.push(p);
+    const area = p.get('area') ?? 'sales',
+      fromDate = p.get('from') ?? '',
+      toDate = p.get('to') ?? '',
+      range = { shopId, fromDate, toDate, ok: true, area };
+    if (failure) {
+      failure -= 1;
+      await route.fulfill({ status: 500, json: { error: 'unavailable' } });
+      return;
+    }
+    if (p.get('view') === 'simple-orders') {
+      const type = p.get('groupType'),
+        key = p.get('groupKey');
+      const rows = [
+        {
+          orderId: recordId,
+          orderNo: 42,
+          occurredAt: toDate + 'T10:00:00Z',
+          netMinor: 40000,
+          status: 'COMPLETED',
+          hour: '12',
+          fulfillment: 'TAKE_AWAY',
+          source: 'POS',
+        },
+        {
+          orderId: '55555555-5555-4555-8555-555555555555',
+          orderNo: 43,
+          occurredAt: toDate + 'T11:00:00Z',
+          netMinor: 60000,
+          status: 'COMPLETED',
+          hour: '13',
+          fulfillment: 'DELIVERY',
+          source: 'ONLINE',
+        },
+      ].filter(
+        (r) =>
+          type === 'all' ||
+          type === 'daily' ||
+          (type === 'hourly' && r.hour === key) ||
+          (type === 'fulfillment' && r.fulfillment === key) ||
+          (type === 'sources' && r.source === key),
+      );
       await route.fulfill({
         status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, id: shopId, version: 1 }),
+        json: { ok: true, totalCount: rows.length, orders: rows },
       });
       return;
     }
-    expect(url.searchParams.get('shopId')).toBe(shopId);
-    if (url.searchParams.get('view') === 'filter-options') {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          options: {
-            paymentMethods: [{ id: '66666666-6666-4666-8666-666666666666', label: 'Cash' }],
-            orderTypes: [{ id: '77777777-7777-4777-8777-777777777777', label: 'Takeaway' }],
-          },
-        }),
-      });
-      return;
-    }
-    if (url.searchParams.get('view') === 'configuration') {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ savedViews: [], targets: [] }),
-      });
-      return;
-    }
-    queries.push(url.searchParams);
-    const area = url.searchParams.get('area') ?? 'sales';
-    const compare = url.searchParams.get('compare') === 'previous';
+    expect(p.get('view')).toBe('simple');
+    const sales = opts.empty
+      ? {
+          netSalesMinor: 0,
+          paidOrderCount: 0,
+          totalOrderCount: 0,
+          averageOrderMinor: null,
+          daily: [],
+          hourly: [],
+          fulfillment: [],
+          sources: [],
+        }
+      : {
+          netSalesMinor: 100000,
+          paidOrderCount: 2,
+          totalOrderCount: 3,
+          averageOrderMinor: 50000,
+          daily: [group(toDate, toDate, 100000, 2)],
+          hourly: [group('12', '12:00', 40000, 1), group('13', '13:00', 60000, 1)],
+          fulfillment: [
+            group('TAKE_AWAY', 'Takeaway', 40000, 1),
+            group('DELIVERY', 'Delivery', 60000, 1),
+          ],
+          sources: [group('POS', 'Counter', 40000, 1), group('ONLINE', 'Online', 60000, 1)],
+        };
+    const products = {
+      revenueMinor: 100000,
+      unitsSold: 8,
+      rows: [
+        {
+          productId: recordId,
+          name: 'TUX Double',
+          category: 'Burgers',
+          unitsSold: 3,
+          revenueMinor: 60000,
+        },
+        {
+          productId: '66666666-6666-4666-8666-666666666666',
+          name: 'Fries',
+          category: 'Sides',
+          unitsSold: 5,
+          revenueMinor: 40000,
+        },
+      ],
+    };
+    const profit = {
+      netSalesMinor: 100000,
+      cogsMinor: opts.missingCost ? null : 35000,
+      grossProfitMinor: opts.missingCost ? null : 65000,
+      salariesPaidMinor: 10000,
+      wasteCostMinor: 2000,
+      otherExpensesMinor: 5000,
+      operatingProfitMinor: opts.missingCost ? null : 48000,
+      missingCostCount: opts.missingCost ? 1 : 0,
+      expenseBreakdown: [
+        { label: 'Cleaning', amountMinor: 3000 },
+        { label: 'Utilities', amountMinor: 2000 },
+        { label: 'Employee salaries', amountMinor: 10000 },
+      ],
+    };
+    const inventory = {
+      consumedCostMinor: 35000,
+      purchaseValueMinor: 48000,
+      wasteCostMinor: 2000,
+      missingCostCount: 0,
+      rows: [
+        {
+          inventoryItemId: recordId,
+          name: 'Beef patties',
+          unit: 'kg',
+          usedMicros: 2250000,
+          consumedCostMinor: 30000,
+          purchasedMicros: 3000000,
+          purchaseValueMinor: 45000,
+          wasteMicros: 100000,
+          wasteCostMinor: 1500,
+          previousPriceMinor: 14500,
+          latestPriceMinor: 15000,
+        },
+        {
+          inventoryItemId: '77777777-7777-4777-8777-777777777777',
+          name: 'Burger buns',
+          unit: 'piece',
+          usedMicros: 10000000,
+          consumedCostMinor: 5000,
+          purchasedMicros: 6000000,
+          purchaseValueMinor: 3000,
+          wasteMicros: 1000000,
+          wasteCostMinor: 500,
+          previousPriceMinor: 500,
+          latestPriceMinor: 500,
+        },
+      ],
+    };
     await route.fulfill({
       status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        area,
-        summary: {
-          eventCount: 1,
-          orderCount: 1,
-          totalAmountMinor: 12500,
-          totalQuantity: 1,
-          incompleteCostEvents: 0,
-          coverageNote: null,
-        },
-        rows: [
-          {
-            id: '44444444-4444-4444-8444-444444444444',
-            shopId,
-            occurredAt: `${url.searchParams.get('to') ?? '2026-10-29'}T09:00:00.000Z`,
-            sourceKind: 'payment',
-            label: 'Cash payment',
-            amountMinor: 12500,
-            quantity: 1,
-            orderSource: 'POS',
-            costMissing: false,
-          },
-        ],
-        nextOffset: null,
-        ...(compare
-          ? {
-              comparison: {
-                periodStart: '2026-10-07',
-                periodEnd: '2026-10-07',
-                summary: {
-                  eventCount: 1,
-                  orderCount: 1,
-                  totalAmountMinor: 9000,
-                  totalQuantity: 1,
-                  incompleteCostEvents: 0,
-                  coverageNote: null,
-                },
-              },
-            }
-          : {}),
-      }),
+      json: {
+        ...range,
+        ...(area === 'sales'
+          ? sales
+          : area === 'products'
+            ? products
+            : area === 'profit'
+              ? profit
+              : inventory),
+      },
     });
   });
   return { queries, commands };
 }
-
-test('R1 approved actions sit in the report header and beside the selected report on phone', async ({
+test('four reports and Cairo Sunday calendar presets request canonical contract; invalid custom is blocked', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockReports(page);
+  const f = await mockReports(page);
   await page.goto('/reports');
-  await expect(
-    page.locator('.admin-page__primary-action').getByRole('button', {
-      name: 'Save this report view',
-    }),
-  ).toBeVisible();
-  await expect(
-    page.locator('.tux-report-view__intro').getByRole('button', { name: 'Set target' }),
-  ).toBeVisible();
-});
-
-for (const width of [390, 1440] as const) {
-  test(`Reports actions have consistent rounded corners at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await mockReports(page);
-    await page.route('**/api/admin/session', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ...session,
-          principal: {
-            ...session.principal,
-            permissions: [...session.principal.permissions, 'finance.view'],
-          },
-        }),
-      });
-    });
-    await page.goto('/reports');
-    const labels = [
-      'Saved views',
-      'Save this report view',
-      'Owner summary',
-      'Set target',
-      'Download report PDF',
-      'All 22 reports (1 PDF)',
-      'Reset',
-    ];
-    for (const label of labels) {
-      const button = page.getByRole('button', { name: label, exact: true });
-      await expect(button).toBeVisible();
-      const radius = await button.evaluate((element) =>
-        Number.parseFloat(getComputedStyle(element).borderTopLeftRadius),
-      );
-      expect(radius, `${label} should have rounded corners at ${width}px`).toBeGreaterThanOrEqual(
-        10,
-      );
-    }
-  });
-}
-
-test('R1 Owner summary action is gated by finance view and opens the read-only section', async ({
-  page,
-}) => {
-  await mockReports(page);
-  await page.route('**/api/admin/session', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ...session,
-        principal: {
-          ...session.principal,
-          permissions: [...session.principal.permissions, 'finance.view'],
-        },
-      }),
-    });
-  });
-  await page.goto('/reports');
-  await page.getByRole('button', { name: 'Owner summary' }).click();
-  await expect(page.locator('#tux-reports-owner-summary')).toBeVisible();
-});
-
-test('reports preserve source filtering and period comparison on server-side requests', async ({
-  page,
-}) => {
-  const { queries } = await mockReports(page);
-  await page.goto('/reports');
-  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
-  await expect(page.getByRole('table')).toBeVisible();
-  await page.getByText('Filters', { exact: true }).click();
-  await page.getByLabel('Order source').selectOption('POS');
-  await expect.poll(() => queries.some((query) => query.get('source') === 'POS')).toBe(true);
-  await page.getByLabel('Compare previous period').check();
+  const nav = page.getByRole('navigation', { name: 'Reports sections' });
+  await expect(nav.getByRole('button')).toHaveCount(4);
+  await expect(page.getByText('EGP 1,000.00', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Week', exact: true }).click();
   await expect
-    .poll(() =>
-      queries.some((query) => query.get('source') === 'POS' && query.get('compare') === 'previous'),
-    )
+    .poll(() => f.queries.some((q) => q.get('view') === 'simple' && q.get('from') !== q.get('to')))
     .toBe(true);
-  await expect(page.getByText('Previous period recorded amount')).toBeVisible();
-  await page.getByLabel('All reports').selectOption('expenses');
-  await expect.poll(() => queries.some((query) => query.get('area') === 'expenses')).toBe(true);
+  const last = f.queries.at(-1)!;
+  expect(new Date(last.get('from') + 'T00:00:00Z').getUTCDay()).toBe(0);
+  await page.getByRole('button', { name: 'Custom', exact: true }).click();
+  await page.getByLabel('From', { exact: true }).fill('2026-12-27');
+  await page.getByLabel('To', { exact: true }).fill('2026-12-26');
+  await expect(page.getByRole('alert')).toContainText('valid date range');
+  await expect(page.getByRole('button', { name: 'Download report PDF' })).toBeDisabled();
+  await page.getByLabel('From', { exact: true }).fill('2026-12-01');
+  await expect(page.getByText('EGP 1,000.00', { exact: true }).first()).toBeVisible();
+  await nav.getByRole('button', { name: 'Product Performance' }).click();
+  await expect(page.getByRole('heading', { name: 'Product ranking' })).toBeVisible();
+  await page.getByLabel('Category').selectOption('Sides');
+  await expect(page.getByText('TUX Double')).toBeHidden();
+  await expect(page.getByText('Fries')).toBeVisible();
+  await nav.getByRole('button', { name: 'Profit & Costs' }).click();
+  await expect(page.getByText('Estimated operating profit', { exact: true })).toBeVisible();
+  await nav.getByRole('button', { name: 'Inventory & Purchasing' }).click();
+  await expect(page.getByText('Beef patties')).toBeVisible();
+  await expect(page.getByText('2.25 kg')).toBeVisible();
+  await expect(page.getByText('10 pcs', { exact: true })).toBeVisible();
+  expect(f.queries.filter((q) => q.get('view') === 'configuration')).toHaveLength(0);
 });
-
-test('contextual payment-method filter and comparison presets reach server', async ({ page }) => {
-  const { queries } = await mockReports(page);
+test('single PDF download posts exact report area date and CSRF', async ({ page }) => {
+  const f = await mockReports(page);
   await page.goto('/reports');
-  await page.getByText('Filters', { exact: true }).click();
-  await page.getByLabel('Payment method').selectOption('66666666-6666-4666-8666-666666666666');
-  await expect
-    .poll(() =>
-      queries.some(
-        (query) => query.get('paymentMethodId') === '66666666-6666-4666-8666-666666666666',
-      ),
-    )
-    .toBe(true);
-  await page.getByLabel('Compare previous period').check();
-  await page.getByLabel('Comparison range').selectOption('week');
-  await expect.poll(() => queries.some((query) => query.get('compare') === 'week')).toBe(true);
-});
-
-test('saved report views send one authorized CSRF-protected versioned command', async ({
-  page,
-}) => {
-  const { commands } = await mockReports(page);
-  await page.goto('/reports');
-  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
-  await page.getByRole('button', { name: 'Save this report view' }).click();
-  await page.getByLabel('View name').fill('Daily cashier review');
-  await page.getByRole('button', { name: 'Save view' }).click();
-  await expect.poll(() => commands.length).toBe(1);
-  expect(commands[0]).toMatchObject({
-    type: 'report.view.save',
+  await page.getByRole('button', { name: 'Profit & Costs' }).click();
+  await expect(page.getByText('Estimated operating profit', { exact: true })).toBeVisible();
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download report PDF' }).click();
+  expect((await downloaded).suggestedFilename()).toMatch(/^tux-profit-.*\.pdf$/);
+  expect(f.commands).toHaveLength(1);
+  const q = [...f.queries].reverse().find((q) => q.get('area') === 'profit')!;
+  expect(f.commands[0]).toEqual({
+    view: 'simple-pdf',
     shopId,
-    id: null,
-    expectedVersion: 0,
-    name: 'Daily cashier review',
-    reportArea: 'sales',
+    area: 'profit',
+    fromDate: q.get('from'),
+    toDate: q.get('to'),
   });
-  expect(commands[0]?.commandId).toMatch(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-  );
 });
-
-test('R2 failed Save View keeps modal and name until the server confirms persistence', async ({
-  page,
-}) => {
-  await mockReports(page);
-  await page.route('**/api/admin/reports**', async (route) => {
-    if (route.request().method() !== 'POST') {
-      await route.fallback();
-      return;
-    }
-    const payload = route.request().postDataJSON() as { type?: string };
-    if (payload.type !== 'report.view.save') {
-      await route.fallback();
-      return;
-    }
-    await route.fulfill({
-      status: 409,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'report_version_conflict' }),
-    });
-  });
+test('report error retry and missing profit are truthful', async ({ page }) => {
+  await mockReports(page, { failFirst: true, missingCost: true });
   await page.goto('/reports');
-  await page.getByRole('button', { name: 'Save this report view' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Save report view' });
-  await dialog.getByLabel('View name').fill('Weekly owner review');
-  await dialog.getByRole('button', { name: 'Save view' }).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByLabel('View name')).toHaveValue('Weekly owner review');
-  await expect(dialog.getByRole('alert')).toContainText('Unable to save');
+  await expect(page.getByText('Report unavailable', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download report PDF' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('EGP 1,000.00', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Profit & Costs' }).click();
+  await expect(page.getByText(/incomplete costs/)).toBeVisible();
+  await expect(page.getByText('Unavailable', { exact: true }).first()).toBeVisible();
 });
-
-test('R2 failed Set Target keeps target dialog open and preserves date window', async ({
-  page,
-}) => {
-  await mockReports(page);
-  await page.route('**/api/admin/reports**', async (route) => {
-    if (route.request().method() !== 'POST') {
-      await route.fallback();
-      return;
-    }
-    const payload = route.request().postDataJSON() as { type?: string };
-    if (payload.type !== 'report.target.set') {
-      await route.fallback();
-      return;
-    }
-    await route.fulfill({
-      status: 409,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'report_target_conflict' }),
-    });
-  });
+test('empty sales renders explicit empty charts and no fake order count', async ({ page }) => {
+  await mockReports(page, { empty: true });
   await page.goto('/reports');
-  await page.getByRole('button', { name: 'Set target' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Configure report target' });
-  await dialog.getByLabel('From').fill('2026-10-01');
-  await dialog.getByLabel('To').fill('2026-10-31');
-  await dialog.getByRole('button', { name: 'Save target' }).click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByLabel('From')).toHaveValue('2026-10-01');
-  await expect(dialog.getByLabel('To')).toHaveValue('2026-10-31');
-  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(page.getByText('No activity for the period.').first()).toBeVisible();
+  await expect(page.getByText('EGP 0.00', { exact: true })).toBeVisible();
 });
-
-for (const width of [360, 390, 414] as const) {
-  test(`R1 ${width}px date inputs do not overlap`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await mockReports(page);
-    await page.goto('/reports');
-    const filters = page.getByRole('region', { name: 'Report filters' });
-    const from = filters.getByLabel('From', { exact: true });
-    const to = filters.getByLabel('To', { exact: true });
-    await expect(from).toBeVisible();
-    await expect(to).toBeVisible();
-    const bounds = await page.evaluate(() => {
-      const from = document.querySelector<HTMLInputElement>('.tux-report-date-start input');
-      const to = document.querySelector<HTMLInputElement>('.tux-report-date-end input');
-      if (!from || !to) throw new Error('Missing report date controls');
-      return {
-        fromRight: from.getBoundingClientRect().right,
-        toLeft: to.getBoundingClientRect().left,
-        toRight: to.getBoundingClientRect().right,
-        viewport: window.innerWidth,
-        fromSizing: getComputedStyle(from).boxSizing,
-        toSizing: getComputedStyle(to).boxSizing,
-      };
-    });
-    expect(bounds.fromSizing).toBe('border-box');
-    expect(bounds.toSizing).toBe('border-box');
-    expect(bounds.fromRight).toBeLessThan(bounds.toLeft);
-    expect(bounds.toRight).toBeLessThanOrEqual(bounds.viewport);
-  });
-}
-
-test('phone report presentation', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockReports(page);
-  await page.goto('/reports');
-  await expect(page.getByRole('list', { name: 'Report entries' })).toBeVisible();
-  await expect(page.getByRole('img', { name: /events/ })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
-});
-
-for (const vp of premiumVisualViewports([
-  { width: 768, height: 1024 },
-  { width: 1440, height: 960 },
-])) {
-  test(`report table viewport ${vp.width}x${vp.height}`, async ({ page }) => {
+const widths = [
+  ...premiumVisualViewports([
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1440, height: 900 },
+  ]),
+  { width: 430, height: 932 },
+];
+for (const vp of widths)
+  test(`Reports rendered ${vp.width}x${vp.height}`, async ({ page }) => {
     await page.setViewportSize(vp);
     await mockReports(page);
     await page.goto('/reports');
-    if (vp.width <= 480) {
-      await expect(page.getByRole('list', { name: 'Report entries' })).toBeVisible();
-    } else {
-      await expect(page.getByRole('table')).toBeVisible();
+    for (const [tab, heading, scene] of [
+      ['Sales', 'Daily sales', 'reports'],
+      ['Product Performance', 'Product ranking', 'reports-products'],
+      ['Profit & Costs', 'Income and costs', 'reports-profit'],
+      ['Inventory & Purchasing', 'Inventory and purchases by item', 'reports-inventory'],
+    ] as const) {
+      await page
+        .getByRole('navigation', { name: 'Reports sections' })
+        .getByRole('button', { name: tab, exact: true })
+        .click();
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await capturePremiumScreenshot(page, scene);
     }
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true);
-    await capturePremiumScreenshot(page, 'reports');
   });
-}
-
-if (process.env['P04_P07_TARGETED_CAPTURE'] === '1') {
-  for (const width of [390, 1440] as const) {
-    for (const theme of ['light', 'dark'] as const) {
-      for (const entry of ['cold', 'warm'] as const) {
-        test(`targeted P07 reports ${theme} ${entry} ${width}px`, async ({ page }) => {
-          await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-          await mockReports(page);
-          await verifyTargetedVisualLayout(page, {
-            route: '/reports',
-            heading: 'Reports',
-            theme,
-            entry,
-            horizontalScrollRegion: '.tux-report-quick',
-          });
-          await captureTargetedAcceptance(page, 'p07', 'reports', theme, entry);
-        });
-      }
-    }
-  }
-}
-
-test('Reports blocks an inverted date range instead of sending a misleading query', async ({
+test('sales group and product/inventory drill-ins keep exact canonical links and hide mobile parent controls', async ({
   page,
 }) => {
-  const { queries } = await mockReports(page);
-  await page.goto('/reports');
-  await expect(page.getByRole('table')).toBeVisible();
-  await page
-    .getByRole('region', { name: 'Report filters' })
-    .getByLabel('From', { exact: true })
-    .fill('2026-10-26');
-  await page
-    .getByRole('region', { name: 'Report filters' })
-    .getByLabel('To', { exact: true })
-    .fill('2026-10-01');
-  await expect(
-    page.getByRole('alert').filter({ hasText: 'Select a valid From/To date range' }),
-  ).toBeVisible();
-  expect(
-    queries.some(
-      (params) =>
-        (params.get('from') ?? '') > (params.get('to') ?? '') &&
-        params.get('from') !== null &&
-        params.get('to') !== null,
-    ),
-  ).toBe(false);
-});
-
-test('R4 current and all-authorized exports download real PDF responses with correct scope', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockReports(page);
-  const payloads: Array<Record<string, unknown>> = [];
-  await page.route('**/api/admin/reports**', async (route) => {
-    if (route.request().method() !== 'POST') {
-      await route.fallback();
-      return;
-    }
-    const body = route.request().postDataJSON() as Record<string, unknown>;
-    if (body.view !== 'pdf-export') {
-      await route.fallback();
-      return;
-    }
-    payloads.push(body);
-    expect(route.request().headers()['x-tux-admin-csrf']).toBe(csrfToken);
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/pdf',
-      headers: { 'content-disposition': 'attachment; filename="tux-report.pdf"' },
-      body: '%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF',
-    });
-  });
-  await page.goto('/reports');
-  const first = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download report PDF' }).click();
-  expect((await first).suggestedFilename()).toMatch(/tux-reports-current-.*\.pdf/);
-  const second = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'All 22 reports (1 PDF)' }).click();
-  expect((await second).suggestedFilename()).toMatch(/tux-reports-all-authorized-.*\.pdf/);
-  expect(payloads).toHaveLength(2);
-  expect(payloads[0]).toMatchObject({
-    view: 'pdf-export',
-    kind: 'current',
-    area: 'sales',
-    shopIds: [shopId],
-  });
-  expect(payloads[1]).toMatchObject({
-    view: 'pdf-export',
-    kind: 'all-authorized',
-    context: {},
-    source: null,
-  });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
-});
-
-test('R4 reversed report dates disable PDF export before any request', async ({ page }) => {
-  await mockReports(page);
+  const f = await mockReports(page);
+  await page.setViewportSize({ width: 430, height: 932 });
   await page.goto('/reports');
   await page
-    .getByRole('region', { name: 'Report filters' })
-    .getByLabel('From', { exact: true })
-    .fill('2026-10-31');
-  await page
-    .getByRole('region', { name: 'Report filters' })
-    .getByLabel('To', { exact: true })
-    .fill('2026-10-01');
-  await expect(page.getByRole('button', { name: 'Download report PDF' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'All 22 reports (1 PDF)' })).toBeDisabled();
-});
-
-test('owner can review trusted order average and export orders from Reports, not Orders', async ({
-  page,
-}) => {
-  await mockReports(page);
-  await page.route('**/api/admin/session', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ...session,
-        principal: {
-          ...session.principal,
-          permissions: ['reports.view', 'settings.manage', 'orders.view', 'finance.view'],
-        },
-      }),
-    }),
-  );
-  await page.route('**/api/admin/orders**', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        shopId,
-        orderCount: 2,
-        activeOrderCount: 0,
-        netSalesMinor: 24000,
-        averageOrderMinor: 12000,
-        denominatorPaidOrderCount: 2,
-      }),
-    }),
-  );
-  await page.goto('/reports');
-  await page.getByText('Order figures and CSV export', { exact: true }).click();
-  await expect(page.getByText('EGP 120.00', { exact: true })).toBeVisible();
-  const csv = page.getByRole('link', { name: 'Download orders CSV' });
-  await expect(csv).toHaveAttribute('href', /view=export/);
-  await expect(csv).toHaveAttribute('href', /shopId=/);
-});
-
-test('authorized Reports loads inventory variance only on demand', async ({ page }) => {
-  await mockReports(page);
-  await page.route('**/api/admin/session', async (route) =>
-    route.fulfill({
-      status: 200,
-      json: {
-        ...session,
-        principal: {
-          ...session.principal,
-          permissions: [...session.principal.permissions, 'inventory.view', 'finance.view'],
-        },
-      },
-    }),
-  );
-  const reads: string[] = [];
-  await page.route('**/api/admin/inventory**', async (route) => {
-    reads.push(new URL(route.request().url()).searchParams.get('view') ?? '');
-    await route.fulfill({
-      status: 200,
-      json: {
-        periodLabel: 'Last 30 days',
-        reorderSuggestions: [],
-        variances: [
-          {
-            inventoryItemId: 'ingredient-a',
-            itemName: 'Garlic Sauce',
-            unitLabel: 'g',
-            actualUsageMicros: 40_000_000,
-            theoreticalUsageMicros: 30_000_000,
-            varianceMicros: 10_000_000,
-            variancePercent: 33.3,
-          },
-        ],
-        marginAlerts: [],
-      },
-    });
-  });
-  await page.goto('/reports');
-  await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
-  expect(reads).toHaveLength(0);
-  await page
-    .getByRole('navigation', { name: 'Quick reports' })
-    .getByRole('button', { name: 'Inventory', exact: true })
+    .getByRole('region', { name: 'Order sources' })
+    .getByRole('button', { name: /Online EGP/ })
     .click();
-  expect(reads).toHaveLength(0);
-  await page.getByRole('button', { name: 'Inventory variance & margins' }).click();
-  await expect(page.getByRole('heading', { name: 'Inventory variance & margins' })).toBeVisible();
-  await expect(page.getByText('Garlic Sauce', { exact: true })).toBeVisible();
-  expect(reads).toEqual(['variance']);
+  await expect(page.getByRole('link', { name: /Order #43/ })).toHaveAttribute(
+    'href',
+    '/orders/55555555-5555-4555-8555-555555555555',
+  );
+  await expect(page.getByRole('link', { name: /Order #42/ })).toHaveCount(0);
+  expect(f.queries.at(-1)?.get('groupType')).toBe('sources');
+  expect(f.queries.at(-1)?.get('groupKey')).toBe('ONLINE');
+  await expect(page.getByRole('navigation', { name: 'Reports sections' })).toBeHidden();
+  await expect(page.locator('.admin-mobile-tabs')).toBeHidden();
+  await capturePremiumScreenshot(page, 'reports-sales-detail');
+  await page.getByRole('link', { name: /Back to reports/ }).click();
+  await page.getByRole('button', { name: 'Product Performance' }).click();
+  await page.getByRole('button', { name: /TUX Double/ }).click();
+  await expect(page.getByRole('link', { name: 'Open product' })).toHaveAttribute(
+    'href',
+    '/catalog/products/' + recordId,
+  );
+  await capturePremiumScreenshot(page, 'reports-product-detail');
+  await page.getByRole('link', { name: /Back to reports/ }).click();
+  await page.getByRole('button', { name: 'Inventory & Purchasing' }).click();
+  await page.getByRole('button', { name: /Beef patties/ }).click();
+  await expect(page.getByRole('link', { name: 'Open inventory item' })).toHaveAttribute(
+    'href',
+    '/inventory/' + recordId,
+  );
+  await expect(page.getByText(/Latest unit price/)).toBeVisible();
+  await capturePremiumScreenshot(page, 'reports-inventory-detail');
+});
+
+test('selected category export passes exact category to server, then all categories omits it', async ({
+  page,
+}) => {
+  const f = await mockReports(page);
+  await page.goto('/reports');
+  await page.getByRole('button', { name: 'Product Performance' }).click();
+  await page.getByLabel('Category').selectOption('Sides');
+  await expect(page.getByText('EGP 400.00', { exact: true }).first()).toBeVisible();
+  let download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download report PDF' }).click();
+  await download;
+  expect(f.commands[0]).toMatchObject({ view: 'simple-pdf', area: 'products', category: 'Sides' });
+  await page.getByLabel('Category').selectOption('__all__');
+  download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download report PDF' }).click();
+  await download;
+  expect(f.commands[1]).not.toHaveProperty('category');
 });

@@ -22,6 +22,7 @@ export {
   SupabaseInboundConfigurationProvider,
   type SupabaseDeviceSessionManagerOptions,
   type SupabaseDeviceSessionRecord,
+  type SupabaseDeviceSessionResolution,
   type SupabaseDeviceSessionStore,
 } from './supabaseDeviceSession';
 export {

@@ -293,7 +293,10 @@ async function openWhatsAppConversation(page: Page): Promise<void> {
     .click();
   const conversation = page.locator(`[data-conversation-id="${CONVERSATION}"]`);
   await expect(conversation).toContainText('E2E Customer');
-  if ((await conversation.getAttribute('aria-current')) !== 'true') {
+  if (
+    !(await page.getByLabel('Active WhatsApp conversation').isVisible()) ||
+    (await conversation.getAttribute('aria-current')) !== 'true'
+  ) {
     await conversation.click();
   }
   await expect(conversation).toHaveAttribute('aria-current', 'true');
@@ -452,28 +455,18 @@ test('FREE_FORM Send Menu inserts canonical URL without auto-send', async ({ pag
   await expect(counters.json()).resolves.toMatchObject({ sendMessage: 0, sendTemplate: 0 });
 });
 
-test('TEMPLATE_ONLY renders and sends starter template once', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop-browser-fallback');
+test('TEMPLATE_ONLY preserves chat and blocks paid templates in the manual inbox', async ({
+  page,
+}) => {
   await configureWhatsAppScenario(page, 'TEMPLATE_ONLY');
   await seedBrowserFallback(page);
   await enterActiveShell(page);
   await openWhatsAppConversation(page);
-
-  const composer = page.locator('[data-whatsapp-policy="TEMPLATE_ONLY"]');
-  await expect(composer).toBeVisible();
-  await expect(composer.getByText('The free-form messaging window is closed.')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Saved draft', exact: true })).toBeDisabled();
-
-  const templateResponse = page.waitForResponse((response) => {
-    if (response.request().method() !== 'POST') return false;
-    if (new URL(response.url()).pathname !== '/api/whatsapp') return false;
-    return response.request().postData()?.includes('SEND_TEMPLATE') === true;
-  });
-  await page.getByRole('button', { name: new RegExp(STARTER_TEMPLATE_LABEL) }).click();
-  expect((await templateResponse).status()).toBe(200);
-
+  await expect(page.getByText('The 24-hour reply window is closed.')).toBeVisible();
+  await expect(page.getByRole('button', { name: STARTER_TEMPLATE_LABEL })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
   const counters = await page.request.get('/__tux_whatsapp_assertions__');
-  await expect(counters.json()).resolves.toMatchObject({ sendMessage: 0, sendTemplate: 1 });
+  await expect(counters.json()).resolves.toMatchObject({ sendTemplate: 0 });
 });
 
 test('BLOCKED preserves history without outbound actions', async ({ page }, testInfo) => {
@@ -485,9 +478,95 @@ test('BLOCKED preserves history without outbound actions', async ({ page }, test
 
   const composer = page.locator('[data-whatsapp-policy="BLOCKED"]');
   await expect(composer).toBeVisible();
-  await expect(composer.getByText('Messaging unavailable')).toBeVisible();
+  await expect(composer.getByText('The 24-hour reply window is closed.')).toBeVisible();
   await expect(page.getByLabel('Message history')).toContainText('Can I order?');
   await expect(page.locator('[data-whatsapp-send-menu]')).toHaveCount(0);
   await expect(page.locator('[data-whatsapp-send]')).toHaveCount(0);
   await expect(page.locator('[data-template-id]')).toHaveCount(0);
+});
+
+// The manual inbox is a list/detail workflow, not a scaled-down desktop stack.
+test('manual inbox adapts to one pane on compact screens and keeps chat and composer visible', async ({
+  page,
+}, testInfo) => {
+  await configureWhatsAppScenario(page, 'FREE_FORM');
+  await seedBrowserFallback(page);
+  await enterActiveShell(page);
+  await page
+    .getByRole('navigation', { name: 'Operations' })
+    .getByRole('button', { name: /^WhatsApp\b/ })
+    .click();
+  const rail = page.locator('[data-whatsapp-pane="rail"]');
+  const detail = page.getByLabel('Active WhatsApp conversation');
+  const row = page.locator(`[data-conversation-id="${CONVERSATION}"]`);
+  await expect(row).toBeVisible();
+  await expect(
+    (await page.request.get('/__tux_whatsapp_assertions__')).json(),
+  ).resolves.toMatchObject({ markRead: 0 });
+  const compact = (page.viewportSize()?.width ?? 1440) <= 768;
+  if (compact) {
+    await expect(detail).not.toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('manual-list.png') });
+  }
+  await row.click();
+  await expect(detail).toBeVisible();
+  if (compact) await expect(rail).not.toBeVisible();
+  else await expect(rail).toBeVisible();
+  const history = page.getByLabel('Message history');
+  const composer = page.locator('[data-whatsapp-region="composer"]');
+  await expect(history.getByText('Can I order?')).toBeInViewport();
+  await expect
+    .poll(
+      async () => (await (await page.request.get('/__tux_whatsapp_assertions__')).json()).markRead,
+    )
+    .toBe(1);
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport();
+  const [historyBox, composerBox] = await Promise.all([
+    history.boundingBox(),
+    composer.boundingBox(),
+  ]);
+  expect(historyBox!.height).toBeGreaterThan(80);
+  expect(historyBox!.y + historyBox!.height).toBeLessThanOrEqual(composerBox!.y + 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('manual-inbox.png') });
+  const attachment = page.getByLabel('Attachments and location');
+  await expect(page.getByRole('button', { name: 'Current Location' })).not.toBeVisible();
+  await attachment.click();
+  await expect(page.getByRole('button', { name: 'Current Location' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('manual-attachment-menu.png') });
+  await attachment.press('Escape');
+  await expect(page.getByRole('button', { name: 'Current Location' })).not.toBeVisible();
+  await page
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('Hello from the manual inbox');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(history).toContainText('Hello from the manual inbox');
+  await page.screenshot({ path: testInfo.outputPath('manual-reply-sent.png') });
+  if (compact) {
+    await page.getByRole('button', { name: 'Back to conversations' }).click();
+    await expect(rail).toBeVisible();
+    await expect(detail).not.toBeVisible();
+    await expect(row).toBeFocused();
+  }
+});
+
+test('manual inbox remains legible in dark mode at phone width', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-browser-fallback');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await configureWhatsAppScenario(page, 'FREE_FORM');
+  await seedBrowserFallback(page);
+  await enterActiveShell(page);
+  await page
+    .getByRole('navigation', { name: 'Operations' })
+    .getByRole('button', { name: /^WhatsApp\b/ })
+    .click();
+  await expect(page.getByRole('heading', { name: 'WhatsApp' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('manual-list-dark.png') });
+  await page.locator(`[data-conversation-id="${CONVERSATION}"]`).click();
+  await expect(page.getByLabel('Message history').getByText('Can I order?')).toBeInViewport();
+  await expect(page.getByLabel('Message', { exact: true })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Back to conversations' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('manual-inbox-dark.png') });
 });

@@ -1,0 +1,51 @@
+import { mkdtemp, rm, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { backupBeforeUpdate, canUpdateBeforeStartup } from './startupUpdateDatabase';
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
+});
+async function dbFixture() {
+  const dir = await mkdtemp(join(tmpdir(), 'tux-update-db-'));
+  dirs.push(dir);
+  const file = join(dir, 'ops.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec(
+    `CREATE TABLE business_days(status TEXT); CREATE TABLE worker_sessions(ended_at TEXT); CREATE TABLE outbox_events(delivered_at TEXT); CREATE TABLE order_drafts(id TEXT); CREATE TABLE parked_order_drafts(state TEXT); CREATE TABLE worker_ui_preferences(sync_state TEXT); CREATE TABLE worker_menu_layouts(sync_state TEXT); CREATE TABLE whatsapp_drafts(text TEXT);`,
+  );
+  db.close();
+  return { dir, file };
+}
+describe('update defers on real SQLite work state', () => {
+  it('permits fresh installation and quiet, known schema; backs up with SQLite API', async () => {
+    const { dir, file } = await dbFixture();
+    expect(await canUpdateBeforeStartup(join(dir, 'new.sqlite'))).toBe(true);
+    expect(await canUpdateBeforeStartup(file)).toBe(true);
+    const target = join(dir, 'backups');
+    await backupBeforeUpdate(file, target);
+    const [name] = await readdir(target);
+    const db = new DatabaseSync(join(target, name!), { readOnly: true });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM business_days').get()?.['n']).toBe(0);
+    db.close();
+  });
+  it.each([
+    "INSERT INTO business_days VALUES('OPEN')",
+    'INSERT INTO worker_sessions VALUES(NULL)',
+    'INSERT INTO outbox_events VALUES(NULL)',
+    "INSERT INTO order_drafts VALUES('draft')",
+    "INSERT INTO parked_order_drafts VALUES('PARKED')",
+    "INSERT INTO worker_ui_preferences VALUES('DIRTY')",
+    "INSERT INTO worker_menu_layouts VALUES('DIRTY')",
+    "INSERT INTO whatsapp_drafts VALUES('message')",
+    'DROP TABLE outbox_events',
+  ])('defers for %s', async (sql) => {
+    const { file } = await dbFixture();
+    const db = new DatabaseSync(file);
+    db.exec(sql);
+    db.close();
+    expect(await canUpdateBeforeStartup(file)).toBe(false);
+  });
+});

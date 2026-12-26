@@ -46,7 +46,12 @@ const querySchema = z
     ]),
     shopId: uuid,
     id: uuid.optional(),
-    cursor: z.string().datetime({ offset: true }).optional(),
+    cursor: z
+      .string()
+      .min(1)
+      .max(256)
+      .regex(/^[A-Za-z0-9_+:.-]+$/)
+      .optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
   })
   .strict()
@@ -153,9 +158,12 @@ function failure(response: AdminResponse, error: unknown): void {
   if (
     error instanceof z.ZodError ||
     (error instanceof Error &&
-      ['invalid_json_body', 'request_body_too_large', 'conversation_id_required'].includes(
-        error.message,
-      ))
+      [
+        'invalid_json_body',
+        'request_body_too_large',
+        'conversation_id_required',
+        'invalid_whatsapp_cursor',
+      ].includes(error.message))
   ) {
     sendJson(response, 400, { error: 'invalid_whatsapp_request' });
     return;

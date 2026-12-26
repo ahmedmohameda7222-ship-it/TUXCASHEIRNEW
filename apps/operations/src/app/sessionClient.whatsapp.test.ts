@@ -63,6 +63,7 @@ vi.mock('@tux/application', async (importOriginal) => {
     sendLocation = vi.fn();
     retryFailedMessage = vi.fn();
     getMediaAccess = vi.fn();
+    markRead = vi.fn();
     markUnread = vi.fn();
     archive = vi.fn();
     setFollowUp = vi.fn();
@@ -85,6 +86,7 @@ const methodNames = [
   'linkOrder',
   'loadConversation',
   'loadInbox',
+  'markRead',
   'markUnread',
   'resolveCustomerOrderContext',
   'resolveMessagingTarget',

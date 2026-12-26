@@ -216,6 +216,27 @@ jobs:
         run: npm ci
       - name: Build unsigned Windows x64 package
         run: npm run package:win -- --publish never
+      - name: Install and smoke-test actual Windows package
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release/windows/*.exe | Select-Object -First 1
+          if (-not $installer) { throw 'Windows installer missing' }
+          $target = Join-Path $env:RUNNER_TEMP 'tux-installed'
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exit: $($install.ExitCode)" }
+          $exe = Join-Path $target 'TUX Operations.exe'
+          if (!(Test-Path $exe)) { throw "Installed executable not found: $exe" }
+          $env:TUX_WINDOWS_SMOKE_EXECUTABLE = $exe
+          New-Item -ItemType Directory -Force -Path test-results | Out-Null
+          node scripts/test-windows-installer-smoke.mjs
+      - name: Upload Windows launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tux-windows-installed-login-evidence
+          path: test-results/windows-installed-pin.png
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload unsigned Windows package
         uses: actions/upload-artifact@v4
         with:

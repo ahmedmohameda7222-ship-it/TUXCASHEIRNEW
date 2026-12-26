@@ -11,7 +11,7 @@ const readableErrors: Record<string, string> = {
     'This PIN is already used by another active Admin account. Choose a different PIN.',
   last_owner_required: 'At least one owner with a working Admin login must remain.',
   stale_employee: 'This profile changed. Close this dialog and refresh the owner list.',
-  invalid_pin: 'Your Admin PIN could not be verified.',
+  invalid_pin: 'Choose a different valid PIN.',
   owner_access_forbidden: 'Only an existing owner can manage owner logins.',
   owner_self_removal_forbidden: 'Ask another owner to remove your access.',
 };
@@ -59,18 +59,16 @@ export function OwnerProfiles({
   const [displayName, setDisplayName] = useState('');
   const [newPin, setNewPin] = useState('');
   const [repeatPin, setRepeatPin] = useState('');
-  const [actorPin, setActorPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const commandId = useRef('');
   const inFlight = useRef(false);
   const owners = query.data?.owners ?? [];
-  const ownProfile = owners.find((owner) => owner.employeeId === principal.employeeId);
+
   const mutation = useMutation({
     mutationFn: async () => {
       if (session.state.status !== 'authenticated' || !dialog) throw new Error('session_required');
       const intentId = commandId.current;
-      await session.reauthenticate(actorPin);
       const draft =
         dialog === 'add'
           ? {
@@ -127,7 +125,6 @@ export function OwnerProfiles({
     setDisplayName('');
     setNewPin('');
     setRepeatPin('');
-    setActorPin('');
     setError(null);
   }
   function openDialog(mode: 'add' | OwnerProfile) {
@@ -141,27 +138,24 @@ export function OwnerProfiles({
     setError(null);
   }
   const valid =
-    PIN_PATTERN.test(actorPin) &&
-    (dialog === 'add'
+    dialog === 'add'
       ? displayName.trim().length > 0 && PIN_PATTERN.test(newPin) && newPin === repeatPin
-      : dialog !== null && mayRemoveOwner(owners, principal.employeeId, dialog));
+      : dialog !== null && mayRemoveOwner(owners, principal.employeeId, dialog);
   if (principal.role !== 'OWNER') return null;
   return (
-    <section className="admin-card admin-owner-profiles" aria-label="Owner logins">
+    <section className="admin-owner-profiles" aria-label="Owner logins">
       <header className="admin-owner-profiles__header">
         <div>
-          <h2>Owners</h2>
-          <p>Individual Admin logins, separate from employee access in Operations.</p>
+          <h2>
+            {query.isSuccess
+              ? `${owners.filter((owner) => owner.active).length} active owners`
+              : 'Owners'}
+          </h2>
         </div>
         <button type="button" className="admin-primary-button" onClick={() => openDialog('add')}>
           Add owner
         </button>
       </header>
-      {principal.displayName || ownProfile ? (
-        <p className="admin-owner-profiles__identity">
-          Signed in as <strong>{principal.displayName ?? ownProfile?.displayName}</strong>
-        </p>
-      ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {query.isLoading ? (
         <p role="status">Loading owner logins…</p>
@@ -215,7 +209,7 @@ export function OwnerProfiles({
         destructive={dialog !== null && dialog !== 'add'}
         description={
           dialog === 'add'
-            ? 'Create a new individual Admin PIN. All owners have the same Admin permissions.'
+            ? 'All owners have the same Admin permissions.'
             : dialog
               ? `Remove ${dialog.displayName}’s access. Their previous activity and purchases will stay in the records.`
               : ''
@@ -284,18 +278,7 @@ export function OwnerProfiles({
               ) : null}
             </>
           ) : null}
-          <label className="admin-field">
-            <span>Your Admin PIN</span>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="current-password"
-              disabled={mutation.isPending}
-              value={actorPin}
-              onChange={(event) => setActorPin(event.target.value.replace(/\D/g, '').slice(0, 12))}
-              required
-            />
-          </label>
+
           {error ? <p role="alert">{error}</p> : null}
           <div className="admin-dialog__actions">
             <button

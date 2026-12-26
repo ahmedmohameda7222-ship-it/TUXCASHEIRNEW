@@ -28,7 +28,7 @@ import {
   type WorkerSessionId,
 } from '@tux/domain';
 
-const DEVICE_ID_STORAGE_KEY = 'tux.operations.device-id';
+const DEVICE_ID_STORAGE_KEY = 'tux.operations.device-id.v2';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface BrowserRemoteSession {
@@ -142,23 +142,26 @@ function isLoopbackHost(): boolean {
   return window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 }
 
-function browserDeviceId(shopId?: string): string {
-  // A browser can sign into different branches, but one device ID must never
-  // be rebound to a different shop. Isolate device identity by selected shop.
-  const key = shopId ? `${DEVICE_ID_STORAGE_KEY}.${shopId.toLowerCase()}` : DEVICE_ID_STORAGE_KEY;
+function rememberBrowserDeviceId(deviceId: string): void {
+  if (!UUID_PATTERN.test(deviceId)) throw new TypeError('Invalid remote device identity.');
   try {
-    const stored = window.localStorage.getItem(key)?.trim() ?? '';
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, deviceId);
+  } catch {
+    // The verified session remains authoritative if local browser storage is unavailable.
+  }
+}
+
+function browserDeviceId(): string {
+  // The key belongs to this installation, not a branch. Previously scoped
+  // identities are recovered only from a verified server session, never guessed.
+  try {
+    const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY)?.trim() ?? '';
     if (UUID_PATTERN.test(stored)) return stored;
   } catch {
-    // Device identity can still be persisted by the HttpOnly server session cookie.
+    /* Optional browser cache. */
   }
-
   const created = crypto.randomUUID();
-  try {
-    window.localStorage.setItem(key, created);
-  } catch {
-    // The server session remains authoritative when browser storage is unavailable.
-  }
+  rememberBrowserDeviceId(created);
   return created;
 }
 
@@ -225,7 +228,9 @@ export class VercelBrowserRemoteGateway
       throw new Error('Device session service is temporarily unavailable.');
     if (!response.ok)
       throw new Error(`Device session request failed with HTTP ${response.status}.`);
-    return parseSession(await jsonObject(response, 'Device session'));
+    const session = parseSession(await jsonObject(response, 'Device session'));
+    rememberBrowserDeviceId(session.deviceId);
+    return session;
   }
 
   async readCanonicalOpenBusinessDay(
@@ -300,11 +305,9 @@ export class VercelBrowserRemoteGateway
     return { day, openWorkerCount: count, localDayStatus: rawLocalStatus };
   }
 
-  async bootstrap(pin: string, shopId?: string): Promise<BrowserBootstrapResult> {
+  async bootstrap(pin: string): Promise<BrowserBootstrapResult> {
     if (isLoopbackHost()) throw new Error('Remote worker sign-in is unavailable on localhost.');
-    if (shopId !== undefined && !UUID_PATTERN.test(shopId.trim())) {
-      throw new Error('Enter a valid Shop ID provided by your manager.');
-    }
+    const deviceId = browserDeviceId();
     const response = await fetch('/api/device-bootstrap', {
       method: 'POST',
       credentials: 'same-origin',
@@ -315,8 +318,7 @@ export class VercelBrowserRemoteGateway
       },
       body: JSON.stringify({
         pin: requiredString(pin, 'Worker PIN'),
-        ...(shopId === undefined ? {} : { shopId: shopId.trim() }),
-        deviceId: browserDeviceId(shopId),
+        deviceId,
         deviceLabel: 'TUX Operations Web',
       }),
     });
@@ -330,7 +332,11 @@ export class VercelBrowserRemoteGateway
       }
       throw new Error('Sign-in is temporarily unavailable. Try again shortly.');
     }
-    return parseBootstrap(await jsonObject(response, 'Worker sign-in'));
+    const result = parseBootstrap(await jsonObject(response, 'Worker sign-in'));
+    if (result.deviceId !== deviceId)
+      throw new TypeError('Bootstrap device identity does not match.');
+    rememberBrowserDeviceId(result.deviceId);
+    return result;
   }
 
   async authenticateWorker(pin: string): Promise<AuthoritativeWorkerAuthenticationResult> {
@@ -401,11 +407,15 @@ export class VercelBrowserRemoteGateway
     if (response.status === 401 && remoteError === 'invalid_pin') {
       return { status: 'REJECTED', message: 'Invalid PIN.' };
     }
+    if (response.status === 401 && remoteError === 'device_authentication_required') {
+      return {
+        status: 'DEVICE_SESSION_MISSING',
+        message: 'Sign in again to restore the device session.',
+      };
+    }
     if (
       (response.status === 401 &&
-        (remoteError === 'device_session_invalid' ||
-          remoteError === 'device_authentication_required' ||
-          remoteError === 'invalid_access_token')) ||
+        (remoteError === 'device_session_invalid' || remoteError === 'invalid_access_token')) ||
       (response.status === 403 && remoteError === 'device_not_authorized')
     ) {
       return {

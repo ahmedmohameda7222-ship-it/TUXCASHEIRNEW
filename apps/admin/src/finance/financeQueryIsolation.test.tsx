@@ -1,12 +1,17 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import { useOwnerSummary } from './useFinanceOperations';
+import { useOwnerSummary, useFinanceOperations } from './useFinanceOperations';
 import { useFinance } from './useFinance';
 
 const mock = vi.hoisted(() => ({
   requests: [] as string[],
   keys: [] as unknown[][],
+  polling: [] as Array<{
+    key: unknown[];
+    interval: number | undefined;
+    inBackground: boolean | undefined;
+  }>,
   principal: 'employee-one',
 }));
 vi.mock('@tanstack/react-query', () => ({
@@ -14,9 +19,16 @@ vi.mock('@tanstack/react-query', () => ({
     enabled: boolean;
     queryFn: () => Promise<unknown>;
     queryKey: unknown[];
+    refetchInterval?: number;
+    refetchIntervalInBackground?: boolean;
   }) => {
     if (options.enabled) {
       mock.keys.push(options.queryKey);
+      mock.polling.push({
+        key: options.queryKey,
+        interval: options.refetchInterval,
+        inBackground: options.refetchIntervalInBackground,
+      });
       void options.queryFn();
     }
     return { data: undefined, isLoading: false, isError: false, refetch: vi.fn() };
@@ -54,7 +66,21 @@ function MoneyConsumer() {
   return <div>Money</div>;
 }
 
+function ExpensesConsumer() {
+  useFinanceOperations('32000000-0000-4000-8000-000000000001', undefined, ['expenses']);
+  return <div>Expenses</div>;
+}
 describe('Finance query activation', () => {
+  it('only foreground-refreshes visible balance, account history and expenses every 30 seconds', () => {
+    mock.polling.length = 0;
+    renderToStaticMarkup(<MoneyConsumer />);
+    renderToStaticMarkup(<ExpensesConsumer />);
+    expect(mock.polling).toHaveLength(3);
+    for (const entry of mock.polling) {
+      expect(entry.interval).toBe(30000);
+      expect(entry.inBackground).toBe(false);
+    }
+  });
   it('isolates cached balances and account movement history by authenticated principal', () => {
     mock.keys.length = 0;
     mock.principal = 'employee-one';

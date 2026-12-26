@@ -8,7 +8,6 @@ import {
   MessageCircleMore,
   PackageSearch,
   ReceiptText,
-  Settings,
   ShoppingCart,
   Truck,
   UsersRound,
@@ -33,7 +32,6 @@ const ICONS: Record<string, LucideIcon> = {
   '/finance': Landmark,
   '/reports': FileBarChart2,
   '/whatsapp': MessageCircleMore,
-  '/settings': Settings,
 };
 
 function routeIsActive(currentPath: string, href: string): boolean {

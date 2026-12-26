@@ -22,28 +22,13 @@ const round14MigrationPaths = [
 ];
 
 describe('Plan 2 final review round 7 regressions', () => {
-  it('captures service-hour row CAS while refreshing pristine editors from canonical rows', () => {
-    const shops = source('./ShopsPage.tsx');
-
-    expect(shops).toContain('WeeklyHoursRowEditor');
-    expect(shops).toContain('SpecialHoursRowEditor');
-    expect(shops).toContain('reconcileWeeklyHoursEditorState');
-    expect(shops).toContain('reconcileSpecialHoursEditorState');
-    expect(shops).toContain('if (current.dirty) return current;');
-    expect(shops).toContain('expectedSettingsVersion: settingsVersion');
-    expect(shops).toContain('expectedRow: weeklyExpectedRow(hours)');
-    expect(shops).toContain('expectedRow: specialExpectedRow(hours)');
-    expect(shops).toContain('weeklyRemoteFingerprint(hours, settingsVersion)');
-    expect(shops).toContain('specialRemoteFingerprint(hours, settingsVersion)');
-  });
-
-  it('uses live closed state when reopening a special date', () => {
-    const shops = source('./ShopsPage.tsx');
-
-    expect(shops).toContain('closed: hours.closed');
-    expect(shops).toContain('checked={editor.closed}');
-    expect(shops).toContain('closed: value');
-    expect(shops).toContain('disabled={busy || editor.closed}');
+  it('captures restaurant row and settings CAS when the editor opens', () => {
+    const restaurant = source('../dashboard/RestaurantControl.tsx');
+    expect(restaurant).toContain('setBase(workspace)');
+    expect(restaurant).toContain('expectedSettingsVersion: base.settingsVersion');
+    expect(restaurant).toContain('setWeeklyRow(row)');
+    expect(restaurant).toContain('setSpecialRow(row)');
+    expect(restaurant).toContain('publishRestaurant: true');
   });
 
   it('uses second precision in the public hours authority', () => {
@@ -55,29 +40,14 @@ describe('Plan 2 final review round 7 regressions', () => {
     expect(migration).toContain('extract(second from v_local)');
   });
 
-  it('keeps durable SHOP_CONFIG outcomes visible in the settings workspace', () => {
+  it('retains durable SHOP_CONFIG records and authorized reads without an obsolete settings UI', () => {
     const contracts = source('../../../../packages/admin-contracts/src/settings.ts');
     const scheduleApi = source('../../api/admin/settings-schedule.ts');
-    const settingsHook = source('./useSettings.ts');
-    const panel = source('./SettingsSchedulePanel.tsx');
-
+    const restaurant = source('../dashboard/RestaurantControl.tsx');
     expect(contracts).toContain('AdminShopConfigSchedule');
-    expect(contracts).toContain('shopConfigSchedules');
     expect(scheduleApi).toContain("'scheduled_config_changes'");
     expect(scheduleApi).toContain("change_kind: 'eq.SHOP_CONFIG'");
-    const settingsPage = source('./SettingsPage.tsx');
-    expect(settingsHook).toContain('settingsScheduleQueryKey(shopId)');
-    expect(settingsHook).toContain('staleTime: 15 * 60_000');
-    expect(settingsPage).toContain(
-      'shopConfigSchedules: settings.schedulesQuery.data?.schedules ?? []',
-    );
-    expect(settingsHook).toContain('queryKey: settingsScheduleQueryKey(shopId)');
-    expect(panel).toContain('workspace.shopConfigSchedules');
-    expect(panel).toContain('Needs attention');
-    expect(panel).toContain('Automatic scheduling is unavailable');
-    expect(panel).toContain('Existing schedule history is preserved');
-    expect(panel).not.toContain('attemptCount');
-    expect(panel).not.toContain('lastError');
+    expect(restaurant).not.toContain('settings-schedule');
   });
 
   it('requires additive round 14 lineage hardening for accepted SHOP_CONFIG schedules', () => {

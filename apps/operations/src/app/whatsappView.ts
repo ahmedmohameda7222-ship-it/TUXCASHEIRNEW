@@ -17,6 +17,7 @@ const QUICK_REPLY_CATEGORY_ORDER: readonly WhatsAppQuickReplyCategory[] = [
   'PAYMENT',
   'DELAY',
   'THANKS',
+  'GENERAL',
 ];
 
 const QUICK_REPLY_CATEGORY_INDEX = new Map(
@@ -144,6 +145,12 @@ export function sortActiveQuickReplies(
     .filter((reply) => reply.active === true)
     .slice()
     .sort((a, b) => {
+      const position = (reply: WhatsAppQuickReply) =>
+        typeof reply.sortPosition === 'number' && Number.isFinite(reply.sortPosition)
+          ? reply.sortPosition
+          : Number.MAX_SAFE_INTEGER;
+      const byPosition = position(a) - position(b);
+      if (byPosition !== 0) return byPosition;
       const byCategory =
         (QUICK_REPLY_CATEGORY_INDEX.get(a.category) ?? Number.MAX_SAFE_INTEGER) -
         (QUICK_REPLY_CATEGORY_INDEX.get(b.category) ?? Number.MAX_SAFE_INTEGER);

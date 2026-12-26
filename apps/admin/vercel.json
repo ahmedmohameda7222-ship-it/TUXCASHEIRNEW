@@ -65,7 +65,7 @@
   ],
   "functions": {
     "api/**/*.ts": {
-      "includeFiles": "../../packages/domain/{src,dist}/**"
+      "includeFiles": "{../../packages/domain/{src,dist}/**,server/reports/assets/*.ttf}"
     }
   }
 }

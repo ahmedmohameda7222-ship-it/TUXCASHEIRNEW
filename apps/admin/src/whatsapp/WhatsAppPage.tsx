@@ -1,108 +1,113 @@
-import type { ReactNode } from 'react';
-
-import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'wouter';
+import { EmptyState } from '../components/feedback/AdminStates';
 import { PageScaffold } from '../components/layout/PageScaffold';
+import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
+import { detailIdFromPath } from '../components/layout/detailRoute';
 import { useShopScope } from '../shops/ShopScopeProvider';
-import { useWhatsApp } from './useWhatsApp';
+import { QuickReplyManager } from './QuickReplyManager';
+import { WhatsAppConnection } from './WhatsAppConnection';
+import { WhatsAppConversation, WhatsAppInbox, WHATSAPP_CONVERSATIONS } from './WhatsAppInbox';
 import './whatsapp.css';
 
-const NAV = [
-  ['Overview', '/whatsapp'],
-  ['Conversations', '/whatsapp/conversations'],
-  ['Templates', '/whatsapp/templates'],
-  ['Quick Replies', '/whatsapp/quick-replies'],
-  ['Automatic Messages', '/whatsapp/automatic-messages'],
-  ['Analytics', '/whatsapp/analytics'],
-  ['Channels', '/whatsapp/channels'],
-  ['Health', '/whatsapp/health'],
-] as const;
-
-export function WhatsAppFrame({
-  title,
-  description,
-  children,
+function WhatsAppWorkspace({
+  shopId,
+  selectedId,
+  canManage,
 }: {
-  title: string;
-  description: string;
-  children: ReactNode;
+  shopId: string;
+  selectedId: string | null;
+  canManage: boolean;
 }) {
+  const [, navigate] = useLocation();
+  const [quickRepliesOpen, setQuickRepliesOpen] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const previousSelection = useRef<string | null>(selectedId);
+  useEffect(() => {
+    if (!selectedId && previousSelection.current) {
+      const previous = previousSelection.current;
+      Array.from(
+        listRef.current?.querySelectorAll<HTMLAnchorElement>('[data-conversation-id]') ?? [],
+      )
+        .find((element) => element.dataset['conversationId'] === previous)
+        ?.focus({ preventScroll: true });
+    }
+    previousSelection.current = selectedId;
+  }, [selectedId]);
+
   return (
-    <PageScaffold eyebrow="Messaging control" title={title} description={description}>
-      <nav className="admin-whatsapp-nav" aria-label="WhatsApp administration">
-        {NAV.map(([label, href]) => (
-          <a href={href} key={href}>
-            {label}
-          </a>
-        ))}
-      </nav>
-      {children}
-    </PageScaffold>
+    <ResponsiveMasterDetail
+      className="admin-whatsapp-master-detail"
+      listLabel="Conversations"
+      detailLabel="Conversation"
+      detailActive={selectedId !== null}
+      activeTabId={selectedId}
+      backHref="/whatsapp"
+      onClosePanel={() => navigate('/whatsapp')}
+      list={
+        <div ref={listRef} className="admin-wa-workspace">
+          <WhatsAppConnection shopId={shopId} canManage={canManage} />
+          <WhatsAppInbox shopId={shopId} selectedId={selectedId} />
+          {canManage ? (
+            <section className="admin-wa-quick-panel" aria-label="Reply shortcuts">
+              <button
+                type="button"
+                className="admin-secondary-button"
+                onClick={() => setQuickRepliesOpen(!quickRepliesOpen)}
+                aria-expanded={quickRepliesOpen}
+                aria-controls="whatsapp-quick-replies"
+              >
+                Quick replies
+              </button>
+              <span>Optional saved text for workers.</span>
+              {quickRepliesOpen ? (
+                <div id="whatsapp-quick-replies" className="admin-wa-quick-panel__content">
+                  <QuickReplyManager shopId={shopId} />
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+      }
+      detail={
+        selectedId ? (
+          <WhatsAppConversation key={selectedId} shopId={shopId} id={selectedId} />
+        ) : null
+      }
+    />
   );
 }
 
 export function WhatsAppPage() {
-  const { scope } = useShopScope();
+  const { scope, principal } = useShopScope();
+  const [location, navigate] = useLocation();
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
-  const query = useWhatsApp(shopId, 'overview');
-  const data = query.data?.view === 'overview' ? query.data : undefined;
+  const key = `${principal.businessId}:${principal.employeeId}:${shopId ?? 'no-shop'}`;
+  const previousScope = useRef(key);
+  const changedScope = previousScope.current !== key;
+  const routeId = detailIdFromPath(location, WHATSAPP_CONVERSATIONS);
+  const selectedId = changedScope ? null : routeId;
+  const canManage = principal.role === 'OWNER' && principal.permissions.includes('whatsapp.manage');
+
+  useEffect(() => {
+    if (previousScope.current !== key) {
+      previousScope.current = key;
+      if (routeId) navigate('/whatsapp', { replace: true });
+    }
+  }, [key, routeId, navigate]);
+
   return (
-    <WhatsAppFrame
-      title="WhatsApp"
-      description="Canonical messaging health, activity and configuration for the selected shop."
-    >
-      {!shopId ? (
-        <EmptyState
-          title="Select a shop"
-          description="WhatsApp administration requires one authorized shop."
+    <PageScaffold title="WhatsApp" className="admin-whatsapp-page">
+      {shopId ? (
+        <WhatsAppWorkspace
+          key={key}
+          shopId={shopId}
+          selectedId={selectedId}
+          canManage={canManage}
         />
-      ) : null}
-      {query.isLoading ? <LoadingState title="Loading WhatsApp control center" /> : null}
-      {query.isError ? (
-        <ErrorState
-          title="WhatsApp data unavailable"
-          description="No connection or activity state is inferred while sources are unavailable."
-        />
-      ) : null}
-      {data ? (
-        <div className="admin-whatsapp-grid" data-testid="whatsapp-overview">
-          <article>
-            <span>Channel</span>
-            <strong>{data.configured ? 'Configured' : 'Not configured'}</strong>
-          </article>
-          <article>
-            <span>Health</span>
-            <strong>{data.health.charAt(0) + data.health.slice(1).toLowerCase()}</strong>
-          </article>
-          <article>
-            <span>Automation</span>
-            <strong>{data.automationEnabled ? 'On' : 'Off'}</strong>
-          </article>
-          <article>
-            <span>Conversations</span>
-            <strong>{data.totals.conversations}</strong>
-          </article>
-          <article>
-            <span>Failed</span>
-            <strong>{data.totals.failed}</strong>
-          </article>
-          <article>
-            <span>Uncertain</span>
-            <strong>{data.totals.uncertain}</strong>
-          </article>
-          <article>
-            <span>Approved templates</span>
-            <strong>{data.totals.approvedTemplates}</strong>
-          </article>
-          <article>
-            <span>Recent activity</span>
-            <strong>
-              {data.recentActivityAt
-                ? new Date(data.recentActivityAt).toLocaleString()
-                : 'Unavailable'}
-            </strong>
-          </article>
-        </div>
-      ) : null}
-    </WhatsAppFrame>
+      ) : (
+        <EmptyState title="Restaurant unavailable" />
+      )}
+    </PageScaffold>
   );
 }

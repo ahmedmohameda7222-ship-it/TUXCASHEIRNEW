@@ -1,23 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { reportDatePreset, validReportDateRange } from './reportDateRange';
+import { validReportDateRange } from './reportDateRange';
 
 describe('report range safety', () => {
-  it('calculates calendar presets inclusively without using mock dates', () => {
-    expect(reportDatePreset('2026-10-29', 1)).toEqual({
-      fromDate: '2026-10-29',
-      toDate: '2026-10-29',
-    });
-    expect(reportDatePreset('2026-10-29', 7)).toEqual({
-      fromDate: '2026-10-23',
-      toDate: '2026-10-29',
-    });
-    expect(reportDatePreset('2026-03-02', 30)).toEqual({
-      fromDate: '2026-02-01',
-      toDate: '2026-03-02',
-    });
-  });
-
   it('accepts equal dates and a bounded ascending Cairo calendar range', () => {
     expect(validReportDateRange('2026-10-26', '2026-10-26')).toBe(true);
     expect(validReportDateRange('2026-10-01', '2026-10-26')).toBe(true);
@@ -31,5 +16,28 @@ describe('report range safety', () => {
 
   it('blocks a report exceeding the trusted server 730-day budget', () => {
     expect(validReportDateRange('2020-01-01', '2026-10-26')).toBe(false);
+  });
+});
+
+describe('simple owner calendar periods', () => {
+  it('starts Egyptian week on Sunday and month/year at calendar boundaries', async () => {
+    const { simpleReportPeriod, cairoReportToday } = await import('./reportDateRange');
+    expect(simpleReportPeriod('week', '2026-12-26')).toEqual({
+      fromDate: '2026-12-20',
+      toDate: '2026-12-26',
+    });
+    expect(simpleReportPeriod('week', '2026-12-27')).toEqual({
+      fromDate: '2026-12-27',
+      toDate: '2026-12-27',
+    });
+    expect(simpleReportPeriod('month', '2026-12-26')).toEqual({
+      fromDate: '2026-12-01',
+      toDate: '2026-12-26',
+    });
+    expect(simpleReportPeriod('year', '2026-12-26')).toEqual({
+      fromDate: '2026-01-01',
+      toDate: '2026-12-26',
+    });
+    expect(cairoReportToday(new Date('2026-12-26T22:30:00Z'))).toBe('2026-12-27');
   });
 });

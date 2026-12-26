@@ -202,3 +202,10 @@ export {
   type InventoryUnitOption,
   type InventoryUnitConversionInput,
 } from './inventoryUnits.js';
+export {
+  estimateStaffMonth,
+  type StaffMonthEstimate,
+  type StaffMonthAttendance,
+  type StaffMonthRate,
+  type StaffMonthPayment,
+} from './staffPayroll.js';

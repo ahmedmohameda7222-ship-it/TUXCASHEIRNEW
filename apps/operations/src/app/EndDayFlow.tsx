@@ -236,7 +236,7 @@ export function EndDayFlow({
             {stage.gate.paymentMethods.length === 0 ? (
               <div className="end-day-blocked">
                 <h3>Reconciliation configuration is unavailable</h3>
-                <p>At least one active Cash or Digital reconciliation method is required.</p>
+                <p>At least one active reconciliation payment method is required.</p>
               </div>
             ) : (
               (() => {

@@ -266,11 +266,7 @@ export function InventoryPage() {
 
   if (!shopId) {
     return (
-      <PageScaffold
-        eyebrow="Inventory"
-        title="Inventory"
-        description="Select a shop to review inventory balances and purchases."
-      />
+      <PageScaffold eyebrow="Inventory" title="Inventory" description="Restaurant unavailable." />
     );
   }
 

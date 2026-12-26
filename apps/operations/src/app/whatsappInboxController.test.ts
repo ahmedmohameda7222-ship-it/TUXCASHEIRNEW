@@ -214,6 +214,9 @@ function createClient(initialSnapshot: WhatsAppInboxSnapshot = snapshot()) {
   const getMediaAccess = vi
     .fn<TuxWhatsAppApi['getMediaAccess']>()
     .mockResolvedValue(failure('Media access is not used by this controller fixture.'));
+  const markRead = vi
+    .fn<NonNullable<TuxWhatsAppApi['markRead']>>()
+    .mockResolvedValue(ok(undefined));
   const markUnread = vi.fn<TuxWhatsAppApi['markUnread']>().mockResolvedValue(ok(undefined));
   const archive = vi.fn<TuxWhatsAppApi['archive']>().mockResolvedValue(ok(undefined));
   const setFollowUp = vi.fn<TuxWhatsAppApi['setFollowUp']>().mockResolvedValue(ok(undefined));
@@ -258,6 +261,7 @@ function createClient(initialSnapshot: WhatsAppInboxSnapshot = snapshot()) {
     sendLocation,
     retryFailedMessage,
     getMediaAccess,
+    markRead,
     markUnread,
     archive,
     setFollowUp,
@@ -278,6 +282,7 @@ function createClient(initialSnapshot: WhatsAppInboxSnapshot = snapshot()) {
     sendLocation,
     retryFailedMessage,
     getMediaAccess,
+    markRead,
     markUnread,
     archive,
     setFollowUp,
@@ -313,6 +318,24 @@ describe('WhatsAppInboxController refresh lifecycle', () => {
 
     await settle();
     expect(controller.getState().snapshot?.conversations.map((item) => item.id)).toEqual(['a']);
+  });
+
+  it('updates the visible conversation from a refreshed inbox without replacing the unsent draft', async () => {
+    const selected = conversation('active');
+    const initial = message('first', selected.id);
+    const later = message('new inbound', selected.id, {
+      createdAt: '2026-09-04T12:00:00.000Z' as Instant,
+    });
+    const { client, controller } = await loadController(snapshot([selected], [initial]));
+    controller.setComposerText('unsent draft');
+    client.loadInbox.mockResolvedValue(ok(snapshot([selected], [initial, later])));
+    client.loadConversation.mockResolvedValue(ok([initial, later]));
+    await controller.refresh();
+    expect(controller.getState().selectedMessages.map((item) => item.id)).toEqual([
+      'first',
+      'new inbound',
+    ]);
+    expect(controller.getState().composerText).toBe('unsent draft');
   });
 
   it('performs one initial offline cache-capable load while preserving the offline advisory', async () => {
@@ -869,6 +892,51 @@ describe('WhatsAppInboxController send semantics', () => {
 });
 
 describe('WhatsAppInboxController explicit mutations', () => {
+  it('only acknowledges the visible loaded revision; concurrent incoming advances the read watermark', async () => {
+    const env = new TestEnvironment();
+    const a = conversation('a', { unreadCount: 1, readVersion: 4 });
+    const first = message('first', a.id);
+    const client = createClient(snapshot([a], [first]));
+    client.loadConversation.mockResolvedValue(ok([first]));
+    const controller = new WhatsAppInboxController(client.api, env);
+    controller.start();
+    await settle();
+    expect(client.markRead).not.toHaveBeenCalled();
+    env.hidden = true;
+    await controller.acknowledgeVisibleConversation(a.id, 4);
+    env.hidden = false;
+    await controller.acknowledgeVisibleConversation(a.id, 3);
+    expect(client.markRead).not.toHaveBeenCalled();
+    const incoming = message('second', a.id);
+    client.markRead.mockImplementationOnce(async () => {
+      client.loadInbox.mockResolvedValue(
+        ok(snapshot([{ ...a, unreadCount: 2, readVersion: 5 }], [first, incoming])),
+      );
+      client.loadConversation.mockResolvedValue(ok([first, incoming]));
+      return ok(undefined); // A concurrent inbound invalidated the conditional server update.
+    });
+    await controller.acknowledgeVisibleConversation(a.id, 4);
+    expect(controller.getState().totalUnread).toBe(2);
+    expect(controller.getState().selectedReadVersion).toBe(5);
+    expect(controller.getState().selectedMessages).toEqual([first, incoming]);
+    await controller.acknowledgeVisibleConversation(a.id, 4);
+    expect(client.markRead).toHaveBeenCalledExactlyOnceWith(a.id, 4);
+    await controller.markUnread(a.id);
+    await controller.acknowledgeVisibleConversation(a.id, 5);
+    expect(client.markRead).toHaveBeenCalledTimes(1);
+    await controller.selectConversation(a.id);
+    client.markRead.mockImplementationOnce(async () => {
+      client.loadInbox.mockResolvedValue(
+        ok(snapshot([{ ...a, unreadCount: 0, readVersion: 6 }], [first, incoming])),
+      );
+      return ok(undefined);
+    });
+    await controller.acknowledgeVisibleConversation(a.id, 5);
+    expect(client.markRead).toHaveBeenLastCalledWith(a.id, 5);
+    expect(controller.getState().totalUnread).toBe(0);
+    controller.stop();
+  });
+
   it('refreshes after successful markUnread', async () => {
     const { client, controller } = await loadController(snapshot([conversation('a')]));
     client.loadInbox.mockClear();
@@ -1206,7 +1274,7 @@ describe('WhatsAppInboxController Task 8E policy composer', () => {
     expect(client.sendText).toHaveBeenCalledTimes(1);
   });
 
-  it('sends only an explicitly selected server-approved template', async () => {
+  it('does not send paid templates or text while the legacy TEMPLATE_ONLY response is active', async () => {
     const selected = conversation('template', {
       normalizedPhone: '+201012345678',
       displayPhone: '010 1234 5678',
@@ -1235,16 +1303,12 @@ describe('WhatsAppInboxController Task 8E policy composer', () => {
     (client.api as unknown as Record<string, unknown>)['sendTemplate'] = sendTemplate;
 
     await controller.selectConversation(selected.id);
-    await (
-      controller as unknown as { sendSelectedTemplate(templateId: string): Promise<void> }
-    ).sendSelectedTemplate('starter-1');
-
-    expect(sendTemplate).toHaveBeenCalledExactlyOnceWith({
-      normalizedPhone: selected.normalizedPhone,
-      displayPhone: selected.displayPhone,
-      templateId: 'starter-1',
-      outboundIntentKey: 'intent-1',
-    });
-    expect(environment.createIntentKey).toHaveBeenCalledTimes(1);
+    expect('sendSelectedTemplate' in controller).toBe(false);
+    controller.setComposerText('preserved draft');
+    await controller.sendCurrentText();
+    expect(sendTemplate).not.toHaveBeenCalled();
+    expect(client.sendText).not.toHaveBeenCalled();
+    expect(controller.getState().composerText).toBe('preserved draft');
+    expect(environment.createIntentKey).not.toHaveBeenCalled();
   });
 });

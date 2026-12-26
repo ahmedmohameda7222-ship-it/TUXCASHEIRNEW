@@ -146,6 +146,7 @@ export function parseWhatsAppMessage(value: unknown): WhatsAppMessage {
       'providerMessageId',
       'outboundIntentKey',
       'direction',
+      ...('senderKind' in source ? ['senderKind'] : []),
       'kind',
       'text',
       'mediaRef',
@@ -176,6 +177,15 @@ export function parseWhatsAppMessage(value: unknown): WhatsAppMessage {
       ['INBOUND', 'OUTBOUND'],
       'WhatsApp message direction',
     ),
+    ...('senderKind' in source
+      ? {
+          senderKind: enumValue(
+            source['senderKind'],
+            ['WORKER', 'SYSTEM', 'BUSINESS_APP'] as const,
+            'WhatsApp senderKind',
+          ),
+        }
+      : {}),
     kind: enumValue<WhatsAppMessageKind>(
       source['kind'],
       ['TEXT', 'IMAGE', 'DOCUMENT', 'AUDIO', 'LOCATION', 'SYSTEM'],
@@ -232,6 +242,9 @@ function parseConversation(value: unknown): WhatsAppConversation {
             requiredString(source['linkedOrderId'], 'WhatsApp conversation linkedOrderId'),
           ),
     unreadCount: nonNegativeInteger(source['unreadCount'], 'WhatsApp conversation unreadCount'),
+    ...(source['readVersion'] === undefined
+      ? {}
+      : { readVersion: nonNegativeInteger(source['readVersion'], 'WhatsApp read version') }),
     archived: requiredBoolean(source['archived'], 'WhatsApp conversation archived'),
     followUp: requiredBoolean(source['followUp'], 'WhatsApp conversation followUp'),
     lastMessageAt: nullableInstant(source['lastMessageAt'], 'WhatsApp conversation lastMessageAt'),
@@ -245,7 +258,7 @@ function parseQuickReply(value: unknown): WhatsAppQuickReply {
     shopId: parseEntityId<ShopId>(requiredString(source['shopId'], 'WhatsApp quick reply shopId')),
     category: enumValue<WhatsAppQuickReplyCategory>(
       source['category'],
-      ['PREPARATION', 'DELIVERY', 'ADDRESS', 'PAYMENT', 'DELAY', 'THANKS'],
+      ['PREPARATION', 'DELIVERY', 'ADDRESS', 'PAYMENT', 'DELAY', 'THANKS', 'GENERAL'],
       'WhatsApp quick reply category',
     ),
     language: enumValue(
@@ -254,6 +267,12 @@ function parseQuickReply(value: unknown): WhatsAppQuickReply {
       'WhatsApp quick reply language',
     ),
     text: requiredString(source['text'], 'WhatsApp quick reply text'),
+    ...(source['title'] === undefined
+      ? {}
+      : { title: requiredString(source['title'], 'Quick reply title') }),
+    ...(source['sortPosition'] === undefined
+      ? {}
+      : { sortPosition: nonNegativeInteger(source['sortPosition'], 'Quick reply sort position') }),
     usageCount: nonNegativeInteger(source['usageCount'], 'WhatsApp quick reply usageCount'),
     active: requiredBoolean(source['active'], 'WhatsApp quick reply active'),
   };

@@ -1,6 +1,3 @@
-import handleShopCreateRoute from '../../server/settings/shopCreateRoute.js';
-import handleShopCopyPreviewRoute from '../../server/settings/shopCopyPreviewRoute.js';
-import handlePaymentZoneRulesRoute from '../../server/settings/paymentZoneRulesRoute.js';
 import type { AdminSessionPrincipal, SettingsCommand } from '@tux/admin-contracts';
 import { z } from 'zod';
 
@@ -9,8 +6,7 @@ import {
   loadAdminSession,
   requireSessionCsrf,
 } from '../../server/adminAuthService.js';
-import { AdminAuthorizationError } from '../../server/authorization.js';
-import { executeShopLifecycleSettingsCommand } from '../../server/settings/shopLifecycleRoute.js';
+import { AdminAuthorizationError, requirePermission } from '../../server/authorization.js';
 import { getAdminServerEnv } from '../../server/env.js';
 import {
   firstHeader,
@@ -27,17 +23,10 @@ import {
   createSupabaseSettingsStore,
   SettingsServiceError,
 } from '../../server/settings/settingsService.js';
-import {
-  updateShopIdentity,
-  upsertShopSpecialHours,
-  upsertShopWeeklyHours,
-} from '../../server/settings/settingsShopManagement.js';
+import { saveRestaurantControl } from '../../server/settings/settingsShopManagement.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAdmin.js';
 
 const POSTGRES_INTEGER_MAX = 2_147_483_647;
-import { executeSettingsPaymentMethodCreate } from '../../server/settings/settingsPaymentMethodCreateRoute.js';
-import { executeSettingsPaymentMethodCommand } from '../../server/settings/settingsPaymentMethodRoute.js';
-import { executeSettingsCheckoutRatePublish } from '../../server/settings/settingsCheckoutRatePublishRoute.js';
 
 const uuidSchema = z.string().uuid();
 const expectedRowVersionSchema = z.number().int().positive().nullable();
@@ -157,7 +146,7 @@ const specialExpectedRowSchema = z
   })
   .strict();
 
-export const settingsViewSchema = z.literal('workspace');
+export const settingsViewSchema = z.enum(['workspace', 'restaurant']);
 
 export const settingsCommandSchema = z.union([
   z
@@ -191,6 +180,7 @@ export const settingsCommandSchema = z.union([
   z
     .object({
       type: z.literal('shop.identity.update'),
+      publishRestaurant: z.literal(true).optional(),
       shopId: uuidSchema,
       name: z.string().trim().min(1).max(160),
       address: z.string().trim().max(500).nullable(),
@@ -221,6 +211,7 @@ export const settingsCommandSchema = z.union([
   z
     .object({
       type: z.literal('shop.weekly-hours.upsert'),
+      publishRestaurant: z.literal(true).optional(),
       shopId: uuidSchema,
       hoursId: uuidSchema.nullable(),
       serviceKind: serviceKindSchema,
@@ -251,6 +242,7 @@ export const settingsCommandSchema = z.union([
   z
     .object({
       type: z.literal('shop.special-hours.upsert'),
+      publishRestaurant: z.literal(true).optional(),
       shopId: uuidSchema,
       hoursId: uuidSchema.nullable(),
       serviceDate: serviceDateSchema,
@@ -426,9 +418,14 @@ export default async function handler(
   const resource = new URL(request.url ?? '/', 'http://admin.local').searchParams.get(
     '__adminResource',
   );
-  if (resource === 'shop-create') return handleShopCreateRoute(request, response);
-  if (resource === 'shop-copy-preview') return handleShopCopyPreviewRoute(request, response);
-  if (resource === 'payment-zone-rules') return handlePaymentZoneRulesRoute(request, response);
+  if (resource === 'shop-create' || resource === 'shop-copy-preview') {
+    sendJson(response, 410, { error: 'shop_management_retired' });
+    return;
+  }
+  if (resource === 'payment-zone-rules') {
+    sendJson(response, 410, { error: 'settings_management_retired' });
+    return;
+  }
   if (request.method !== 'GET' && request.method !== 'POST') {
     response.setHeader('allow', 'GET, POST');
     sendJson(response, 405, { error: 'method_not_allowed' });
@@ -446,6 +443,18 @@ export default async function handler(
         return;
       }
       const principal = await loadPrincipal(request, client, false);
+      if (view.data === 'restaurant') {
+        requirePermission(principal, 'settings.manage', shopId.data);
+        sendJson(
+          response,
+          200,
+          await client.rpc<Record<string, unknown>>('read_admin_restaurant_control_v1', {
+            p_employee_id: principal.employeeId,
+            p_shop_id: shopId.data,
+          }),
+        );
+        return;
+      }
       sendJson(response, 200, { ...(await service.loadSettingsWorkspace(shopId.data, principal)) });
       return;
     }
@@ -460,80 +469,29 @@ export default async function handler(
     const command = parsed.data as SettingsCommand;
 
     switch (command.type) {
-      case 'settings.publish': {
-        const sessionToken = readAdminSessionToken(firstHeader(request.headers.cookie));
-        if (!sessionToken) throw new AdminAuthError('session_required', 401);
-        const context = await loadAdminSession(sessionToken, client);
-        sendJson(response, 200, {
-          ...(await executeSettingsCheckoutRatePublish(client, context, command)),
-        });
-        return;
-      }
       case 'shop.operational-state.update':
         sendJson(response, 200, {
           ...(await updateShopOperationalState(client, command, principal)),
         });
         return;
-      case 'shop.lifecycle.update': {
-        // loadPrincipal already validated session CSRF for this POST.
-        const sessionToken = readAdminSessionToken(firstHeader(request.headers.cookie));
-        if (!sessionToken) throw new AdminAuthError('session_required', 401);
-        const context = await loadAdminSession(sessionToken, client);
-        sendJson(response, 200, {
-          ...(await executeShopLifecycleSettingsCommand(client, context, command)),
-        });
-        return;
-      }
       case 'shop.identity.update':
-        sendJson(response, 200, { ...(await updateShopIdentity(client, command, principal)) });
-        return;
       case 'shop.weekly-hours.upsert':
-        sendJson(response, 200, { ...(await upsertShopWeeklyHours(client, command, principal)) });
-        return;
       case 'shop.special-hours.upsert':
-        sendJson(response, 200, { ...(await upsertShopSpecialHours(client, command, principal)) });
+        if (command.publishRestaurant !== true) {
+          sendJson(response, 410, { error: 'settings_management_retired' });
+          return;
+        }
+        sendJson(response, 200, await saveRestaurantControl(client, command, principal));
         return;
+      case 'shop.lifecycle.update':
       case 'shop.delete-or-archive':
-        sendJson(response, 200, {
-          ...(await service.deleteOrArchiveShop(command.shopId, principal)),
-        });
+        sendJson(response, 410, { error: 'shop_management_retired' });
         return;
-      case 'setting.default.upsert':
-        sendJson(response, 200, { ...(await service.upsertBusinessDefault(command, principal)) });
+      default:
+        // Existing configuration, historic rules and lower-level owner-only
+        // services remain intact. Finance has its own canonical live method API.
+        sendJson(response, 410, { error: 'settings_management_retired' });
         return;
-      case 'setting.override.upsert':
-        sendJson(response, 200, { ...(await service.upsertShopOverride(command, principal)) });
-        return;
-      case 'setting.override.restore':
-        sendJson(response, 200, { ...(await service.restoreShopOverride(command, principal)) });
-        return;
-      case 'reason-code.upsert':
-        sendJson(response, 200, { ...(await service.upsertReasonCode(command, principal)) });
-        return;
-      case 'order-type.create':
-        sendJson(response, 200, { ...(await service.createOrderType(command, principal)) });
-        return;
-      case 'order-type.update':
-        sendJson(response, 200, { ...(await service.updateOrderType(command, principal)) });
-        return;
-      case 'payment-method.create': {
-        const sessionToken = readAdminSessionToken(firstHeader(request.headers.cookie));
-        if (!sessionToken) throw new AdminAuthError('session_required', 401);
-        const context = await loadAdminSession(sessionToken, client);
-        sendJson(response, 200, {
-          ...(await executeSettingsPaymentMethodCreate(client, context, command)),
-        });
-        return;
-      }
-      case 'payment-method.update': {
-        const sessionToken = readAdminSessionToken(firstHeader(request.headers.cookie));
-        if (!sessionToken) throw new AdminAuthError('session_required', 401);
-        const context = await loadAdminSession(sessionToken, client);
-        sendJson(response, 200, {
-          ...(await executeSettingsPaymentMethodCommand(client, context, command)),
-        });
-        return;
-      }
     }
   } catch (error) {
     handleFailure(response, error);

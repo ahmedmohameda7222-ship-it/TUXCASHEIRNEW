@@ -161,7 +161,7 @@ export function PublishReviewPage() {
       >
         <div className="admin-callout is-warning">
           <div>
-            <strong>Select a shop</strong>
+            <strong>Restaurant unavailable</strong>
             <span>Choose the shop whose saved changes you want to review.</span>
           </div>
         </div>

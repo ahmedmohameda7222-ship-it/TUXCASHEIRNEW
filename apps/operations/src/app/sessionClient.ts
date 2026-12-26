@@ -62,7 +62,7 @@ import {
   reconcileCanonicalBusinessDay,
 } from './businessDayPreflight';
 import { VercelBrowserRemoteGateway, WorkerSessionLeaseLostError } from './browserRemote';
-import { selectBrowserShop } from './browserShopScope';
+import { activateBrowserRestaurant } from './browserShopScope';
 import { fenceStaleBrowserSession } from './browserSessionScope';
 import { BrowserOrderPrinter } from './browserOrderPrinter';
 import { BrowserOrderRewardAuthority } from './browserOrderRewards';
@@ -71,10 +71,9 @@ import { BrowserPbkdf2PinVerifier } from './browserPinVerifier';
 
 export interface OperationsSessionClient {
   getState(): Promise<OperationsSessionResult>;
-  submitPin(pin: string, shopId?: string): Promise<OperationsSessionResult>;
+  submitPin(pin: string): Promise<OperationsSessionResult>;
   signOut(): Promise<OperationsSessionResult>;
   shouldCloseDayOnSignOut?(): Promise<boolean>;
-  enrollDevice?(pin: string): Promise<OperationsSessionResult>;
 }
 
 export type OperationsWorkerMenuLayoutClient = TuxWorkerMenuLayoutApi;
@@ -130,14 +129,14 @@ interface BrowserRuntime {
   readonly endDay: OperationsEndDayService;
   closeDay(input: Parameters<TuxEndDayApi['closeDay']>[0]): ReturnType<TuxEndDayApi['closeDay']>;
   getState(): Promise<OperationsSessionResult>;
-  submitPin(pin: string, shopId?: string): Promise<OperationsSessionResult>;
+  submitPin(pin: string): Promise<OperationsSessionResult>;
   signOut(): Promise<OperationsSessionResult>;
   shouldCloseDayOnSignOut(): Promise<boolean>;
 }
 
 // Only the intentionally named E2E fixture build running on loopback can
 // exercise legacy IndexedDB worker credentials without the server BFF.
-// Production, staging and authenticated branch-picker E2E retain the full
+// Production, staging and authenticated PIN E2E retain the full
 // server-verified cookie + worker authentication boundary.
 const LEGACY_BROWSER_E2E =
   import.meta.env.MODE === 'e2e-browser-fallback' &&
@@ -147,9 +146,9 @@ const LEGACY_BROWSER_E2E =
     window.location.hostname.endsWith('.localhost'));
 
 let browserRuntimePromise: Promise<BrowserRuntime> | null = null;
-let browserWhatsAppPromise: Promise<TuxWhatsAppApi> | null = null;
+let browserWhatsAppPromise: Promise<OperationsWhatsAppService> | null = null;
 
-async function browserWhatsAppRuntime(): Promise<TuxWhatsAppApi> {
+async function browserWhatsAppRuntime(): Promise<OperationsWhatsAppService> {
   if (browserWhatsAppPromise === null) {
     browserWhatsAppPromise = (async () => {
       const store = new IndexedDbWhatsAppStore('tux-operations-v2');
@@ -315,7 +314,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
       };
 
       const startRemoteRuntime = (shopId: ShopId): void => {
-        // A browser can change branches after signing out. Never leave Shop A's
+        // An upgraded browser may have a stale historical shop. Never leave the previous shop's
         // outbox, inventory or configuration polls active under Shop B's cookie.
         if (activeSyncShopId !== shopId) {
           stopRemoteRuntime();
@@ -422,12 +421,12 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         pinVerifier,
         runtime,
         coordinator,
-        // Browser credentials and branch selection are authenticated by the
+        // Browser credentials and restaurant identity are authenticated by the
         // remote bootstrap authority. Catalog hydration is NOT a login gate.
         { requireActivatedConfiguration: false },
       );
-      // Do not start background syncing the previously selected shop on a signed-out
-      // browser. The next PIN login may choose a different branch.
+      // Do not start background syncing cached restaurant data on a signed-out
+      // browser. Resume only a matching authenticated session.
       if (recoveredShopId !== null) {
         const recovered = await session.getState();
         if (
@@ -671,16 +670,13 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         });
       };
 
-      const bootstrapWithPin = async (
-        pin: string,
-        shopId?: string,
-      ): Promise<OperationsSessionResult> => {
+      const bootstrapWithPin = async (pin: string): Promise<OperationsSessionResult> => {
         try {
-          const bootstrap = await remoteGateway.bootstrap(pin, shopId);
+          const bootstrap = await remoteGateway.bootstrap(pin);
           if (activeSyncShopId !== bootstrap.shopId) stopRemoteRuntime();
-          await selectBrowserShop(database, readModel, bootstrap.shop, bootstrap.worker);
+          await activateBrowserRestaurant(database, readModel, bootstrap.shop, bootstrap.worker);
           await checkDayBeforeLogin(bootstrap.shopId);
-          const signedIn = await session.submitPin(pin);
+          const signedIn = await session.submitAuthenticatedWorker(pin, bootstrap.worker);
           // The remote cookie and the local PIN result must both be valid before
           // background sync is permitted to run under this shop.
           if (signedIn.ok && signedIn.value.status === 'ACTIVE') {
@@ -697,7 +693,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         }
       };
 
-      const submitPin = async (pin: string, shopId?: string): Promise<OperationsSessionResult> => {
+      const submitPin = async (pin: string): Promise<OperationsSessionResult> => {
         if (LEGACY_BROWSER_E2E) {
           const result = await session.submitPin(pin);
           trackWorkerIdentity(result);
@@ -711,17 +707,19 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           trackWorkerIdentity(state);
           return state;
         }
-        if (shopId !== undefined || state.value.status === 'CONFIGURATION_REQUIRED') {
-          const result = await bootstrapWithPin(pin, shopId);
+        if (state.value.status === 'CONFIGURATION_REQUIRED') {
+          const result = await bootstrapWithPin(pin);
           trackWorkerIdentity(result);
           return result;
         }
 
+        let deviceSessionMissing = false;
         const workerAuthentication = new OperationsWorkerAuthenticationService(
           session,
           {
             authenticate: async () => {
               const verified = await remoteGateway.authenticateWorker(pin);
+              deviceSessionMissing = verified.status === 'DEVICE_SESSION_MISSING';
               if (verified.status === 'AUTHENTICATED') {
                 try {
                   await checkDayBeforeLogin(verified.worker.shopId);
@@ -740,7 +738,10 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           },
           workerCredentialStore,
         );
-        const result = await workerAuthentication.submitPin(pin);
+        const authenticated = await workerAuthentication.submitPin(pin);
+        // Missing cookie is distinct from an explicitly rejected device. Only the former
+        // may restore a browser session by verifying the real PIN with bootstrap authority.
+        const result = deviceSessionMissing ? await bootstrapWithPin(pin) : authenticated;
         if (result.ok && result.value.status === 'ACTIVE') startRemoteRuntime(result.value.shopId);
         trackWorkerIdentity(result);
         return result;
@@ -914,6 +915,8 @@ export function createOperationsWhatsAppClient(): OperationsWhatsAppClient {
     sendLocation: async (input) => (await browserWhatsAppRuntime()).sendLocation(input),
     retryFailedMessage: async (input) => (await browserWhatsAppRuntime()).retryFailedMessage(input),
     getMediaAccess: async (messageId) => (await browserWhatsAppRuntime()).getMediaAccess(messageId),
+    markRead: async (conversationId, readVersion) =>
+      (await browserWhatsAppRuntime()).markRead(conversationId, readVersion),
     markUnread: async (conversationId) =>
       (await browserWhatsAppRuntime()).markUnread(conversationId),
     archive: async (conversationId, archived) =>
@@ -934,11 +937,9 @@ export function createOperationsSessionClient(): OperationsSessionClient {
   if (desktop !== undefined) return desktop.session;
   return {
     getState: async () => (await browserRuntime()).getState(),
-    submitPin: async (pin: string, shopId?: string) =>
-      (await browserRuntime()).submitPin(pin, shopId),
+    submitPin: async (pin: string) => (await browserRuntime()).submitPin(pin),
     signOut: async () => (await browserRuntime()).signOut(),
     shouldCloseDayOnSignOut: async () => (await browserRuntime()).shouldCloseDayOnSignOut(),
-    enrollDevice: async (pin: string) => (await browserRuntime()).submitPin(pin),
   };
 }
 

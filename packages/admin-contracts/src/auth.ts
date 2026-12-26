@@ -74,7 +74,7 @@ export type AdminSessionPrincipal = {
   shopSummaries?: AdminShopIdentitySummary[];
 };
 
-export type ShopScope = { kind: 'shop'; shopId: string } | { kind: 'all-shops' };
+export type ShopScope = { kind: 'shop'; shopId: string } | { kind: 'unavailable' };
 
 export type AdminLoginRequest = { pin: string };
 
@@ -82,3 +82,7 @@ export type AdminSessionResponse = {
   principal: AdminSessionPrincipal;
   csrfToken: string;
 };
+
+/** Change only the authenticated owner's own PIN; success requires a new login. */
+export type AdminOwnPinChangeRequest = { newPin: string };
+export type AdminOwnPinChangeResponse = { ok: true; reauthenticationRequired: true };

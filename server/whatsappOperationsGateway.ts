@@ -41,6 +41,7 @@ import {
 } from './operationsDeviceAuthority.js';
 
 export interface WhatsAppOperationsDependencyFactory {
+  readonly allowPaidTemplates?: boolean;
   createRepository(): WhatsAppOperationsRepository;
   createChannelResolver(): WhatsAppChannelResolver;
   createProviderGateway(): WhatsAppExtendedProviderGateway;
@@ -55,6 +56,7 @@ export interface WhatsAppOperationsDependencyFactory {
 }
 
 const productionDependencies: WhatsAppOperationsDependencyFactory = {
+  allowPaidTemplates: false,
   createRepository() {
     return new SupabaseWhatsAppOutboundRepository(loadWhatsAppDataServerConfig());
   },
@@ -283,7 +285,7 @@ async function handleResolveTarget(
       return;
     }
 
-    if (policy.templates.length > 0) {
+    if (dependencies.allowPaidTemplates === true && policy.templates.length > 0) {
       sendJson(response, 200, {
         target: {
           mode: 'TEMPLATE_ONLY',
@@ -517,6 +519,10 @@ async function handleSendTemplate(
     return;
   }
 
+  if (dependencies.allowPaidTemplates !== true) {
+    sendJson(response, 409, { error: 'whatsapp_paid_templates_disabled' });
+    return;
+  }
   const repository = dependencies.createRepository();
   try {
     const channel = await dependencies.createChannelResolver().resolveOutboundChannel({ shopId });
@@ -632,18 +638,20 @@ async function handleSendTemplate(
 }
 
 async function handleConversationState(
-  action: 'MARK_UNREAD' | 'ARCHIVE' | 'FOLLOW_UP',
+  action: 'MARK_READ' | 'MARK_UNREAD' | 'ARCHIVE' | 'FOLLOW_UP',
   body: Readonly<Record<string, unknown>>,
   response: GatewayResponse,
   shopId: ShopId,
   dependencies: WhatsAppOperationsDependencyFactory,
 ): Promise<void> {
   const allowed =
-    action === 'MARK_UNREAD'
-      ? ['action', 'conversationId']
-      : action === 'ARCHIVE'
-        ? ['action', 'conversationId', 'archived']
-        : ['action', 'conversationId', 'followUp'];
+    action === 'MARK_READ'
+      ? ['action', 'conversationId', 'readVersion']
+      : action === 'MARK_UNREAD'
+        ? ['action', 'conversationId']
+        : action === 'ARCHIVE'
+          ? ['action', 'conversationId', 'archived']
+          : ['action', 'conversationId', 'followUp'];
   if (!onlyKeys(body, allowed)) {
     invalidRequest(response);
     return;
@@ -665,6 +673,22 @@ async function handleConversationState(
   }
 
   try {
+    if (action === 'MARK_READ') {
+      const readVersion = body['readVersion'];
+      if (
+        typeof readVersion !== 'number' ||
+        !Number.isSafeInteger(readVersion) ||
+        readVersion < 0
+      ) {
+        invalidRequest(response);
+        return;
+      }
+      await dependencies
+        .createRepository()
+        .markConversationRead({ shopId, conversationId, readVersion });
+      sendJson(response, 200, { status: 'OK' });
+      return;
+    }
     await dependencies.createRepository().setConversationState({
       shopId,
       conversationId,
@@ -859,7 +883,12 @@ export async function handleWhatsAppOperations(
     await handleSendTemplate(body, response, shopId, deviceId, dependencies);
     return;
   }
-  if (action === 'MARK_UNREAD' || action === 'ARCHIVE' || action === 'FOLLOW_UP') {
+  if (
+    action === 'MARK_READ' ||
+    action === 'MARK_UNREAD' ||
+    action === 'ARCHIVE' ||
+    action === 'FOLLOW_UP'
+  ) {
     await handleConversationState(action, body, response, shopId, dependencies);
     return;
   }

@@ -85,6 +85,7 @@ type CompensationRow = {
   compensation_type: EmployeeCompensation['compensationType'];
   rate_minor: number | string;
   effective_from: string;
+  payday_of_month?: number | string | null;
   version: number | string;
   created_at: string;
 };
@@ -109,6 +110,12 @@ type AttendanceEventRow = {
   shop_id: string;
   worker_id: string;
   worker_session_id: string;
+  session?: {
+    business_day_id: string;
+    started_at?: string;
+    ended_at?: string | null;
+    day?: { started_at: string } | null;
+  } | null;
   event_type: AttendanceEvent['eventType'];
   occurred_at: string;
   created_at: string;
@@ -190,6 +197,7 @@ function mapCompensation(row: CompensationRow): EmployeeCompensation {
     compensationType: row.compensation_type,
     rateMinor: safeInteger(row.rate_minor),
     effectiveFrom: row.effective_from,
+    paydayOfMonth: row.payday_of_month == null ? null : safeInteger(row.payday_of_month),
     version: safeInteger(row.version),
     createdAt: row.created_at,
   };
@@ -218,6 +226,11 @@ function mapAttendanceEvent(row: AttendanceEventRow): AttendanceEvent {
     shopId: row.shop_id,
     workerId: row.worker_id,
     workerSessionId: row.worker_session_id,
+    businessDayId: row.session?.business_day_id,
+    businessDayStartedAt: row.session?.day?.started_at,
+    canonicalOccurredAt:
+      (row.event_type === 'SESSION_START' ? row.session?.started_at : row.session?.ended_at) ??
+      undefined,
     eventType: row.event_type,
     occurredAt: row.occurred_at,
     createdAt: row.created_at,
@@ -395,6 +408,12 @@ async function selectAllStaffRows<Row>(
     rows.push(...page);
     if (page.length < pageSize) return rows;
   }
+}
+
+// A newly appended event can shift a row across offset pages during a read.
+// IDs are immutable, so never double-count the repeated copy.
+function uniqueStaffRows<Row extends { id: string }>(rows: readonly Row[]): Row[] {
+  return [...new Map(rows.map((row) => [row.id, row])).values()];
 }
 
 function staffIdBatches(ids: readonly string[]): string[][] {
@@ -651,10 +670,12 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
             employee_id: `eq.${employeeId}`,
           }),
         ),
-        client.select<CompensationRow[]>(
+        selectAllStaffRows<CompensationRow>(
+          client,
           'employee_compensation',
           new URLSearchParams({
-            select: 'id,employee_id,compensation_type,rate_minor,effective_from,version,created_at',
+            select:
+              'id,employee_id,compensation_type,rate_minor,effective_from,payday_of_month,version,created_at',
             business_id: `eq.${businessId}`,
             employee_id: `eq.${employeeId}`,
             order: 'effective_from.desc,version.desc',
@@ -672,19 +693,20 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
             limit: '500',
           }),
         ),
-        client.select<AttendanceEventRow[]>(
+        selectAllStaffRows<AttendanceEventRow>(
+          client,
           'attendance_events',
           new URLSearchParams({
             select:
-              'id,employee_id,shop_id,worker_id,worker_session_id,event_type,occurred_at,created_at',
+              'id,employee_id,shop_id,worker_id,worker_session_id,event_type,occurred_at,created_at,session:worker_sessions!attendance_events_worker_session_fkey(business_day_id,started_at,ended_at,day:business_days!worker_sessions_day_same_shop_fk(started_at))',
             business_id: `eq.${businessId}`,
             employee_id: `eq.${employeeId}`,
             shop_id: inFilter(authorizedShopIds),
             order: 'occurred_at.desc,id.desc',
-            limit: '1000',
           }),
         ),
-        client.select<AttendanceCorrectionRow[]>(
+        selectAllStaffRows<AttendanceCorrectionRow>(
+          client,
           'attendance_corrections',
           new URLSearchParams({
             select:
@@ -693,7 +715,6 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
             employee_id: `eq.${employeeId}`,
             shop_id: inFilter(authorizedShopIds),
             order: 'created_at.desc,id.desc',
-            limit: '1000',
           }),
         ),
         client.select<LeaveRow[]>(
@@ -708,7 +729,8 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
             limit: '500',
           }),
         ),
-        client.select<PaymentRow[]>(
+        selectAllStaffRows<PaymentRow>(
+          client,
           'staff_payment_records',
           new URLSearchParams({
             select:
@@ -717,7 +739,6 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
             employee_id: `eq.${employeeId}`,
             shop_id: inFilter(authorizedShopIds),
             order: 'payment_date.desc,id.desc',
-            limit: '500',
           }),
         ),
       ]);
@@ -761,8 +782,9 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
         .filter((row) => row.effect === 'DENY' && isAdminPermission(row.permission_key))
         .map((row) => row.permission_key as AdminPermission);
       const mappedShifts = shifts.map(mapShift);
-      const mappedAttendanceEvents = attendanceEvents.map(mapAttendanceEvent);
-      const mappedAttendanceCorrections = attendanceCorrections.map(mapAttendanceCorrection);
+      const mappedAttendanceEvents = uniqueStaffRows(attendanceEvents).map(mapAttendanceEvent);
+      const mappedAttendanceCorrections =
+        uniqueStaffRows(attendanceCorrections).map(mapAttendanceCorrection);
       const attendanceSummaries = buildAttendanceSummaries({
         employeeId: employee.id,
         shopId,
@@ -790,13 +812,13 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
           assigned: true,
         })),
         operationsIdentities,
-        compensation: compensationRows.map(mapCompensation),
+        compensation: uniqueStaffRows(compensationRows).map(mapCompensation),
         shifts: mappedShifts,
         attendanceEvents: mappedAttendanceEvents,
         attendanceCorrections: mappedAttendanceCorrections,
         attendanceSummaries,
         leaveRequests: leaveRows.map(mapLeave),
-        payments: paymentRows.map(mapPayment),
+        payments: uniqueStaffRows(paymentRows).map(mapPayment),
       };
     },
 
@@ -910,7 +932,7 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
     },
 
     setCompensation(input) {
-      return client.rpc<StaffCommandResult>('set_employee_compensation_v1', {
+      const params = {
         p_actor_employee_id: input.actorEmployeeId,
         p_employee_id: input.employeeId,
         p_shop_id: input.shopId,
@@ -918,7 +940,14 @@ export function createSupabaseStaffStore(client: AdminSupabaseClient): StaffStor
         p_rate_minor: input.rateMinor,
         p_effective_from: input.effectiveFrom,
         p_command_id: input.commandId,
-      });
+      };
+      if (input.paydayOfMonth != null || input.compensationType === 'PER_SHIFT') {
+        return client.rpc<StaffCommandResult>('set_employee_compensation_v2', {
+          ...params,
+          p_payday_of_month: input.paydayOfMonth ?? null,
+        });
+      }
+      return client.rpc<StaffCommandResult>('set_employee_compensation_v1', params);
     },
 
     createShift(input) {

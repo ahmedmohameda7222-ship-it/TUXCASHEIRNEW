@@ -49,8 +49,25 @@ export interface WhatsAppInboundMaterializeInput {
   readonly providerOccurredAt: string | null;
 }
 
+export interface WhatsAppDeliveryStatusInput {
+  readonly shopId: ShopId;
+  readonly channelId: string;
+  readonly providerMessageId: string;
+  readonly status: 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+  readonly failureCode: string | null;
+  readonly providerOccurredAt: string;
+}
+
+export interface WhatsAppEchoInput extends WhatsAppInboundMaterializeInput {
+  readonly channelId: string;
+  readonly storedMedia?: Extract<WhatsAppInboundMediaStoreResult, { status: 'STORED' }>['media'];
+}
+
 export interface WhatsAppInboundMaterializer {
   materializeInbound(input: WhatsAppInboundMaterializeInput): Promise<void>;
+  materializeStatus(input: WhatsAppDeliveryStatusInput): Promise<void>;
+  materializeEcho(input: WhatsAppEchoInput): Promise<void>;
+  recordWebhookActivity(input: { shopId: ShopId; channelId: string }): Promise<void>;
   materializeInboundMedia(input: WhatsAppInboundMediaMaterializationInput): Promise<void>;
 }
 
@@ -491,6 +508,53 @@ export class SupabaseWhatsAppInboundMaterializer implements WhatsAppInboundMater
     this.#repository = new SupabaseWhatsAppOperationsRepository(config, fetchImpl);
   }
 
+  async #rpc(name: string, args: Readonly<Record<string, unknown>>): Promise<void> {
+    const response = await this.#fetch(`${this.#config.projectUrl}/rest/v1/rpc/${name}`, {
+      method: 'POST',
+      headers: {
+        apikey: this.#config.serviceRoleKey,
+        Authorization: `Bearer ${this.#config.serviceRoleKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(args),
+    });
+    if (!response.ok) throw new Error('WhatsApp webhook materializer is unavailable.');
+  }
+
+  async materializeStatus(input: WhatsAppDeliveryStatusInput): Promise<void> {
+    await this.#rpc('record_tux_whatsapp_delivery_status_v1', {
+      p_shop_id: input.shopId,
+      p_channel_id: input.channelId,
+      p_provider_message_id: input.providerMessageId,
+      p_status: input.status,
+      p_failure_code: input.failureCode,
+      p_provider_occurred_at: input.providerOccurredAt,
+    });
+  }
+
+  async materializeEcho(input: WhatsAppEchoInput): Promise<void> {
+    await this.#rpc('record_tux_whatsapp_business_echo_v1', {
+      p_shop_id: input.shopId,
+      p_channel_id: input.channelId,
+      p_provider_message_id: input.providerMessageId,
+      p_normalized_phone: input.normalizedPhone,
+      p_display_phone: input.displayPhone,
+      p_kind: input.kind,
+      p_text: input.text,
+      p_media_metadata: input.mediaMetadata,
+      p_provider_occurred_at: input.providerOccurredAt,
+      p_provider_media_id: input.mediaRef,
+      p_stored_media: input.storedMedia ?? null,
+    });
+  }
+
+  async recordWebhookActivity(input: { shopId: ShopId; channelId: string }): Promise<void> {
+    await this.#rpc('record_tux_whatsapp_webhook_activity_v1', {
+      p_shop_id: input.shopId,
+      p_channel_id: input.channelId,
+    });
+  }
+
   async materializeInbound(input: WhatsAppInboundMaterializeInput): Promise<void> {
     let response: Response;
     try {
@@ -539,6 +603,7 @@ async function handleBinaryMessage(
   shopId: ShopId,
   phone: { readonly normalizedPhone: string; readonly displayPhone: string },
   dependencies: WhatsAppWebhookDependencies,
+  echoChannelId?: string,
 ): Promise<WhatsAppWebhookResult | null> {
   if (!isBinaryKind(translated.kind) || translated.mediaRef === null) return null;
 
@@ -575,6 +640,22 @@ async function handleBinaryMessage(
   }
 
   try {
+    if (echoChannelId !== undefined) {
+      await dependencies.materializer.materializeEcho({
+        shopId,
+        channelId: echoChannelId,
+        providerMessageId: translated.providerMessageId,
+        normalizedPhone: phone.normalizedPhone,
+        displayPhone: phone.displayPhone,
+        kind: translated.kind,
+        text: translated.text,
+        mediaRef: translated.mediaRef,
+        mediaMetadata: translated.mediaMetadata,
+        providerOccurredAt: translated.providerOccurredAt,
+        storedMedia: stored.media,
+      });
+      return null;
+    }
     await dependencies.materializer.materializeInboundMedia({
       shopId,
       providerMessageId: translated.providerMessageId,
@@ -621,11 +702,13 @@ async function handleVerifiedPost(
 
   for (const entry of records(root['entry'])) {
     for (const change of records(entry['changes'])) {
-      if (change['field'] !== 'messages') continue;
+      const echo = change['field'] === 'smb_message_echoes';
+      if (!echo && change['field'] !== 'messages') continue;
       const value = record(change['value']);
       if (value === null) continue;
-      const messages = records(value['messages']);
-      if (messages.length === 0) continue;
+      const messages = records(value[echo ? 'message_echoes' : 'messages']);
+      const statuses = echo ? [] : records(value['statuses']);
+      if (messages.length === 0 && statuses.length === 0) continue;
       const metadata = record(value['metadata']);
       const providerPhoneNumberId =
         metadata === null ? null : nonEmptyString(metadata['phone_number_id']);
@@ -644,38 +727,94 @@ async function handleVerifiedPost(
         emitDiagnostic(dependencies, 'channel_resolver_unavailable');
         return jsonResult(503, { error: 'whatsapp_channel_resolution_unavailable' });
       }
-
       if (channel === null) {
         emitDiagnostic(dependencies, 'unknown_channel');
         continue;
       }
+      let verifiedActivity = false;
 
-      for (const providerMessage of messages) {
-        const translated = translateProviderMessage(providerMessage);
-        if (translated === null) {
+      for (const status of statuses) {
+        // Meta's authoritative statuses can be delivered before the send response.
+        const providerMessageId = nonEmptyString(status['id']);
+        const occurredAt = providerOccurredAt(status['timestamp']);
+        const state = nonEmptyString(status['status'])?.toUpperCase();
+        if (
+          providerMessageId === null ||
+          occurredAt === null ||
+          state === undefined ||
+          !['SENT', 'DELIVERED', 'READ', 'FAILED'].includes(state)
+        ) {
           emitDiagnostic(dependencies, 'unsupported_message');
           continue;
         }
-
+        const providerCode = records(status['errors'])[0]?.['code'];
+        const code =
+          typeof providerCode === 'number' &&
+          Number.isSafeInteger(providerCode) &&
+          providerCode >= 0
+            ? String(providerCode)
+            : null;
+        try {
+          await dependencies.materializer.materializeStatus({
+            shopId: channel.shopId,
+            channelId: channel.channelId,
+            providerMessageId,
+            status: state as WhatsAppDeliveryStatusInput['status'],
+            failureCode: state === 'FAILED' ? code : null,
+            providerOccurredAt: occurredAt,
+          });
+          verifiedActivity = true;
+        } catch {
+          emitDiagnostic(dependencies, 'materializer_unavailable');
+          return jsonResult(503, { error: 'whatsapp_materialization_unavailable' });
+        }
+      }
+      for (const providerMessage of messages) {
+        // Official Business App echoes have from=business, to=contact. Do not
+        // insert them as inbound or allow an echo to open the 24-hour window.
+        if (echo) {
+          const businessNumber = nonEmptyString(metadata?.['display_phone_number'])?.replace(
+            /[^0-9]/g,
+            '',
+          );
+          const from = nonEmptyString(providerMessage['from'])?.replace(/[^0-9]/g, '');
+          const to = nonEmptyString(providerMessage['to']);
+          if (
+            !businessNumber ||
+            from !== businessNumber ||
+            !to ||
+            to.replace(/[^0-9]/g, '') === businessNumber
+          ) {
+            emitDiagnostic(dependencies, 'invalid_payload');
+            continue;
+          }
+        }
+        const translated = translateProviderMessage(
+          echo ? { ...providerMessage, from: providerMessage['to'] } : providerMessage,
+        );
+        if (translated === null || (echo && translated.providerOccurredAt === null)) {
+          emitDiagnostic(dependencies, 'unsupported_message');
+          continue;
+        }
         const phone = normalizeEgyptianPhone(translated.senderPhone);
         if (!phone.valid) {
           emitDiagnostic(dependencies, 'invalid_sender_phone');
           continue;
         }
-
         if (isBinaryKind(translated.kind)) {
           const failure = await handleBinaryMessage(
             translated,
             channel.shopId,
             phone,
             dependencies,
+            echo ? channel.channelId : undefined,
           );
           if (failure !== null) return failure;
+          verifiedActivity = true;
           continue;
         }
-
         try {
-          await dependencies.materializer.materializeInbound({
+          const message = {
             shopId: channel.shopId,
             providerMessageId: translated.providerMessageId,
             normalizedPhone: phone.normalizedPhone,
@@ -685,6 +824,24 @@ async function handleVerifiedPost(
             mediaRef: translated.mediaRef,
             mediaMetadata: translated.mediaMetadata,
             providerOccurredAt: translated.providerOccurredAt,
+          };
+          if (echo)
+            await dependencies.materializer.materializeEcho({
+              ...message,
+              channelId: channel.channelId,
+            });
+          else await dependencies.materializer.materializeInbound(message);
+          verifiedActivity = true;
+        } catch {
+          emitDiagnostic(dependencies, 'materializer_unavailable');
+          return jsonResult(503, { error: 'whatsapp_materialization_unavailable' });
+        }
+      }
+      if (verifiedActivity) {
+        try {
+          await dependencies.materializer.recordWebhookActivity({
+            shopId: channel.shopId,
+            channelId: channel.channelId,
           });
         } catch {
           emitDiagnostic(dependencies, 'materializer_unavailable');

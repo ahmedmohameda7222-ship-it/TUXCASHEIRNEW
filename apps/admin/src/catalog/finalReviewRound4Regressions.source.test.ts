@@ -39,8 +39,7 @@ describe('Plan 2 final Codex review regressions', () => {
   it('provides trusted immediate Admin controls for temporary closure and online-order pause', () => {
     const contracts = source('../../../../packages/admin-contracts/src/settings.ts');
     const operationalStateService = source('../../server/settings/settingsOperationalState.ts');
-    const hook = source('../settings/useSettings.ts');
-    const shopsPage = source('../settings/ShopsPage.tsx');
+    const shopsPage = source('../dashboard/RestaurantControl.tsx');
     const migration = sourceOrEmpty(
       '../../../../supabase/migrations/20260910121700_admin_plan2_final_codex_hardening.sql',
     );
@@ -48,7 +47,7 @@ describe('Plan 2 final Codex review regressions', () => {
     expect(contracts).toContain("type: 'shop.operational-state.update'");
     expect(operationalStateService).toContain('updateShopOperationalState');
     expect(operationalStateService).toContain('update_admin_shop_operational_state_v1');
-    expect(hook).toContain('updateOperationalState');
+    expect(shopsPage).toContain("type: 'shop.operational-state.update'");
     expect(shopsPage).toContain('Temporarily close shop');
     expect(shopsPage).toContain('Pause online orders');
     expect(migration).toContain('update_admin_shop_operational_state_v1');

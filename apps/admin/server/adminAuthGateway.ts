@@ -1,5 +1,6 @@
 import {
   AdminAuthError,
+  credentialVersion,
   loadAdminSession,
   loginAdmin,
   requireSessionCsrf,
@@ -24,6 +25,7 @@ import {
   deriveAdminRateKey,
 } from './loginRateLimit.js';
 import { AdminReauthError, reauthenticateAdminSession } from './reauth.js';
+import { hashPin, pinLookupHash } from './pin.js';
 import {
   ADMIN_SESSION_TTL_SECONDS,
   adminSessionCookie,
@@ -126,12 +128,76 @@ export async function handleAdminSession(
   request: AdminRequest,
   response: AdminResponse,
 ): Promise<void> {
-  if (!requireMethod(request, response, 'GET')) return;
+  if (request.method === 'POST') {
+    await handleOwnPinChange(request, response);
+    return;
+  }
+  if (request.method !== 'GET') {
+    response.setHeader('allow', 'GET, POST');
+    sendJson(response, 405, { error: 'method_not_allowed' });
+    return;
+  }
   try {
     const { client } = serverContext();
     const { token, context } = await loadRequestSession(request, client, true);
     const csrfToken = await restoreSessionCsrf(context, token, client);
     sendJson(response, 200, { principal: context.principal, csrfToken });
+  } catch (error) {
+    handleFailure(response, error);
+  }
+}
+
+/** Only the authenticated owner may rotate their own Admin PIN. Never accepts a target ID. */
+async function handleOwnPinChange(request: AdminRequest, response: AdminResponse): Promise<void> {
+  if (!requireSameOrigin(request, response)) return;
+  try {
+    const body = await readJsonObject(request);
+    const newPin = typeof body['newPin'] === 'string' ? body['newPin'] : '';
+    if (Object.keys(body).some((key) => key !== 'newPin') || !PIN_PATTERN.test(newPin)) {
+      sendJson(response, 400, { error: 'invalid_pin_change_request' });
+      return;
+    }
+    const { env, client } = serverContext();
+    const { context } = await loadRequestSession(request, client);
+    requireSessionCsrf(context, firstHeader(request.headers['x-tux-admin-csrf']).trim());
+    const currentHash = context.employee.pin_hash;
+    if (!currentHash) throw new AdminAuthError('session_required', 401);
+    const rateKey = await deriveAdminRateKey(clientFingerprint(request), env.rateLimitSecret);
+    const limiter = createAdminPinRateLimitRpc(client);
+    await claimAdminPinAttempt(rateKey, limiter);
+    const [lookupHash, verifier] = await Promise.all([
+      pinLookupHash(newPin, env.pinLookupSecret),
+      hashPin(newPin),
+    ]);
+    // The live Owner session is the authentication proof. The RPC rechecks
+    // the session, OWNER role, credential generation and exact loaded verifier
+    // under lock, then updates credential and revokes
+    // sessions together. No raw PIN is stored or sent to the database.
+    const result = await client.rpc<{ ok: boolean; code?: string }>('change_own_owner_pin_v1', {
+      p_actor_employee_id: context.employee.id,
+      p_session_id: context.session.id,
+      p_expected_credential_version: credentialVersion(context.employee.credential_version),
+      p_expected_pin_hash: currentHash,
+      p_pin_lookup_hash: lookupHash,
+      p_pin_hash: verifier,
+    });
+    if (!result.ok) {
+      if (result.code === 'session_required') throw new AdminAuthError('session_required', 401);
+      if (result.code === 'pin_unchanged') {
+        sendJson(response, 400, { error: 'pin_unchanged' });
+        return;
+      }
+      if (result.code === 'stale_credential' || result.code === 'pin_already_in_use') {
+        sendJson(response, 409, { error: result.code });
+        return;
+      }
+      throw new Error('admin_pin_change_failed');
+    }
+    // Credential rotation is already committed. A rate-counter cleanup failure
+    // must not report the successful change as a failure.
+    await clearAdminPinAttempts(rateKey, limiter).catch(() => undefined);
+    response.setHeader('set-cookie', clearAdminSessionCookie(shouldUseSecureCookie(request)));
+    sendJson(response, 200, { ok: true, reauthenticationRequired: true });
   } catch (error) {
     handleFailure(response, error);
   }

@@ -56,15 +56,15 @@ describe('Plan 2 final acceptance review regressions', () => {
   it('provides version-fenced weekly and special service-hours mutations', () => {
     const contracts = source('../../../../packages/admin-contracts/src/settings.ts');
     const api = source('../../api/admin/settings.ts');
-    const shops = source('../settings/ShopsPage.tsx');
+    const shops = source('../dashboard/RestaurantControl.tsx');
     const migration = sourceOrEmpty(finalMigrationPath);
 
     expect(contracts).toContain("type: 'shop.weekly-hours.upsert'");
     expect(contracts).toContain("type: 'shop.special-hours.upsert'");
     expect(api).toContain("type: z.literal('shop.weekly-hours.upsert')");
     expect(api).toContain("type: z.literal('shop.special-hours.upsert')");
-    expect(shops).toContain('Save weekly hours');
-    expect(shops).toContain('Save special hours');
+    expect(shops).toContain("type: 'shop.weekly-hours.upsert'");
+    expect(shops).toContain("type: 'shop.special-hours.upsert'");
     expect(migration).toContain('upsert_admin_shop_weekly_hours_v1');
     expect(migration).toContain('upsert_admin_shop_special_hours_v1');
   });
@@ -72,17 +72,16 @@ describe('Plan 2 final acceptance review regressions', () => {
   it('provides a validated version-fenced canonical shop identity mutation', () => {
     const contracts = source('../../../../packages/admin-contracts/src/settings.ts');
     const api = source('../../api/admin/settings.ts');
-    const shops = source('../settings/ShopsPage.tsx');
+    const shops = source('../dashboard/RestaurantControl.tsx');
     const migration = sourceOrEmpty(finalMigrationPath);
 
     expect(contracts).toContain("type: 'shop.identity.update'");
     expect(api).toContain("type: z.literal('shop.identity.update')");
-    expect(shops).toContain('Save shop identity');
+    expect(shops).toContain("type: 'shop.identity.update'");
     expect(migration).toContain('update_admin_shop_identity_v1');
   });
 
-  it('offers editable refund policy only with immutable trusted refund enforcement', () => {
-    const payments = source('../settings/PaymentsPage.tsx');
+  it('preserves immutable trusted refund enforcement after removing old payment editor', () => {
     const capture = source(
       '../../../../supabase/migrations/20261011222517_admin_payment_refund_policy_snapshot.sql',
     );
@@ -90,8 +89,6 @@ describe('Plan 2 final acceptance review regressions', () => {
       '../../../../supabase/migrations/20261011222729_admin_payment_refund_allowed_enforcement.sql',
     );
 
-    expect(payments).toContain('checked={draft.refundAllowed}');
-    expect(payments).toContain('Changes affect future payments only');
     expect(capture).toContain('CREATE TRIGGER payments_capture_refund_policy');
     expect(capture).toContain('refund_allowed_snapshot');
     expect(enforcement.match(/if not v_payment\.refund_allowed_snapshot then/g)).toHaveLength(2);

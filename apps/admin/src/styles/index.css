@@ -206,32 +206,57 @@ select {
 .admin-topbar__spacer {
   flex: 1;
 }
-.admin-topbar .shop-switcher > span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
-/* Keep desktop header controls shrinkable under text scaling and 200% zoom.
-   This is a shared shell constraint, not a one-off page override. */
-.admin-topbar .shop-switcher {
-  min-width: 0;
-  flex: 0 1 230px;
-}
-.admin-topbar .shop-switcher select {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  text-overflow: ellipsis;
-}
-.admin-topbar__logout {
+.admin-user-control {
+  position: relative;
   flex-shrink: 0;
-  white-space: nowrap;
+}
+.admin-icon-button.admin-user-toggle {
+  width: var(--tux-touch-target);
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+}
+.admin-user-menu {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 8px);
+  width: min(240px, calc(100vw - 24px));
+  display: grid;
+  padding: 6px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: 16px;
+  background: var(--tux-surface-panel);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 14%);
+}
+.admin-user-menu__name {
+  display: grid;
+  gap: 4px;
+  padding: 11px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-user-menu__name small {
+  color: var(--tux-text-secondary);
+}
+.admin-user-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: start;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--tux-text-primary);
+  cursor: pointer;
+  font: inherit;
+}
+.admin-user-menu button:hover,
+.admin-user-menu button:focus-visible {
+  background: var(--tux-surface-subtle);
 }
 
-.shop-switcher select,
 .admin-icon-button {
   min-height: var(--tux-touch-target);
   border: 1px solid var(--tux-border-subtle);
@@ -245,9 +270,6 @@ select {
   align-items: center;
   gap: 7px;
   cursor: pointer;
-}
-.admin-topbar__logout span {
-  display: none;
 }
 .admin-shell__content {
   width: 100%;
@@ -344,10 +366,28 @@ select {
   font-size: 13px;
 }
 @media (max-width: 767px) {
-  .admin-shell:has(.admin-orders-master-detail[data-detail-active='true']) .admin-mobile-tabs {
+  .admin-shell:has(
+      :is(
+        .admin-orders-master-detail,
+        .admin-staff-master-detail,
+        .admin-customers-master-detail,
+        .admin-whatsapp-master-detail,
+        .home-restaurant
+      )[data-detail-active='true']
+    )
+    .admin-mobile-tabs {
     display: none;
   }
-  .admin-shell:has(.admin-orders-master-detail[data-detail-active='true']) .admin-shell__content {
+  .admin-shell:has(
+      :is(
+        .admin-orders-master-detail,
+        .admin-staff-master-detail,
+        .admin-customers-master-detail,
+        .admin-whatsapp-master-detail,
+        .home-restaurant
+      )[data-detail-active='true']
+    )
+    .admin-shell__content {
     padding-bottom: calc(20px + env(safe-area-inset-bottom));
   }
 }
@@ -445,9 +485,6 @@ select {
   }
   .admin-topbar__mobile-brand {
     display: none;
-  }
-  .admin-topbar__logout span {
-    display: inline;
   }
   .admin-mobile-tabs {
     display: none;
@@ -571,7 +608,7 @@ select {
   font-size: var(--tux-font-size-sm);
 }
 
-/* Narrow viewports: keep scope selection and logout in the visible header. */
+/* Narrow viewports: keep scope selection and account menu in the visible header. */
 @media (max-width: 420px) {
   .admin-topbar {
     gap: 8px;
@@ -581,23 +618,6 @@ select {
     min-width: 0;
     flex-shrink: 0;
     gap: 6px;
-  }
-  .admin-topbar .shop-switcher {
-    min-width: 0;
-    flex: 0 1 160px;
-  }
-  .admin-topbar .shop-switcher select {
-    display: block;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    padding-inline: 8px;
-    text-overflow: ellipsis;
-  }
-  .admin-topbar__logout {
-    flex: 0 0 var(--tux-touch-target);
-    justify-content: center;
-    padding-inline: 0;
   }
 }
 @media (max-width: 359px) {

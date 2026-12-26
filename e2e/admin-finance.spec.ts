@@ -1,12 +1,12 @@
-import {
-  capturePremiumScreenshot,
-  premiumVisualViewports,
-  PREMIUM_EVIDENCE_VIEWPORTS,
-  captureTargetedAcceptance,
-  verifyTargetedVisualLayout,
-} from './premiumVisualEvidence';
+import { capturePremiumScreenshot, premiumVisualViewports } from './premiumVisualEvidence';
 import { expect, test, type Page } from '@playwright/test';
 
+const fixtureDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date());
 const shopId = '11111111-1111-4111-8111-111111111111';
 const businessDayId = '22222222-2222-4222-8222-222222222222';
 const cashAccountId = '33333333-3333-4333-8333-333333333333';
@@ -47,7 +47,7 @@ const workspace = {
     },
     {
       id: bankAccountId,
-      name: 'Branch bank',
+      name: 'InstaPay',
       accountType: 'BANK',
       shopId,
       active: true,
@@ -56,7 +56,22 @@ const workspace = {
       version: 1,
     },
   ],
-  paymentMethods: [],
+  paymentMethods: [
+    {
+      id: cashAccountId,
+      displayName: 'Cash',
+      financeAccountId: cashAccountId,
+      mappingVersion: 1,
+      logicType: 'CASH',
+    },
+    {
+      id: bankAccountId,
+      displayName: 'InstaPay',
+      financeAccountId: bankAccountId,
+      mappingVersion: 1,
+      logicType: 'DIGITAL',
+    },
+  ],
   moneyPosition: {
     totalTrackedMoneyMinor: 372000,
     cashMinor: 72000,
@@ -82,9 +97,17 @@ async function mockFinance(
     pendingCashier?: boolean;
     physicalCount?: boolean;
     pendingMoney?: boolean;
+    retryTransfer?: boolean;
   } = {},
 ) {
   const postedCommands: Array<Record<string, unknown>> = [];
+  const owners = [
+    { employeeId: session.principal.employeeId, displayName: 'Ahmed' },
+    { employeeId: cashierWorkerId, displayName: 'Karim' },
+    { employeeId: '88888888-8888-4888-8888-888888888888', displayName: 'Omar' },
+    { employeeId: '99999999-9999-4999-8999-999999999999', displayName: 'Hazem' },
+    { employeeId: 'aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaaa', displayName: 'Ahmed M.' },
+  ];
   await page.route('**/api/admin/session', async (route) => {
     await route.fulfill({
       status: 200,
@@ -107,6 +130,19 @@ async function mockFinance(
       expect(request.headers()['x-tux-admin-csrf']).toBe(csrfToken);
       const command = request.postDataJSON() as Record<string, unknown>;
       postedCommands.push(command);
+      if (
+        options.retryTransfer &&
+        command.type === 'finance.transfer' &&
+        postedCommands.length === 1
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await route.fulfill({
+          status: 429,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'rate_limited' }),
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -145,8 +181,8 @@ async function mockFinance(
             id: businessDayId,
             shop_id: shopId,
             status: dayStatus,
-            started_at: '2026-10-08T06:00:00.000Z',
-            ended_at: dayStatus === 'CLOSED' ? '2026-10-08T16:00:00.000Z' : null,
+            started_at: fixtureDate + 'T06:00:00.000Z',
+            ended_at: dayStatus === 'CLOSED' ? fixtureDate + 'T16:00:00.000Z' : null,
           },
         ],
       };
@@ -157,8 +193,8 @@ async function mockFinance(
         shopId,
         businessDayId,
         businessDayStatus: dayStatus,
-        startedAt: '2026-10-08T06:00:00.000Z',
-        endedAt: dayStatus === 'CLOSED' ? '2026-10-08T16:00:00.000Z' : null,
+        startedAt: fixtureDate + 'T06:00:00.000Z',
+        endedAt: dayStatus === 'CLOSED' ? fixtureDate + 'T16:00:00.000Z' : null,
         orderCount: 3,
         netSalesMinor: 120000,
         postedRefundsMinor: 1000,
@@ -173,7 +209,7 @@ async function mockFinance(
         cashierReconciliations: [],
         operationsReconciliation: options.physicalCount
           ? {
-              countedAt: '2026-10-08T16:00:00Z',
+              countedAt: fixtureDate + 'T16:00:00Z',
               lines: [
                 {
                   paymentMethodId: cashAccountId,
@@ -205,9 +241,9 @@ async function mockFinance(
               {
                 id: 'e0000000-0000-4000-8000-000000000001',
                 business_day_id: businessDayId,
-                finalized_at: '2026-10-08T16:00:00Z',
+                finalized_at: fixtureDate + 'T16:00:00Z',
                 snapshot: {
-                  startedAt: '2026-10-08T06:00:00Z',
+                  startedAt: fixtureDate + 'T06:00:00Z',
                   netSalesMinor: 120000,
                   estimatedOperatingProfitMinor: 70000,
                 },
@@ -235,8 +271,175 @@ async function mockFinance(
         : { workers: [], cashiers: [], reconciliations: [] };
     } else if (view === 'owner-summary') {
       data = { summaries: [] };
+    } else if (view === 'daily-close') {
+      const variance = {
+        count: dayStatus === 'CLOSED' ? 1 : 0,
+        shortfallMinor: dayStatus === 'CLOSED' ? 500 : 0,
+        surplusMinor: 0,
+        signedMinor: dayStatus === 'CLOSED' ? -500 : 0,
+      };
+      data = {
+        ok: true,
+        days: [
+          {
+            businessDayId,
+            businessDayStatus: dayStatus,
+            startedAt: fixtureDate + 'T06:00:00Z',
+            endedAt: dayStatus === 'CLOSED' ? fixtureDate + 'T16:00:00Z' : null,
+            localDate: fixtureDate,
+            orderCount: 3,
+            paidOrderCount: 3,
+            grossPaymentsMinor: 121000,
+            postedRefundsMinor: 1000,
+            netSalesMinor: 120000,
+            paymentMethods: [
+              {
+                id: cashAccountId,
+                label: 'Cash',
+                logicType: 'CASH',
+                orderCount: 2,
+                allocatedMinor: 74000,
+                refundMinor: 1000,
+                netMinor: 73000,
+              },
+              {
+                id: bankAccountId,
+                label: 'InstaPay',
+                logicType: 'DIGITAL',
+                orderCount: 2,
+                allocatedMinor: 47000,
+                refundMinor: 0,
+                netMinor: 47000,
+              },
+            ],
+            cashExpectedMinor: dayStatus === 'CLOSED' ? 73000 : null,
+            cashActualMinor: dayStatus === 'CLOSED' ? 72500 : null,
+            cashVarianceMinor: dayStatus === 'CLOSED' ? -500 : null,
+            reconciliation: null,
+            financialFinalized: false,
+          },
+        ],
+        variance: { lifetime: variance, selectedRange: variance, today: variance, week: variance },
+        cashVariance: {
+          lifetime: variance,
+          selectedRange: variance,
+          today: variance,
+          week: variance,
+        },
+      };
+    } else if (view === 'daily-close-orders') {
+      expect(url.searchParams.get('businessDayId')).toBe(businessDayId);
+      const method = url.searchParams.get('paymentMethodId');
+      const items = [
+        {
+          orderNo: 42,
+          id: 'e0000000-0000-4000-8000-000000000001',
+          cash: 34000,
+          digital: 20000,
+          refund: 1000,
+        },
+        {
+          orderNo: 43,
+          id: 'e0000000-0000-4000-8000-000000000002',
+          cash: 40000,
+          digital: 0,
+          refund: 0,
+        },
+        {
+          orderNo: 44,
+          id: 'e0000000-0000-4000-8000-000000000003',
+          cash: 0,
+          digital: 27000,
+          refund: 0,
+        },
+      ];
+      const orders = items
+        .map((o) => {
+          const allocatedMinor =
+            method === cashAccountId
+              ? o.cash
+              : method === bankAccountId
+                ? o.digital
+                : o.cash + o.digital;
+          const refundMinor = method === bankAccountId ? 0 : o.refund;
+          return {
+            orderId: o.id,
+            orderNo: o.orderNo,
+            status: 'COMPLETED',
+            createdAt: fixtureDate + 'T11:00:00Z',
+            allocatedMinor,
+            refundMinor,
+            netMinor: allocatedMinor - refundMinor,
+          };
+        })
+        .filter((o) => o.allocatedMinor > 0);
+      data = { ok: true, orders, totalCount: orders.length };
+    } else if (view === 'account-history') {
+      data = {
+        accountId: url.searchParams.get('accountId'),
+        movements: [
+          {
+            id: 'movement',
+            label: 'Sale',
+            amountMinor: 40000,
+            occurredAt: fixtureDate + 'T11:00:00Z',
+          },
+        ],
+      };
+    } else if (view === 'distributions') {
+      data = {
+        owners,
+        distributions: postedCommands
+          .filter((c) => c.type === 'finance.distribution.record')
+          .map((c, i) => {
+            const allocations = (
+              c.allocations as Array<{ employeeId: string; amountMinor: number }>
+            ).map((a) => ({
+              ...a,
+              displayName:
+                owners.find((o) => o.employeeId === a.employeeId)?.displayName ?? 'Owner',
+            }));
+            return {
+              batchId: 'distribution-' + i,
+              accountId: c.accountId,
+              accountName: workspace.accounts.find((a) => a.id === c.accountId)?.name,
+              date: fixtureDate,
+              totalMinor: allocations.reduce((sum, a) => sum + a.amountMinor, 0),
+              allocations,
+            };
+          }),
+      };
     } else if (view === 'expenses') {
-      data = { expenses: [] };
+      data = {
+        paidMinor: 220000,
+        trackedPaidMinor: 220000,
+        manualMinor: 0,
+        salaryMinor: 150000,
+        purchaseMinor: 70000,
+        truncated: false,
+        expenses: [
+          {
+            id: 'salary',
+            description: 'Employee salary',
+            source: 'EMPLOYEE_SALARY',
+            amount_minor: 150000,
+            created_at: fixtureDate + 'T06:00:00Z',
+            payment_date: fixtureDate,
+            finance_account_id: cashAccountId,
+            paid_from: 'CASH',
+          },
+          {
+            id: 'purchase',
+            description: 'Beef',
+            source: 'PURCHASE_PAYMENT',
+            amount_minor: 70000,
+            created_at: fixtureDate + 'T06:00:00Z',
+            payment_date: fixtureDate,
+            finance_account_id: cashAccountId,
+            paid_from: 'CASH',
+          },
+        ],
+      };
     } else if (view === 'categories') {
       data = { categories: [] };
     } else if (view === 'recurring') {
@@ -253,445 +456,207 @@ async function mockFinance(
   return postedCommands;
 }
 
-test('Money overview keeps tracked money distinct from profit and posts a transfer command', async ({
+test('overview shows actual account balance, docked history, and transfer uses authenticated command', async ({
   page,
 }) => {
-  const commands = await mockFinance(page);
+  const posts = await mockFinance(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/finance');
-  await expect(page.getByRole('heading', { name: 'Money overview' })).toBeVisible();
-  await expect(page.getByText('Total tracked money')).toBeVisible();
-  await expect(page.getByText('Estimated Operating Profit')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Money movement' })).toBeVisible();
-  await page.getByRole('button', { name: 'Money movement' }).click();
-  await expect(
-    page.getByText('Internal transfers do not create sales or operating profit.'),
-  ).toBeVisible();
-  await page.getByLabel('From account').selectOption(cashAccountId);
-  await page.getByLabel('To account').selectOption(bankAccountId);
-  await page.getByLabel('Amount (EGP)').fill('20.00');
-  await page.getByLabel('Reason').fill('Move tills to bank');
-  await page.getByRole('button', { name: 'Record movement' }).click();
-  await expect.poll(() => commands.length).toBe(1);
-  expect(commands[0]).toMatchObject({
+  await expect(page.getByText('Available money')).toBeVisible();
+  await expect(page.getByText('EGP 3,720.00')).toBeVisible();
+  await page.getByRole('button', { name: /Till cash/ }).click();
+  await expect(page.getByRole('heading', { name: 'Transactions' })).toBeVisible();
+  await expect(page.getByText('Sale', { exact: true })).toBeVisible();
+  await capturePremiumScreenshot(page, 'finance-account-detail');
+  await page.getByRole('button', { name: 'Move money' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('From account').selectOption(cashAccountId);
+  await dialog.getByLabel('To account').selectOption(bankAccountId);
+  await dialog.getByLabel('Amount (EGP)').fill('12.50');
+  await dialog.getByLabel('Note').fill('Bank transfer');
+  await dialog.getByRole('button', { name: 'Record movement' }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({
     type: 'finance.transfer',
-    shopId,
+    amountMinor: 1250,
     fromAccountId: cashAccountId,
     toAccountId: bankAccountId,
-    amountMinor: 2000,
-    reason: 'Move tills to bank',
   });
-  expect(commands[0]?.commandId).toMatch(
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-  );
 });
-
-test('cashier variance approval remains pending without falsely posting a count', async ({
+test('owner distribution allocates manually, no repeated PIN, and posts exact total allocations', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const commands = await mockFinance(page, 'CLOSED', { pendingCashier: true });
-  await page.goto('/finance/end-day');
-  await page
-    .getByRole('navigation', { name: 'End day workflow' })
-    .getByRole('link', { name: /Cashier counts/ })
-    .click();
-  await page.getByRole('button', { name: 'Record cashier count' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Cashier cash count' });
-  await dialog.getByLabel('Cashier', { exact: true }).selectOption(cashierWorkerId);
-  await dialog.getByLabel('Actual counted cash (EGP)').fill('25.00');
-  await dialog.getByLabel('Variance reason, if different').fill('Verified drawer difference');
-
-  await dialog.getByRole('button', { name: 'Record count' }).click();
-  await expect(
-    dialog.getByRole('status').filter({ hasText: 'Server workflow update required' }),
-  ).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Not recorded' })).toBeDisabled();
-  await expect(
-    page.getByText('No cashier reconciliation has been posted for this day.'),
-  ).toBeVisible();
-  expect(commands).toHaveLength(1);
-  expect(commands[0]).toMatchObject({
-    type: 'finance.cashier.reconcile',
-    shopId,
-    businessDayId,
-    cashierWorkerId,
-    actualMinor: 2500,
-    reason: 'Verified drawer difference',
-  });
-});
-
-test('owner withdrawal requests second-person approval without posting funds', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const commands = await mockFinance(page, 'OPEN', { pendingWithdrawal: true });
+  const posts = await mockFinance(page);
+  await page.setViewportSize({ width: 430, height: 932 });
   await page.goto('/finance');
-  await page.getByRole('button', { name: 'Money movement' }).click();
-  await page.getByLabel('Movement type').selectOption('OWNER_WITHDRAWAL');
-  await page.getByLabel('Account', { exact: true }).selectOption(cashAccountId);
-  await page.getByLabel('Amount (EGP)').fill('5.00');
-  await page.getByLabel('Reason').fill('Owner distribution');
-  await page.getByLabel('PIN re-authentication').fill('1234');
-  await page.getByRole('button', { name: 'Record movement' }).click();
-  await expect(
-    page.getByRole('dialog', { name: 'Record money movement' }).getByRole('status'),
-  ).toContainText(/server.*workflow update/i);
-  await expect(page.getByText('Total tracked money')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Record movement' })).toBeDisabled();
-  expect(commands).toHaveLength(1);
-  expect(commands[0]).toMatchObject({
-    type: 'finance.owner-withdrawal',
-    shopId,
+  await page.getByRole('button', { name: 'Profit distribution', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Source account').selectOption(cashAccountId);
+  await dialog.getByLabel('Ahmed', { exact: true }).fill('10');
+  await dialog.getByLabel('Karim').fill('12.50');
+  await expect(dialog.getByText('EGP 22.50')).toBeVisible();
+  await expect(dialog.locator('input[type=password]')).toHaveCount(0);
+  await expect(dialog.getByLabel('Omar')).toHaveValue('');
+  await capturePremiumScreenshot(page, 'finance-distribution-form');
+  await dialog.getByRole('button', { name: 'Record distribution' }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({
+    type: 'finance.distribution.record',
     accountId: cashAccountId,
-    amountMinor: 500,
-    reason: 'Owner distribution',
+    allocations: [
+      { employeeId: session.principal.employeeId, amountMinor: 1000 },
+      { employeeId: cashierWorkerId, amountMinor: 1250 },
+    ],
+  });
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('EGP 22.50')).toBeVisible();
+  await expect(page.getByRole('article').getByText('Karim', { exact: true })).toBeVisible();
+  await page.getByText('Profit distributions', { exact: true }).scrollIntoViewIfNeeded();
+  await capturePremiumScreenshot(page, 'finance-distribution-history');
+});
+test('payment method creation uses one atomic command', async ({ page }) => {
+  const posts = await mockFinance(page);
+  await page.goto('/finance');
+  await page.getByRole('button', { name: 'Add payment method' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name', { exact: true }).fill('Vodafone Cash');
+  await dialog.getByLabel('Account type').selectOption('WALLET');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({
+    type: 'finance.payment-method.create',
+    displayName: 'Vodafone Cash',
+    accountType: 'WALLET',
+    logicType: 'DIGITAL',
+    financeAccountId: null,
   });
 });
-
-test('Finance Z correction shows pending approval without claiming a posted adjustment', async ({
+test('Daily Close uses exact split-payment method counts, opens linked orders, never closes day', async ({
   page,
 }) => {
+  const posts = await mockFinance(page, 'CLOSED');
   await page.setViewportSize({ width: 390, height: 844 });
-  const commands = await mockFinance(page, 'CLOSED', { pendingSnapshot: true });
-  await page.goto('/finance/end-day');
-  await page
-    .getByRole('navigation', { name: 'End day workflow' })
-    .getByRole('link', { name: /History/ })
-    .click();
-  await expect(page.getByRole('heading', { name: 'Financial Z history' })).toBeVisible();
-  await page.getByRole('button', { name: 'Append correction' }).first().click();
-  await page.getByLabel('Adjustment amount (EGP, signed)').fill('5.00');
-  await page.getByRole('textbox', { name: 'Reason', exact: true }).fill('Correct till value');
-  await page
-    .getByRole('dialog', { name: 'Append financial correction' })
-    .getByLabel('PIN confirmation')
-    .fill('1234');
-  await page.getByRole('button', { name: 'Append correction' }).last().click();
-
-  await expect(page.getByRole('status')).toContainText(/server.*workflow update/i);
-  await expect(page.getByText('Posted adjustments: EGP 0.00')).toBeVisible();
-  expect(commands).toHaveLength(1);
-  expect(commands[0]).toMatchObject({
-    type: 'finance.snapshot.adjust',
-    shopId,
-    snapshotId: 'e0000000-0000-4000-8000-000000000001',
-    amountMinor: 500,
-    reason: 'Correct till value',
-  });
+  await page.goto('/finance/reconciliation');
+  await expect(
+    page.getByRole('navigation', { name: 'Finance sections' }).getByRole('link'),
+  ).toHaveCount(3);
+  await expect(page.getByText('EGP 1,200.00')).toBeVisible();
+  await page.getByRole('button', { name: /InstaPay 2 orders/ }).click();
+  await expect(page.getByRole('link', { name: /Order #42/ })).toHaveAttribute(
+    'href',
+    '/orders/e0000000-0000-4000-8000-000000000001',
+  );
+  await expect(page.getByRole('navigation', { name: 'Finance sections' })).toBeHidden();
+  await expect(page.locator('.admin-mobile-tabs')).toBeHidden();
+  await expect(page.getByText('Counted cash')).toBeVisible();
+  await expect(page.getByText('EGP 725.00')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Close Business Day' })).toHaveCount(0);
+  expect(posts).toHaveLength(0);
 });
-
-test('an OPEN Operations Business Day exposes non-closing X and never a Financial Z button', async ({
+test('expense history includes linked purchases and salaries without reposting', async ({
   page,
 }) => {
-  const commands = await mockFinance(page, 'OPEN');
-  await page.goto('/finance/end-day');
-  await expect(page.getByRole('heading', { name: 'X Report / Financial End Day' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Non-closing X report' })).toBeVisible();
-  await page
-    .getByRole('navigation', { name: 'End day workflow' })
-    .getByRole('link', { name: /Financial Z/ })
-    .click();
-  await expect(page.getByText('Operations must close this Business Day first.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Finalize financial Z' })).toHaveCount(0);
-  expect(commands).toHaveLength(0);
+  const posts = await mockFinance(page);
+  await page.goto('/finance/expenses');
+  await expect(page.getByText('Employee salary')).toBeVisible();
+  await expect(page.getByText('Beef')).toBeVisible();
+  await page.getByLabel('Expense source').selectOption('EMPLOYEE_SALARY');
+  await expect(page.getByText('Beef')).toBeHidden();
+  await page.getByRole('button', { name: 'Record expense' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Amount (EGP)').fill('27.50');
+  await dialog.getByLabel('Note').fill('Cleaning supplies');
+  await dialog.getByLabel('Account').selectOption(cashAccountId);
+  await dialog.getByRole('button', { name: 'Record expense' }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({
+    type: 'finance.expense.post',
+    amountMinor: 2750,
+    accountId: cashAccountId,
+    description: 'Cleaning supplies',
+    reason: 'Cleaning supplies',
+  });
 });
-
 for (const vp of premiumVisualViewports([
   { width: 390, height: 844 },
   { width: 768, height: 1024 },
-  { width: 1440, height: 960 },
+  { width: 1440, height: 900 },
 ])) {
-  test(`finance viewport ${vp.width}x${vp.height}`, async ({ page }) => {
+  test(`Finance visual ${vp.width}x${vp.height}`, async ({ page }) => {
     await page.setViewportSize(vp);
-    await mockFinance(page);
-    await page.goto('/finance');
-    await expect(page.getByText('Total tracked money')).toBeVisible();
-    await expect(page.getByText('Estimated Operating Profit')).toBeVisible();
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true);
-    await capturePremiumScreenshot(page, 'finance');
+    await mockFinance(page, 'OPEN');
+    for (const [route, title, scene] of [
+      ['/finance', 'Available money', 'finance'],
+      ['/finance/expenses', 'Expense history', 'finance-expenses'],
+      ['/finance/reconciliation', 'Daily Close', 'finance-daily-close'],
+    ] as const) {
+      await page.goto(route);
+      await expect(page.getByRole('heading', { name: 'Finance', exact: true })).toBeVisible();
+      await expect(page.getByText(title, { exact: true }).last()).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await capturePremiumScreenshot(page, scene);
+    }
   });
 }
-
-test('end-day workspaces expose keyboard-reachable X, cashier, Z, and history tasks without posting', async ({
-  page,
-}) => {
-  const commands = await mockFinance(page, 'CLOSED', { pendingCashier: true });
-  await page.setViewportSize({ width: 320, height: 720 });
-  await page.goto('/finance/end-day');
-  const tasks = page.getByRole('navigation', { name: 'End day workflow' });
-  await expect(tasks.getByRole('link')).toHaveCount(4);
-  await expect(tasks.getByRole('link', { name: /X report/ })).toHaveAttribute(
-    'aria-current',
-    'location',
-  );
-  await tasks.getByRole('link', { name: /Cashier counts/ }).click();
-  await expect(page.getByRole('heading', { name: 'Non-closing X report' })).toBeHidden();
-  await expect(page).toHaveURL(/#end-day-cashier$/);
-  await expect(page.locator('#end-day-cashier')).toBeVisible();
-  await tasks.getByRole('link', { name: /Financial Z/ }).click();
-  await expect(page.locator('#end-day-z')).toContainText('Finalization requires');
-  await tasks.getByRole('link', { name: /History/ }).click();
-  await expect(page.getByRole('heading', { name: 'Financial Z history' })).toBeVisible();
-  expect(commands).toHaveLength(0);
-});
-
-test('cold End Day history hash directly opens the read-only history workspace', async ({
-  page,
-}) => {
-  const commands = await mockFinance(page, 'CLOSED');
-  await page.goto('/finance/end-day#end-day-history');
-  await expect(page.getByRole('heading', { name: 'Financial Z history' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Non-closing X report' })).toBeHidden();
-  await expect(page.getByRole('link', { name: /History/ })).toHaveAttribute(
-    'aria-current',
-    'location',
-  );
-  expect(commands).toHaveLength(0);
-});
-
-test('Money shows business performance before separately tracked account balances', async ({
-  page,
-}) => {
+test('Finance 430px mobile native-style views and details', async ({ page }) => {
+  await page.setViewportSize({ width: 430, height: 932 });
   await mockFinance(page);
   await page.goto('/finance');
-  const performance = page.getByRole('region', { name: 'Business Today' });
-  const money = page.getByRole('region', { name: 'Where your money is' });
-  await expect(performance).toContainText('Net sales');
-  await expect(performance).toContainText('Estimated Operating Profit');
-  await expect(money).toContainText('Pending settlement');
-  await expect(money).toContainText('not spendable');
-  expect((await performance.boundingBox())!.y).toBeLessThan((await money.boundingBox())!.y);
-});
-
-test('Money overview separates available balances from pending and shows costs', async ({
-  page,
-}) => {
-  await mockFinance(page, 'OPEN', { pendingMoney: true });
-  await page.goto('/finance');
-  await expect(page.getByRole('heading', { name: 'Money overview' })).toBeVisible();
-  const performance = page.getByRole('region', { name: 'Business Today' });
-  await expect(performance.getByText('Total costs')).toBeVisible();
-  await expect(performance.getByText('EGP 1,340.00', { exact: true })).toBeVisible();
-  const money = page.getByRole('region', { name: 'Where your money is' });
-  await expect(money.getByText('EGP 3,720.00', { exact: true })).toBeVisible();
-  await expect(money.getByText('EGP 730.00', { exact: true })).toBeVisible();
-  await expect(page.getByText('Awaiting Operations count')).toBeVisible();
-  await page.getByRole('link', { name: 'Review counts' }).click();
-  await expect(page.getByRole('heading', { name: 'Reconciliation', exact: true })).toBeVisible();
-});
-
-for (const width of [390, 1440]) {
-  test(`reconciliation approved summary, counted table and attention at ${width}px`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    const commands = await mockFinance(page, 'CLOSED', { physicalCount: true });
-    await page.goto('/finance/reconciliation');
-    const close = page.getByRole('region', { name: 'Operations physical close' });
-    await expect(close.getByText('Expected cash', { exact: true })).toBeVisible();
-    await expect(close.getByText('Counted cash', { exact: true })).toBeVisible();
-    await expect(
-      close.getByRole('table', { name: 'Counted vs expected' }).getByRole('row'),
-    ).toHaveCount(3);
-    await expect(close.getByRole('heading', { name: 'What needs attention' })).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
-    await page.screenshot({
-      path: test.info().outputPath(`reconciliation-${width}.png`),
-      fullPage: true,
-    });
-    expect(commands).toHaveLength(0);
-  });
-}
-for (const paid of [true, false]) {
-  test(`expense distinguishes ${paid ? 'paid now' : 'not paid yet'} before posting`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    const commands = await mockFinance(page);
-    await page.goto('/finance/expenses');
-    await page.getByRole('button', { name: 'Record expense' }).click();
-    const sheet = page.getByRole('dialog', { name: 'Record expense' });
-    await sheet.getByLabel('Amount (EGP)').fill('15.25');
-    await sheet.getByLabel('Description').fill('Test paper bags');
-    await sheet.getByLabel('Reason').fill('Supplies');
-    await expect(sheet.getByRole('button', { name: 'Post expense' })).toBeDisabled();
-    await sheet.getByLabel('Payment status').selectOption(paid ? 'paid' : 'unpaid');
-    if (paid) {
-      await expect(sheet.getByRole('button', { name: 'Post expense' })).toBeDisabled();
-      await sheet.getByLabel('Payment source').selectOption(cashAccountId);
-    } else await expect(sheet.getByLabel('Payment source')).toHaveCount(0);
-    await sheet.getByRole('button', { name: 'Post expense' }).click();
-    await expect.poll(() => commands.length).toBe(1);
-    expect(commands[0]).toMatchObject({
-      type: 'finance.expense.post',
-      shopId,
-      businessDayId,
-      amountMinor: 1525,
-      accountId: paid ? cashAccountId : null,
-    });
-  });
-}
-
-test('closed-day Operations physical counts show cash shortage and card overage separately', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const commands = await mockFinance(page, 'CLOSED', { physicalCount: true });
-  await page.goto('/finance/reconciliation');
-  const close = page.getByRole('region', { name: 'Operations physical close' });
-  await expect(close).toContainText('Cash short');
-  await expect(close).toContainText('Card over');
-  await expect(close).toContainText('Cash shortfall: EGP 5.00');
-  await expect(close).toContainText('Non-cash overage: EGP 5.00');
-  await expect(close).toContainText('Physical actual: EGP 725.00');
+  await expect(page.getByText('Available money')).toBeVisible();
+  await capturePremiumScreenshot(page, 'finance');
+  await page.getByRole('button', { name: /Till cash/ }).click();
+  await expect(page.getByRole('heading', { name: 'Transactions' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add account', exact: true })).toBeHidden();
+  await expect(page.locator('.admin-mobile-tabs')).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  expect(commands).toHaveLength(0);
-});
-
-test('expense due workspaces separate recurring, history and category setup without posting', async ({
-  page,
-}) => {
-  const commands = await mockFinance(page);
-  await page.setViewportSize({ width: 320, height: 720 });
+  await capturePremiumScreenshot(page, 'finance-account-detail');
   await page.goto('/finance/expenses');
-  const tasks = page.getByRole('navigation', { name: 'Expense workspaces' });
-  await expect(tasks.getByRole('link')).toHaveCount(3);
-  await tasks.getByRole('link', { name: /Due & recurring/ }).click();
-  await expect(page).toHaveURL(/#expense-recurring$/);
-  await expect(page.getByRole('region', { name: 'Due and recurring expenses' })).toContainText(
-    'Recurring expenses',
-  );
-  await tasks.getByRole('link', { name: /Expense history/ }).click();
-  await expect(page.getByRole('region', { name: 'Posted expense history' })).toBeVisible();
-  await tasks.getByRole('link', { name: /Categories/ }).click();
-  await page.getByRole('button', { name: 'Add expense category' }).click();
-  await expect(page.getByRole('dialog', { name: 'New expense category' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  expect(commands).toHaveLength(0);
-});
-
-// These scenes use the same isolated finance fixture as the command-regression tests.
-if (process.env['P04_P07_CAPTURE'] === '1') {
-  for (const viewport of PREMIUM_EVIDENCE_VIEWPORTS) {
-    for (const scene of [
-      { route: '/finance/expenses', id: 'expenses', heading: 'Expenses' },
-      { route: '/finance/settlements', id: 'settlements', heading: 'Settlements' },
-      { route: '/finance/end-day', id: 'end-day', heading: 'X Report / Financial End Day' },
-    ] as const) {
-      test(`finance scene ${scene.id} at ${viewport.width}x${viewport.height}`, async ({
-        page,
-      }) => {
-        await page.setViewportSize(viewport);
-        await mockFinance(page, 'CLOSED');
-        await page.goto(scene.route);
-        await expect(page.getByRole('heading', { name: scene.heading, exact: true })).toBeVisible();
-        expect(
-          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-        ).toBe(true);
-        await capturePremiumScreenshot(page, scene.id);
-      });
-    }
-  }
-}
-
-// Mock-finance Chromium scenes: no actual ledger command is invoked.
-if (process.env['P04_P07_CAPTURE'] === '1') {
-  for (const viewport of PREMIUM_EVIDENCE_VIEWPORTS) {
-    for (const scenario of [
-      { label: 'cashier', link: 'Cashier counts', heading: 'Cashier counts' },
-      { label: 'z', link: 'Financial Z', heading: 'Financial Z · finalization' },
-      { label: 'history', link: 'History', heading: 'Financial Z history' },
-    ] as const) {
-      test(`end day task scene ${scenario.label} at ${viewport.width}x${viewport.height}`, async ({
-        page,
-      }) => {
-        await page.setViewportSize(viewport);
-        const commands = await mockFinance(page, 'CLOSED');
-        await page.goto('/finance/end-day');
-        await page
-          .getByRole('navigation', { name: 'End day workflow' })
-          .getByRole('link', { name: new RegExp(scenario.link) })
-          .click();
-        await expect(
-          page.getByRole('heading', { name: scenario.heading, exact: true }),
-        ).toBeVisible();
-        expect(
-          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-        ).toBe(true);
-        expect(commands).toHaveLength(0);
-        await capturePremiumScreenshot(page, 'end-day-' + scenario.label);
-      });
-    }
-  }
-}
-
-if (process.env['P04_P07_TARGETED_CAPTURE'] === '1') {
-  for (const width of [390, 1440] as const) {
-    for (const theme of ['light', 'dark'] as const) {
-      for (const entry of ['cold', 'warm'] as const) {
-        test(`targeted P07 finance ${theme} ${entry} ${width}px`, async ({ page }) => {
-          await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-          await mockFinance(page);
-          await verifyTargetedVisualLayout(page, {
-            route: '/finance',
-            heading: 'Money overview',
-            theme,
-            entry,
-          });
-          await captureTargetedAcceptance(page, 'p07', 'finance', theme, entry);
-        });
-      }
-    }
-  }
-}
-
-test('approved Finance navigation has three primary sections and reconciliation cannot count or close', async ({
-  page,
-}) => {
-  const commands = await mockFinance(page, 'CLOSED');
+  await expect(page.getByText('Employee salary')).toBeVisible();
+  await capturePremiumScreenshot(page, 'finance-expenses');
   await page.goto('/finance/reconciliation');
-  await expect(page.getByRole('heading', { name: 'Reconciliation', exact: true })).toBeVisible();
-  const primary = page.getByRole('navigation', { name: 'Finance sections' });
-  await expect(primary.getByRole('link')).toHaveCount(3);
-  await expect(primary.getByRole('link', { name: 'Money' })).toBeVisible();
-  await expect(primary.getByRole('link', { name: 'Expenses' })).toBeVisible();
-  await expect(primary.getByRole('link', { name: 'Reconciliation' })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
-  await expect(page.getByText('Physical actual: Not available').first()).toBeVisible();
-  await expect(page.getByRole('button', { name: /Record count|Close Business Day/ })).toHaveCount(
-    0,
-  );
-  expect(commands).toHaveLength(0);
+  await expect(page.getByText('EGP 1,200.00')).toBeVisible();
+  await capturePremiumScreenshot(page, 'finance-daily-close');
+  await page.getByRole('button', { name: /Cash 2 orders/ }).click();
+  await expect(page.getByRole('link', { name: /Order #42/ })).toBeVisible();
+  await capturePremiumScreenshot(page, 'finance-daily-close-detail');
 });
-
-test('Finance accounts use the shared persistent detail tabs and collapse rail', async ({
+test('uncertain transfer failure retains command id and pending disables posting', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const commands = await mockFinance(page);
+  const posts = await mockFinance(page, 'OPEN', { retryTransfer: true });
   await page.goto('/finance');
-  await page.getByRole('button', { name: /Till cash/ }).click();
-  await page.getByRole('button', { name: /Branch bank/ }).click();
-  const panel = page.getByRole('complementary', { name: 'Account activity' });
-  await expect(panel.getByRole('tab', { name: 'Branch bank' })).toHaveAttribute(
-    'aria-selected',
-    'true',
+  await page.getByRole('button', { name: 'Move money' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('From account').selectOption(cashAccountId);
+  await dialog.getByLabel('To account').selectOption(bankAccountId);
+  await dialog.getByLabel('Amount (EGP)').fill('10');
+  await dialog.getByLabel('Note').fill('Retry transfer');
+  await dialog.getByRole('button', { name: 'Record movement' }).click();
+  await expect(dialog.getByRole('button', { name: 'Posting…' })).toBeDisabled();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  expect(posts).toHaveLength(1);
+  await dialog.getByRole('button', { name: 'Record movement' }).click();
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1]?.commandId).toBe(posts[0]?.commandId);
+  await expect(dialog).toBeHidden();
+});
+
+test('Home deep link selects exact business date and payment even across month boundary', async ({
+  page,
+}) => {
+  await mockFinance(page, 'OPEN');
+  const read = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get('view') === 'daily-close',
   );
-  await panel.getByRole('button', { name: 'Collapse account activity' }).click();
-  await expect(panel.getByRole('tab', { name: 'Till cash' })).toBeVisible();
-  expect((await panel.boundingBox())!.width).toBeLessThan(80);
-  await panel.getByRole('tab', { name: 'Till cash' }).click();
-  await expect(panel.getByRole('tab', { name: 'Till cash' })).toHaveAttribute(
-    'aria-selected',
-    'true',
+  await page.goto(
+    `/finance/reconciliation?businessDayId=${businessDayId}&date=2026-11-30&paymentMethodId=${bankAccountId}`,
   );
-  await panel.getByRole('button', { name: 'Close Branch bank tab' }).click();
-  await expect(panel.getByRole('tab', { name: 'Branch bank' })).toHaveCount(0);
-  expect(commands).toHaveLength(0);
+  const url = new URL((await read).url());
+  expect(url.searchParams.get('startDate')).toBe('2026-11-30');
+  expect(url.searchParams.get('endDate')).toBe('2026-11-30');
+  await expect(page.getByRole('link', { name: /Order #42/ })).toBeVisible();
 });

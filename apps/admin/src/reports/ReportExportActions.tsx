@@ -1,31 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
-
+import { Download } from 'lucide-react';
+import type { SimpleReportArea } from '@tux/admin-contracts';
 import { validReportDateRange } from './reportDateRange';
-import type { ReportFilters } from './useReports';
 
-type ExportKind = 'current' | 'all-authorized';
 export function ReportExportActions({
   filters,
   shopId,
   csrfToken,
+  disabled = false,
 }: {
-  filters: ReportFilters;
+  filters: { area: SimpleReportArea; fromDate: string; toDate: string; category?: string | null };
   shopId: string;
   csrfToken: string | null;
+  disabled?: boolean;
 }) {
-  const [busy, setBusy] = useState<ExportKind | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
-
   const invalid =
-    !validReportDateRange(filters.fromDate, filters.toDate) ||
-    filters.shopIds.length === 0 ||
-    !csrfToken;
-  async function download(kind: ExportKind) {
-    if (invalid || busy || !csrfToken) return;
+    disabled || !validReportDateRange(filters.fromDate, filters.toDate) || !shopId || !csrfToken;
+  async function download() {
+    if (invalid || controller.current || !csrfToken) return;
     setError(null);
-    setBusy(kind);
+    setBusy(true);
     const abort = new AbortController();
     controller.current = abort;
     try {
@@ -39,72 +37,57 @@ export function ReportExportActions({
           'x-tux-admin-csrf': csrfToken,
         },
         body: JSON.stringify({
-          view: 'pdf-export',
-          kind,
-          area: filters.area,
+          view: 'simple-pdf',
           shopId,
-          shopIds: filters.shopIds,
+          area: filters.area,
           fromDate: filters.fromDate,
           toDate: filters.toDate,
-          source: kind === 'current' ? filters.source : null,
-          context: kind === 'current' ? (filters.context ?? {}) : {},
-          comparePrevious: kind === 'current' && filters.comparePrevious,
-          comparisonRange: filters.comparisonRange ?? 'previous',
+          ...(filters.area === 'products' && filters.category !== undefined
+            ? { category: filters.category }
+            : {}),
         }),
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(payload.error ?? 'report_pdf_export_failed');
+        throw new Error(payload.error ?? 'Report export failed.');
       }
-      if (!(response.headers.get('content-type') ?? '').includes('application/pdf')) {
+      if (!(response.headers.get('content-type') ?? '').includes('application/pdf'))
         throw new Error('Invalid PDF response from report server.');
-      }
       const blob = await response.blob();
-      if (blob.size === 0) throw new Error('Empty PDF response from report server.');
-      const blobUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = blobUrl;
-      anchor.download = `tux-reports-${kind}-${filters.fromDate}-${filters.toDate}.pdf`;
+      if (!blob.size) throw new Error('Empty PDF response from report server.');
+      const url = URL.createObjectURL(blob),
+        anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `tux-${filters.area}-${filters.fromDate}-${filters.toDate}.pdf`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (cause) {
-      if (!abort.signal.aborted) {
+      if (!abort.signal.aborted)
         setError(
-          cause instanceof Error ? cause.message.replaceAll('_', ' ') : 'Report export failed',
+          cause instanceof Error ? cause.message.replaceAll('_', ' ') : 'Report export failed.',
         );
-      }
     } finally {
-      if (controller.current === abort) controller.current = null;
-      setBusy(null);
+      if (controller.current === abort) {
+        controller.current = null;
+        setBusy(false);
+      }
     }
   }
-
   return (
-    <div className="tux-report-export-actions" aria-label="PDF exports">
+    <div className="tux-report-export-actions">
       <button
-        type="button"
         className="admin-secondary-button"
-        disabled={Boolean(invalid || busy)}
-        onClick={() => void download('current')}
-      >
-        {busy === 'current' ? 'Preparing report PDF…' : 'Download report PDF'}
-      </button>
-      <button
         type="button"
-        className="admin-secondary-button"
-        disabled={Boolean(invalid || busy)}
-        onClick={() => void download('all-authorized')}
+        disabled={invalid || busy}
+        onClick={() => void download()}
       >
-        {busy === 'all-authorized' ? 'Preparing all authorized reports…' : 'All 22 reports (1 PDF)'}
+        <Download size={18} aria-hidden="true" />
+        {busy ? 'Preparing PDF…' : 'Download report PDF'}
       </button>
       {busy ? (
-        <button
-          type="button"
-          className="admin-secondary-button"
-          onClick={() => controller.current?.abort()}
-        >
+        <button className="admin-secondary-button" onClick={() => controller.current?.abort()}>
           Cancel
         </button>
       ) : null}

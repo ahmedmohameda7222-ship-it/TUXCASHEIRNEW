@@ -1,44 +1,38 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ReportExportActions } from './ReportExportActions';
-import type { ReportFilters } from './useReports';
-
-const filters: ReportFilters = {
-  area: 'sales',
-  fromDate: '2026-10-01',
-  toDate: '2026-10-29',
+const filters = {
+  area: 'sales' as const,
+  fromDate: '2026-12-01',
+  toDate: '2026-12-26',
   source: null,
-  shopIds: ['11111111-1111-4111-8111-111111111111'],
+  shopIds: ['shop'],
   comparePrevious: false,
-  context: {},
   offset: 0,
 };
-
-describe('R4 Reports PDF export actions', () => {
-  it('offers two real export actions for valid selected report scope', () => {
+describe('Selected report PDF', () => {
+  it('exposes only the selected report export, not 22 reports', () => {
     const html = renderToStaticMarkup(
-      <ReportExportActions
-        filters={filters}
-        shopId={filters.shopIds[0]!}
-        csrfToken={'a'.repeat(64)}
-      />,
+      <ReportExportActions filters={filters} shopId="shop" csrfToken={'a'.repeat(64)} />,
     );
     expect(html).toContain('Download report PDF');
-    expect(html).toContain('All 22 reports (1 PDF)');
-    expect(html).not.toContain('disabled=""');
+    expect(html).not.toContain('All 22 reports');
+    expect(html.match(/<button /g)).toHaveLength(1);
   });
-  it('disables both PDF actions for reversed dates and missing CSRF authority', () => {
+});
+describe('export availability', () => {
+  it('blocks invalid range and absent authority', () => {
     const invalid = renderToStaticMarkup(
       <ReportExportActions
-        filters={{ ...filters, fromDate: '2026-10-30' }}
-        shopId={filters.shopIds[0]!}
+        filters={{ ...filters, fromDate: '2026-12-30' }}
+        shopId="shop"
         csrfToken={'a'.repeat(64)}
       />,
     );
-    expect((invalid.match(/disabled=""/g) ?? []).length).toBe(2);
-    const missingSession = renderToStaticMarkup(
-      <ReportExportActions filters={filters} shopId={filters.shopIds[0]!} csrfToken={null} />,
+    expect(invalid).toContain('disabled=""');
+    const denied = renderToStaticMarkup(
+      <ReportExportActions filters={filters} shopId="shop" csrfToken={null} />,
     );
-    expect((missingSession.match(/disabled=""/g) ?? []).length).toBe(2);
+    expect(denied).toContain('disabled=""');
   });
 });

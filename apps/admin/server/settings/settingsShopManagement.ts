@@ -122,3 +122,21 @@ export async function upsertShopSpecialHours(
     }),
   );
 }
+
+/** Only the existing strongly validated restaurant commands may enter this atomic publication. */
+export async function saveRestaurantControl(
+  client: AdminSupabaseClient,
+  input: (ShopIdentityUpdateInput | ShopWeeklyHoursUpsertInput | ShopSpecialHoursUpsertInput) & {
+    type: string;
+  },
+  principal: AdminSessionPrincipal,
+): Promise<ShopManagementWriteResult> {
+  requirePermission(principal, 'settings.manage', input.shopId);
+  return parseResult(
+    await client.rpc<unknown>('save_admin_restaurant_control_v1', {
+      p_employee_id: principal.employeeId,
+      p_shop_id: input.shopId,
+      p_command: input,
+    }),
+  );
+}

@@ -44,7 +44,7 @@ export interface WhatsAppAdminMessage {
   readonly text: string | null;
   readonly status: 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'UNCERTAIN';
   readonly author: string;
-  readonly senderKind: 'CUSTOMER' | 'WORKER' | 'SYSTEM';
+  readonly senderKind: 'CUSTOMER' | 'WORKER' | 'SYSTEM' | 'BUSINESS_APP';
   readonly failureCode: string | null;
   readonly createdAt: string;
 }
@@ -60,6 +60,7 @@ export type WhatsAppAdminResponse =
       readonly view: 'conversation';
       readonly conversation: WhatsAppAdminConversationSummary;
       readonly messages: readonly WhatsAppAdminMessage[];
+      readonly nextCursor?: string | null;
       readonly customerId: string | null;
       readonly orderIds: readonly string[];
     }

@@ -133,7 +133,39 @@ const packagedSources = adminConfig.functions?.['api/**/*.ts']?.includeFiles;
 if (typeof packagedSources !== 'string') {
   throw new Error('Admin Vercel functions includeFiles must be a single glob string');
 }
-const includes = [packagedSources];
+// includeFiles must remain a single Vercel glob; allow an outer brace list of
+// independent source patterns (nested domain src/dist braces stay intact).
+function splitIncludeFiles(pattern) {
+  if (!pattern.startsWith('{') || !pattern.endsWith('}')) return [pattern];
+  const result = [];
+  let depth = 0;
+  let start = 1;
+  for (let i = 1; i < pattern.length - 1; i++) {
+    if (pattern[i] === '{') depth++;
+    if (pattern[i] === '}') depth--;
+    if (pattern[i] === ',' && depth === 0) {
+      result.push(pattern.slice(start, i));
+      start = i + 1;
+    }
+  }
+  result.push(pattern.slice(start, -1));
+  return result;
+}
+const includes = splitIncludeFiles(packagedSources);
+if (!includes.includes('server/reports/assets/*.ttf')) {
+  throw new Error('Admin report PDF fonts must be packaged in server functions');
+}
+for (const name of [
+  'Inter-Regular.ttf',
+  'Inter-Bold.ttf',
+  'NotoSansArabic-Regular.ttf',
+  'Inter-LICENSE.txt',
+  'NotoSansArabic-LICENSE.txt',
+]) {
+  if (!fs.statSync(`apps/admin/server/reports/assets/${name}`).size) {
+    throw new Error(`Missing or empty licensed report font asset: ${name}`);
+  }
+}
 
 function assertRuntimeWorkspaceImport(specifier, sourcePath) {
   if (!specifier.startsWith('@tux/')) return;
@@ -219,7 +251,6 @@ const expectedOperations = {
     { source: '/api/device-bootstrap', destination: '/api/device?route=device-bootstrap' },
     { source: '/api/device-enroll', destination: '/api/device?route=device-enroll' },
     { source: '/api/device-session', destination: '/api/device?route=device-session' },
-    { source: '/api/operations-shops', destination: '/api/device?route=operations-shops' },
     { source: '/api/worker-auth', destination: '/api/worker?route=worker-auth' },
     {
       source: '/api/worker-menu-layout',
@@ -291,12 +322,7 @@ if (adminCronApiFiles.length > 0) {
 const rootApiFiles = collectTsFiles(rootApiDir);
 const operationsApiFiles = collectTsFiles(operationsApiDir);
 const consolidatedOperationsRoutes = {
-  'device.ts': [
-    'device-bootstrap.ts',
-    'device-enroll.ts',
-    'device-session.ts',
-    'operations-shops.ts',
-  ],
+  'device.ts': ['device-bootstrap.ts', 'device-enroll.ts', 'device-session.ts'],
   'worker.ts': ['worker-auth.ts', 'worker-menu-layout.ts', 'worker-ui-preferences.ts'],
 };
 const consolidatedRootApiFiles = new Set(Object.values(consolidatedOperationsRoutes).flat());

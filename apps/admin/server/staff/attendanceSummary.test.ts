@@ -90,6 +90,33 @@ describe('Workforce attendance summary', () => {
     });
   });
 
+  it('uses the canonical session endpoint after delayed sync without rewriting original clock event', () => {
+    const start = {
+      ...event('start', 'SESSION_START', '2026-02-28T20:00:00Z'),
+      businessDayId: 'day',
+      businessDayStartedAt: '2026-02-28T18:00:00Z',
+    };
+    const end = {
+      ...event('end', 'SESSION_END', '2026-03-01T04:30:00Z'),
+      canonicalOccurredAt: '2026-03-01T04:45:00Z',
+      businessDayId: 'day',
+      businessDayStartedAt: '2026-02-28T18:00:00Z',
+    };
+    const [summary] = buildAttendanceSummaries({
+      employeeId,
+      shopId,
+      shifts: [],
+      events: [start, end],
+      corrections: [],
+    });
+    expect(end.occurredAt).toBe('2026-03-01T04:30:00Z');
+    expect(summary).toMatchObject({
+      actualEndsAt: '2026-03-01T04:45:00Z',
+      actualWorkedMinutes: 525,
+      businessDayId: 'day',
+    });
+  });
+
   it('marks a past unmatched scheduled shift absent without inventing clock facts', () => {
     const [summary] = buildAttendanceSummaries({
       employeeId,

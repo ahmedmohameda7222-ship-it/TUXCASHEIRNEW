@@ -1,0 +1,70 @@
+name: Simplified Finance and Reports isolated PostgreSQL acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'apps/admin/server/finance/**'
+      - 'apps/admin/server/reports/**'
+      - 'packages/admin-contracts/src/simpleReports.ts'
+      - 'scripts/fixtures/simple-reports*.sql'
+      - 'scripts/test-simple-owner-reports-postgres.mjs'
+      - 'scripts/test-simple-owner-reports-full-postgres.mjs'
+      - 'scripts/test-admin-restaurant-control-postgres.mjs'
+      - 'scripts/fixtures/restaurant-control-publication.sql'
+      - 'apps/admin/src/finance/**'
+      - 'apps/operations/src/app/EndDayFlow.tsx'
+      - 'packages/admin-contracts/src/finance.ts'
+      - 'packages/admin-contracts/src/endDay.ts'
+      - 'packages/domain/src/endDay*'
+      - 'scripts/fixtures/finance-*.sql'
+      - 'scripts/test-admin-finance-simplified-postgres.mjs'
+      - 'scripts/test-admin-daily-close-postgres.mjs'
+      - 'scripts/test-simple-home-postgres.mjs'
+      - 'scripts/fixtures/simple-home*.sql'
+      - 'scripts/fixtures/whatsapp-manual-inbox-assertions.sql'
+      - 'scripts/test-whatsapp-manual-inbox-postgres.mjs'
+      - 'packages/admin-contracts/src/home.ts'
+      - 'supabase/migrations/**'
+      - '.github/workflows/finance-simplified-postgres.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  finance-postgres:
+    name: Daily Close, payment methods, expenses and distribution PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+      - name: Verify split tender, distinct orders and immutable physical counts
+        run: node scripts/test-admin-daily-close-postgres.mjs
+      - name: Verify Home shared current-day financial projection and permission boundaries
+        run: node scripts/test-simple-home-postgres.mjs
+      - name: Verify full migration chain and atomic account/payment distribution
+        run: node scripts/test-admin-finance-simplified-postgres.mjs
+      - name: Verify the four authoritative owner reports and their permission boundaries
+        run: node scripts/test-simple-owner-reports-postgres.mjs
+      - name: Verify full migration chain, report RPCs and WhatsApp manual inbox invariants
+        run: node scripts/test-simple-owner-reports-full-postgres.mjs
+      - name: Verify direct restaurant publication preserves unrelated published and draft configuration
+        run: node scripts/test-admin-restaurant-control-postgres.mjs

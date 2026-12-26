@@ -25,7 +25,7 @@ const ownerSession = {
     shopIds: ['shop-a', 'shop-b'],
     shopSummaries: [
       { id: 'shop-a', name: 'TUX Maadi', active: true, temporaryClosed: false },
-      { id: 'shop-b', name: 'TUX Zamalek', active: true, temporaryClosed: true },
+      { id: 'shop-b', name: 'TUX Zamalek', active: false, temporaryClosed: true },
     ],
   },
   csrfToken: 'a'.repeat(64),
@@ -71,7 +71,7 @@ for (const viewport of ADMIN_CORE_VIEWPORTS) {
       await expect(desktop).toBeVisible();
       if (viewport.name === 'tablet') {
         await expect(desktop.getByText('Home', { exact: true })).toBeVisible();
-        await expect(desktop.getByText('Settings', { exact: true })).toBeVisible();
+        await expect(desktop.getByText('Settings', { exact: true })).toHaveCount(0);
         const sidebarWidth = await desktop.evaluate(
           (element) => element.getBoundingClientRect().width,
         );
@@ -86,7 +86,7 @@ for (const viewport of ADMIN_CORE_VIEWPORTS) {
   });
 }
 
-test('OWNER sees authorized real shop names without Settings reads', async ({ page }) => {
+test('OWNER uses the sole authorized restaurant without Settings reads', async ({ page }) => {
   await mockSession(page);
   const settingsReads: string[] = [];
   await page.route('**/api/admin/settings?*', (route) => {
@@ -94,14 +94,9 @@ test('OWNER sees authorized real shop names without Settings reads', async ({ pa
     return route.fulfill({ status: 403, body: '{}' });
   });
   await page.goto('/');
-  const switcher = page.locator('.shop-switcher select');
-  await expect(switcher.locator('option[value="shop-a"]')).toHaveText('TUX Maadi');
-  await expect(switcher.locator('option[value="shop-b"]')).toHaveText(
-    'TUX Zamalek · Temporarily closed',
-  );
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
   expect(settingsReads).toEqual([]);
-  await switcher.selectOption('shop-b');
-  await expect(switcher).toHaveValue('shop-b');
 });
 
 test('restricted MANAGER uses the only active assigned shop and cannot see inactive or unauthorized shops', async ({
@@ -140,7 +135,14 @@ test('restricted MANAGER uses the only active assigned shop and cannot see inact
   await page.goto('/');
   const switcher = page.locator('.shop-switcher select');
   await expect(switcher).toHaveCount(0);
-  await expect(page.getByText('TUX Maadi', { exact: true })).toBeVisible();
+  const orderReads: string[] = [];
+  await page.route('**/api/admin/orders?*', (route) => {
+    orderReads.push(new URL(route.request().url()).searchParams.get('shopId') ?? '');
+    return route.fulfill({ status: 403, json: { error: 'test_fixture' } });
+  });
+  await page.goto('/orders');
+  await expect.poll(() => orderReads.length).toBeGreaterThan(0);
+  expect([...new Set(orderReads)]).toEqual(['shop-a']);
   await expect(page.getByText('TUX Zamalek', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Unauthorized Branch', { exact: false })).toHaveCount(0);
   expect(settingsReads).toEqual([]);
@@ -184,9 +186,7 @@ for (const scheme of ['light', 'dark'] as const) {
     ]) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/');
-      const shop = page.locator('.shop-switcher select');
-      await expect(shop.locator('option[value="shop-a"]')).toHaveText('TUX Maadi');
-      await expect(shop.locator('option[value="shop-b"]')).toContainText('TUX Zamalek');
+      await expect(page.locator('.shop-switcher select')).toHaveCount(0);
       await page.screenshot({
         path: `test-results/admin-stage1-shell-${scheme}-${viewport.name}.png`,
       });
@@ -201,7 +201,7 @@ test('200% page zoom keeps the Admin header and shop scope usable', async ({ pag
   await page.evaluate(() => {
     document.documentElement.style.zoom = '2';
   });
-  await expect(page.locator('.shop-switcher select')).toBeVisible();
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
@@ -269,18 +269,22 @@ test('Retired deep links are unavailable; WhatsApp remains operational', async (
   await expect(page.getByText('Planned capability')).toHaveCount(0);
 });
 
-test('P01 keeps shop selection in memory and rejects revoked assignment on reload', async ({
+test('P01 uses sole active restaurant and revalidates the authenticated assignment on reload', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockSession(page);
+  const homeReads: string[] = [];
+  await page.route('**/api/admin/reports?*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('view') === 'home')
+      homeReads.push(url.searchParams.get('shopId') ?? '');
+    return route.fulfill({ status: 403, json: { error: 'test_fixture' } });
+  });
   await page.goto('/');
-  const shop = page.locator('.shop-switcher select');
-  await shop.selectOption('shop-b');
-  await expect(shop).toHaveValue('shop-b');
-  await expect(page.getByRole('region', { name: 'Current business context' })).toContainText(
-    'TUX Zamalek',
-  );
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
+  await expect.poll(() => homeReads.includes('shop-a')).toBe(true);
+  expect(homeReads).not.toContain('shop-b');
   await page.screenshot({ path: 'test-results/p01-shop-selection-390.png' });
 
   // Shop selection is memory-only: reloading requires revalidating the
@@ -304,9 +308,14 @@ test('P01 keeps shop selection in memory and rejects revoked assignment on reloa
     }),
   );
   await page.reload();
-  await expect(page.getByRole('region', { name: 'Current business context' })).toContainText(
-    'TUX Maadi',
-  );
+  const orderReads: string[] = [];
+  await page.route('**/api/admin/orders?*', (route) => {
+    orderReads.push(new URL(route.request().url()).searchParams.get('shopId') ?? '');
+    return route.fulfill({ status: 403, json: { error: 'test_fixture' } });
+  });
+  await page.goto('/orders');
+  await expect.poll(() => orderReads.length).toBeGreaterThan(0);
+  expect([...new Set(orderReads)]).toEqual(['shop-a']);
   await expect(page.locator('.shop-switcher select')).toHaveCount(0);
   await expect(page.getByText('TUX Zamalek')).toHaveCount(0);
 });

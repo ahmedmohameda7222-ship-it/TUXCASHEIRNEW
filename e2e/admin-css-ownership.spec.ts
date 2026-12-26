@@ -42,7 +42,7 @@ async function computedStyles(page: Page) {
     const record = document.createElement('div');
     record.className = 'admin-record-list';
     const finance = document.createElement('section');
-    finance.className = 'tux-finance-position';
+    finance.className = 'tux-finance-balance';
     const card = document.createElement('article');
     card.className = 'admin-card';
     const cardGrid = document.createElement('div');
@@ -74,9 +74,9 @@ const coldRoutes = [
   '/staff',
   '/purchasing',
   '/finance/expenses',
-  '/finance/settlements',
+  '/finance/reconciliation',
   '/finance/end-day',
-  '/settings/shop',
+  '/',
 ] as const;
 
 for (const width of [390, 1440]) {

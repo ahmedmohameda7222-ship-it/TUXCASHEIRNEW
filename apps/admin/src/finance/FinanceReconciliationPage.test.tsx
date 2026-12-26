@@ -1,122 +1,90 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-
-import { FinanceReconciliationFacts } from './FinanceReconciliationPage';
-
-describe('read-only Finance reconciliation', () => {
-  it('does not substitute zero or guessed physical count for an open day', () => {
+import type { DailyCloseDay } from '@tux/admin-contracts';
+import { DailyCashFacts, varianceValue } from './FinanceReconciliationPage';
+import { rangeForPeriod, cairoToday } from './financeDates';
+const day: DailyCloseDay = {
+  businessDayId: 'day',
+  businessDayStatus: 'CLOSED',
+  startedAt: '2026-10-25T06:00:00Z',
+  endedAt: '2026-10-25T19:00:00Z',
+  localDate: '2026-10-25',
+  orderCount: 2,
+  paidOrderCount: 2,
+  grossPaymentsMinor: 12000,
+  postedRefundsMinor: 0,
+  netSalesMinor: 12000,
+  paymentMethods: [],
+  cashExpectedMinor: 12000,
+  cashActualMinor: 11650,
+  cashVarianceMinor: -350,
+  financialFinalized: true,
+  reconciliation: {
+    countedAt: '2026-10-25T19:00:00Z',
+    lines: [
+      {
+        paymentMethodId: 'cash',
+        label: 'Cash',
+        logicType: 'CASH',
+        expectedMinor: 12000,
+        actualMinor: 11650,
+        varianceMinor: -350,
+        reason: 'Short count',
+      },
+    ],
+  },
+};
+describe('read-only Daily Close', () => {
+  it('does not present a stale physical count on an open day', () => {
     const html = renderToStaticMarkup(
-      <FinanceReconciliationFacts
-        facts={{
-          businessDayStatus: 'OPEN',
-          paymentBreakdown: { Cash: 10000 },
-          cashierReconciliations: [],
-        }}
-      />,
+      <DailyCashFacts day={{ ...day, businessDayStatus: 'OPEN' }} />,
     );
-    expect(html).toContain('Awaiting Operations count');
-    expect(html).toContain('Not available');
-    expect(html).not.toContain('Actual: 0.00');
-    expect(html).not.toContain('Close Business Day');
+    expect(html).toContain('Not counted');
+    expect(html).not.toContain('EGP 116.50');
+    expect(html).not.toContain('Short count');
     expect(html).not.toContain('<button');
   });
-
-  it('shows immutable Operations counts by payment-method ID, never substitutes recorded payments', () => {
-    const html = renderToStaticMarkup(
-      <FinanceReconciliationFacts
-        facts={{
-          businessDayStatus: 'CLOSED',
-          paymentBreakdown: { Cash: 10000 },
-          cashierReconciliations: [],
-          operationsReconciliation: {
-            countedAt: '2026-10-25T19:00:00Z',
-            lines: [
-              {
-                paymentMethodId: 'cash-method',
-                label: 'Cash',
-                logicType: 'CASH',
-                expectedMinor: 12000,
-                actualMinor: 11650,
-                varianceMinor: -350,
-                reason: 'Short count',
-              },
-              {
-                paymentMethodId: 'card-method',
-                label: 'Card',
-                logicType: 'CARD',
-                expectedMinor: 0,
-                actualMinor: 0,
-                varianceMinor: 0,
-                reason: null,
-              },
-            ],
-          },
-        }}
-      />,
-    );
-    expect(html).toContain('Operations physical close');
-    expect(html).toContain('EGP 120.00');
-    expect(html).toContain('EGP 116.50');
-    expect(html).toContain('EGP -3.50');
-    expect(html).toContain('Short count');
-    expect(html).toContain('EGP 0.00');
-    expect(html).toContain('Recorded payments by method');
-    expect(html).not.toContain('Physical actual: Not available');
+  it('shows immutable recorded count and its reason', () => {
+    const html = renderToStaticMarkup(<DailyCashFacts day={day} />);
+    for (const value of ['EGP 120.00', 'EGP 116.50', 'EGP -3.50', 'Short count'])
+      expect(html).toContain(value);
     expect(html).not.toContain('<button');
   });
-
-  it('does not present a physical count on an open day even if a stale count is supplied', () => {
+  it('keeps missing cash figures unavailable, not zero', () => {
     const html = renderToStaticMarkup(
-      <FinanceReconciliationFacts
-        facts={{
-          businessDayStatus: 'OPEN',
-          paymentBreakdown: { Cash: 10000 },
-          cashierReconciliations: [],
-          operationsReconciliation: {
-            countedAt: '2026-10-25T19:00:00Z',
-            lines: [
-              {
-                paymentMethodId: 'cash-method',
-                label: 'Cash',
-                logicType: 'CASH',
-                expectedMinor: 90000,
-                actualMinor: 90000,
-                varianceMinor: 0,
-                reason: null,
-              },
-            ],
-          },
+      <DailyCashFacts
+        day={{
+          ...day,
+          cashExpectedMinor: null,
+          cashActualMinor: null,
+          cashVarianceMinor: null,
+          reconciliation: null,
         }}
       />,
     );
-    expect(html).toContain('Awaiting Operations count');
-    expect(html).not.toContain('EGP 900.00');
+    expect(html.match(/Not counted/g)).toHaveLength(3);
+    expect(html).not.toContain('EGP 0.00');
   });
-
-  it('displays existing posted cashier variances without mislabeling payment totals as actuals', () => {
-    const html = renderToStaticMarkup(
-      <FinanceReconciliationFacts
-        facts={{
-          businessDayStatus: 'CLOSED',
-          paymentBreakdown: { Cash: 10000, Card: 5000 },
-          cashierReconciliations: [
-            {
-              cashierWorkerId: 'cashier-1',
-              expectedMinor: 10000,
-              actualMinor: 9800,
-              varianceMinor: -200,
-              reason: 'Short count',
-              postedAt: '2026-10-25T19:00:00.000Z',
-            },
-          ],
-        }}
-      />,
-    );
-    expect(html).toContain('Finance-posted cashier reconciliation');
-    expect(html).toContain('EGP -2.00');
-    expect(html).toContain('Short count');
-    expect(html).toContain('Card');
-    expect(html).toContain('Not available');
-    expect(html).not.toContain('Record count');
+  it('distinguishes no recorded closes from a missing response and a real balanced close', () => {
+    expect(varianceValue(undefined, 'signedMinor')).toBeNull();
+    expect(
+      varianceValue(
+        { count: 0, signedMinor: 0, shortfallMinor: 0, surplusMinor: 0 },
+        'signedMinor',
+      ),
+    ).toBe('Not counted');
+    expect(
+      varianceValue(
+        { count: 1, signedMinor: 0, shortfallMinor: 0, surplusMinor: 0 },
+        'signedMinor',
+      ),
+    ).toBe('EGP 0.00');
+  });
+  it('starts Egyptian week on Sunday and observes Cairo midnight', () => {
+    expect(rangeForPeriod('week', '2026-12-26')).toEqual({
+      startDate: '2026-12-20',
+      endDate: '2026-12-26',
+    });
+    expect(cairoToday(new Date('2026-12-26T22:30:00Z'))).toBe('2026-12-27');
   });
 });

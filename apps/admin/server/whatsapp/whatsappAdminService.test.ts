@@ -16,7 +16,7 @@ function principal(permissions: AdminSessionPrincipal['permissions']): AdminSess
   return {
     employeeId: EMPLOYEE,
     businessId: '44444444-4442-4444-8444-444444444444',
-    role: 'MANAGER',
+    role: 'OWNER',
     permissions,
     shopIds: [SHOP],
   };
@@ -206,8 +206,73 @@ describe('whatsappAdminService', () => {
         command,
         principal(['whatsapp.view', 'whatsapp.manage']),
       ),
-    ).resolves.toEqual({ ok: false, code: 'template_not_approved' });
+    ).resolves.toEqual({ ok: false, code: 'whatsapp_manual_only' });
     expect(deps.mutate).not.toHaveBeenCalled();
+  });
+
+  it('rejects manager writes even if legacy permissions include whatsapp.manage', async () => {
+    const deps = dependencies();
+    const manager = {
+      ...principal(['whatsapp.view', 'whatsapp.manage']),
+      role: 'MANAGER' as const,
+    };
+    await expect(
+      createWhatsAppAdminService(deps).mutate(
+        {
+          type: 'preferences.update',
+          shopId: SHOP,
+          commandId: 'legacy',
+          expectedVersion: 1,
+          payload: { automationEnabled: true },
+        },
+        manager,
+      ),
+    ).rejects.toMatchObject({ code: 'permission_forbidden' });
+    expect(deps.mutate).not.toHaveBeenCalled();
+  });
+
+  it('never reports old channel health as current', async () => {
+    const client = {
+      select: vi.fn(async (table: string) =>
+        table === 'whatsapp_admin_preferences'
+          ? [
+              {
+                verified_channel_id: OTHER_SHOP,
+                webhook_health: 'HEALTHY',
+                last_webhook_at: '2026-12-26T00:00:00Z',
+              },
+            ]
+          : [{ id: SHOP }],
+      ),
+    } as unknown as AdminSupabaseClient;
+    await expect(
+      createSupabaseWhatsAppAdminDependencies(client).health(SHOP, principal([]).businessId),
+    ).resolves.toMatchObject({ configured: true, state: 'UNKNOWN', lastWebhookAt: null });
+  });
+
+  it('uses stable compound cursors for tied and null conversation timestamps', async () => {
+    const third = '53333333-3333-4333-8333-333333333333';
+    const rows = [
+      { id: SHOP, last_message_at: '2026-12-26T00:00:00Z' },
+      { id: OTHER_SHOP, last_message_at: '2026-12-26T00:00:00Z' },
+      { id: third, last_message_at: null },
+    ];
+    const select = vi.fn(async (table: string, query: URLSearchParams) => {
+      expect(table).toBe('whatsapp_conversations');
+      expect(query.get('shop_id')).toBe(`eq.${SHOP}`);
+      return rows;
+    });
+    const deps = createSupabaseWhatsAppAdminDependencies({
+      select,
+    } as unknown as AdminSupabaseClient);
+    const page = await deps.conversations(SHOP, null, 2);
+    expect(page.nextCursor).not.toBeNull();
+    await deps.conversations(SHOP, page.nextCursor, 2);
+    expect(select.mock.calls[1]?.[1].get('or')).toContain('id.lt.' + OTHER_SHOP);
+    expect(select.mock.calls[1]?.[1].get('or')).toContain('last_message_at.is.null');
+    await expect(deps.conversations(SHOP, 'not-a-cursor', 2)).rejects.toThrow(
+      'invalid_whatsapp_cursor',
+    );
   });
 
   it('passes CAS results through without returning provider credentials', async () => {

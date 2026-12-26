@@ -34,10 +34,8 @@ describe('Plan 2 final P2 review regressions', () => {
     expect(page).toContain('expectedVersion: tab.version');
   });
 
-  it('captures the reason-code CAS version when the editable form is initialized', () => {
-    const reasons = source('../settings/ReasonCodesPage.tsx');
-
-    expect(reasons).toMatch(/useState\(reason\.version\)/);
-    expect(reasons).toMatch(/expectedVersion:\s*expectedVersion/);
+  it('retains the trusted reason-code CAS contract after retiring Settings editor', () => {
+    const contracts = source('../../../../packages/admin-contracts/src/settings.ts');
+    expect(contracts).toContain('expectedVersion: number | null');
   });
 });

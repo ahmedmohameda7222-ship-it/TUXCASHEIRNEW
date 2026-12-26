@@ -98,6 +98,15 @@ function dependencies(options?: { readonly knownChannel?: boolean }) {
     resolveOutboundChannel: vi.fn(),
   };
   const materializer = {
+    materializeStatus: vi.fn(async (input: unknown) => {
+      void input;
+    }),
+    materializeEcho: vi.fn(async (input: unknown) => {
+      void input;
+    }),
+    recordWebhookActivity: vi.fn(async (input: unknown) => {
+      void input;
+    }),
     materializeInbound: vi.fn(async () => {
       events.push('materialize');
     }),
@@ -513,5 +522,115 @@ describe('readRawBody', () => {
     const request = Readable.from([Buffer.alloc(1_048_577)]) as unknown as IncomingMessage;
 
     await expect(readRawBody(request)).rejects.toThrow('WHATSAPP_WEBHOOK_BODY_TOO_LARGE');
+  });
+});
+
+describe('signed Meta delivery and Business-app echo webhooks', () => {
+  const change = (field: string, value: Record<string, unknown>) => ({
+    object: 'whatsapp_business_account',
+    entry: [
+      {
+        id: 'waba-1',
+        changes: [
+          {
+            field,
+            value: {
+              metadata: {
+                phone_number_id: 'provider-phone-1',
+                display_phone_number: '201012345678',
+              },
+              ...value,
+            },
+          },
+        ],
+      },
+    ],
+  });
+  it('processes a status-only batch and records verified channel activity, not inbound messages', async () => {
+    const deps = dependencies();
+    const result = await post(
+      change('messages', {
+        statuses: [
+          { id: 'wamid.outbound', status: 'read', timestamp: '1788375600' },
+          {
+            id: 'wamid.error',
+            status: 'failed',
+            timestamp: '1788375600',
+            errors: [{ code: 131026, message: 'sensitive provider text' }],
+          },
+        ],
+      }),
+      deps,
+    );
+    expect(result.status).toBe(200);
+    expect(deps.materializer.materializeStatus).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        shopId,
+        providerMessageId: 'wamid.outbound',
+        status: 'READ',
+        failureCode: null,
+      }),
+    );
+    expect(deps.materializer.materializeStatus).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        shopId,
+        providerMessageId: 'wamid.error',
+        status: 'FAILED',
+        failureCode: '131026',
+      }),
+    );
+    expect(JSON.stringify(deps.materializer.materializeStatus.mock.calls)).not.toContain(
+      'sensitive provider text',
+    );
+    expect(deps.materializer.materializeInbound).not.toHaveBeenCalled();
+    expect(deps.materializer.recordWebhookActivity).toHaveBeenCalledWith({
+      shopId,
+      channelId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    });
+  });
+  it('uses the echo recipient as conversation phone, never the business sender, never an inbound', async () => {
+    const deps = dependencies();
+    const result = await post(
+      change('smb_message_echoes', {
+        message_echoes: [
+          {
+            from: '201012345678',
+            to: '201155512345',
+            id: 'wamid.echo',
+            timestamp: '1788375600',
+            type: 'text',
+            text: { body: 'Manual app reply' },
+          },
+        ],
+      }),
+      deps,
+    );
+    expect(result.status).toBe(200);
+    expect(deps.materializer.materializeEcho).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shopId,
+        providerMessageId: 'wamid.echo',
+        normalizedPhone: '01155512345',
+        text: 'Manual app reply',
+        kind: 'TEXT',
+      }),
+    );
+    expect(deps.materializer.materializeInbound).not.toHaveBeenCalled();
+  });
+  it('must not treat unknown or unsigned channels as verified', async () => {
+    for (const knownChannel of [false, true]) {
+      const deps = dependencies({ knownChannel });
+      await post(
+        change('messages', {
+          statuses: [{ id: 'wamid.test', status: 'sent', timestamp: '1788375600' }],
+        }),
+        deps,
+        knownChannel ? null : undefined,
+      );
+      expect(deps.materializer.materializeStatus).not.toHaveBeenCalled();
+      expect(deps.materializer.recordWebhookActivity).not.toHaveBeenCalled();
+    }
   });
 });

@@ -147,6 +147,7 @@ function createDependencies() {
     })),
     attachProviderMessage: vi.fn(async () => undefined),
     failOutboundIntent: vi.fn(async () => undefined),
+    markConversationRead: vi.fn(async () => undefined),
     setConversationState: vi.fn(async () => undefined),
     linkOrderAuthorized: vi.fn(async () => undefined),
     resolveContactTarget: vi.fn(async (): Promise<WhatsAppContactTarget | null> => ({
@@ -192,6 +193,7 @@ function createDependencies() {
   };
   const resolveDeviceAuthority = vi.fn(async () => ({ shopId, deviceId }));
   const factory: WhatsAppOperationsDependencyFactory = {
+    allowPaidTemplates: true,
     createRepository: vi.fn(() => repository as unknown as WhatsAppOperationsRepository),
     createChannelResolver: vi.fn(() => channelResolver),
     createProviderGateway: vi.fn(() => providerGateway),
@@ -472,6 +474,26 @@ describe('handleWhatsAppOperations', () => {
     expect(deps.factory.createProviderGateway).not.toHaveBeenCalled();
   });
 
+  it('acknowledges local unread only at the presented version without contacting Meta', async () => {
+    const deps = createDependencies();
+    const result = await execute(
+      request({ body: { action: 'MARK_READ', conversationId, readVersion: 3 } }),
+      deps.factory,
+    );
+    expect(result.status()).toBe(200);
+    expect(deps.repository.markConversationRead).toHaveBeenCalledWith({
+      shopId,
+      conversationId,
+      readVersion: 3,
+    });
+    expect(deps.factory.createProviderGateway).not.toHaveBeenCalled();
+    const invalid = await execute(
+      request({ body: { action: 'MARK_READ', conversationId, readVersion: -1 } }),
+      deps.factory,
+    );
+    expect(invalid.status()).toBe(400);
+  });
+
   it.each([
     [
       'MARK_UNREAD',
@@ -622,6 +644,28 @@ describe('Task 8D messaging policy authority', () => {
         config: { storefrontUrl: 'https://menu.tux.example', storeLocation: null },
       },
     });
+  });
+
+  it('blocks paid template sends in the manual-only production configuration', async () => {
+    const deps = createDependencies();
+    const result = await execute(
+      request({
+        body: {
+          action: 'SEND_TEMPLATE',
+          businessDayId,
+          workerId,
+          normalizedPhone: '01012345678',
+          displayPhone: '+201012345678',
+          templateId,
+          outboundIntentKey: 'blocked-template',
+        },
+      }),
+      { ...deps.factory, allowPaidTemplates: false },
+    );
+    expect(result.status()).toBe(409);
+    expect(result.json()).toEqual({ error: 'whatsapp_paid_templates_disabled' });
+    expect(deps.repository.claimTemplateIntent).not.toHaveBeenCalled();
+    expect(deps.providerGateway.sendMessage).not.toHaveBeenCalled();
   });
 
   it('SEND_TEMPLATE uses only a TUX template id and server-owned provider template metadata', async () => {

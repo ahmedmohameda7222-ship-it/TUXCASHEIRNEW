@@ -5,7 +5,6 @@ import { bootstrapDeviceWithWorkerPin } from './workerPinBootstrap';
 import { VercelBrowserRemoteGateway } from '../apps/operations/src/app/browserRemote';
 
 const SHOP_A = '10000000-0000-4000-8000-000000000001';
-const SHOP_B = '10000000-0000-4000-8000-000000000002';
 const DEVICE = '20000000-0000-4000-8000-000000000001';
 const SECRET = 'test-long-term-multishop-bootstrap-signing-secret';
 
@@ -47,8 +46,8 @@ afterEach(() => {
   delete process.env['TUX_BOOTSTRAP_HMAC_SECRET'];
 });
 
-describe('shop-explicit first-browser bootstrap', () => {
-  it('forwards and cryptographically binds the selected shop in v2 trusted proof', async () => {
+describe('sole restaurant PIN bootstrap with legacy signed request compatibility', () => {
+  it('cryptographically binds legacy shop IDs in v2 trusted proof', async () => {
     const upstream = vi.fn().mockResolvedValue(new Response('', { status: 401 }));
     vi.stubGlobal('fetch', upstream);
     await bootstrapDeviceWithWorkerPin(request(SHOP_A), response());
@@ -90,12 +89,12 @@ describe('shop-explicit first-browser bootstrap', () => {
       localStorage: { getItem: () => DEVICE, setItem: vi.fn() },
     });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 409 })));
-    await expect(new VercelBrowserRemoteGateway().bootstrap('1234', SHOP_A)).rejects.toThrow(
+    await expect(new VercelBrowserRemoteGateway().bootstrap('1234')).rejects.toThrow(
       'This PIN is already assigned to another worker in this shop.',
     );
   });
 
-  it('sends the shop selected by the operator from the browser', async () => {
+  it('sends only PIN and stable device identity, never a selected shop', async () => {
     vi.stubGlobal('window', {
       location: { hostname: 'ops.example', origin: 'https://ops.example' },
       localStorage: { getItem: () => DEVICE, setItem: vi.fn() },
@@ -107,9 +106,10 @@ describe('shop-explicit first-browser bootstrap', () => {
       }),
     );
     vi.stubGlobal('fetch', upstream);
-    await expect(new VercelBrowserRemoteGateway().bootstrap('1234', SHOP_B)).rejects.toThrow();
+    await expect(new VercelBrowserRemoteGateway().bootstrap('1234')).rejects.toThrow();
     const init = upstream.mock.calls[0]?.[1] as RequestInit;
     const body = JSON.parse(String(init.body)) as Record<string, string>;
-    expect(body.shopId).toBe(SHOP_B);
+    expect(body.shopId).toBeUndefined();
+    expect(body.deviceId).toBe(DEVICE);
   });
 });

@@ -66,7 +66,7 @@ export function ZoneEditor({
             }}
             required
             disabled={pending}
-            placeholder="e.g. Zahraa El Maadi"
+            placeholder="Area name"
           />
         </label>
         <label className="admin-field">

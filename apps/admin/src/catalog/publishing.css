@@ -168,3 +168,13 @@
     padding: 18px;
   }
 }
+.admin-publish-field-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.admin-publish-field-change span {
+  color: var(--tux-text-secondary);
+}

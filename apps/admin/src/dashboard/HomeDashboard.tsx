@@ -1,504 +1,408 @@
 import { useQuery } from '@tanstack/react-query';
+import type { AdminHomeSnapshot } from '@tux/admin-contracts';
+import { ChevronRight, RefreshCw } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
-
-import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
+import { EmptyState, ErrorState } from '../components/feedback/AdminStates';
 import { PageScaffold } from '../components/layout/PageScaffold';
+import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
+import { ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { formatEgp } from '../finance/money';
 import { adminFetch } from '../lib/adminApi';
-import { useReports, type ReportFilters } from '../reports/useReports';
-import { activeShopIds, useShopScope } from '../shops/ShopScopeProvider';
-
-import { OwnerSummaryCard } from './OwnerSummaryCard';
-import { TargetsPanel } from './TargetsPanel';
-import { cairoReportDay, priorReportDay, trendMatchesPeriod } from './reportDates';
+import { useShopScope } from '../shops/ShopScopeProvider';
+import { RestaurantControl } from './RestaurantControl';
 import './homeDashboard.css';
 
-type HomeMetrics = {
-  ok: true;
-  netSalesMinor: number;
-  orderCount: number;
-  averageOrderMinor: number | null;
-  estimatedOperatingProfitMinor: number | null;
-  lowStockCount: number | null;
-  outOfStockCount: number | null;
-  failedOnlineOrderCount: number;
-  staffOnShiftCount: number | null;
-  salesTrend: readonly { date: string; netSalesMinor: number }[];
-  topProducts: readonly { name: string; quantity: number; recordedSalesMinor: number }[];
-  sourceMix: readonly { source: string; orderCount: number }[];
-  shopComparison: readonly { shopName: string; orderCount: number; netSalesMinor: number }[];
-};
+const amount = (value: number | null) => (value === null ? 'Unavailable' : formatEgp(value));
+const count = (value: number | null) =>
+  value === null ? 'Unavailable' : value.toLocaleString('en-EG');
+const dateLabel = (date: string) =>
+  new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Africa/Cairo',
+  });
+const timeLabel = (date: string) =>
+  new Date(date).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Africa/Cairo',
+  });
 
-function valueOf(value: number | null | undefined, money = false): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 'Unavailable';
-  return money ? formatEgp(value) : value.toLocaleString('en-EG');
-}
-
-function MetricCard({
+function Fact({
   label,
   value,
-  money = false,
-  description,
+  href,
+  primary = false,
 }: {
   label: string;
-  value: number | null | undefined;
-  money?: boolean;
-  description: string;
+  value: ReactNode;
+  href?: string | undefined;
+  primary?: boolean;
 }) {
-  const available = typeof value === 'number' && Number.isFinite(value);
+  const content = (
+    <>
+      <span>{label}</span>
+      <strong>{value}</strong>
+      {href ? <ChevronRight size={16} aria-hidden="true" /> : null}
+    </>
+  );
+  return href ? (
+    <Link className={`tux-home-fact${primary ? ' tux-home-fact--primary' : ''}`} href={href}>
+      {content}
+    </Link>
+  ) : (
+    <div className={`tux-home-fact${primary ? ' tux-home-fact--primary' : ''}`}>{content}</div>
+  );
+}
+function AttentionRow({
+  label,
+  value,
+  href,
+  critical = false,
+}: {
+  label: string;
+  value: number;
+  href: string;
+  critical?: boolean;
+}) {
   return (
-    <div className={available ? 'tux-home-kpi' : 'tux-home-kpi is-unavailable'}>
-      <dt>{label}</dt>
-      <dd>{valueOf(value, money)}</dd>
-      <span>{available && value === 0 ? 'No recorded activity' : description}</span>
-    </div>
+    <Link className="tux-home-attention-row" href={href}>
+      <span>{label}</span>
+      <strong data-tone={critical ? 'critical' : 'warning'}>{count(value)}</strong>
+      <ChevronRight size={18} aria-hidden="true" />
+    </Link>
   );
 }
 
 export function HomeDashboard() {
   const { principal, scope } = useShopScope();
-  const activeIds = activeShopIds(principal);
-  const shopId = scope.kind === 'shop' ? scope.shopId : activeIds[0];
-  const isAllShops = scope.kind === 'all-shops';
-  const permissions = principal.permissions;
-  const canReport = permissions.includes('reports.view');
-  const canFinance = permissions.includes('finance.view');
-  const canInventory = permissions.includes('inventory.view');
-  const canStaff = permissions.includes('staff.view');
-  const canDelivery = permissions.includes('delivery.view');
-  const canCatalog = permissions.includes('catalog.view');
-  const canOrders = permissions.includes('orders.view');
-  const ownerView = principal.role === 'OWNER' || principal.role === 'ADMIN';
-  const canShowAll = ownerView;
-  const scopeIds = isAllShops && canShowAll ? activeIds : shopId ? [shopId] : [];
-  const selectedShop = principal.shopSummaries?.find(
-    (shop) => shop.id === shopId && principal.shopIds.includes(shop.id),
-  );
-  const contextName = isAllShops
-    ? 'All authorized shops'
-    : (selectedShop?.name ?? 'Shop unavailable');
-  const operationalStatus = isAllShops
-    ? 'Aggregated view · select a shop for shop-specific actions'
-    : selectedShop?.active === false
-      ? 'Inactive'
-      : selectedShop?.temporaryClosed === true
-        ? 'Temporarily closed'
-        : selectedShop?.active === true
-          ? 'Active · not marked temporarily closed'
-          : 'Operational status unavailable';
-  const today = cairoReportDay(new Date());
-  const fromWeek = priorReportDay(today, 6);
-  const filters: ReportFilters = {
-    area: 'sales',
-    fromDate: today,
-    toDate: today,
-    source: null,
-    shopIds: scopeIds,
-    comparePrevious: false,
-    offset: 0,
-  };
-  const reports = useReports(canReport ? shopId : undefined, filters, false, canReport);
-  const readDashboard = (from: string, to: string) => {
-    const params = new URLSearchParams({ shopId: shopId!, view: 'dashboard', from, to });
-    for (const id of scopeIds) params.append('reportShopId', id);
-    return adminFetch<HomeMetrics>(`/api/admin/reports?${params}`);
-  };
-  const todayMetrics = useQuery({
-    queryKey: ['admin', 'home', principal.employeeId, scopeIds, today],
+  const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
+  const canReport = principal.permissions.includes('reports.view');
+  const canFinance = principal.permissions.includes('finance.view');
+  const canOrders = principal.permissions.includes('orders.view');
+  const canInventory = principal.permissions.includes('inventory.view');
+  const canStaff = principal.permissions.includes('staff.view');
+  const canRestaurant = Boolean(shopId && principal.permissions.includes('settings.manage'));
+  const [restaurantOpen, setRestaurantOpen] = useState(false);
+  const [restaurantDirty, setRestaurantDirty] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  useEffect(() => {
+    setRestaurantOpen(false);
+    setRestaurantDirty(false);
+    setConfirmClose(false);
+  }, [shopId]);
+  const query = useQuery({
+    queryKey: ['admin', 'home', 'snapshot', principal.businessId, principal.employeeId, shopId],
     enabled: Boolean(shopId && canReport),
-    queryFn: () => readDashboard(today, today),
-  });
-  const weekMetrics = useQuery({
-    queryKey: ['admin', 'home', 'week', principal.employeeId, scopeIds, fromWeek, today],
-    enabled: Boolean(shopId && canReport),
-    queryFn: () => readDashboard(fromWeek, today),
-  });
-  const stockMetrics = useQuery({
-    queryKey: ['admin', 'home', 'stock-alerts', principal.employeeId, scopeIds],
-    enabled: Boolean(shopId && canInventory && canReport),
-    refetchInterval: 15_000,
-    refetchIntervalInBackground: false,
-    queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ shopId: shopId!, view: 'stock-alerts' });
-      for (const id of scopeIds) params.append('reportShopId', id);
-      return adminFetch<{ ok: true; lowStockCount: number | null; outOfStockCount: number | null }>(
-        `/api/admin/reports?${params}`,
+    queryFn: async ({ signal }) => {
+      const data = await adminFetch<AdminHomeSnapshot>(
+        `/api/admin/reports?view=home&shopId=${encodeURIComponent(shopId!)}`,
         { signal },
       );
+      if (data.ok !== true || data.shopId !== shopId) throw new Error('home_scope_mismatch');
+      return data;
     },
+    refetchInterval: 20_000,
+    refetchIntervalInBackground: false,
   });
-  const current = todayMetrics.data;
-  const historic = weekMetrics.data;
-  const trendValid = historic ? trendMatchesPeriod(historic.salesTrend, fromWeek, today) : true;
-  const trendMax = Math.max(
-    1,
-    ...(historic?.salesTrend ?? []).map((point) => Math.max(0, point.netSalesMinor)),
+  const data = query.data;
+  const financeLink =
+    data?.day && canFinance
+      ? `/finance/reconciliation?${new URLSearchParams({ businessDayId: data.day.id, date: data.day.date })}`
+      : undefined;
+  const previousOpen = Boolean(
+    canFinance && data?.day?.status === 'OPEN' && data.day.date < data.today,
   );
-  const exceptionSignals = [
-    {
-      label: 'Failed online orders',
-      count: current?.failedOnlineOrderCount,
-      href: canOrders
-        ? `/orders?view=online-requests&status=REJECTED&date=${encodeURIComponent(today)}`
-        : null,
-    },
-    ...(canInventory
-      ? [
-          {
-            label: 'Out-of-stock items',
-            count: stockMetrics.data?.outOfStockCount,
-            href: '/inventory?stock=out',
-          },
-          {
-            label: 'Low-stock items',
-            count: stockMetrics.data?.lowStockCount,
-            href: '/inventory?stock=low',
-          },
-        ]
-      : []),
-  ];
-  const knownSignals = exceptionSignals.filter(
-    (item) => typeof item.count === 'number' && Number.isFinite(item.count),
+  const alerts = data
+    ? [
+        ...(canOrders
+          ? [
+              {
+                label: 'Online orders waiting',
+                value: data.pendingOnlineCount,
+                href: '/orders?view=online-requests&status=PENDING',
+              },
+            ]
+          : []),
+        ...(canInventory
+          ? [
+              {
+                label: 'Out of stock',
+                value: data.outOfStockCount,
+                href: '/inventory?stock=out',
+                critical: true,
+              },
+              { label: 'Low stock', value: data.lowStockCount, href: '/inventory?stock=low' },
+            ]
+          : []),
+      ]
+    : [];
+  const actionable = alerts.filter(
+    (a): a is typeof a & { value: number } => a.value !== null && a.value > 0,
   );
-  const exceptions = knownSignals.filter((item) => (item.count ?? 0) > 0);
-  const shortcuts = [
-    { label: 'Review orders', href: '/orders', permitted: canOrders },
-    { label: 'Inspect inventory', href: '/inventory', permitted: canInventory },
-    { label: 'Open reports', href: '/reports', permitted: canReport },
-    { label: 'Cash reconciliation', href: '/finance/end-day', permitted: canFinance },
-    { label: 'Delivery zones', href: '/delivery', permitted: canDelivery },
-    { label: 'Staff overview', href: '/staff', permitted: canStaff },
-  ].filter((action) => action.permitted);
-
+  const unknown = alerts.some((a) => a.value === null);
   return (
     <PageScaffold
-      eyebrow="TUX Precision · Management"
       title="Home"
-      description={
-        ownerView
-          ? 'A decision-focused view of recorded business activity and the areas that need review.'
-          : 'Recorded activity and the operational workspaces authorized for your role.'
+      className="tux-home-page"
+      primaryAction={
+        data ? (
+          <div className="tux-home-freshness">
+            <span role="status">
+              {query.isError
+                ? 'Update failed · last known'
+                : query.isFetching
+                  ? 'Updating…'
+                  : 'Updated'}{' '}
+              {timeLabel(data.asOf)}
+            </span>
+            <button
+              type="button"
+              className="admin-secondary-button tux-home-refresh"
+              aria-label="Refresh Home"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw size={17} aria-hidden="true" />
+            </button>
+          </div>
+        ) : undefined
       }
     >
-      <div className="tux-home-layout">
-        <section className="tux-home-context" aria-label="Current business context">
-          <div>
-            <span className="tux-home-eyebrow">
-              {ownerView ? 'Business overview' : 'Shop overview'}
-            </span>
-            <h2>{contextName}</h2>
-            <p>{operationalStatus}</p>
-          </div>
-          <div className="tux-home-context__meta">
-            <span>
-              {principal.role === 'OWNER'
-                ? 'Owner'
-                : principal.role === 'ADMIN'
-                  ? 'Administrator'
-                  : principal.role === 'MANAGER'
-                    ? 'Manager'
-                    : 'Staff'}
-            </span>
-            <span>Business date · {today} (Cairo)</span>
-          </div>
-        </section>
-
-        {canReport && shopId ? (
-          <>
-            {todayMetrics.isPending ? (
-              <div className="tux-home-pending" aria-busy="true">
-                <LoadingState title="Loading today's recorded activity" />
-                <div className="tux-home-kpis" aria-hidden="true">
-                  {[1, 2, 3].map((item) => (
-                    <div key={item} className="tux-home-kpi tux-home-kpi--skeleton" />
-                  ))}
-                </div>
-              </div>
-            ) : todayMetrics.isError ? (
+      <ResponsiveMasterDetail
+        className="home-restaurant"
+        listLabel="Home"
+        detailLabel="Restaurant"
+        backHref="/"
+        detailActive={restaurantOpen && canRestaurant}
+        onClosePanel={() => (restaurantDirty ? setConfirmClose(true) : setRestaurantOpen(false))}
+        detail={
+          restaurantOpen && canRestaurant && shopId ? (
+            <RestaurantControl key={shopId} shopId={shopId} onDirtyChange={setRestaurantDirty} />
+          ) : null
+        }
+        list={
+          <div className="tux-home-layout">
+            {!shopId ? (
+              <EmptyState
+                title="Restaurant unavailable"
+                description="Your restaurant configuration is unavailable."
+              />
+            ) : !canReport ? (
+              <EmptyState title="Home data is not available for this role" />
+            ) : !data && query.isError ? (
               <ErrorState
-                title="Current dashboard data is unavailable"
-                description="No sales or exception values can be confirmed right now. Previously recorded data has not been changed."
+                title="Home data is unavailable"
+                description="No amounts or stock values can be confirmed."
                 action={
                   <button
                     type="button"
                     className="admin-secondary-button"
-                    onClick={() => void todayMetrics.refetch()}
+                    onClick={() => void query.refetch()}
                   >
-                    Retry dashboard
+                    Retry
                   </button>
                 }
               />
-            ) : current ? (
+            ) : !data ? (
+              <section
+                className="tux-home-card tux-home-loading"
+                aria-busy="true"
+                aria-label="Loading Home"
+              >
+                <h2>Sales today</h2>
+                <p role="status">Loading today's activity…</p>
+                <div className="tux-home-facts" aria-hidden="true">
+                  <div className="tux-home-skeleton" />
+                  <div className="tux-home-skeleton" />
+                  <div className="tux-home-skeleton" />
+                </div>
+              </section>
+            ) : (
               <>
-                <section className="tux-home-priorities" aria-label="Needs attention">
-                  <div className="tux-home-section-heading">
+                <section className="tux-home-card tux-home-sales" aria-label="Sales today">
+                  <div className="tux-home-heading">
                     <div>
-                      <span className="tux-home-eyebrow">Operational exceptions · today</span>
-                      <h2>Needs attention</h2>
+                      <h2>
+                        {data.day && data.day.date !== data.today
+                          ? 'Current business day'
+                          : 'Sales today'}
+                      </h2>
+                      <p>{dateLabel(data.day?.date ?? data.today)}</p>
                     </div>
-                    <span className="tux-home-date">As recorded for {today}</span>
+                    <span className="tux-home-day" data-state={data.day?.status ?? 'NONE'}>
+                      {data.day?.status === 'OPEN'
+                        ? 'Open'
+                        : data.day?.status === 'CLOSED'
+                          ? 'Closed'
+                          : 'No day open'}
+                    </span>
                   </div>
-                  {canInventory && stockMetrics.isError ? (
-                    <p className="tux-home-calm" role="status">
-                      Stock alerts could not refresh. Open Inventory to verify current stock.
+                  {!data.day ? <p className="tux-home-status">No business day open today</p> : null}
+                  {query.isError ? (
+                    <p className="tux-home-status" role="status">
+                      Could not refresh. Showing last confirmed data.
                     </p>
                   ) : null}
-                  {exceptions.length ? (
-                    <div className="tux-home-alerts">
-                      {exceptions.map((item) => (
-                        <div key={item.label} className="tux-home-alert">
-                          <div>
-                            <strong className="tux-home-alert__value">{valueOf(item.count)}</strong>
-                            <span>{item.label}</span>
-                          </div>
-                          {item.href ? (
-                            <Link
-                              href={item.href}
-                              aria-label={`Review ${item.label.toLowerCase()}`}
-                            >
-                              Review <span aria-hidden="true">→</span>
-                            </Link>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  ) : knownSignals.length === exceptionSignals.length ? (
-                    <p className="tux-home-calm">
-                      No flagged exceptions in the available daily report.
-                    </p>
-                  ) : (
-                    <p className="tux-home-calm">
-                      Some exception counts are unavailable. Open the relevant workspace for
-                      details.
-                    </p>
-                  )}
-                </section>
-
-                <section className="tux-home-daily" aria-label="Today's recorded performance">
-                  <div className="tux-home-section-heading">
-                    <div>
-                      <span className="tux-home-eyebrow">Daily overview · {today}</span>
-                      <h2>Recorded performance</h2>
-                    </div>
-                    <Link className="admin-secondary-button" href="/reports">
-                      Open reports
-                    </Link>
-                  </div>
-                  <dl className="tux-home-kpis">
-                    <MetricCard
-                      label="Net sales today"
-                      value={current.netSalesMinor}
-                      money
-                      description="Recorded net sales · EGP"
-                    />
-                    <MetricCard
-                      label="Orders today"
-                      value={current.orderCount}
-                      description="Recorded order count"
-                    />
-                    <MetricCard
-                      label="Average order value"
-                      value={current.averageOrderMinor}
-                      money
-                      description="EGP per recorded order"
-                    />
+                  <div className="tux-home-facts">
                     {canFinance ? (
-                      <MetricCard
-                        label="Estimated operating profit"
-                        value={current.estimatedOperatingProfitMinor}
-                        money
-                        description="Estimate · not finalized profit"
+                      <>
+                        <Fact
+                          label="Net sales"
+                          value={amount(data.netSalesMinor)}
+                          href={financeLink}
+                          primary
+                        />
+                        <Fact
+                          label="Paid orders"
+                          value={count(data.paidOrderCount)}
+                          href={financeLink}
+                        />
+                      </>
+                    ) : null}
+                    {canOrders ? (
+                      <Fact
+                        label="Active orders"
+                        value={count(data.activeOrderCount)}
+                        href="/orders?status=ACTIVE&period=all"
                       />
                     ) : null}
-                  </dl>
-                </section>
-                {canStaff ? (
-                  <section className="tux-home-operations" aria-label="Operations snapshot">
-                    <div className="tux-home-section-heading">
-                      <h2>Operations snapshot</h2>
+                  </div>
+                  {canFinance ? (
+                    <div className="tux-home-payments">
+                      <h3>Payments</h3>
+                      {data.paymentMethods === null ? (
+                        <p className="tux-home-status">Payment breakdown unavailable.</p>
+                      ) : data.paymentMethods.length === 0 ? (
+                        <p className="tux-home-status">No payments for this day.</p>
+                      ) : (
+                        <div className="tux-home-payment-list">
+                          {data.paymentMethods.map((method) => (
+                            <div key={method.id}>
+                              {financeLink ? (
+                                <Link
+                                  href={`${financeLink}&paymentMethodId=${encodeURIComponent(method.id)}`}
+                                  className="tux-home-payment-row"
+                                >
+                                  <span>{method.label}</span>
+                                  <strong>{formatEgp(method.netMinor)}</strong>
+                                  <ChevronRight size={16} aria-hidden="true" />
+                                </Link>
+                              ) : (
+                                <div className="tux-home-payment-row">
+                                  <span>{method.label}</span>
+                                  <strong>{formatEgp(method.netMinor)}</strong>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <dl className="tux-home-kpis tux-home-kpis--secondary">
-                      {canStaff ? (
-                        <MetricCard
-                          label="Staff clocked in"
-                          value={current.staffOnShiftCount}
-                          description="Reported on shift"
-                        />
-                      ) : null}
-                    </dl>
-                  </section>
-                ) : null}
+                  ) : null}
+                </section>
+                <section className="tux-home-card tux-home-attention" aria-label="Needs attention">
+                  <div className="tux-home-heading">
+                    <h2>Needs attention</h2>
+                    {actionable.length + Number(previousOpen) > 0 ? (
+                      <span className="tux-home-attention-count">
+                        {actionable.length + Number(previousOpen)}
+                      </span>
+                    ) : null}
+                  </div>
+                  {previousOpen ? (
+                    <Link
+                      className="tux-home-attention-row"
+                      href={financeLink ?? '/finance/reconciliation'}
+                    >
+                      <span>Previous business day still open</span>
+                      <strong data-tone="warning">{dateLabel(data.day!.date)}</strong>
+                      <ChevronRight size={18} aria-hidden="true" />
+                    </Link>
+                  ) : null}
+                  {actionable.map((a) => (
+                    <AttentionRow key={a.label} {...a} />
+                  ))}
+                  {actionable.length === 0 && !unknown && !previousOpen ? (
+                    <p className="tux-home-status">
+                      {alerts.length === 0
+                        ? 'No alerts available for this role.'
+                        : query.isError
+                          ? 'Last confirmed: all clear'
+                          : 'All clear'}
+                    </p>
+                  ) : null}
+                  {unknown ? (
+                    <p className="tux-home-status">Some alert counts are unavailable.</p>
+                  ) : null}
+                  {query.isError ? (
+                    <p className="tux-home-status">Alert information may be out of date.</p>
+                  ) : null}
+                </section>
               </>
-            ) : (
-              <EmptyState
-                title="No dashboard response"
-                description="The reporting workspace did not return current-day values."
-              />
             )}
-
-            <section className="tux-home-analytics" aria-label="Seven-day business context">
-              <div className="tux-home-section-heading">
-                <div>
-                  <span className="tux-home-eyebrow">
-                    Historical context · {fromWeek} to {today}
-                  </span>
-                  <h2>Seven-day view</h2>
-                </div>
-              </div>
-              {weekMetrics.isPending ? (
-                <LoadingState title="Loading seven-day history" />
-              ) : weekMetrics.isError ? (
-                <ErrorState
-                  title="Historical trends are unavailable"
-                  action={
+            {(canRestaurant || canStaff) && shopId ? (
+              <section className="tux-home-card tux-home-restaurant" aria-label="Restaurant">
+                <div className="tux-home-heading">
+                  <h2>Restaurant</h2>
+                  {canRestaurant ? (
                     <button
                       type="button"
                       className="admin-secondary-button"
-                      onClick={() => void weekMetrics.refetch()}
+                      onClick={() => setRestaurantOpen(true)}
                     >
-                      Retry history
+                      Manage restaurant
                     </button>
-                  }
-                />
-              ) : historic ? (
-                <div className="tux-home-insights">
-                  <section aria-label="Seven-day sales trend">
-                    <h2>Sales trend · 7 days</h2>
-                    {!trendValid ? (
-                      <p role="alert">
-                        Sales trend unavailable: returned dates do not match the requested Cairo
-                        reporting period. Source figures have not been changed.
-                      </p>
-                    ) : historic.salesTrend.length === 0 ? (
-                      <p>No recorded sales trend for this period.</p>
-                    ) : (
-                      <ul className="tux-home-trend">
-                        {historic.salesTrend.map((item) => (
-                          <li
-                            key={item.date}
-                            aria-label={`${item.date}: ${formatEgp(item.netSalesMinor)}`}
-                          >
-                            <span
-                              className="tux-home-trend__bar"
-                              style={{
-                                height: `${Math.max(3, Math.round((Math.max(0, item.netSalesMinor) / trendMax) * 100))}%`,
-                              }}
-                              aria-hidden="true"
-                            />
-                            <small>{item.date.slice(5)}</small>
-                            <span>{formatEgp(item.netSalesMinor)}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-                  {canCatalog ? (
-                    <section aria-label="Top recorded products">
-                      <h2>Top products · 7 days</h2>
-                      {historic.topProducts.length === 0 ? (
-                        <p>No recorded products this week.</p>
-                      ) : (
-                        <ol className="tux-home-insight-list">
-                          {historic.topProducts.map((item, index) => (
-                            <li key={`${index}:${item.name}`}>
-                              <span>{item.name}</span>
-                              <strong>{valueOf(item.quantity)} sold</strong>
-                            </li>
-                          ))}
-                        </ol>
-                      )}
-                    </section>
-                  ) : null}
-                  <section aria-label="Sales channels">
-                    <h2>POS vs online · 7 days</h2>
-                    {historic.sourceMix.length === 0 ? (
-                      <p>No recorded orders this week.</p>
-                    ) : (
-                      <dl className="tux-home-insight-list">
-                        {historic.sourceMix.map((item) => (
-                          <div key={item.source}>
-                            <dt>
-                              {item.source === 'POS'
-                                ? 'In-store POS'
-                                : item.source === 'ONLINE'
-                                  ? 'Online'
-                                  : 'Other'}
-                            </dt>
-                            <dd>{valueOf(item.orderCount)} orders</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    )}
-                  </section>
-                  {ownerView && scopeIds.length > 1 ? (
-                    <section aria-label="Authorized shop comparison">
-                      <h2>Shop comparison · 7 days</h2>
-                      {historic.shopComparison.length === 0 ? (
-                        <p>No shop comparison returned.</p>
-                      ) : (
-                        <dl className="tux-home-insight-list">
-                          {historic.shopComparison.map((item, index) => (
-                            <div key={`${index}:${item.shopName}`}>
-                              <dt>{item.shopName}</dt>
-                              <dd>
-                                {formatEgp(item.netSalesMinor)} · {valueOf(item.orderCount)} orders
-                              </dd>
-                            </div>
-                          ))}
-                        </dl>
-                      )}
-                    </section>
                   ) : null}
                 </div>
-              ) : (
-                <EmptyState
-                  title="No historical report"
-                  description="No seven-day report is currently available."
-                />
-              )}
-            </section>
-            <TargetsPanel
-              targets={reports.configQuery.data?.targets ?? []}
-              filters={filters}
-              summary={reports.reportQuery.data?.summary}
-            />
-          </>
-        ) : !canReport ? (
-          <section className="tux-home-no-report">
-            <EmptyState
-              title="Reporting is not enabled for this role"
-              description="Choose an authorized workspace below. Nothing is shown from restricted reports."
-            />
-          </section>
-        ) : (
-          <EmptyState
-            title="No assigned shops"
-            description="No authorized shop is available to summarize."
-          />
-        )}
-
-        <section className="tux-home-actions" aria-label="Authorized next actions">
-          <div className="tux-home-section-heading">
-            <div>
-              <span className="tux-home-eyebrow">Within your permissions</span>
-              <h2>Continue working</h2>
-            </div>
+                {canStaff ? (
+                  <div className="tux-home-staff">
+                    <h3>Staff on shift{data?.staff ? ` · ${data.staff.length}` : ''}</h3>
+                    {!data || data.staff === null ? (
+                      <p className="tux-home-status">
+                        {query.isPending ? 'Loading staff…' : 'Staff status unavailable.'}
+                      </p>
+                    ) : data.staff.length === 0 ? (
+                      <p className="tux-home-status">No staff clocked in</p>
+                    ) : (
+                      <Link href="/staff" className="tux-home-staff-link">
+                        <ul>
+                          {data.staff.map((worker) => (
+                            <li key={worker.id}>
+                              <span>{worker.name}</span>
+                              <small>Since {timeLabel(worker.startedAt)}</small>
+                            </li>
+                          ))}
+                        </ul>
+                        <ChevronRight size={18} aria-hidden="true" />
+                      </Link>
+                    )}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
           </div>
-          {shortcuts.length ? (
-            <nav className="tux-home-actions__grid" aria-label="Authorized management shortcuts">
-              {shortcuts.map((item) => (
-                <Link key={item.href} href={item.href}>
-                  {item.label}
-                  <span aria-hidden="true">→</span>
-                </Link>
-              ))}
-            </nav>
-          ) : (
-            <p>No additional workspaces are authorized for this account.</p>
-          )}
-        </section>
-        {canFinance && shopId && !isAllShops ? <OwnerSummaryCard shopId={shopId} /> : null}
-      </div>
+        }
+      />
+      <ConfirmationDialog
+        open={confirmClose}
+        title="Discard unsaved changes?"
+        description="Your unsaved restaurant edits will be discarded."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        destructive
+        onConfirm={() => {
+          setRestaurantDirty(false);
+          setRestaurantOpen(false);
+          setConfirmClose(false);
+        }}
+        onOpenChange={(open) => {
+          if (!open) setConfirmClose(false);
+        }}
+      />
     </PageScaffold>
   );
 }

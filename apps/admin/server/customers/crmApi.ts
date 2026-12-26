@@ -20,7 +20,7 @@ import {
 import { readAdminSessionToken } from '../session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 import { createCrmService } from './crmService.js';
-import { createCrmStore } from './crmStore.js';
+import { createCrmStore, readCustomerDirectory, readCustomerProfile } from './crmStore.js';
 
 const uuidSchema = z.string().uuid();
 const commandIdSchema = z.string().trim().min(1).max(160);
@@ -233,6 +233,51 @@ export async function handleCrmRequest(
       const shopId = uuidSchema.parse(url.searchParams.get('shopId'));
       const context = await loadContext(request, client, false);
       switch (url.searchParams.get('view')) {
+        case 'directory': {
+          requirePermission(context.principal, 'customers.view', shopId);
+          const sort = z
+            .enum(['name', 'spend', 'orders', 'recent'])
+            .parse(url.searchParams.get('sort') ?? 'name');
+          const limit = z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(100)
+            .parse(url.searchParams.get('limit') ?? '10');
+          const offset = z.coerce
+            .number()
+            .int()
+            .min(0)
+            .max(2147483647)
+            .parse(url.searchParams.get('offset') ?? '0');
+          const result = await readCustomerDirectory(client, {
+            employeeId: context.principal.employeeId,
+            shopId,
+            query: url.searchParams.get('q') ?? '',
+            sort,
+            limit,
+            offset,
+          });
+          sendJson(response, 200, result);
+          return;
+        }
+        case 'profile': {
+          requirePermission(context.principal, 'customers.view', shopId);
+          const customerId = uuidSchema.parse(url.searchParams.get('customerId'));
+          const customer = await readCustomerProfile(client, {
+            businessId: context.principal.businessId,
+            employeeId: context.principal.employeeId,
+            shopId,
+            customerId,
+            includeOrders: context.principal.permissions.includes('orders.view'),
+          });
+          if (!customer) {
+            sendJson(response, 404, { error: 'customer_not_found' });
+            return;
+          }
+          sendJson(response, 200, { customer });
+          return;
+        }
         case 'customers':
           sendJson(response, 200, {
             customers: await service.listCustomers(

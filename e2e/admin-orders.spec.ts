@@ -437,7 +437,7 @@ const otherShopOrderId = 'aaaaaaaa-1111-4111-8111-aaaaaaaa1111';
 // never write an order or call production endpoints.
 async function mockScopedOrderHistory(
   page: Page,
-  options: { role?: 'OWNER' | 'MANAGER'; emptySecondShop?: boolean } = {},
+  options: { role?: 'OWNER' | 'MANAGER'; emptyActiveShop?: boolean } = {},
 ) {
   const role = options.role ?? 'OWNER';
   const principal = {
@@ -447,7 +447,7 @@ async function mockScopedOrderHistory(
     shopIds: [shopId, otherShopId],
     shopSummaries: [
       { id: shopId, name: 'TUX Maadi', active: true, temporaryClosed: false },
-      { id: otherShopId, name: 'TUX Zamalek', active: true, temporaryClosed: false },
+      { id: otherShopId, name: 'TUX Zamalek', active: false, temporaryClosed: false },
     ],
   };
   const firstOrder = detail({
@@ -505,7 +505,7 @@ async function mockScopedOrderHistory(
       return;
     }
     const records =
-      requestedShopId === shopId ? [firstOrder] : options.emptySecondShop ? [] : [secondOrder];
+      requestedShopId === shopId ? (options.emptyActiveShop ? [] : [firstOrder]) : [secondOrder];
     const requestedOrderId = url.searchParams.get('orderId');
     if (requestedOrderId) {
       details.push(url);
@@ -541,42 +541,23 @@ async function mockScopedOrderHistory(
   return { searches, details, commands };
 }
 
-test('TUX-006 Owner sees authorized shop, scoped data reload and no stale selected order on switch', async ({
-  page,
-}) => {
+test('TUX-006 Owner sees only the active authorized restaurant', async ({ page }) => {
   const requests = await mockScopedOrderHistory(page);
   await page.goto(`/orders/${activeOrderId}`);
-  await expect(
-    page.getByText('Search order history for TUX Maadi', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText('Search order history.', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Order detail').getByText('Ahmed Maadi')).toBeVisible();
 
-  await page.locator('.shop-switcher select').selectOption(otherShopId);
-  await expect(page).toHaveURL(/\/orders$/);
-  await expect(
-    page.getByText('Search order history for TUX Zamalek', { exact: false }),
-  ).toBeVisible();
-  await expect(page.getByRole('button', { name: /Open order #902/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
-  await expect(page.locator('.admin-master-detail__detail')).toBeHidden();
-  await expect(page.getByText('Ahmed Maadi')).toHaveCount(0);
-  await expect
-    .poll(() => requests.searches.some((url) => url.searchParams.get('shopId') === otherShopId))
-    .toBe(true);
-  await page.getByRole('button', { name: /Open order #902/ }).click();
-  await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toBeVisible();
-  expect(
-    requests.details.every((url) =>
-      [shopId, otherShopId].includes(url.searchParams.get('shopId') ?? ''),
-    ),
-  ).toBe(true);
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
+  await expect(page.getByText('Mona Zamalek')).toHaveCount(0);
+  expect(requests.searches.every((url) => url.searchParams.get('shopId') === shopId)).toBe(true);
+  expect(requests.details.every((url) => url.searchParams.get('shopId') === shopId)).toBe(true);
   expect(requests.commands).toHaveLength(0);
 });
 
 test('TUX-006 empty shop history differs from empty search and filters can be reset', async ({
   page,
 }) => {
-  const requests = await mockScopedOrderHistory(page, { emptySecondShop: true });
+  const requests = await mockScopedOrderHistory(page);
   await page.goto('/orders');
   await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
   await page.getByLabel('Search').fill('never-matches');
@@ -585,14 +566,16 @@ test('TUX-006 empty shop history differs from empty search and filters can be re
   await page.getByRole('button', { name: 'Clear filters' }).first().click();
   await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
 
-  await page.locator('.shop-switcher select').selectOption(otherShopId);
-  await expect(
-    page.getByText('Search order history for TUX Zamalek', { exact: false }),
-  ).toBeVisible();
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
+  expect(requests.commands).toHaveLength(0);
+});
+
+test('TUX-006 empty active restaurant is not an empty filtered search', async ({ page }) => {
+  await mockScopedOrderHistory(page, { emptyActiveShop: true });
+  await page.goto('/orders');
   await expect(page.getByText('No orders today')).toBeVisible();
   await expect(page.getByText(/New orders will appear here/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0);
-  expect(requests.commands).toHaveLength(0);
 });
 
 test('TUX-006 restricted Manager cannot operate on another shop or a foreign direct detail link', async ({
@@ -601,18 +584,13 @@ test('TUX-006 restricted Manager cannot operate on another shop or a foreign dir
   const requests = await mockScopedOrderHistory(page, { role: 'MANAGER' });
   // A fresh direct detail navigation is scoped to the manager's initial shop A.
   await page.goto(`/orders/${otherShopOrderId}`);
-  await expect(
-    page.getByText('Search order history for TUX Maadi', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText('Search order history.', { exact: false })).toBeVisible();
   await expect(page.getByText('Order unavailable', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toHaveCount(0);
   await page.getByRole('button', { name: 'Back to shop orders' }).click();
 
-  await page.locator('.shop-switcher select').selectOption(otherShopId);
-  await expect(page.getByRole('button', { name: /Open order #902/ })).toBeVisible();
-  await page.getByRole('button', { name: /Open order #902/ }).click();
-  await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toBeVisible();
-  await expectReadOnlyOrder(page);
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Open order #902/ })).toHaveCount(0);
   expect(
     requests.details.some(
       (url) =>
@@ -783,9 +761,7 @@ test('approved Orders 1536×1024 reference composition remains fully navigable',
   await page.goto('/orders');
   const stripPosition = await page.locator('dl[aria-label="Orders key metrics"]').boundingBox();
   expect(stripPosition?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(300);
-  await expect(
-    page.getByText('Search order history for TUX Maadi', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText('Search order history.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Online orders' })).toBeVisible();
   const kpis = page.getByLabel('Orders key metrics');
   for (const exactLabel of ['Total Orders', 'Net Revenue', 'Active Orders']) {
@@ -1527,4 +1503,20 @@ test('dispatched Delivery appears in normal Orders history and cannot be mistake
   await expect(page.getByText(/Awaiting settlement from the delivery company/)).toBeVisible();
   await expect(page.getByText('Paid active order', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Rider not assigned')).toHaveCount(0);
+});
+
+test('Home Active orders deep link uses all-date active filter, not today-only orders', async ({
+  page,
+}) => {
+  await mockOrders(page);
+  const request = page.waitForRequest((r) => {
+    const url = new URL(r.url());
+    return (
+      url.pathname.endsWith('/api/admin/orders') && url.searchParams.get('status') === 'ACTIVE'
+    );
+  });
+  await page.goto('/orders?status=ACTIVE&period=all');
+  const url = new URL((await request).url());
+  expect(url.searchParams.has('from')).toBe(false);
+  expect(url.searchParams.has('to')).toBe(false);
 });

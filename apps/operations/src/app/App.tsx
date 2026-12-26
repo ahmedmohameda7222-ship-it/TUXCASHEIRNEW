@@ -38,7 +38,6 @@ import {
   type OperationsOrdersBoardClient,
   type OperationsOrdersClient,
 } from './sessionClient';
-import { presentCompletedSessionExit } from './sessionExitPresentation';
 import { connectDesktopSyncStatus } from './syncStatus';
 import { UserIcon } from './icons';
 import { SyncStatusIndicator } from './SyncStatusIndicator';
@@ -99,8 +98,8 @@ function initialTheme(): ThemePreference {
   }
 }
 
-function Brand() {
-  return <img className="tux-brand" src="/favicon.svg" alt="TUX" />;
+export function Brand() {
+  return <img className="tux-brand" src={`${import.meta.env.BASE_URL}favicon.svg`} alt="TUX" />;
 }
 
 function PinForm({
@@ -148,71 +147,6 @@ function PinForm({
         {busy ? 'Checking…' : purpose === 'START_DAY' ? 'Start Day' : 'Sign In'}
       </button>
     </form>
-  );
-}
-
-function DeviceSetupScreen({
-  message,
-  busy,
-  error,
-  canEnroll,
-  onEnroll,
-}: {
-  readonly message: string;
-  readonly busy: boolean;
-  readonly error: string | null;
-  readonly canEnroll: boolean;
-  readonly onEnroll: (enrollmentCode: string) => Promise<void>;
-}) {
-  const [enrollmentCode, setEnrollmentCode] = useState('');
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || !canEnroll) return;
-    await onEnroll(enrollmentCode);
-  }
-
-  return (
-    <main className="entry-shell">
-      <section className="entry-card" aria-labelledby="configuration-title">
-        <Brand />
-        <h1 id="configuration-title">TUX Operations</h1>
-        <p className="entry-state">Device setup required</p>
-        <p className="configuration-note">{message}</p>
-        {canEnroll ? (
-          <form className="pin-form" onSubmit={submit}>
-            <label htmlFor="device-enrollment-code">Device enrollment code</label>
-            <input
-              id="device-enrollment-code"
-              name="device-enrollment-code"
-              type="password"
-              autoComplete="off"
-              value={enrollmentCode}
-              onChange={(event) => setEnrollmentCode(event.target.value.trim())}
-              disabled={busy}
-              autoFocus
-              aria-describedby={error === null ? undefined : 'device-enrollment-error'}
-            />
-            {error === null ? null : (
-              <p className="form-error" id="device-enrollment-error" role="alert">
-                {error}
-              </p>
-            )}
-            <button
-              className="primary-action"
-              type="submit"
-              disabled={busy || enrollmentCode.length === 0}
-            >
-              {busy ? 'Connecting…' : 'Enroll Device'}
-            </button>
-          </form>
-        ) : error === null ? null : (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-      </section>
-    </main>
   );
 }
 
@@ -316,6 +250,9 @@ function ActiveShell({
     useState<OrdersPrefillIntent | null>(null);
   const [pendingWhatsAppOpenIntent, setPendingWhatsAppOpenIntent] =
     useState<WhatsAppOpenIntent | null>(null);
+  const [whatsappFocusConversationId, setWhatsAppFocusConversationId] = useState<string | null>(
+    null,
+  );
   const [pendingOrdersBoardFocusId, setPendingOrdersBoardFocusId] = useState<OrderId | null>(null);
   const [menuLayoutExitController, setMenuLayoutExitController] =
     useState<MenuLayoutExitController>(CLOSED_MENU_LAYOUT_EXIT_CONTROLLER);
@@ -519,6 +456,7 @@ function ActiveShell({
     );
     if (conversation === undefined) return;
     void whatsappController.selectConversation(conversation.id);
+    setWhatsAppFocusConversationId(conversation.id);
     setPendingWhatsAppOpenIntent(null);
   }, [area, pendingWhatsAppOpenIntent, whatsappController, whatsappState.snapshot]);
 
@@ -543,7 +481,7 @@ function ActiveShell({
   }
 
   return (
-    <div className="operations-shell">
+    <div className="operations-shell" data-operations-area={area}>
       <header className="operations-header">
         <div className="operations-brand-slot">
           <Brand />
@@ -568,6 +506,7 @@ function ActiveShell({
             className={area === 'WHATSAPP' ? 'nav-item nav-item-active' : 'nav-item'}
             onClick={() =>
               requestProtectedTransition(() => {
+                setWhatsAppFocusConversationId(null);
                 setArea('WHATSAPP');
               })
             }
@@ -744,6 +683,7 @@ function ActiveShell({
         <WhatsAppWorkspace
           controller={whatsappController}
           state={whatsappState}
+          focusConversationId={whatsappFocusConversationId}
           onCreateOrderFromChat={(context) =>
             requestProtectedTransition(() => {
               setPendingOrdersPrefillIntent({
@@ -949,19 +889,6 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
     return true;
   }
 
-  async function enrollDevice(enrollmentCode: string): Promise<void> {
-    if (client.enrollDevice === undefined) return;
-    setBusy(true);
-    setError(null);
-    const result = await client.enrollDevice(enrollmentCode);
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error.message);
-      return;
-    }
-    setScreen({ kind: 'SESSION', session: result.value });
-  }
-
   async function signOut(): Promise<'END_DAY_REQUIRED' | 'DONE'> {
     setBusy(true);
     setError(null);
@@ -986,12 +913,7 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
   }
 
   function presentSessionExit(session: OperationsSessionState): void {
-    presentCompletedSessionExit({
-      browser: window.tuxDesktop === undefined,
-      session,
-      returnToBranchPicker: () => window.location.reload(),
-      showInAppSession: (nextSession) => setScreen({ kind: 'SESSION', session: nextSession }),
-    });
+    setScreen({ kind: 'SESSION', session });
   }
 
   async function refreshAfterEndDay(): Promise<void> {
@@ -1027,7 +949,7 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
             <h1 id="browser-sign-in-retry-title">TUX Operations</h1>
             <p className="entry-state">Sign-in unavailable</p>
             <p className="configuration-note" role="alert">
-              Your session could not be loaded. Return to branch selection and sign in again.
+              Your session could not be loaded. Sign in again.
             </p>
             <button
               className="primary-action"
@@ -1041,13 +963,20 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
       );
     }
     return (
-      <DeviceSetupScreen
-        message={screen.session.message}
-        busy={busy}
-        error={error}
-        canEnroll={client.enrollDevice !== undefined}
-        onEnroll={enrollDevice}
-      />
+      <main className="entry-shell">
+        <section className="entry-card" aria-labelledby="desktop-entry-title">
+          <Brand />
+          <h1 id="desktop-entry-title">TUX Operations</h1>
+          <PinForm
+            purpose="SIGN_IN"
+            busy={busy}
+            error={error}
+            onSubmit={async (pin) => {
+              await applyPin(pin);
+            }}
+          />
+        </section>
+      </main>
     );
   }
   if (screen.session.status === 'NO_ACTIVE_DAY' || screen.session.status === 'SIGN_IN_REQUIRED') {

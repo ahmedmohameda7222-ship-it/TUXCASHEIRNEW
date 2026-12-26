@@ -168,6 +168,9 @@ export function createStaffService(store: StaffStore) {
       principal: AdminSessionPrincipal,
     ): Promise<StaffCommandResult> {
       requirePermission(principal, 'staff.manage', input.shopId);
+      if (input.compensationType === 'PER_SHIFT' && input.paydayOfMonth == null) {
+        return Promise.resolve({ ok: false, code: 'payday_required' });
+      }
       return store.setCompensation(actorInput(input, principal));
     },
 

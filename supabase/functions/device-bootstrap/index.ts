@@ -76,7 +76,7 @@ function canonicalBootstrapRequest(
 
 async function verifiedProvenanceNonce(
   request: Request,
-  body: TrustedBootstrapBody | null,
+  body: TrustedBootstrapBody,
   secret: string,
 ): Promise<string | null> {
   const rawTimestamp = request.headers.get('x-tux-bootstrap-timestamp')?.trim() ?? '';
@@ -109,11 +109,7 @@ async function verifiedProvenanceNonce(
     await crypto.subtle.sign(
       'HMAC',
       key,
-      new TextEncoder().encode(
-        body === null
-          ? JSON.stringify(['tux-operations-shop-directory:v1', timestamp, nonce])
-          : canonicalBootstrapRequest(body, timestamp, nonce),
-      ),
+      new TextEncoder().encode(canonicalBootstrapRequest(body, timestamp, nonce)),
     ),
   );
   return constantTimeEqual(supplied, expected) ? nonce : null;
@@ -182,7 +178,7 @@ async function deleteNewIdentity(
 }
 
 Deno.serve(async (request) => {
-  if (request.method !== 'POST' && request.method !== 'GET') {
+  if (request.method !== 'POST') {
     return jsonResponse(405, { error: 'method_not_allowed' });
   }
 
@@ -197,33 +193,6 @@ Deno.serve(async (request) => {
     new TextEncoder().encode(hmacSecret).length < MIN_BOOTSTRAP_HMAC_SECRET_BYTES
   ) {
     return jsonResponse(500, { error: 'bootstrap_not_configured' });
-  }
-
-  if (request.method === 'GET') {
-    // Only the trusted Operations BFF may fetch the public-facing branch names.
-    // No PIN hashes, worker identities or archived shops ever leave this endpoint.
-    if ((await verifiedProvenanceNonce(request, null, hmacSecret)) === null) {
-      return jsonResponse(401, { error: 'invalid_shop_directory_provenance' });
-    }
-    const directory = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data: rows, error: listError } = await directory
-      .from('shops')
-      .select('id,name')
-      .eq('active', true)
-      .eq('lifecycle_state', 'ACTIVE')
-      .order('name', { ascending: true })
-      .limit(200);
-    if (listError || !Array.isArray(rows)) {
-      console.error('operations shop directory lookup failed', listError);
-      return jsonResponse(503, { error: 'shop_directory_unavailable' });
-    }
-    return jsonResponse(200, {
-      shops: rows
-        .filter((row) => UUID_PATTERN.test(String(row.id)) && typeof row.name === 'string')
-        .map((row) => ({ id: row.id, name: row.name })),
-    });
   }
 
   let body: Record<string, unknown>;
@@ -301,37 +270,24 @@ Deno.serve(async (request) => {
     return jsonResponse(429, { error: 'too_many_pin_attempts' }, retryAfter);
   }
 
-  // Explicit, HMAC-bound shop selection replaces global single-shop assumptions.
-  // An unknown shop and an unknown worker must not disclose different details.
-  // v1 is retained solely for backward compatibility with single-shop installs.
-  let shop: { id: string; name: string; active: boolean };
-  if (trustedBody.shopId !== undefined) {
-    const { data: selected, error: shopError } = await service
-      .from('shops')
-      .select('id,name,active')
-      .eq('id', trustedBody.shopId)
-      .eq('active', true)
-      .maybeSingle();
-    if (shopError) {
-      console.error('worker PIN bootstrap shop lookup failed', shopError);
-      return jsonResponse(500, { error: 'shop_lookup_failed' });
-    }
-    if (!selected) return jsonResponse(401, { error: 'invalid_pin' });
-    shop = selected as { id: string; name: string; active: boolean };
-  } else {
-    const { data: shops, error: shopError } = await service
-      .from('shops')
-      .select('id,name,active')
-      .eq('active', true)
-      .limit(2);
-    if (shopError) {
-      console.error('worker PIN bootstrap shop lookup failed', shopError);
-      return jsonResponse(500, { error: 'shop_lookup_failed' });
-    }
-    if (!Array.isArray(shops) || shops.length !== 1) {
-      return jsonResponse(503, { error: 'single_active_shop_required' });
-    }
-    shop = shops[0] as { id: string; name: string; active: boolean };
+  // One restaurant only. Preserve v2 HMAC validation for old clients but never
+  // let a caller select an alternate branch or bypass the unique active shop.
+  const { data: shops, error: shopError } = await service
+    .from('shops')
+    .select('id,name,active')
+    .eq('active', true)
+    .eq('lifecycle_state', 'ACTIVE')
+    .limit(2);
+  if (shopError) {
+    console.error('worker PIN bootstrap shop lookup failed', shopError);
+    return jsonResponse(500, { error: 'shop_lookup_failed' });
+  }
+  if (!Array.isArray(shops) || shops.length !== 1) {
+    return jsonResponse(503, { error: 'single_active_shop_required' });
+  }
+  const shop = shops[0] as { id: string; name: string; active: boolean };
+  if (trustedBody.shopId !== undefined && trustedBody.shopId !== shop.id) {
+    return jsonResponse(401, { error: 'invalid_pin' });
   }
 
   // The Admin employee PIN + assigned shop are the only sign-in requirements.
@@ -447,7 +403,8 @@ Deno.serve(async (request) => {
       return jsonResponse(409, { error: 'device_identity_conflict' });
     }
     authUserId = existingDevice.auth_user_id;
-    const { data: authUser, error: authLookupError } = await service.auth.admin.getUserById(authUserId);
+    const { data: authUser, error: authLookupError } =
+      await service.auth.admin.getUserById(authUserId);
     email = authUser.user?.email ?? '';
     if (authLookupError || email.length === 0) {
       console.error('worker PIN bootstrap existing auth lookup failed', authLookupError);

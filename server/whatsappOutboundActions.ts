@@ -644,7 +644,11 @@ async function retryFailed(context: ActionContext): Promise<void> {
       sendJson(context.response, 404, { error: 'whatsapp_message_not_found' });
       return;
     }
-    if (original.status !== 'FAILED') {
+    if (
+      original.status !== 'FAILED' ||
+      original.senderKind === 'BUSINESS_APP' ||
+      original.senderKind === 'SYSTEM'
+    ) {
       sendJson(context.response, 409, { error: 'whatsapp_outbound_intent_conflict' });
       return;
     }
