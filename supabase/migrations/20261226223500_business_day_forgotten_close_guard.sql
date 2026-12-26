@@ -55,7 +55,7 @@ returns trigger language plpgsql security definer set search_path=pg_catalog,pub
 declare v_started timestamptz;
 begin
  if tg_table_name='expenses' then
-   if new.kind<>'MANUAL' or exists(select 1 from public.expenses e where e.id=new.id and e.shop_id=new.shop_id) then return new; end if;
+   if new.kind<>'MANUAL' or new.created_by_worker_id is null or exists(select 1 from public.expenses e where e.id=new.id and e.shop_id=new.shop_id) then return new; end if;
  elsif tg_table_name='inventory_movements' then
    if new.source_kind<>'OPERATIONS' or new.movement_type not in ('BULK_UNIT_FINISHED','BULK_STOCK_RECEIVED')
      or exists(select 1 from public.inventory_movements m where m.id=new.id and m.shop_id=new.shop_id) then return new; end if;

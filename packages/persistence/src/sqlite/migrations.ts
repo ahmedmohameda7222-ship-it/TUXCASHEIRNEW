@@ -522,6 +522,36 @@ CREATE TABLE order_lifecycle_sync_cursors (
 );
 `,
   },
+  {
+    version: 14,
+    name: 'recover_expense_outbox_revision',
+    sql: `
+-- Previous SQLite Expense store persisted the validated event in JSON but omitted
+-- its indexed aggregate revision. Restore only proven expense metadata; requeue
+-- only failures explicitly rejected locally before an HTTP request was made.
+UPDATE outbox_events
+SET aggregate_revision = json_extract(payload_json, '$.payload.expense.lifecycle.revision'),
+    payload_json = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL
+        AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.'
+      THEN json_set(payload_json, '$.aggregateRevision', json_extract(payload_json, '$.payload.expense.lifecycle.revision'), '$.lastError', NULL, '$.nextAttemptAt', NULL)
+      ELSE json_set(payload_json, '$.aggregateRevision', json_extract(payload_json, '$.payload.expense.lifecycle.revision')) END,
+    quarantined_at = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.' THEN NULL ELSE quarantined_at END,
+    last_error = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.' THEN NULL ELSE last_error END,
+    next_attempt_at = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.' THEN NULL ELSE next_attempt_at END,
+    permanent_failure_reason = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.' THEN NULL ELSE permanent_failure_reason END
+WHERE aggregate_type = 'EXPENSE' AND aggregate_revision IS NULL
+  AND CASE WHEN json_valid(payload_json) THEN
+    json_extract(payload_json, '$.eventType') = event_type
+    AND json_extract(payload_json, '$.payload.eventType') = event_type
+    AND json_extract(payload_json, '$.payload.expense.id') = aggregate_id
+    AND json_extract(payload_json, '$.payload.expense.shopId') = shop_id
+    AND json_extract(payload_json, '$.payload.expense.businessDayId') = business_day_id
+    AND json_type(payload_json, '$.payload.expense.lifecycle.revision') = 'integer'
+    AND ((event_type = 'EXPENSE_CREATED' AND json_extract(payload_json, '$.payload.expense.lifecycle.revision') = 0)
+      OR (event_type IN ('EXPENSE_EDITED','EXPENSE_DELETED') AND json_extract(payload_json, '$.payload.expense.lifecycle.revision') >= 1))
+  ELSE 0 END;
+`,
+  },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

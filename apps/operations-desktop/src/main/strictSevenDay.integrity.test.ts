@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
+import { buildRemoteMaterializationPlanV1 } from '@tux/sync';
 import {
   ApplicationCommandCoordinator,
   OperationsSessionService,
@@ -17,12 +18,15 @@ import {
   instant,
   moneyMinor,
   parseEntityId,
+  parseStoredCatalogId,
+  toOperationsSyncEnvelopeV1,
   stockQuantityMicros,
   type ShopId,
   type WorkerId,
   type MenuCategoryId,
   type ProductId,
   type InventoryItemId,
+  type ModifierId,
   type InventoryMovementId,
   type OrderTypeId,
   type PaymentMethodId,
@@ -41,7 +45,8 @@ const shopId = parseEntityId<ShopId>(randomUUID());
 const workerId = parseEntityId<WorkerId>(randomUUID());
 const categoryId = parseEntityId<MenuCategoryId>(randomUUID());
 const productId = parseEntityId<ProductId>(randomUUID());
-const itemId = parseEntityId<InventoryItemId>(randomUUID());
+const itemId = parseStoredCatalogId<InventoryItemId>('a0020000-0000-0000-1000-000000000001');
+const modifierId = parseStoredCatalogId<ModifierId>('a0010000-0000-3000-1000-000000000001');
 const takeAway = parseEntityId<OrderTypeId>(randomUUID());
 const deliveryId = parseEntityId<OrderTypeId>(randomUUID());
 const zoneId = parseEntityId<DeliveryZoneId>(randomUUID());
@@ -69,8 +74,18 @@ const cfg: OperationsConfigurationSnapshot = {
       sortOrder: 0,
     },
   ],
-  modifiers: [],
-  productModifierLinks: [],
+  modifiers: [
+    {
+      id: modifierId,
+      shopId,
+      name: 'Extra',
+      priceMinor: moneyMinor(500),
+      standaloneProductId: null,
+      active: true,
+      sortOrder: 0,
+    },
+  ],
+  productModifierLinks: [{ shopId, productId, modifierId, maxQuantity: 2, sortOrder: 0 }],
   comboBeverageOptions: [],
   recipeLines: [
     { shopId, productId, inventoryItemId: itemId, quantityMicros: stockQuantityMicros(500000) },
@@ -206,6 +221,7 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
           now = instant(`${date}T${11 + i}:00:00Z`);
           const workspace = value(await orders.loadWorkspace(scope));
           const isDelivery = day === 4 && i === 0;
+          const hasExtra = day === 2 && i === 1;
           const draft = value(
             await orders.saveDraft({
               ...workspace.draft,
@@ -231,7 +247,9 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
                   productName: 'Test meal',
                   unitPriceMinor: moneyMinor(16000),
                   quantity: 1,
-                  modifiers: [],
+                  modifiers: hasExtra
+                    ? [{ modifierId, label: 'Extra', unitPriceMinor: moneyMinor(500), quantity: 1 }]
+                    : [],
                   comboBeverages: [],
                   itemNote: null,
                   addedSequence: 1,
@@ -255,7 +273,7 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
           }
           expect(placed.order.businessDayId).toBe(dayId);
           expect(placed.order.displayOrderNo).toBe(i + 1);
-          expect(placed.order.totalMinor).toBe(isDelivery ? 19000 : 16000);
+          expect(placed.order.totalMinor).toBe(isDelivery ? 19000 : hasExtra ? 16500 : 16000);
           expect(allOrders.has(placed.order.id)).toBe(false);
           allOrders.add(placed.order.id);
           if (day === 3 && i === 0) {
@@ -367,7 +385,7 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
           draftScopeId: scope,
           actualPayments: [
             { paymentMethodId: cash, actualMinor: moneyMinor(day === 4 ? 25000 : 22000) },
-            { paymentMethodId: digital, actualMinor: moneyMinor(25000) },
+            { paymentMethodId: digital, actualMinor: moneyMinor(day === 2 ? 25500 : 25000) },
           ],
           varianceReasons: [
             { paymentMethodId: cash, reason: null },
@@ -388,7 +406,7 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
       ).toBe(7);
       expect(scalar(file, "SELECT COUNT(*) AS value FROM orders WHERE status='DONE'")).toBe(21);
       expect(scalar(file, "SELECT sum(total_minor) AS value FROM orders WHERE status='DONE'")).toBe(
-        339000,
+        339500,
       );
       expect(scalar(file, 'SELECT COUNT(*) AS value FROM reconciliations')).toBe(7);
       expect(scalar(file, 'SELECT COUNT(*) AS value FROM expenses')).toBe(7);
@@ -405,6 +423,25 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
           "SELECT COUNT(*) AS value FROM outbox_events WHERE event_type='BUSINESS_DAY_CLOSED'",
         ),
       ).toBe(7);
+      // Actual persisted SQLite outbox is the shared boundary consumed by the Edge materializer.
+      const pending = await db.transaction((tx) => tx.outbox.listPending(now, 1000, shopId));
+      expect(pending.length).toBe(scalar(file, 'SELECT COUNT(*) AS value FROM outbox_events'));
+      const plans = pending.map((event) => {
+        try {
+          return buildRemoteMaterializationPlanV1(toOperationsSyncEnvelopeV1(event));
+        } catch (error) {
+          throw new Error(
+            `Failed persisted ${event.eventType}, aggregate revision ${event.aggregateRevision}`,
+            { cause: error },
+          );
+        }
+      });
+      expect(
+        plans.some((plan) => plan.mutations.some((m) => m.row.modifier_id === modifierId)),
+      ).toBe(true);
+      expect(
+        plans.some((plan) => plan.mutations.some((m) => m.row.inventory_item_id === itemId)),
+      ).toBe(true);
     } finally {
       await reader.close();
       await drafts.close();

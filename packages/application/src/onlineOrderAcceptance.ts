@@ -3,6 +3,7 @@ import {
   calculateCheckoutPricing,
   moneyMinor,
   parseEntityId,
+  parseStoredCatalogId,
   preparePaymentParts,
   resolveEffectiveCheckoutPolicy,
   type DeliveryZoneId,
@@ -109,10 +110,18 @@ function entityId<Id extends EntityId>(value: unknown, label: string): Id {
   }
 }
 
+function storedModifierId(value: unknown, label: string): ModifierId {
+  try {
+    return parseStoredCatalogId<ModifierId>(stringValue(value, label));
+  } catch {
+    return fail(`${label} is invalid.`);
+  }
+}
+
 function parseTrustedModifier(value: unknown, label: string): TrustedModifier {
   const source = record(value, label);
   return {
-    modifierId: entityId<ModifierId>(source.modifierId, `${label} modifier`),
+    modifierId: storedModifierId(source.modifierId, `${label} modifier`),
     label: stringValue(source.label, `${label} label`),
     unitPriceMinor: trustedMoney(source.unitPriceMinor, `${label} price`),
     quantity: positiveInteger(source.quantity, `${label} quantity`),

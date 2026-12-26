@@ -49,9 +49,24 @@ function db(
     if (table === 'admin_role_permissions' || table === 'admin_employee_permissions') return [];
     throw new Error(table);
   });
-  const rpc = vi.fn(async (name: string) =>
-    name === 'claim_tux_admin_pin_attempt' ? [{ allowed: true, retry_after_seconds: 0 }] : null,
-  );
+  const rpc = vi.fn(async (name: string) => {
+    if (name === 'claim_tux_admin_pin_attempt') return [{ allowed: true, retry_after_seconds: 0 }];
+    if (name === 'load_tux_admin_session_context_v1')
+      return {
+        session: (await select('admin_sessions'))[0],
+        employee: (await select('business_employees'))[0],
+        scope: [
+          {
+            shop_id: 'shop1',
+            name: 'Fixture',
+            active: true,
+            lifecycle_state: 'ACTIVE',
+            temporary_closed: false,
+          },
+        ],
+      };
+    return null;
+  });
   const insert = vi.fn(async () => null);
   return { client: { select, insert, rpc } as unknown as AdminSupabaseClient, select, insert, rpc };
 }
