@@ -1,7 +1,7 @@
 import type { AdminReportArea } from '@tux/admin-contracts';
 import { REPORT_LABELS } from './reportLabels';
 
-import { chooseReportArea } from './reportAreaTransition';
+import { chooseReportArea, supportsOrderSource } from './reportAreaTransition';
 import { cairoReportToday, reportDatePreset } from './reportDateRange';
 import type { ReportContext, ReportFilters as ReportQueryFilters } from './useReports';
 
@@ -66,18 +66,7 @@ export function ReportFilters({
       context: { ...value.context, [key]: id || undefined },
       offset: 0,
     });
-  const isOrderReport = [
-    'sales',
-    'payments',
-    'products',
-    'customers',
-    'delivery',
-    'tax',
-    'refunds',
-    'shop-comparison',
-    'loyalty',
-    'promotions',
-  ].includes(value.area);
+  const isOrderReport = supportsOrderSource(value.area);
   const extraFields: Array<{ key: keyof ReportContext; label: string; optionsKey: string }> =
     value.area === 'purchasing'
       ? [{ key: 'supplierId', label: 'Supplier', optionsKey: 'suppliers' }]
@@ -258,22 +247,26 @@ export function ReportFilters({
         >
           <summary>Filters</summary>
           <div className="tux-report-context__fields">
-            <label>
-              Order source
-              <select
-                value={value.source ?? 'ALL'}
-                onChange={(event) =>
-                  set(
-                    'source',
-                    event.target.value === 'ALL' ? null : (event.target.value as 'POS' | 'ONLINE'),
-                  )
-                }
-              >
-                <option value="ALL">All sources</option>
-                <option value="POS">POS</option>
-                <option value="ONLINE">Online</option>
-              </select>
-            </label>
+            {isOrderReport ? (
+              <label>
+                Order source
+                <select
+                  value={value.source ?? 'ALL'}
+                  onChange={(event) =>
+                    set(
+                      'source',
+                      event.target.value === 'ALL'
+                        ? null
+                        : (event.target.value as 'POS' | 'ONLINE'),
+                    )
+                  }
+                >
+                  <option value="ALL">All sources</option>
+                  <option value="POS">POS</option>
+                  <option value="ONLINE">Online</option>
+                </select>
+              </label>
+            ) : null}
             {value.comparePrevious ? (
               <label>
                 Comparison range

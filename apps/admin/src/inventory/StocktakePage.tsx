@@ -1,5 +1,5 @@
 import type { AdminInventoryItem, AdminStocktakeSnapshot } from '@tux/admin-contracts';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { formatInventoryQuantity } from './InventoryItemPage';
 import { formatPurchaseMicros } from '../purchasing/purchaseOrderDraft';
@@ -14,6 +14,7 @@ export function StocktakePage({
   snapshot,
   pending,
   saving = false,
+  posting = false,
   stale = false,
   initialActualByItem,
   onBack,
@@ -25,11 +26,12 @@ export function StocktakePage({
   snapshot: AdminStocktakeSnapshot;
   pending: boolean;
   saving?: boolean;
+  posting?: boolean;
   stale?: boolean;
   initialActualByItem?: Readonly<Record<string, number | null>>;
   onBack(): void;
   onSubmit(lines: readonly { inventoryItemId: string; actualCountMicros: number }[]): void;
-  onSaveDraft?(lines: readonly CountLine[], onSaved: () => void): void;
+  onSaveDraft?(lines: readonly CountLine[], onSaved: () => void, onFailed: () => void): void;
   onCancelDraft?(): void;
 }) {
   const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
@@ -46,6 +48,8 @@ export function StocktakePage({
   const [actualByItem, setActualByItem] = useState<Record<string, string>>(initiallySaved);
   const [savedByItem, setSavedByItem] = useState<Record<string, string>>(initiallySaved);
   const [search, setSearch] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
+  const savingRef = useRef(false);
 
   const parsed = snapshot.lines.map((line) => ({
     line,
@@ -67,17 +71,67 @@ export function StocktakePage({
     entry.item?.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
 
+  // Protect the short interval before autosave and an uncertain write from
+  // accidental SPA navigation, not only a browser refresh.
   useEffect(() => {
-    if (!changed || typeof window === 'undefined') return;
+    if ((!changed && !saving && !posting) || typeof window === 'undefined') return;
+    const currentPath = window.location.pathname + window.location.search + window.location.hash;
+    const mayLeave = () =>
+      !saving &&
+      !posting &&
+      !savingRef.current &&
+      (!changed ||
+        window.confirm(
+          'Discard unsaved count values? The saved server draft remains available to resume.',
+        ));
     const onUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
+    const onNavigate = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      )
+        return;
+      const link = event.target.closest('a[href]');
+      if (!link || link.hasAttribute('download') || link.getAttribute('target')) return;
+      const url = new URL(link.getAttribute('href') ?? '', window.location.href);
+      if (
+        url.origin !== window.location.origin ||
+        url.pathname + url.search + url.hash === currentPath
+      )
+        return;
+      if (!mayLeave()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    const onPopstate = (event: PopStateEvent) => {
+      if (window.location.pathname + window.location.search + window.location.hash === currentPath)
+        return;
+      if (!mayLeave()) {
+        event.stopImmediatePropagation();
+        window.history.pushState(window.history.state, '', currentPath);
+      }
+    };
     window.addEventListener('beforeunload', onUnload);
-    return () => window.removeEventListener('beforeunload', onUnload);
-  }, [changed]);
+    document.addEventListener('click', onNavigate, true);
+    window.addEventListener('popstate', onPopstate, true);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      document.removeEventListener('click', onNavigate, true);
+      window.removeEventListener('popstate', onPopstate, true);
+    };
+  }, [changed, saving, posting]);
 
   const leave = () => {
+    if (saving || posting || savingRef.current) return;
     if (
       changed &&
       !window.confirm(
@@ -88,11 +142,53 @@ export function StocktakePage({
     onBack();
   };
 
-  const draftLines = (): CountLine[] =>
-    parsed.map(({ line, actualMicros }) => ({
-      inventoryItemId: line.inventoryItemId,
-      actualCountMicros: actualMicros,
-    }));
+  // Persist valid partial counts without posting any stock movement. Only the
+  // confirmed server response advances the saved snapshot; changes during a
+  // request remain dirty and are saved with the next authoritative revision.
+  useEffect(() => {
+    if (
+      !onSaveDraft ||
+      !changed ||
+      invalidCount ||
+      pending ||
+      saving ||
+      stale ||
+      saveFailed ||
+      savingRef.current
+    )
+      return;
+    const timeout = window.setTimeout(() => {
+      if (savingRef.current) return;
+      savingRef.current = true;
+      const submitted = { ...actualByItem };
+      const lines = snapshot.lines.map((line) => ({
+        inventoryItemId: line.inventoryItemId,
+        actualCountMicros: parseStocktakeMicros(submitted[line.inventoryItemId] ?? ''),
+      }));
+      onSaveDraft(
+        lines,
+        () => {
+          savingRef.current = false;
+          setSavedByItem(submitted);
+        },
+        () => {
+          savingRef.current = false;
+          setSaveFailed(true);
+        },
+      );
+    }, 500);
+    return () => window.clearTimeout(timeout);
+  }, [
+    actualByItem,
+    changed,
+    invalidCount,
+    onSaveDraft,
+    pending,
+    saving,
+    stale,
+    saveFailed,
+    snapshot.lines,
+  ]);
 
   return (
     <section className="admin-inventory-workflow" aria-labelledby="inventory-stocktake-title">
@@ -101,7 +197,12 @@ export function StocktakePage({
           <p className="admin-page__eyebrow">Physical stock check · After shift only</p>
           <h2 id="inventory-stocktake-title">Stock count</h2>
         </div>
-        <button className="admin-secondary-button" type="button" onClick={leave}>
+        <button
+          className="admin-secondary-button"
+          type="button"
+          disabled={saving || posting}
+          onClick={leave}
+        >
           Back to inventory
         </button>
       </div>
@@ -117,17 +218,13 @@ export function StocktakePage({
           A count must be nonnegative with no more than six decimal places in the base unit.
         </p>
       ) : null}
-      <div className="admin-inventory-policy-grid">
-        <div>
-          <span>Progress</span>
-          <strong>
-            {counted} / {parsed.length} counted
-          </strong>
-        </div>
-        <div>
-          <span>Expected quantities</span>
-          <strong>Captured when this count started</strong>
-        </div>
+      <div className="admin-stocktake-progress">
+        <strong>
+          {counted} / {parsed.length} counted
+        </strong>
+        <span>
+          Expected quantities · <span>Captured when this count started</span>
+        </span>
       </div>
 
       <label className="admin-field">
@@ -186,13 +283,12 @@ export function StocktakePage({
                         maximumFractionDigits: 2,
                       }).format(valueVariance / 100)} EGP`}
                 </strong>
-                <span>Posting</span>
-                <strong>Current stock movements remain preserved</strong>
               </div>
             </article>
           );
         })}
       </div>
+      <p className="admin-inventory-muted">Current stock movements remain preserved.</p>
       <div className="admin-inventory-page-actions">
         {onCancelDraft ? (
           <button
@@ -212,26 +308,22 @@ export function StocktakePage({
             Cancel count
           </button>
         ) : null}
-        {onSaveDraft ? (
+        {saveFailed && onSaveDraft && !stale ? (
           <button
             className="admin-secondary-button"
             type="button"
-            disabled={!changed || invalidCount || pending || saving || stale}
-            onClick={() => {
-              if (!changed || invalidCount) return;
-              const submitted = { ...actualByItem };
-              onSaveDraft(draftLines(), () => setSavedByItem(submitted));
-            }}
+            disabled={pending || saving || invalidCount}
+            onClick={() => setSaveFailed(false)}
           >
-            {saving ? 'Saving…' : 'Save draft'}
+            Retry saving
           </button>
         ) : null}
         <button
           className="admin-primary-button"
           type="button"
-          disabled={!valid || pending || saving || stale || changed}
+          disabled={!valid || pending || saving || stale || changed || saveFailed}
           onClick={() => {
-            if (!valid || changed || stale) return;
+            if (!valid || changed || stale || saveFailed || savingRef.current) return;
             onSubmit(
               parsed.map(({ line, actualMicros }) => ({
                 inventoryItemId: line.inventoryItemId,
@@ -243,9 +335,15 @@ export function StocktakePage({
           Post stock count
         </button>
       </div>
-      {changed ? (
-        <p className="admin-inventory-muted" role="status">
-          Save draft before posting or leaving this count.
+      {onSaveDraft ? (
+        <p className="admin-inventory-muted" role={saveFailed ? 'alert' : 'status'}>
+          {saveFailed
+            ? 'Count could not be saved. Your values are still here. Retry before posting.'
+            : stale
+              ? 'This count cannot be posted.'
+              : saving || changed
+                ? 'Saving count automatically…'
+                : 'Count saved. Stock changes only when you post.'}
         </p>
       ) : null}
     </section>

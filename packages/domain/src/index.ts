@@ -133,6 +133,8 @@ export {
   STOCK_QUANTITY_SCALE,
   stockQuantityMicros,
   wholeStockUnits,
+  inventoryStatus,
+  type InventoryStatus,
 } from './quantity.js';
 export type { StockQuantityMicros } from './quantity.js';
 export type * from './settings.js';

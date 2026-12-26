@@ -113,6 +113,20 @@ export function HomeDashboard() {
     enabled: Boolean(shopId && canReport),
     queryFn: () => readDashboard(fromWeek, today),
   });
+  const stockMetrics = useQuery({
+    queryKey: ['admin', 'home', 'stock-alerts', principal.employeeId, scopeIds],
+    enabled: Boolean(shopId && canInventory && canReport),
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ shopId: shopId!, view: 'stock-alerts' });
+      for (const id of scopeIds) params.append('reportShopId', id);
+      return adminFetch<{ ok: true; lowStockCount: number | null; outOfStockCount: number | null }>(
+        `/api/admin/reports?${params}`,
+        { signal },
+      );
+    },
+  });
   const current = todayMetrics.data;
   const historic = weekMetrics.data;
   const trendValid = historic ? trendMatchesPeriod(historic.salesTrend, fromWeek, today) : true;
@@ -130,8 +144,16 @@ export function HomeDashboard() {
     },
     ...(canInventory
       ? [
-          { label: 'Out-of-stock items', count: current?.outOfStockCount, href: '/inventory' },
-          { label: 'Low-stock items', count: current?.lowStockCount, href: '/inventory' },
+          {
+            label: 'Out-of-stock items',
+            count: stockMetrics.data?.outOfStockCount,
+            href: '/inventory?stock=out',
+          },
+          {
+            label: 'Low-stock items',
+            count: stockMetrics.data?.lowStockCount,
+            href: '/inventory?stock=low',
+          },
         ]
       : []),
   ];
@@ -216,6 +238,11 @@ export function HomeDashboard() {
                     </div>
                     <span className="tux-home-date">As recorded for {today}</span>
                   </div>
+                  {canInventory && stockMetrics.isError ? (
+                    <p className="tux-home-calm" role="status">
+                      Stock alerts could not refresh. Open Inventory to verify current stock.
+                    </p>
+                  ) : null}
                   {exceptions.length ? (
                     <div className="tux-home-alerts">
                       {exceptions.map((item) => (

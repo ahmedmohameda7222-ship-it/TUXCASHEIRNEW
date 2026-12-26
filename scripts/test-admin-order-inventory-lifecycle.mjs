@@ -101,6 +101,10 @@ if (!models.includes('workerId: WorkerId | null')) {
 if (!inventoryMigration.includes('inventory_movement_feed')) {
   throw new Error('canonical inventory convergence needs an ingestion-ordered server feed');
 }
+const operationsFeed = fs.readFileSync('supabase/functions/operations-inventory/index.ts', 'utf8');
+if (!operationsFeed.includes("rpc('read_operations_inventory_feed_page_v1'")) {
+  throw new Error('Operations must read the commit-safe delivery cursor instead of the allocation sequence');
+}
 if (!inventoryMigration.includes('capture_inventory_movement_feed_v1')) {
   throw new Error('canonical inventory feed must capture every newly materialized movement');
 }

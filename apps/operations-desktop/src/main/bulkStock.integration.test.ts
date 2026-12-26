@@ -193,6 +193,47 @@ describe('Operations Bulk Stock SQLite integration', () => {
     ]);
   });
 
+  it('reads low and out stock for both tracking modes from the same local inventory ledger', async () => {
+    const fx = await fixture();
+    await fx.database.transaction(async (tx) => {
+      const items = await tx.inventory.listItemsForShop(SHOP_ID);
+      for (const item of items)
+        await tx.inventory.putItem({
+          ...item,
+          lowStockThresholdMicros: item.id === BULK_ITEM_ID ? 5_000_000 : 100_000_000,
+        });
+      await tx.inventory.setInventorySyncCursor(SHOP_ID, '0', '2026-08-18T14:00:00.000Z');
+    });
+    const result = await fx.service.loadStockAlerts();
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        verifiedAt: '2026-08-18T14:00:00.000Z',
+        items: [
+          { id: RECIPE_ITEM_ID, name: 'Beef', availableMicros: 0, status: 'OUT_OF_STOCK' },
+          { id: BULK_ITEM_ID, name: 'Fries Bags', availableMicros: 5_000_000, status: 'LOW_STOCK' },
+        ],
+      },
+    });
+    await fx.service.addStock({
+      itemId: BULK_ITEM_ID,
+      units: 1,
+      commandId: '73000000-0000-4000-8000-000000000008',
+    });
+    expect(await fx.service.loadStockAlerts()).toMatchObject({
+      ok: true,
+      value: { items: [{ id: RECIPE_ITEM_ID, status: 'OUT_OF_STOCK' }] },
+    });
+  });
+
+  it('never reports zero stock as verified before canonical feed is ready', async () => {
+    const fx = await fixture();
+    expect(await fx.service.loadStockAlerts()).toMatchObject({
+      ok: true,
+      value: { verifiedAt: null, items: [] },
+    });
+  });
+
   it('commits Finished 1 and Add Stock as movement + audit + outbox without financial mutation', async () => {
     const fx = await fixture();
     const finishCommand = '73000000-0000-4000-8000-000000000001';

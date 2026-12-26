@@ -97,45 +97,47 @@ async function mockHome(page: Page, role: 'OWNER' | 'MANAGER') {
             ],
             shopComparison: [{ shopName: 'TUX Maadi', orderCount: 12, netSalesMinor: 155000 }],
           }
-        : view === 'configuration'
-          ? {
-              savedViews: [],
-              targets: [
-                {
-                  id: 'target-net-sales',
-                  shopId,
-                  metric: 'NET_SALES',
-                  periodStart: cairoFixtureDay(),
-                  periodEnd: cairoFixtureDay(),
-                  targetValue: 175000,
-                  version: 1,
-                },
-                {
-                  id: 'target-orders',
-                  shopId,
-                  metric: 'ORDER_COUNT',
-                  periodStart: cairoFixtureDay(),
-                  periodEnd: cairoFixtureDay(),
-                  targetValue: 20,
-                  version: 1,
-                },
-              ],
-            }
-          : view === 'filter-options'
-            ? { options: {} }
-            : {
-                ok: true,
-                summary: {
-                  eventCount: 0,
-                  orderCount: 12,
-                  totalAmountMinor: 155000,
-                  totalQuantity: 0,
-                  incompleteCostEvents: 0,
-                  coverageNote: null,
-                },
-                rows: [],
-                nextOffset: null,
-              };
+        : view === 'stock-alerts'
+          ? { ok: true, lowStockCount: 2, outOfStockCount: 1 }
+          : view === 'configuration'
+            ? {
+                savedViews: [],
+                targets: [
+                  {
+                    id: 'target-net-sales',
+                    shopId,
+                    metric: 'NET_SALES',
+                    periodStart: cairoFixtureDay(),
+                    periodEnd: cairoFixtureDay(),
+                    targetValue: 175000,
+                    version: 1,
+                  },
+                  {
+                    id: 'target-orders',
+                    shopId,
+                    metric: 'ORDER_COUNT',
+                    periodStart: cairoFixtureDay(),
+                    periodEnd: cairoFixtureDay(),
+                    targetValue: 20,
+                    version: 1,
+                  },
+                ],
+              }
+            : view === 'filter-options'
+              ? { options: {} }
+              : {
+                  ok: true,
+                  summary: {
+                    eventCount: 0,
+                    orderCount: 12,
+                    totalAmountMinor: 155000,
+                    totalQuantity: 0,
+                    incompleteCostEvents: 0,
+                    coverageNote: null,
+                  },
+                  rows: [],
+                  nextOffset: null,
+                };
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -272,6 +274,12 @@ test('P01 zero-value daily report is not misrepresented as unavailable', async (
   await mockHome(page, 'OWNER');
   await page.route('**/api/admin/reports?*', async (route) => {
     const url = new URL(route.request().url());
+    if (url.searchParams.get('view') === 'stock-alerts')
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, lowStockCount: 0, outOfStockCount: 0 }),
+      });
     if (url.searchParams.get('view') !== 'dashboard') return route.fallback();
     const body = {
       ok: true,
@@ -612,4 +620,39 @@ test('P01 mobile Owner Summary keeps important facts visible and disclosures key
     path: 'test-results/p01-owner-summary-expanded-keyboard-320.png',
     fullPage: true,
   });
+});
+
+test('Home refreshes lightweight stock alerts without recomputing the full finance report', async ({
+  page,
+}) => {
+  await mockHome(page, 'OWNER');
+  let dashboardReads = 0;
+  let stockReads = 0;
+  await page.route('**/api/admin/reports?*', async (route) => {
+    const view = new URL(route.request().url()).searchParams.get('view');
+    if (view === 'dashboard') dashboardReads++;
+    if (view === 'stock-alerts') {
+      stockReads++;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          lowStockCount: stockReads === 1 ? 2 : 0,
+          outOfStockCount: stockReads === 1 ? 1 : 0,
+        }),
+      });
+    }
+    await route.fallback();
+  });
+  await page.clock.install();
+  await page.goto('/');
+  const needs = page.getByRole('region', { name: 'Needs attention' });
+  await expect(needs.getByText('Low-stock items', { exact: true })).toBeVisible();
+  await expect.poll(() => stockReads).toBe(1);
+  await expect.poll(() => dashboardReads).toBe(2);
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => stockReads).toBeGreaterThanOrEqual(2);
+  await expect(needs.getByText('Low-stock items', { exact: true })).toHaveCount(0);
+  expect(dashboardReads).toBe(2);
 });

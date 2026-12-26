@@ -27,7 +27,6 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 type ReplenishmentRow = {
   inventory_item_id: string;
   par_level_base: number | string;
-  reorder_point_base: number | string;
   preferred_supplier_id: string | null;
   preferred_purchase_unit: string | null;
   lead_time_days: number | string;
@@ -139,7 +138,7 @@ async function loadReplenishmentRows(
       'inventory_replenishment_settings',
       new URLSearchParams({
         select:
-          'inventory_item_id,par_level_base,reorder_point_base,preferred_supplier_id,preferred_purchase_unit,lead_time_days,minimum_order_quantity_base,order_multiple_base,version',
+          'inventory_item_id,par_level_base,preferred_supplier_id,preferred_purchase_unit,lead_time_days,minimum_order_quantity_base,order_multiple_base,version',
         shop_id: `eq.${shopId}`,
         order: 'inventory_item_id.asc',
         limit: String(REPLENISHMENT_PAGE_SIZE),
@@ -299,6 +298,7 @@ export async function loadInventoryIntelligence(
   shopId: string,
   items: readonly AdminInventoryItem[],
   now = Date.now(),
+  view: 'full' | 'reorder' | 'variance' = 'full',
 ): Promise<AdminInventoryIntelligence> {
   const from = reportStart(now);
   const [
@@ -309,12 +309,12 @@ export async function loadInventoryIntelligence(
     marginRows,
     purchaseOrderRows,
   ] = await Promise.all([
-    loadReplenishmentRows(client, shopId),
-    loadPeriodMovements(client, shopId, from),
-    loadProductRows(client, shopId),
-    loadRecipeLines(client, shopId),
-    loadMarginRows(client, shopId),
-    loadOpenPurchaseOrders(client, shopId),
+    view !== 'variance' ? loadReplenishmentRows(client, shopId) : Promise.resolve([]),
+    view !== 'reorder' ? loadPeriodMovements(client, shopId, from) : Promise.resolve([]),
+    view !== 'reorder' ? loadProductRows(client, shopId) : Promise.resolve([]),
+    view !== 'reorder' ? loadRecipeLines(client, shopId) : Promise.resolve([]),
+    view !== 'reorder' ? loadMarginRows(client, shopId) : Promise.resolve([]),
+    view !== 'variance' ? loadOpenPurchaseOrders(client, shopId) : Promise.resolve([]),
   ]);
 
   const orderIds = [
@@ -351,14 +351,13 @@ export async function loadInventoryIntelligence(
   const itemMap = new Map(items.map((item) => [item.id, item]));
   const replenishmentMap = new Map(replenishmentRows.map((row) => [row.inventory_item_id, row]));
 
-  const reorderSuggestions: AdminInventoryReorderSuggestion[] = items
+  const reorderSuggestions: AdminInventoryReorderSuggestion[] = (view === 'variance' ? [] : items)
     .filter((item) => item.active)
     .map((item) => {
       const policy = replenishmentMap.get(item.id);
       const parLevelMicros = policy ? safeInteger(policy.par_level_base, 'par') : 0;
-      const reorderPointMicros = policy
-        ? safeInteger(policy.reorder_point_base, 'reorder-point')
-        : 0;
+      // Purchasing uses the same canonical threshold as Inventory and Operations.
+      const reorderPointMicros = item.lowStockThresholdMicros ?? 0;
       const incomingMicros = incomingByItem.get(item.id) ?? 0;
       const minimumOrderMicros = policy
         ? nullablePositiveInteger(policy.minimum_order_quantity_base, 'minimum-order')
@@ -374,6 +373,7 @@ export async function loadInventoryIntelligence(
         incomingMicros,
         parLevelMicros,
         reorderPointMicros,
+        lowStockThresholdMicros: item.lowStockThresholdMicros,
         suggestedOrderMicros: suggestOrderQuantity({
           available: item.availableMicros,
           par: parLevelMicros,
@@ -436,7 +436,7 @@ export async function loadInventoryIntelligence(
     }
   }
 
-  const variances: AdminInventoryVariance[] = items
+  const variances: AdminInventoryVariance[] = (view === 'reorder' ? [] : items)
     .filter((item) => item.active)
     .map((item) => {
       const result = calculateActualVsTheoretical({
@@ -529,10 +529,12 @@ export async function updateReplenishmentPolicy(
     orderMultipleMicros: number | null;
   },
 ): Promise<void> {
-  const inventoryItems = await client.select<{ id: string }[]>(
+  const inventoryItems = await client.select<
+    { id: string; low_stock_threshold_micros: number | string | null }[]
+  >(
     'inventory_items',
     new URLSearchParams({
-      select: 'id',
+      select: 'id,low_stock_threshold_micros',
       id: `eq.${input.inventoryItemId}`,
       shop_id: `eq.${input.shopId}`,
       limit: '1',
@@ -544,7 +546,11 @@ export async function updateReplenishmentPolicy(
 
   const payload = {
     par_level_base: input.parLevelMicros,
-    reorder_point_base: input.reorderPointMicros,
+    // Legacy persisted value is a compatibility mirror, never a second editable trigger.
+    reorder_point_base:
+      inventoryItems[0]!.low_stock_threshold_micros == null
+        ? 0
+        : safeInteger(inventoryItems[0]!.low_stock_threshold_micros, 'low-stock threshold'),
     preferred_purchase_unit: input.preferredPurchaseUnit,
     lead_time_days: input.leadTimeDays,
     minimum_order_quantity_base: input.minimumOrderMicros,

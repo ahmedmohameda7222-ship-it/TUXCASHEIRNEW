@@ -85,4 +85,41 @@ describe('IndexedDbOperationsDatabase inventory balance', () => {
       await database.close();
     }
   });
+  it('keeps canonical inventory items and their threshold when a catalog snapshot is older', async () => {
+    const database = new IndexedDbOperationsDatabase(databaseName());
+    await database.initialize();
+    try {
+      await database.transaction(async (tx) => {
+        await tx.shops.put({ id: SHOP_ID, name: 'Test shop', active: true });
+        await tx.inventory.putItem({
+          id: ITEM_ID,
+          shopId: SHOP_ID,
+          name: 'New sauce',
+          unitLabel: 'g',
+          trackingMode: 'RECIPE_TRACKED',
+          active: true,
+          lowStockThresholdMicros: 500_000_000,
+        });
+        await tx.inventory.replaceConfigurationItems(SHOP_ID, []);
+        expect(await tx.inventory.listItemsForShop(SHOP_ID)).toMatchObject([
+          { id: ITEM_ID, active: true, lowStockThresholdMicros: 500_000_000 },
+        ]);
+        await tx.inventory.replaceConfigurationItems(SHOP_ID, [
+          {
+            id: ITEM_ID,
+            shopId: SHOP_ID,
+            name: 'Outdated sauce',
+            unitLabel: 'g',
+            trackingMode: 'RECIPE_TRACKED',
+            active: false,
+          },
+        ]);
+        expect(await tx.inventory.listItemsForShop(SHOP_ID)).toMatchObject([
+          { id: ITEM_ID, name: 'New sauce', active: true, lowStockThresholdMicros: 500_000_000 },
+        ]);
+      });
+    } finally {
+      await database.close();
+    }
+  });
 });

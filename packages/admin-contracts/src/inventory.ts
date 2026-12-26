@@ -105,6 +105,7 @@ export interface AdminInventoryReorderSuggestion {
   readonly incomingMicros: number;
   readonly parLevelMicros: number;
   readonly reorderPointMicros: number;
+  readonly lowStockThresholdMicros?: number | null;
   readonly suggestedOrderMicros: number;
   readonly preferredSupplierId: string | null;
   readonly preferredSupplierName?: string | null;
@@ -150,11 +151,14 @@ export interface AdminInventoryIntelligence {
   readonly marginAlerts: readonly AdminInventoryMarginAlert[];
 }
 
-export interface AdminInventoryWorkspace {
+export interface AdminInventoryDirectory {
   readonly shopId: string;
-  readonly shops?: readonly { id: string; name: string }[];
   readonly items: readonly AdminInventoryItem[];
   readonly reasonCodes: readonly AdminInventoryReasonCode[];
+}
+
+export interface AdminInventoryWorkspace extends AdminInventoryDirectory {
+  readonly shops?: readonly { id: string; name: string }[];
   readonly transfers: readonly AdminInventoryTransfer[];
   readonly intelligence: AdminInventoryIntelligence;
 }

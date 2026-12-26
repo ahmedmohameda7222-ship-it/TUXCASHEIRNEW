@@ -1,4 +1,5 @@
 import type { ReportFilters } from './useReports';
+import { supportsOrderSource } from './reportAreaTransition';
 
 export type SelectedReportScope = { kind: 'shop'; shopId: string } | { kind: 'all-shops' };
 
@@ -28,6 +29,7 @@ export function scopeReportFilters(
 
   return {
     ...filters,
+    source: supportsOrderSource(filters.area) ? filters.source : null,
     shopIds,
     offset: scopeChanged ? 0 : filters.offset,
     ...(scopeChanged ? { context: {} } : {}),

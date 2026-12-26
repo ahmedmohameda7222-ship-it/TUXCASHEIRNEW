@@ -81,7 +81,8 @@ export interface InventoryRepository {
     unitCostMinor: number,
   ): Promise<void>;
   getInventorySyncCursor(shopId: ShopId): Promise<string | null>;
-  setInventorySyncCursor(shopId: ShopId, cursor: string): Promise<void>;
+  getInventorySyncVerifiedAt(shopId: ShopId): Promise<string | null>;
+  setInventorySyncCursor(shopId: ShopId, cursor: string, verifiedAt?: string | null): Promise<void>;
   listMovementsForOrder(orderId: OrderId): Promise<readonly InventoryMovement[]>;
 }
 export interface ReconciliationRepository {

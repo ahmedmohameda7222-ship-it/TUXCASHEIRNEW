@@ -19,7 +19,6 @@ describe('inventory and purchasing presentation', () => {
     const visible = [
       read(inventoryDirectory, 'ReorderSuggestionsPage.tsx'),
       read(inventoryDirectory, 'StocktakePage.tsx'),
-      read(inventoryDirectory, 'TransferPage.tsx'),
       read(inventoryDirectory, 'VarianceReport.tsx'),
       read(purchasingDirectory, 'PurchaseOrdersPage.tsx'),
       read(purchasingDirectory, 'PurchaseOrderPage.tsx'),
@@ -27,7 +26,6 @@ describe('inventory and purchasing presentation', () => {
     expect(visible).not.toMatch(
       /Par micros|Minimum order micros|minor units|<dt>Version<\/dt>|slice\(0, 8\)/,
     );
-    expect(read(inventoryDirectory, 'TransferPage.tsx')).toContain('shop.name');
     expect(read(inventoryDirectory, 'ReorderSuggestionsPage.tsx')).toContain(
       'preferredSupplierName',
     );

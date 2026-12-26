@@ -10,7 +10,6 @@ const quantity = formatInventoryQuantity;
 
 type ReplenishmentDraft = {
   parLevelMicros: string;
-  reorderPointMicros: string;
   preferredPurchaseUnit: string;
   leadTimeDays: string;
   minimumOrderMicros: string;
@@ -21,7 +20,6 @@ type NumericReplenishmentDraftKey = Exclude<keyof ReplenishmentDraft, 'preferred
 
 const NUMERIC_REPLENISHMENT_FIELDS = [
   ['Par level', 'parLevelMicros', 'quantity'],
-  ['Reorder point', 'reorderPointMicros', 'quantity'],
   ['Lead time (days)', 'leadTimeDays', 'days'],
   ['Minimum order', 'minimumOrderMicros', 'quantity'],
   ['Order multiple', 'orderMultipleMicros', 'quantity'],
@@ -71,7 +69,6 @@ export function ReorderSuggestionsPage({
     return (
       drafts[row.inventoryItemId] ?? {
         parLevelMicros: quantityInput(row.parLevelMicros),
-        reorderPointMicros: quantityInput(row.reorderPointMicros),
         preferredPurchaseUnit: row.preferredPurchaseUnit ?? '',
         leadTimeDays: String(row.leadTimeDays),
         minimumOrderMicros: quantityInput(row.minimumOrderMicros),
@@ -90,6 +87,7 @@ export function ReorderSuggestionsPage({
           <h2>Reorder suggestions</h2>
           <p>
             Recommendation only. This screen does not create a purchase order or contact a supplier.
+            Edit the limit in Inventory.
           </p>
         </div>
       </div>
@@ -125,8 +123,12 @@ export function ReorderSuggestionsPage({
                     <dd>{quantity(row.incomingMicros, row.unitLabel)}</dd>
                   </div>
                   <div>
-                    <dt>Reorder trigger</dt>
-                    <dd>{quantity(row.reorderPointMicros, row.unitLabel)}</dd>
+                    <dt>Low-stock limit</dt>
+                    <dd>
+                      {row.lowStockThresholdMicros === null
+                        ? 'Not set'
+                        : quantity(row.reorderPointMicros, row.unitLabel)}
+                    </dd>
                   </div>
                   <div>
                     <dt>Par</dt>
@@ -168,7 +170,6 @@ export function ReorderSuggestionsPage({
                     onSubmit={(event) => {
                       event.preventDefault();
                       const par = quantityMicros(draft.parLevelMicros);
-                      const reorder = quantityMicros(draft.reorderPointMicros);
                       const leadDays = Number(draft.leadTimeDays);
                       const optionalQuantities = [
                         draft.minimumOrderMicros,
@@ -176,7 +177,6 @@ export function ReorderSuggestionsPage({
                       ];
                       if (
                         par === null ||
-                        reorder === null ||
                         !Number.isSafeInteger(leadDays) ||
                         leadDays < 0 ||
                         optionalQuantities.some(
@@ -192,7 +192,7 @@ export function ReorderSuggestionsPage({
                       onSave(row.inventoryItemId, {
                         expectedVersion: row.version,
                         parLevelMicros: par,
-                        reorderPointMicros: reorder,
+                        reorderPointMicros: row.reorderPointMicros,
                         preferredPurchaseUnit: draft.preferredPurchaseUnit.trim() || null,
                         leadTimeDays: leadDays,
                         minimumOrderMicros: quantityMicros(draft.minimumOrderMicros),
@@ -208,11 +208,7 @@ export function ReorderSuggestionsPage({
                           type="number"
                           step={kind === 'quantity' ? 'any' : '1'}
                           min="0"
-                          required={
-                            key === 'parLevelMicros' ||
-                            key === 'reorderPointMicros' ||
-                            key === 'leadTimeDays'
-                          }
+                          required={key === 'parLevelMicros' || key === 'leadTimeDays'}
                           value={draft[key as keyof ReplenishmentDraft]}
                           onChange={(event) => {
                             const value = event.currentTarget.value;

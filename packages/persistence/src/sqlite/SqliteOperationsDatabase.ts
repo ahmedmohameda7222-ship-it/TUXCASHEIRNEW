@@ -342,7 +342,10 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           `INSERT INTO inventory_items(id, shop_id, name, tracking_mode, active, payload_json) VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET name = excluded.name, tracking_mode = excluded.tracking_mode, active = excluded.active, payload_json = excluded.payload_json`,
         );
+        const previous = new Map(existing.map((item) => [item.id, item]));
+        // A canonical inventory feed definition must not be overwritten by an older catalog snapshot.
         for (const item of items) {
+          if (previous.get(item.id)?.lowStockThresholdMicros !== undefined) continue;
           put.run(
             item.id,
             item.shopId,
@@ -353,7 +356,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           );
         }
         for (const item of existing) {
-          if (incomingIds.has(item.id)) continue;
+          if (incomingIds.has(item.id) || item.lowStockThresholdMicros !== undefined) continue;
           const inactive = { ...item, active: false };
           put.run(
             inactive.id,
@@ -491,7 +494,15 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           .get(shopId) as { cursor?: unknown } | undefined;
         return typeof row?.cursor === 'string' ? row.cursor : null;
       },
-      async setInventorySyncCursor(shopId, cursor) {
+      async getInventorySyncVerifiedAt(shopId) {
+        const row = database
+          .prepare('SELECT updated_at FROM inventory_sync_cursors WHERE shop_id = ?')
+          .get(shopId) as { updated_at?: unknown } | undefined;
+        return typeof row?.updated_at === 'string' && Number.isFinite(Date.parse(row.updated_at))
+          ? row.updated_at
+          : null;
+      },
+      async setInventorySyncCursor(shopId, cursor, verifiedAt = null) {
         if (!cursor) throw new Error('Inventory sync cursor must not be empty.');
         database
           .prepare(
@@ -501,7 +512,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                cursor = excluded.cursor,
                updated_at = excluded.updated_at`,
           )
-          .run(shopId, cursor, new Date().toISOString());
+          .run(shopId, cursor, verifiedAt ?? '');
       },
       async listMovementsForOrder(orderId: OrderId) {
         return database

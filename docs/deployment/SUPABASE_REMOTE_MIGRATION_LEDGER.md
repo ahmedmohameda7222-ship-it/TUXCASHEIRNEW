@@ -78,3 +78,41 @@ The baseline contains 233 migration files. The restored remote ledger has 232 en
 **Do not replay `20261027183000_inventory_adjustment_waste_replay_integrity.sql` alone.** No matching remote history entry was found, and inspection confirmed the live inventory functions lacked its shared Adjust/Waste replay fence. However, the live adjustment function contains the second-person approval guard from `20261012041851_admin_inventory_adjustment_approval.sql`, which the historical replay replacement would remove. A local PostgreSQL 17 RED test proved that an adjustment at the approval threshold posts without approval if the historical replay migration is applied alone.
 
 The append-only successor `20261226080000_inventory_approval_replay_reconciliation.sql` reconciles both contracts without rewriting the historical file: authority before replay; exact payload identity across Adjust/Waste; reserved approval command identity; approved execution lock ordering; second-person, threshold, provenance, stale-version and audit protections preserved. The combined local approval/replay acceptance is GREEN on real disposable PostgreSQL 17.11, with no production writes. This successor is **not deployed**. Before any production application, exact migration sequence, grants and live function definitions must be approved and verified by the operator. Apply both pending versions only as one reviewed transaction, or the self-contained successor first, never exposing the historical unguarded function. Do not repair remote history manually.
+
+## 2026-12-26 Inventory and backend audit candidate (not deployed)
+
+Read-only reconciliation against Production TUX V2 at 14:50 Europe/Berlin:
+GitHub main `9ffe91bdf1388a0649616f909526cfeaaccc45c4`; 234 observed remote
+migration entries mapped to 247 repository files (225 exact version matches,
+9 historical aliases). No blind history repair. The following **13 pending
+repository migration files** are to be applied only after release approval and
+fresh live preflight. The historical replay and its successor must not be
+exposed separately.
+
+1. `20261027183000_inventory_adjustment_waste_replay_integrity.sql`
+2. `20261226080000_inventory_approval_replay_reconciliation.sql`
+3. `20261226123934_single_shop_inventory_name_uniqueness.sql`
+4. `20261226124824_stocktake_draft_line_shape.sql`
+5. `20261226130500_unified_inventory_alert_threshold.sql`
+6. `20261226131800_operational_date_range_indexes.sql`
+7. `20261226132500_finance_report_indexable_cairo_range.sql`
+8. `20261226132900_remove_inherited_client_table_overgrants.sql`
+9. `20261226133100_inventory_order_business_day_integrity.sql`
+10. `20261226133300_finance_historical_recipe_coverage.sql`
+11. `20261226134200_inventory_feed_commit_safe_cursor.sql`
+12. `20261226134500_inventory_balance_grouped_read.sql`
+13. `20261226134800_order_identity_and_lifecycle_feed.sql`
+
+Local PostgreSQL 17.12 rehearsal mapped every observed remote entry to the
+repository source, reproduced the observed broad grants, applied all 13 files
+in one transaction, and passed the current inventory, Cairo date, grants and
+historical cost fixtures. This is a source rehearsal, not a clone of private
+Production data. Fresh full migration smoke and standalone concurrency tests
+passed. Read-only preflight observed zero mismatched order day children and
+zero inventory feed rows; 12 existing lifecycle feed rows matched their
+canonical event identities. Nonempty legacy cursor backfill verified locally.
+The updated `operations-inventory` Edge function must deploy with the release;
+order-lifecycle RPC signature remains unchanged. The production accounts and
+historical recipes are incomplete; no balances, recipe quantities or historical
+sales were invented or changed. No remote migration, Edge deployment, GitHub
+synchronization or Production change has been performed for this candidate.

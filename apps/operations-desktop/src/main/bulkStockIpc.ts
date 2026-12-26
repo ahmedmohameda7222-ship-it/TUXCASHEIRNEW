@@ -12,6 +12,7 @@ import { ipcMain } from 'electron';
 import { assertTrustedIpcSender } from './security';
 
 const IPC_BULK_LOAD = 'tux:bulk-stock:load';
+const IPC_STOCK_ALERTS = 'tux:bulk-stock:alerts';
 const IPC_BULK_FINISH_ONE = 'tux:bulk-stock:finish-one';
 const IPC_BULK_ADD = 'tux:bulk-stock:add';
 const IPC_BULK_UNDO = 'tux:bulk-stock:undo';
@@ -61,13 +62,24 @@ export class BulkStockIpcRuntime {
   }
 
   register(window: BrowserWindow): void {
-    for (const channel of [IPC_BULK_LOAD, IPC_BULK_FINISH_ONE, IPC_BULK_ADD, IPC_BULK_UNDO]) {
+    for (const channel of [
+      IPC_BULK_LOAD,
+      IPC_STOCK_ALERTS,
+      IPC_BULK_FINISH_ONE,
+      IPC_BULK_ADD,
+      IPC_BULK_UNDO,
+    ]) {
       ipcMain.removeHandler(channel);
     }
 
     ipcMain.handle(IPC_BULK_LOAD, async (event) => {
       assertTrustedIpcSender(event, window.webContents.id);
       return this.#service.loadBoard();
+    });
+
+    ipcMain.handle(IPC_STOCK_ALERTS, async (event) => {
+      assertTrustedIpcSender(event, window.webContents.id);
+      return this.#service.loadStockAlerts();
     });
 
     ipcMain.handle(IPC_BULK_FINISH_ONE, async (event, input: unknown) => {
@@ -113,7 +125,13 @@ export class BulkStockIpcRuntime {
   }
 
   async close(): Promise<void> {
-    for (const channel of [IPC_BULK_LOAD, IPC_BULK_FINISH_ONE, IPC_BULK_ADD, IPC_BULK_UNDO]) {
+    for (const channel of [
+      IPC_BULK_LOAD,
+      IPC_STOCK_ALERTS,
+      IPC_BULK_FINISH_ONE,
+      IPC_BULK_ADD,
+      IPC_BULK_UNDO,
+    ]) {
       ipcMain.removeHandler(channel);
     }
     await this.#store.close();

@@ -34,6 +34,8 @@ export function cairoCalendarDayRange(day: string): { from: string; to: string }
   const tomorrow = new Date(instant + 86_400_000).toISOString().slice(0, 10);
   return {
     from: new Date(firstUtcInstantForCairoDay(day)).toISOString(),
-    to: new Date(firstUtcInstantForCairoDay(tomorrow) - 1).toISOString(),
+    // Postgres stores microseconds; the inclusive final millisecond alone drops
+    // timestamps in the last 999µs of the Cairo date. Preserve the API's inclusive bound.
+    to: new Date(firstUtcInstantForCairoDay(tomorrow) - 1).toISOString().replace(/Z$/, '999Z'),
   };
 }

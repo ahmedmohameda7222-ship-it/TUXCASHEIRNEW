@@ -293,3 +293,23 @@
   font-size: inherit;
   overflow-wrap: anywhere;
 }
+
+/* Canonical stock item and its creation action occupy one coherent form row. */
+.admin-po-line-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--tux-space-2);
+  grid-column: 1 / -1;
+}
+.admin-po-line-item > label {
+  min-width: 0;
+}
+.admin-po-line-item > button {
+  min-height: var(--tux-touch-target);
+  white-space: nowrap;
+}
+.admin-po-unit-conversion {
+  grid-column: 1 / -1;
+  color: var(--tux-text-secondary);
+}

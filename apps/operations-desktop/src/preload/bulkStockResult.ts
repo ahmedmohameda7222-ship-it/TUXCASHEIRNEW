@@ -1,4 +1,8 @@
-import type { BulkStockBoardResult, BulkStockMutationResult } from '@tux/application';
+import type {
+  BulkStockBoardResult,
+  BulkStockMutationResult,
+  OperationsStockAlertsResult,
+} from '@tux/application';
 
 function assertObject(value: unknown, label: string): asserts value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -59,4 +63,30 @@ export function assertBulkStockMutationResult(value: unknown): BulkStockMutation
     }
   }
   return value as unknown as BulkStockMutationResult;
+}
+
+export function assertStockAlertsResult(value: unknown): OperationsStockAlertsResult {
+  assertResult(value, 'Stock alerts result');
+  if (value['ok']) {
+    assertObject(value['value'], 'Stock alerts value');
+    const { verifiedAt, items } = value['value'];
+    if (
+      (verifiedAt !== null &&
+        (typeof verifiedAt !== 'string' || !Number.isFinite(Date.parse(verifiedAt)))) ||
+      !Array.isArray(items)
+    )
+      throw new TypeError('Stock alerts snapshot is invalid.');
+    for (const item of items) {
+      assertObject(item, 'Stock alert item');
+      if (
+        typeof item['id'] !== 'string' ||
+        typeof item['name'] !== 'string' ||
+        typeof item['unitLabel'] !== 'string' ||
+        !Number.isSafeInteger(item['availableMicros']) ||
+        !['LOW_STOCK', 'OUT_OF_STOCK'].includes(String(item['status']))
+      )
+        throw new TypeError('Stock alert item is invalid.');
+    }
+  }
+  return value as unknown as OperationsStockAlertsResult;
 }

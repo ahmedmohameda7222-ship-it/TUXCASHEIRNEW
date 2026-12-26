@@ -153,7 +153,7 @@ export function ReportView({
       </section>
       {summary.incompleteCostEvents > 0 ? (
         <p role="status" className="tux-report-caveat">
-          {summary.incompleteCostEvents} source event(s) lack a verified unit cost. An incomplete
+          {summary.incompleteCostEvents} source event(s) lack verified cost or ingredient coverage. An incomplete
           cost total is never presented as profit.
         </p>
       ) : null}

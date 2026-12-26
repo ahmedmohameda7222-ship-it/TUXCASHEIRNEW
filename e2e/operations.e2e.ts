@@ -2686,3 +2686,104 @@ test('confirmed catalog revision refreshes idle POS and never replaces an active
   await cart.getByRole('button', { name: 'Place Order' }).click();
   await expectOrderPlaced(page);
 });
+
+test('stock alerts show low and out stock in the till and recover on receipt', async ({
+  page,
+}, testInfo) => {
+  await enterActiveOrdersForCategoryTests(page);
+  await page.evaluate(
+    async ({ databaseName, shopId, workerId }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(databaseName);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(
+          ['inventoryItems', 'inventoryMovements', 'inventorySyncCursor'],
+          'readwrite',
+        );
+        const items = tx.objectStore('inventoryItems');
+        const query = items.getAll();
+        query.onsuccess = () => {
+          for (const item of query.result) {
+            items.put({
+              ...item,
+              lowStockThresholdMicros:
+                item.name === 'Fries Bulk Bag'
+                  ? 3_000_000
+                  : item.name === 'Packaging Box'
+                    ? 1_000_000
+                    : null,
+            });
+            if (item.name === 'Fries Bulk Bag')
+              tx.objectStore('inventoryMovements').put({
+                id: 'bb000000-0000-4000-8000-000000000001',
+                shopId,
+                businessDayId: null,
+                itemId: item.id,
+                movementType: 'BULK_STOCK_RECEIVED',
+                quantityDeltaMicros: 2_000_000,
+                reservedDeltaMicros: 0,
+                idempotencyKey: 'fixture-low-stock',
+                workerId,
+                orderId: null,
+                createdAt: new Date().toISOString(),
+                compensatesMovementId: null,
+              });
+          }
+          tx.objectStore('inventorySyncCursor').put({
+            shopId,
+            cursor: '0',
+            verifiedAt: new Date().toISOString(),
+          });
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+    },
+    { databaseName: DATABASE, shopId: SHOP, workerId: WORKER },
+  );
+  const indicator = page.locator('.operations-stock-alerts > summary');
+  await expect(indicator).toHaveAttribute('aria-label', '1 out of stock · 1 low stock', {
+    timeout: 15_000,
+  });
+  await indicator.click();
+  const panel = page.getByRole('region', { name: 'Stock alerts', exact: true });
+  await expect(panel.getByText('Packaging Box')).toBeVisible();
+  await expect(panel.getByText('Out of stock', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Fries Bulk Bag')).toBeVisible();
+  await expect(panel.getByText('2 bag available')).toBeVisible();
+  const box = await panel.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({
+    path: testInfo.outputPath('stock-alerts-actual.png'),
+    animations: 'disabled',
+  });
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await setAppearance(page, 'Dark');
+  await indicator.click();
+  await expect(panel.getByText('Packaging Box')).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath('stock-alerts-dark.png'),
+    animations: 'disabled',
+  });
+  await indicator.click();
+  await setAppearance(page, 'Light');
+  await page.getByRole('button', { name: 'Bulk Stock', exact: true }).click();
+  const card = page.locator('.bulk-stock-card').filter({ hasText: 'Fries Bulk Bag' });
+  await card.getByRole('button', { name: 'Add Stock' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Whole units received').fill('3');
+  await dialog.getByRole('button', { name: 'Add Stock' }).click();
+  await expect(indicator).toHaveAttribute('aria-label', '1 out of stock', { timeout: 15_000 });
+  await indicator.click();
+  await expect(panel.getByText('Fries Bulk Bag')).toHaveCount(0);
+  await expect(panel.getByText('Packaging Box')).toBeVisible();
+});

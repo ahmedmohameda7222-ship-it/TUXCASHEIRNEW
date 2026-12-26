@@ -345,6 +345,8 @@ export interface InventoryItem {
   readonly unitLabel: string;
   readonly trackingMode: InventoryTrackingMode;
   readonly active: boolean;
+  /** Canonical base-unit threshold. Missing means the inventory feed has not supplied it. */
+  readonly lowStockThresholdMicros?: number | null;
 }
 
 export type InventoryMovementType =

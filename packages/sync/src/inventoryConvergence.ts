@@ -132,7 +132,15 @@ function parseItem(value: unknown): InventoryItem {
   }
   if (typeof source['active'] !== 'boolean')
     throw new TypeError('Inventory item active is invalid.');
+  const threshold = source['lowStockThresholdMicros'];
+  if (
+    threshold !== undefined &&
+    threshold !== null &&
+    safeInteger(threshold, 'Inventory low-stock threshold') < 0
+  )
+    throw new TypeError('Inventory low-stock threshold must be non-negative.');
   return {
+    ...(threshold === undefined ? {} : { lowStockThresholdMicros: threshold as number | null }),
     id: parseEntityId<InventoryItem['id']>(stringValue(source['id'], 'Inventory item id')),
     shopId: parseEntityId<ShopId>(stringValue(source['shopId'], 'Inventory item shop')),
     name: stringValue(source['name'], 'Inventory item name'),
@@ -263,9 +271,12 @@ export class InventoryConvergenceService {
             cost.weightedUnitCostMinor,
           );
         }
-        if (page.nextCursor !== null) {
-          await transaction.inventory.setInventorySyncCursor(shopId, page.nextCursor);
-        }
+        // Mark only a complete feed tail as verified; a partially applied page is not fresh.
+        await transaction.inventory.setInventorySyncCursor(
+          shopId,
+          page.nextCursor ?? cursor ?? '0',
+          page.hasMore ? null : new Date().toISOString(),
+        );
       });
       applied += page.movements.length;
       if (!page.hasMore) break;

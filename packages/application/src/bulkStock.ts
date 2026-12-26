@@ -5,6 +5,7 @@ import {
   bulkStockWholeUnitCount,
   canUndoBulkMovement,
   finishedBulkUnitDelta,
+  inventoryStatus,
   operationsSyncPayloadJson,
   parseEntityId,
   receivedBulkStockDelta,
@@ -75,6 +76,19 @@ export interface BulkStockMutation {
   readonly undoUntil: Instant | null;
 }
 
+export interface OperationsStockAlert {
+  readonly id: InventoryItemId;
+  readonly name: string;
+  readonly unitLabel: string;
+  readonly availableMicros: number;
+  readonly status: 'LOW_STOCK' | 'OUT_OF_STOCK';
+}
+export interface OperationsStockAlerts {
+  readonly verifiedAt: string | null;
+  readonly items: readonly OperationsStockAlert[];
+}
+export type OperationsStockAlertsResult = Result<OperationsStockAlerts, ApplicationError>;
+
 export type BulkStockBoardResult = Result<BulkStockBoard, ApplicationError>;
 export type BulkStockMutationResult = Result<BulkStockMutation, ApplicationError>;
 
@@ -140,6 +154,47 @@ export class OperationsBulkStockService {
         });
       } catch (cause) {
         return err(persistenceError('Could not load the local Bulk Stock ledger.', cause));
+      }
+    });
+  }
+
+  async loadStockAlerts(): Promise<OperationsStockAlertsResult> {
+    return this.#coordinator.runExclusive(async () => {
+      const context = await this.#resolveContext();
+      if (!context.ok) return context;
+      try {
+        return await this.#database.transaction(async (tx) => {
+          const shopId = context.value.shopId;
+          const verifiedAt = await tx.inventory.getInventorySyncVerifiedAt(shopId);
+          const items = (await tx.inventory.listItemsForShop(shopId)).filter((item) => item.active);
+          // Older feeds/configuration do not prove the item's threshold or that zero is real.
+          if (
+            verifiedAt === null ||
+            items.some((item) => item.lowStockThresholdMicros === undefined)
+          )
+            return ok({ verifiedAt: null, items: [] });
+          const alerts: OperationsStockAlert[] = [];
+          for (const item of items) {
+            const { availableMicros } = await tx.inventory.getBalance(item.id);
+            const status = inventoryStatus({ ...item, availableMicros });
+            if (status === 'LOW_STOCK' || status === 'OUT_OF_STOCK')
+              alerts.push({
+                id: item.id,
+                name: item.name,
+                unitLabel: item.unitLabel,
+                availableMicros,
+                status,
+              });
+          }
+          alerts.sort(
+            (a, b) =>
+              Number(b.status === 'OUT_OF_STOCK') - Number(a.status === 'OUT_OF_STOCK') ||
+              a.name.localeCompare(b.name),
+          );
+          return ok({ verifiedAt, items: alerts });
+        });
+      } catch (cause) {
+        return err(persistenceError('Could not read the local inventory alerts.', cause));
       }
     });
   }

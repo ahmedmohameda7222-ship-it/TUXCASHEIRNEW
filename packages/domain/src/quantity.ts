@@ -29,3 +29,17 @@ export function addStockQuantities(...values: readonly StockQuantityMicros[]): S
     stockQuantityMicros(0),
   );
 }
+export type InventoryStatus =
+  'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'UNCONFIGURED' | 'ARCHIVED';
+
+/** Compare exact available quantity, including outstanding reservations, in base micro-units. */
+export function inventoryStatus(item: {
+  active: boolean;
+  availableMicros: number;
+  lowStockThresholdMicros?: number | null;
+}): InventoryStatus {
+  if (!item.active) return 'ARCHIVED';
+  if (item.availableMicros <= 0) return 'OUT_OF_STOCK';
+  if (item.lowStockThresholdMicros == null) return 'UNCONFIGURED';
+  return item.availableMicros <= item.lowStockThresholdMicros ? 'LOW_STOCK' : 'IN_STOCK';
+}

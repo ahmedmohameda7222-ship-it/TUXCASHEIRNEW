@@ -3,11 +3,12 @@ import type {
   AdminPurchasingInventoryItem,
   AdminSupplier,
 } from '@tux/admin-contracts';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { AdminDialog } from '../components/overlay/AdminDialog';
 import {
   calculatePurchaseOrderSubtotalMinor,
+  formatPurchaseMicros,
   parsePurchaseDecimalMicros,
   parsePurchaseMoneyMinor,
   validatePurchaseOrderLines,
@@ -58,6 +59,7 @@ export function PurchaseOrdersPage({
   pending,
   onSelect,
   onCreate,
+  renderAddItem,
 }: {
   purchaseOrders: readonly AdminPurchaseOrder[];
   suppliers: readonly AdminSupplier[];
@@ -66,6 +68,7 @@ export function PurchaseOrdersPage({
   canManage: boolean;
   pending: boolean;
   onSelect(id: string): void;
+  renderAddItem?: (onUse: (id: string, baseUnit: string) => void, onBack: () => void) => ReactNode;
   onCreate(
     input: {
       supplierId: string;
@@ -93,6 +96,7 @@ export function PurchaseOrdersPage({
   const [lines, setLines] = useState<DraftLine[]>(() => [newLine(1, inventoryItems)]);
   const [formError, setFormError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [addItemForLine, setAddItemForLine] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [supplierFilter, setSupplierFilter] = useState('');
@@ -322,172 +326,212 @@ export function PurchaseOrdersPage({
           title="New purchase order"
           description="Choose a supplier and add one or more purchase-order lines."
           onOpenChange={(open) => {
+            if (addItemForLine !== null) return;
             if (!pending) setCreateOpen(open);
           }}
         >
-          <form
-            className="admin-form-grid admin-po-builder"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const error = !selectedSupplierId
-                ? 'Select a supplier.'
-                : (lineError ?? (subtotal === null ? 'Order subtotal is too large.' : null));
-              if (error) {
-                setFormError(error);
-                return;
-              }
-              onCreate(
-                {
-                  supplierId: selectedSupplierId,
-                  reference: reference.trim() || null,
-                  expectedDeliveryDate: expectedDate || null,
-                  lines: preparedLines,
-                },
-                resetForm,
-              );
-            }}
-          >
-            <label>
-              Supplier
-              <select
-                value={selectedSupplierId}
-                onChange={(event) => setSupplierId(event.currentTarget.value)}
-              >
-                {activeSuppliers.map((supplier) => (
-                  <option value={supplier.id} key={supplier.id}>
-                    {supplier.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Reference
-              <input
-                value={reference}
-                onChange={(event) => setReference(event.currentTarget.value)}
-              />
-            </label>
-            <label>
-              Expected delivery
-              <input
-                type="date"
-                value={expectedDate}
-                onChange={(event) => setExpectedDate(event.currentTarget.value)}
-              />
-            </label>
-            {lines.map((line, index) => {
-              const item = inventoryItems.find(
-                (candidate) => candidate.id === line.inventoryItemId,
-              );
-              const units = item?.purchaseUnits ?? [];
-              return (
-                <fieldset className="admin-form-grid" key={line.key}>
-                  <legend>Line {index + 1}</legend>
-                  <label>
-                    Inventory item
-                    <select
-                      value={line.inventoryItemId}
-                      onChange={(event) => {
-                        const selected = inventoryItems.find(
-                          (candidate) => candidate.id === event.currentTarget.value,
-                        );
-                        updateLine(line.key, {
-                          inventoryItemId: selected?.id ?? '',
-                          purchaseUnitLabel: selected?.purchaseUnits[0]?.label ?? '',
-                        });
-                      }}
-                    >
-                      {inventoryItems.map((candidate) => (
-                        <option key={candidate.id} value={candidate.id}>
-                          {candidate.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Purchase unit
-                    <select
-                      value={line.purchaseUnitLabel}
-                      onChange={(event) =>
-                        updateLine(line.key, { purchaseUnitLabel: event.currentTarget.value })
-                      }
-                    >
-                      {units.map((unit) => (
-                        <option key={unit.label} value={unit.label}>
-                          {unit.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Quantity (purchase units)
-                    <input
-                      inputMode="decimal"
-                      required
-                      value={line.quantity}
-                      onChange={(event) =>
-                        updateLine(line.key, { quantity: event.currentTarget.value })
-                      }
-                    />
-                  </label>
-                  <label>
-                    Expected cost per purchase unit (EGP)
-                    <input
-                      inputMode="decimal"
-                      required
-                      value={line.unitCost}
-                      onChange={(event) =>
-                        updateLine(line.key, { unitCost: event.currentTarget.value })
-                      }
-                    />
-                  </label>
-                  {lines.length > 1 ? (
-                    <button
-                      className="admin-secondary-button"
-                      type="button"
-                      disabled={pending}
-                      onClick={() => {
-                        setLines((current) =>
-                          current.filter((candidate) => candidate.key !== line.key),
-                        );
-                        setFormError(null);
-                      }}
-                    >
-                      Remove line {index + 1}
-                    </button>
-                  ) : null}
-                </fieldset>
-              );
-            })}
-            <button
-              className="admin-secondary-button"
-              type="button"
-              disabled={pending || lines.length >= 500 || inventoryItems.length === 0}
-              onClick={() => {
-                setLines((current) => [...current, newLine(nextKey.current++, inventoryItems)]);
-                setFormError(null);
+          {addItemForLine !== null && renderAddItem ? (
+            renderAddItem(
+              (id, baseUnit) => {
+                updateLine(addItemForLine, {
+                  inventoryItemId: id,
+                  purchaseUnitLabel: baseUnit,
+                  quantity: '',
+                  unitCost: '',
+                });
+                setAddItemForLine(null);
+              },
+              () => setAddItemForLine(null),
+            )
+          ) : (
+            <form
+              className="admin-form-grid admin-po-builder"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const error = !selectedSupplierId
+                  ? 'Select a supplier.'
+                  : (lineError ?? (subtotal === null ? 'Order subtotal is too large.' : null));
+                if (error) {
+                  setFormError(error);
+                  return;
+                }
+                onCreate(
+                  {
+                    supplierId: selectedSupplierId,
+                    reference: reference.trim() || null,
+                    expectedDeliveryDate: expectedDate || null,
+                    lines: preparedLines,
+                  },
+                  resetForm,
+                );
               }}
             >
-              Add line
-            </button>
-            {formError ? <p role="alert">{formError}</p> : null}
-            {subtotal !== null ? <p>Expected subtotal: {formatEgpMinor(subtotal)} EGP</p> : null}
-            <button
-              className="admin-primary-button"
-              type="submit"
-              disabled={pending || !selectedSupplierId || inventoryItems.length === 0}
-            >
-              Create purchase order
-            </button>
-            <button
-              className="admin-secondary-button"
-              type="button"
-              disabled={pending}
-              onClick={() => setCreateOpen(false)}
-            >
-              Cancel
-            </button>
-          </form>
+              <label>
+                Supplier
+                <select
+                  value={selectedSupplierId}
+                  onChange={(event) => setSupplierId(event.currentTarget.value)}
+                >
+                  {activeSuppliers.map((supplier) => (
+                    <option value={supplier.id} key={supplier.id}>
+                      {supplier.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Reference
+                <input
+                  value={reference}
+                  onChange={(event) => setReference(event.currentTarget.value)}
+                />
+              </label>
+              <label>
+                Expected delivery
+                <input
+                  type="date"
+                  value={expectedDate}
+                  onChange={(event) => setExpectedDate(event.currentTarget.value)}
+                />
+              </label>
+              {lines.map((line, index) => {
+                const item = inventoryItems.find(
+                  (candidate) => candidate.id === line.inventoryItemId,
+                );
+                const units = item?.purchaseUnits ?? [];
+                return (
+                  <fieldset className="admin-form-grid" key={line.key}>
+                    <legend>Line {index + 1}</legend>
+                    <div className="admin-po-line-item">
+                      <label className="admin-field">
+                        Inventory item
+                        <select
+                          value={line.inventoryItemId}
+                          onChange={(event) => {
+                            const selected = inventoryItems.find(
+                              (candidate) => candidate.id === event.currentTarget.value,
+                            );
+                            updateLine(line.key, {
+                              inventoryItemId: selected?.id ?? '',
+                              purchaseUnitLabel: selected?.purchaseUnits[0]?.label ?? '',
+                            });
+                          }}
+                        >
+                          {inventoryItems.map((candidate) => (
+                            <option key={candidate.id} value={candidate.id}>
+                              {candidate.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {renderAddItem ? (
+                        <button
+                          type="button"
+                          className="admin-secondary-button"
+                          disabled={pending}
+                          onClick={() => setAddItemForLine(line.key)}
+                        >
+                          Add item
+                        </button>
+                      ) : null}
+                    </div>
+                    <label>
+                      Purchase unit
+                      <select
+                        value={line.purchaseUnitLabel}
+                        onChange={(event) =>
+                          updateLine(line.key, { purchaseUnitLabel: event.currentTarget.value })
+                        }
+                      >
+                        {units.map((unit) => (
+                          <option key={unit.label} value={unit.label}>
+                            {unit.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Quantity (purchase units)
+                      <input
+                        inputMode="decimal"
+                        required
+                        value={line.quantity}
+                        onChange={(event) =>
+                          updateLine(line.key, { quantity: event.currentTarget.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Expected cost per purchase unit (EGP)
+                      <input
+                        inputMode="decimal"
+                        required
+                        value={line.unitCost}
+                        onChange={(event) =>
+                          updateLine(line.key, { unitCost: event.currentTarget.value })
+                        }
+                      />
+                    </label>
+                    {units.find((unit) => unit.label === line.purchaseUnitLabel) &&
+                    item &&
+                    line.purchaseUnitLabel !== item.unitLabel ? (
+                      <small className="admin-po-unit-conversion">
+                        1 {line.purchaseUnitLabel} ={' '}
+                        {formatPurchaseMicros(
+                          units.find((unit) => unit.label === line.purchaseUnitLabel)!
+                            .baseMicrosPerPurchaseUnit,
+                        )}{' '}
+                        {item.unitLabel}
+                      </small>
+                    ) : null}
+                    {lines.length > 1 ? (
+                      <button
+                        className="admin-secondary-button"
+                        type="button"
+                        disabled={pending}
+                        onClick={() => {
+                          setLines((current) =>
+                            current.filter((candidate) => candidate.key !== line.key),
+                          );
+                          setFormError(null);
+                        }}
+                      >
+                        Remove line {index + 1}
+                      </button>
+                    ) : null}
+                  </fieldset>
+                );
+              })}
+              <button
+                className="admin-secondary-button"
+                type="button"
+                disabled={pending || lines.length >= 500 || inventoryItems.length === 0}
+                onClick={() => {
+                  setLines((current) => [...current, newLine(nextKey.current++, inventoryItems)]);
+                  setFormError(null);
+                }}
+              >
+                Add line
+              </button>
+              {formError ? <p role="alert">{formError}</p> : null}
+              {subtotal !== null ? <p>Expected subtotal: {formatEgpMinor(subtotal)} EGP</p> : null}
+              <button
+                className="admin-primary-button"
+                type="submit"
+                disabled={pending || !selectedSupplierId || inventoryItems.length === 0}
+              >
+                Create purchase order
+              </button>
+              <button
+                className="admin-secondary-button"
+                type="button"
+                disabled={pending}
+                onClick={() => setCreateOpen(false)}
+              >
+                Cancel
+              </button>
+            </form>
+          )}
         </AdminDialog>
       ) : null}
     </section>

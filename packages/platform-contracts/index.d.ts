@@ -134,7 +134,7 @@ export type TuxExpensesApi = Pick<
 
 export type TuxBulkStockApi = Pick<
   OperationsBulkStockService,
-  'loadBoard' | 'finishOne' | 'addStock' | 'undoMovement'
+  'loadBoard' | 'loadStockAlerts' | 'finishOne' | 'addStock' | 'undoMovement'
 >;
 
 export type TuxEndDayApi = Pick<

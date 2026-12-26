@@ -1,18 +1,17 @@
 import type { AdminStocktakeDraftSession, AdminStocktakeSnapshot } from '@tux/admin-contracts';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'wouter';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useSearch } from 'wouter';
 
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
+import { AdminApiError } from '../lib/adminApi';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { AdjustStockSheet } from './AdjustStockSheet';
 import { formatInventoryMicros, InventoryItemPage } from './InventoryItemPage';
 import { InventoryDefinitionEditor } from './InventoryDefinitionEditor';
-import { inventoryCsv } from './inventoryCsv';
-import { InventoryMasterBindingPanel } from './InventoryMasterBindingPanel';
 import {
   inventoryCounts,
   inventoryDisplayRows,
@@ -22,11 +21,8 @@ import {
   type InventorySort,
 } from './inventoryPresentation';
 import { RecordWasteSheet } from './RecordWasteSheet';
-import { ReorderSuggestionsPage } from './ReorderSuggestionsPage';
 import { StocktakePage } from './StocktakePage';
-import { TransferPage } from './TransferPage';
 import { useInventory } from './useInventory';
-import { VarianceReport } from './VarianceReport';
 import './inventory.css';
 
 const STOCKTAKE_BATCH_SIZE = 500;
@@ -45,6 +41,8 @@ function latestMutationError(
 function mutationErrorMessage(error: unknown): string | null {
   if (error === null || error === undefined) return null;
   const code = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  if (code.includes('inventory_name_conflict'))
+    return 'An inventory item with this name already exists. Select or restore it.';
   if (code.includes('inventory_master_unit_locked'))
     return 'This ingredient has a business-wide recipe master binding. Its base unit and tracking mode cannot change.';
   if (code.includes('stocktake_snapshot_stale'))
@@ -66,52 +64,18 @@ function mutationErrorMessage(error: unknown): string | null {
   return 'The inventory action could not be completed. Reload and try again.';
 }
 
-type WorkspaceMode =
-  | 'detail'
-  | 'stocktake-select'
-  | 'stocktake-history'
-  | 'stocktake'
-  | 'transfer'
-  | 'reorder'
-  | 'variance'
-  | 'master-bindings';
+type WorkspaceMode = 'detail' | 'stocktake-select' | 'stocktake-history' | 'stocktake';
 type ItemAction = 'adjust' | 'waste' | null;
 
 export function InventoryPage() {
   const { scope, principal } = useShopScope();
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
   const [location, navigate] = useLocation();
+  const urlSearch = useSearch();
   const selectedItemId = detailIdFromPath(location, '/inventory');
-  const inventory = useInventory(shopId, selectedItemId);
   const [mode, setMode] = useState<WorkspaceMode>('detail');
-  const moreActionsRef = useRef<HTMLDetailsElement>(null);
-
-  // A native details menu is a disclosure, not a persistent route selection.
-  useEffect(() => {
-    if (moreActionsRef.current) moreActionsRef.current.open = false;
-  }, [location, mode, shopId]);
-
-  useEffect(() => {
-    const dismissOutside = (event: PointerEvent) => {
-      if (!moreActionsRef.current?.contains(event.target as Node)) {
-        if (moreActionsRef.current) moreActionsRef.current.open = false;
-      }
-    };
-    const dismissEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && moreActionsRef.current?.open) {
-        moreActionsRef.current.open = false;
-        moreActionsRef.current.querySelector('summary')?.focus();
-        event.stopPropagation();
-      }
-    };
-    document.addEventListener('pointerdown', dismissOutside);
-    document.addEventListener('keydown', dismissEscape);
-    return () => {
-      document.removeEventListener('pointerdown', dismissOutside);
-      document.removeEventListener('keydown', dismissEscape);
-    };
-  }, []);
-
+  const inventory = useInventory(shopId, selectedItemId, { stocktake: mode !== 'detail' });
+  const [openItemIds, setOpenItemIds] = useState<string[]>([]);
   const [itemAction, setItemAction] = useState<ItemAction>(null);
   const [adjustmentApprovalPending, setAdjustmentApprovalPending] = useState(false);
   const [definitionItemId, setDefinitionItemId] = useState<string | null>(null);
@@ -135,9 +99,6 @@ export function InventoryPage() {
     inventory.postStocktake,
     inventory.saveStocktakeDraft,
     inventory.cancelStocktakeDraft,
-    inventory.updateReplenishment,
-    inventory.sendTransfer,
-    inventory.receiveTransfer,
     inventory.manageDefinition,
   ]);
   const mutationErrorText = mutationErrorMessage(mutationError);
@@ -160,23 +121,22 @@ export function InventoryPage() {
     setStocktakeStale(false);
     setStocktakeSavedValues({});
     setMode('detail');
+    setOpenItemIds([]);
   }, [shopId]);
-  // Desktop uses a master-detail workspace by default. Phones/tablets start in
-  // the list to preserve the single-pane workflow and back navigation.
   useEffect(() => {
-    if (
-      mode !== 'detail' ||
-      definitionOpen ||
-      location !== '/inventory' ||
-      selectedItemId !== null ||
-      display.rows.length === 0 ||
-      window.innerWidth <= 1150
-    ) {
-      return;
+    const stock = new URLSearchParams(urlSearch).get('stock');
+    if (stock === 'low' || stock === 'out') {
+      setStatusFilter(stock);
+      setPage(1);
     }
-    const firstItem = display.rows[0];
-    if (firstItem) navigate(detailPath('/inventory', firstItem.id), { replace: true });
-  }, [definitionOpen, display.rows, location, mode, navigate, selectedItemId]);
+  }, [urlSearch, shopId]);
+  useEffect(() => {
+    if (selectedItemId && items.some((item) => item.id === selectedItemId)) {
+      setOpenItemIds((current) =>
+        current.includes(selectedItemId) ? current : [...current, selectedItemId],
+      );
+    }
+  }, [items, selectedItemId]);
 
   const stocktakeItems = useMemo(() => items.filter((item) => item.active), [items]);
 
@@ -260,14 +220,7 @@ export function InventoryPage() {
         : !stocktakeAllowed
           ? 'Checking shift and order eligibility; stock count is unavailable until confirmed.'
           : null;
-  const canTransfer = principal.permissions.includes('inventory.transfer');
-  const canManageReplenishment = principal.permissions.includes('purchasing.manage');
   const canManageDefinitions = principal.permissions.includes('purchasing.manage');
-  const canManageMasterBindings =
-    (principal.role === 'OWNER' || principal.role === 'ADMIN') &&
-    principal.permissions.includes('inventory.view') &&
-    principal.permissions.includes('inventory.adjust') &&
-    principal.permissions.includes('catalog.edit');
   const canOverrideNegative =
     principal.role === 'OWNER' && principal.permissions.includes('inventory.override_negative');
 
@@ -286,7 +239,11 @@ export function InventoryPage() {
     );
   }
 
-  if (inventory.workspaceQuery.isError || !workspace) {
+  if (
+    !workspace ||
+    (inventory.workspaceQuery.error instanceof AdminApiError &&
+      [401, 403].includes(inventory.workspaceQuery.error.status))
+  ) {
     return (
       <PageScaffold
         eyebrow="Inventory"
@@ -320,121 +277,52 @@ export function InventoryPage() {
     <PageScaffold
       eyebrow="Inventory control"
       title="Inventory"
-      description="Review stock levels, manage counts, adjustments, waste and transfers."
+      description="Manage ingredients, stock levels and physical counts."
       primaryAction={
-        <div className="admin-inventory-page-actions">
-          <button
-            className="admin-secondary-button"
-            type="button"
-            onClick={() => {
-              const csv = inventoryCsv(items);
-              const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' });
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement('a');
-              link.href = url;
-              link.download = `inventory-${shopId}.csv`;
-              document.body.appendChild(link);
-              link.click();
-              link.remove();
-              window.setTimeout(() => URL.revokeObjectURL(url), 0);
-            }}
-          >
-            Export CSV
-          </button>
-          {canStocktake ? (
-            <button
-              className="admin-primary-button"
-              type="button"
-              disabled={
-                inventory.beginStocktake.isPending ||
-                stocktakeItems.length === 0 ||
-                !stocktakeAllowed
-              }
-              onClick={() => {
-                if (stocktakeItems.length > STOCKTAKE_BATCH_SIZE) {
-                  openWorkflow('stocktake-select');
-                  return;
-                }
-                beginStocktakeBatch(stocktakeItems);
-              }}
-            >
-              Stock count
-            </button>
-          ) : canTransfer ? (
-            <button
-              className="admin-primary-button"
-              type="button"
-              onClick={() => openWorkflow('transfer')}
-            >
-              Transfer stock
-            </button>
-          ) : null}
-          <details className="admin-inventory-more-actions" ref={moreActionsRef}>
-            <summary className="admin-secondary-button">More actions</summary>
-            <div>
+        mode === 'detail' && !definitionOpen ? (
+          <div className="admin-inventory-page-actions">
+            {canStocktake ? (
               <button
                 className="admin-secondary-button"
                 type="button"
-                onClick={() => openWorkflow('reorder')}
+                onClick={() => openWorkflow('stocktake-history')}
               >
-                Reorder suggestions
+                Stock count
               </button>
+            ) : null}
+            {canManageDefinitions ? (
               <button
-                className="admin-secondary-button"
+                className="admin-primary-button admin-inventory-add-item"
                 type="button"
-                onClick={() => openWorkflow('variance')}
+                onClick={() => {
+                  setDefinitionItemId(null);
+                  setDefinitionOpen(true);
+                  setMode('detail');
+                  navigate('/inventory');
+                }}
               >
-                Variance &amp; margins
+                Add item
               </button>
-              {canStocktake ? (
-                <button
-                  className="admin-secondary-button"
-                  type="button"
-                  onClick={() => openWorkflow('stocktake-history')}
-                >
-                  Stock count history
-                </button>
-              ) : null}
-              {canManageMasterBindings ? (
-                <button
-                  className="admin-secondary-button"
-                  type="button"
-                  onClick={() => openWorkflow('master-bindings')}
-                >
-                  Manage recipe master bindings
-                </button>
-              ) : null}
-              {canStocktake && canTransfer ? (
-                <button
-                  className="admin-secondary-button"
-                  type="button"
-                  onClick={() => openWorkflow('transfer')}
-                >
-                  Transfer stock
-                </button>
-              ) : null}
-            </div>
-          </details>
-          {canManageDefinitions ? (
-            <button
-              className="admin-primary-button admin-inventory-add-item"
-              type="button"
-              onClick={() => {
-                setDefinitionItemId(null);
-                setDefinitionOpen(true);
-                setMode('detail');
-                navigate('/inventory');
-              }}
-            >
-              Add inventory item
-            </button>
-          ) : null}
-        </div>
+            ) : null}
+          </div>
+        ) : null
       }
     >
-      {canStocktake && stocktakeReason ? (
+      {mode !== 'detail' && canStocktake && stocktakeReason ? (
         <p role="status" className="admin-inventory-note">
           {stocktakeReason}
+        </p>
+      ) : null}
+      {inventory.workspaceQuery.isRefetchError ? (
+        <p role="status" className="admin-inventory-note">
+          Could not refresh stock. Showing the last verified balances.{' '}
+          <button
+            type="button"
+            className="admin-secondary-button"
+            onClick={() => void inventory.workspaceQuery.refetch()}
+          >
+            Retry
+          </button>
         </p>
       ) : null}
       {adjustmentApprovalPending ? (
@@ -447,48 +335,88 @@ export function InventoryPage() {
           {mutationErrorText}
         </p>
       ) : null}
-      <AdminMetricStrip
-        label="Inventory summary"
-        className="admin-inventory-summary"
-        metrics={[
-          { id: 'total', label: 'Total items', value: counts.total },
-          { id: 'unconfigured', label: 'Thresholds not set', value: counts.unconfigured },
-          {
-            id: 'low',
-            label: 'Low stock',
-            value: counts.lowStock,
-            tone: counts.lowStock > 0 ? 'warning' : 'default',
-          },
-          {
-            id: 'out',
-            label: 'Out of stock',
-            value: counts.outOfStock,
-            tone: counts.outOfStock > 0 ? 'critical' : 'default',
-          },
-        ]}
-      />
-      {definitionOpen && canManageDefinitions ? (
-        <InventoryDefinitionEditor
-          item={items.find((item) => item.id === definitionItemId) ?? null}
-          pending={inventory.manageDefinition.isPending}
-          onClose={() => setDefinitionOpen(false)}
-          onCommand={(input, onSuccess) =>
-            inventory.manageDefinition.mutate(input, {
-              onSuccess: (result) => {
-                if (!result.ok) return;
-                onSuccess(result.entityId);
-                if (input.type === 'item.create' && result.entityId)
-                  navigate(detailPath('/inventory', result.entityId));
+      {mode === 'detail' && !definitionOpen ? (
+        <AdminMetricStrip
+          label="Inventory summary"
+          className="admin-inventory-summary"
+          metrics={[
+            {
+              id: 'total',
+              label: 'All items',
+              value: workspace ? counts.total : null,
+              selected: statusFilter === 'all',
+              onSelect: () => {
+                setStatusFilter('all');
+                setPage(1);
               },
-            })
-          }
+            },
+            {
+              id: 'low',
+              label: 'Low stock',
+              value: workspace ? counts.lowStock : null,
+              selected: statusFilter === 'low',
+              onSelect: () => {
+                setStatusFilter('low');
+                setPage(1);
+              },
+              tone: counts.lowStock > 0 ? 'warning' : 'default',
+            },
+            {
+              id: 'out',
+              label: 'Out of stock',
+              value: workspace ? counts.outOfStock : null,
+              selected: statusFilter === 'out',
+              onSelect: () => {
+                setStatusFilter('out');
+                setPage(1);
+              },
+              tone: counts.outOfStock > 0 ? 'critical' : 'default',
+            },
+          ]}
         />
+      ) : null}
+      {definitionOpen && canManageDefinitions ? (
+        definitionItemId !== null && !items.some((item) => item.id === definitionItemId) ? (
+          <ErrorState
+            title="Saved item unavailable"
+            description="Retry loading the confirmed item rather than creating it again."
+            action={
+              <button
+                type="button"
+                className="admin-secondary-button"
+                onClick={() => void inventory.workspaceQuery.refetch()}
+              >
+                Retry
+              </button>
+            }
+          />
+        ) : (
+          <InventoryDefinitionEditor
+            key={definitionItemId ?? 'new'}
+            existingItems={items}
+            item={items.find((item) => item.id === definitionItemId) ?? null}
+            pending={inventory.manageDefinition.isPending}
+            onClose={() => setDefinitionOpen(false)}
+            onCreated={(id) => {
+              setDefinitionItemId(id);
+              navigate(detailPath('/inventory', id));
+            }}
+            onCommand={(input, onSuccess) =>
+              inventory.manageDefinition.mutate(input, {
+                onSuccess: (result) => {
+                  if (!result.ok) return;
+                  onSuccess(result.entityId, result.version);
+                },
+              })
+            }
+          />
+        )
       ) : mode === 'stocktake-history' && canStocktake ? (
         <section className="admin-inventory-workflow" aria-labelledby="stocktake-history-title">
           <div className="admin-inventory-workflow__header">
             <div>
               <p className="admin-page__eyebrow">After-shift physical counts</p>
-              <h2 id="stocktake-history-title">Stock count history</h2>
+              <h2 id="stocktake-history-title">Stock count</h2>
             </div>
             <button
               className="admin-secondary-button"
@@ -498,14 +426,37 @@ export function InventoryPage() {
               Back to inventory
             </button>
           </div>
+          <button
+            className="admin-primary-button"
+            type="button"
+            disabled={
+              inventory.beginStocktake.isPending ||
+              stocktakeItems.length === 0 ||
+              !stocktakeAllowed ||
+              inventory.stocktakeSessionsQuery.isFetching ||
+              !inventory.stocktakeSessionsQuery.data?.sessions ||
+              inventory.stocktakeSessionsQuery.isError ||
+              !!inventory.stocktakeSessionsQuery.data?.sessions.some(
+                (session) => session.status === 'DRAFT',
+              )
+            }
+            onClick={() =>
+              stocktakeItems.length > STOCKTAKE_BATCH_SIZE
+                ? openWorkflow('stocktake-select')
+                : beginStocktakeBatch(stocktakeItems)
+            }
+          >
+            Start count
+          </button>
+          <h3>Count history</h3>
           {inventory.stocktakeSessionsQuery.isError ? (
             <p role="alert">Could not verify persisted count history. No changes were made.</p>
           ) : inventory.stocktakeSessionsQuery.isLoading ? (
             <p role="status">Loading authoritative count history…</p>
           ) : inventory.stocktakeSessionsQuery.data?.sessions.length ? (
-            <div className="admin-inventory-transfer-list">
+            <div className="admin-stocktake-history-list">
               {inventory.stocktakeSessionsQuery.data.sessions.map((session) => (
-                <article className="admin-inventory-transfer-row" key={session.stocktakeId}>
+                <article className="admin-stocktake-history-row" key={session.stocktakeId}>
                   <div>
                     <strong>
                       {session.status} · {session.lines.length} items
@@ -603,29 +554,6 @@ export function InventoryPage() {
             })}
           </div>
         </section>
-      ) : mode === 'master-bindings' && canManageMasterBindings ? (
-        <InventoryMasterBindingPanel
-          shopId={shopId}
-          items={items}
-          onBack={() => setMode('detail')}
-        />
-      ) : mode === 'reorder' ? (
-        <ReorderSuggestionsPage
-          suggestions={workspace.intelligence.reorderSuggestions}
-          canManage={canManageReplenishment}
-          saving={inventory.updateReplenishment.isPending}
-          onBack={() => setMode('detail')}
-          onSave={(inventoryItemId, input) =>
-            inventory.updateReplenishment.mutate({ inventoryItemId, ...input })
-          }
-        />
-      ) : mode === 'variance' ? (
-        <VarianceReport
-          periodLabel={workspace.intelligence.periodLabel}
-          variances={workspace.intelligence.variances}
-          marginAlerts={workspace.intelligence.marginAlerts}
-          onBack={() => setMode('detail')}
-        />
       ) : mode === 'stocktake' && stocktakeSnapshot ? (
         <StocktakePage
           key={stocktakeSnapshot.stocktakeId}
@@ -634,13 +562,17 @@ export function InventoryPage() {
           initialActualByItem={stocktakeSavedValues}
           stale={stocktakeStale}
           saving={inventory.saveStocktakeDraft.isPending}
+          posting={inventory.postStocktake.isPending}
           pending={inventory.postStocktake.isPending || !stocktakeAllowed}
           onBack={() => {
             setStocktakeSnapshot(null);
             setMode('detail');
           }}
-          onSaveDraft={(lines, onSaved) => {
-            if (!stocktakeAllowed || stocktakeStale) return;
+          onSaveDraft={(lines, onSaved, onFailed) => {
+            if (!stocktakeAllowed || stocktakeStale) {
+              onFailed();
+              return;
+            }
             inventory.saveStocktakeDraft.mutate(
               {
                 stocktakeId: stocktakeSnapshot.stocktakeId,
@@ -652,6 +584,14 @@ export function InventoryPage() {
                   if (result.ok && result.draftRevision !== undefined)
                     setStocktakeRevision(result.draftRevision);
                   onSaved();
+                },
+                onError: (error) => {
+                  if (
+                    String(error).includes('stocktake_snapshot_stale') ||
+                    String(error).includes('stocktake_revision_conflict')
+                  )
+                    setStocktakeStale(true);
+                  onFailed();
                 },
               },
             );
@@ -677,55 +617,46 @@ export function InventoryPage() {
             );
           }}
         />
-      ) : mode === 'transfer' ? (
-        <TransferPage
-          shopId={shopId}
-          shops={
-            workspace.shops ??
-            principal.shopIds.map((id, index) => ({ id, name: `Authorized shop ${index + 1}` }))
-          }
-          items={items}
-          transfers={workspace.transfers}
-          sending={inventory.sendTransfer.isPending}
-          receiving={inventory.receiveTransfer.isPending}
-          cancelling={inventory.cancelTransfer.isPending}
-          onBack={() => setMode('detail')}
-          onSend={(input, onSent) => inventory.sendTransfer.mutate(input, { onSuccess: onSent })}
-          onReceive={(transferId) => inventory.receiveTransfer.mutate(transferId)}
-          onCancelTransfer={(transferId) => inventory.cancelTransfer.mutate(transferId)}
-        />
       ) : (
         <ResponsiveMasterDetail
           className="admin-inventory-master-detail"
           listLabel="Inventory items"
           detailLabel="Inventory item detail"
           detailActive={selectedItemId !== null}
+          anchoredPanel
           backHref="/inventory"
+          onClosePanel={() => {
+            setItemAction(null);
+            setOpenItemIds([]);
+            navigate('/inventory');
+          }}
+          tabs={
+            openItemIds.length > 1
+              ? openItemIds.flatMap((id) => {
+                  const item = items.find((entry) => entry.id === id);
+                  return item ? [{ id, label: item.name }] : [];
+                })
+              : []
+          }
+          activeTabId={selectedItemId}
+          onSelectTab={(id) => {
+            setItemAction(null);
+            navigate(detailPath('/inventory', id));
+          }}
+          onCloseTab={(id) => {
+            const remaining = openItemIds.filter((entry) => entry !== id);
+            setOpenItemIds(remaining);
+            if (selectedItemId === id) {
+              setItemAction(null);
+              navigate(
+                remaining.length
+                  ? detailPath('/inventory', remaining[remaining.length - 1]!)
+                  : '/inventory',
+              );
+            }
+          }}
           list={
             <div className="admin-inventory-list">
-              <div className="admin-inventory-filter-pills" aria-label="Inventory stock filters">
-                {(
-                  [
-                    ['all', 'All items', counts.total],
-                    ['in', 'In stock', counts.inStock],
-                    ['low', 'Low stock', counts.lowStock],
-                    ['out', 'Out of stock', counts.outOfStock],
-                  ] as const
-                ).map(([value, label, count]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={statusFilter === value ? 'is-selected' : ''}
-                    aria-pressed={statusFilter === value}
-                    onClick={() => {
-                      setStatusFilter(value);
-                      setPage(1);
-                    }}
-                  >
-                    {label} <span>{count}</span>
-                  </button>
-                ))}
-              </div>
               <div className="admin-inventory-list-controls">
                 <label className="admin-inventory-search">
                   <span className="sr-only">Search inventory items</span>
@@ -756,10 +687,10 @@ export function InventoryPage() {
               </div>
               <div className="admin-inventory-table-header" aria-hidden="true">
                 <span>Item</span>
-                <span>Base unit</span>
-                <span>On hand</span>
-                <span>Reserved</span>
                 <span>Available</span>
+                <span>Unit</span>
+                <span>Low-stock limit</span>
+                <span>Avg. cost / unit</span>
                 <span>Status</span>
               </div>
               {items.length === 0 ? (
@@ -803,15 +734,25 @@ export function InventoryPage() {
                     >
                       <span>
                         <strong>{item.name}</strong>
-                        <small>
-                          <span className="admin-inventory-mobile-unit">{item.unitLabel} · </span>
-                          {trackingModeLabel(item.trackingMode)}
-                        </small>
+                        <small>{trackingModeLabel(item.trackingMode)}</small>
+                      </span>
+                      <span className="admin-inventory-available">
+                        {formatted(item.availableMicros)}{' '}
+                        <span className="admin-inventory-mobile-unit">{item.unitLabel}</span>
                       </span>
                       <span>{item.unitLabel}</span>
-                      <span>{formatted(item.onHandMicros)}</span>
-                      <span>{formatted(item.reservedMicros)}</span>
-                      <span>{formatted(item.availableMicros)}</span>
+                      <span>
+                        {item.lowStockThresholdMicros == null
+                          ? '—'
+                          : formatted(item.lowStockThresholdMicros)}
+                      </span>
+                      <span>
+                        {new Intl.NumberFormat('en-EG', {
+                          style: 'currency',
+                          currency: 'EGP',
+                          maximumFractionDigits: 6,
+                        }).format(item.weightedUnitCostMinor / 100)}
+                      </span>
                       <span
                         className={`admin-inventory-status admin-inventory-status--${status.toLowerCase()}`}
                       >
@@ -862,7 +803,6 @@ export function InventoryPage() {
               <>
                 <InventoryItemPage
                   item={selectedItem}
-                  shopName={workspace.shops?.find((shop) => shop.id === shopId)?.name}
                   actions={
                     canManageDefinitions || (canAdjust && selectedItem.active) ? (
                       <>

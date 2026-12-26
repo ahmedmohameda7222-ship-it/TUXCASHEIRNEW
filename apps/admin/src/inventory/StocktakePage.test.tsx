@@ -91,7 +91,7 @@ describe('off-shift persisted stocktake controls', () => {
     expect(html).not.toContain('9007199254.740992');
   });
 
-  it('exposes real save draft and abandon actions without posting inventory', () => {
+  it('exposes autosave status and abandon actions without posting inventory', () => {
     const html = renderToStaticMarkup(
       <StocktakePage
         items={[
@@ -131,7 +131,8 @@ describe('off-shift persisted stocktake controls', () => {
         onCancelDraft={() => undefined}
       />,
     );
-    expect(html).toContain('Save draft');
+    expect(html).not.toContain('Save draft');
+    expect(html).toContain('Count saved. Stock changes only when you post.');
     expect(html).toContain('Cancel count');
     expect(html).toContain('Post stock count');
   });

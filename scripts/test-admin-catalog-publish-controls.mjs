@@ -288,7 +288,42 @@ declare
   v_impact bigint;
   v_receipt_count int;
   v_mixed_impact bigint;
+  v_patch jsonb;
 begin
+  -- Current deployment explicitly retired every second-person approval. Keep the
+  -- original historical scenario below for pre-retirement schemas, and replace
+  -- its impossible active-rule expectation on the current schema with stronger
+  -- assertions on direct authority, exact high-price publication and replay.
+  if exists(select 1 from pg_constraint where conrelid='public.admin_approval_rules'::regclass and conname='admin_approval_rules_retired_ck') then
+    begin
+      insert into public.admin_approval_rules(id,business_id,shop_id,action_type,requester_permission,approver_permission,requires_second_person,threshold_context,active)
+      values(v_rule,v_business,null,'CATALOG_PRICE_PUBLISH','catalog.pricing','approvals.review',true,'{"minimumMinor":5000}'::jsonb,true);
+      raise exception 'retired approval accepted a new active rule';
+    exception when check_violation then null;
+    end;
+    if private.admin_catalog_price_requires_approval_v1(v_business,v_shop,7500) then
+      raise exception 'retired approval still gates owner pricing';
+    end if;
+    v_draft:=public.create_catalog_draft_v1(v_requester,v_shop,3,'Current catalog snapshot for migration test');
+    if v_draft->>'ok' is distinct from 'true' then raise exception 'direct fixture snapshot failed %',v_draft; end if;
+    v_patch:=jsonb_build_object('kind','product','create',false,'product',
+      (v_draft->'bundleJson'->'snapshot'->'products'->0)||jsonb_build_object('priceMinor',9000));
+    v_out:=public.publish_admin_catalog_change_v1(v_requester,v_shop,3,v_command,v_patch);
+    if v_out->>'ok' is distinct from 'true' or (v_out->>'publishVersion')::bigint<>4
+      or (select price_minor from public.products where shop_id=v_shop and id='47000000-0000-4000-8000-000000000001')<>9000 then
+      raise exception 'current owner high-price direct publish failed: %',v_out;
+    end if;
+    v_out:=public.publish_admin_catalog_change_v1(v_requester,v_shop,3,v_command,v_patch);
+    if v_out->>'idempotentReplay' is distinct from 'true' then raise exception 'direct publish replay failed %',v_out; end if;
+    v_out:=public.publish_admin_catalog_change_v1(v_requester,v_shop,3,v_command,
+      jsonb_set(v_patch,'{product,priceMinor}','9100'::jsonb));
+    if v_out->>'code' is distinct from 'command_id_conflict' then raise exception 'altered direct command accepted %',v_out; end if;
+    if exists(select 1 from public.admin_approval_requests where shop_id=v_shop and status in ('PENDING','APPROVED','EXECUTING')) then raise exception 'current direct publish created approval'; end if;
+    if not exists(select 1 from jsonb_array_elements(public.read_catalog_public_v1(v_shop)->'products') p where p->>'id'='47000000-0000-4000-8000-000000000001' and (p->>'price_minor')::bigint=9000) then raise exception 'public menu price stale'; end if;
+    if not exists(select 1 from public.operations_configuration_snapshots c cross join lateral jsonb_array_elements(c.bundle_json#>'{snapshot,products}') p where c.shop_id=v_shop and c.version=(select max(version) from public.operations_configuration_snapshots where shop_id=v_shop) and p->>'id'='47000000-0000-4000-8000-000000000001' and (p->>'priceMinor')::bigint=9000) then raise exception 'operations price stale'; end if;
+    raise notice 'PASS retired approval fence, high-price direct publish, exact replay and app projections';
+    return;
+  end if;
   insert into public.business_employees(id,business_id,display_name,role,active)
    values(v_approver,v_business,'Price approval reviewer','OWNER',true);
   insert into public.employee_shop_assignments(business_id,employee_id,shop_id)

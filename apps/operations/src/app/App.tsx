@@ -39,6 +39,7 @@ import { presentCompletedSessionExit } from './sessionExitPresentation';
 import { connectDesktopSyncStatus } from './syncStatus';
 import { UserIcon } from './icons';
 import { SyncStatusIndicator } from './SyncStatusIndicator';
+import { StockAlertsIndicator } from './StockAlertsIndicator';
 import { SystemColorPickerDialog } from './SystemColorPickerDialog';
 import {
   applySystemAccentPalette,
@@ -591,6 +592,10 @@ function ActiveShell({
           </button>
         </nav>
         <div className="header-actions">
+          <StockAlertsIndicator
+            key={`${session.shopId}:${session.operator.id}`}
+            client={bulkStockClient}
+          />
           <SyncStatusIndicator />
           <div className="operator-menu-wrap">
             <button
