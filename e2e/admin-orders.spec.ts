@@ -544,9 +544,7 @@ async function mockScopedOrderHistory(
 test('TUX-006 Owner sees only the active authorized restaurant', async ({ page }) => {
   const requests = await mockScopedOrderHistory(page);
   await page.goto(`/orders/${activeOrderId}`);
-  await expect(
-    page.getByText('Search order history for TUX Maadi', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText('Search order history.', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Order detail').getByText('Ahmed Maadi')).toBeVisible();
 
   await expect(page.locator('.shop-switcher select')).toHaveCount(0);
@@ -586,9 +584,7 @@ test('TUX-006 restricted Manager cannot operate on another shop or a foreign dir
   const requests = await mockScopedOrderHistory(page, { role: 'MANAGER' });
   // A fresh direct detail navigation is scoped to the manager's initial shop A.
   await page.goto(`/orders/${otherShopOrderId}`);
-  await expect(
-    page.getByText('Search order history for TUX Maadi', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText('Search order history.', { exact: false })).toBeVisible();
   await expect(page.getByText('Order unavailable', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toHaveCount(0);
   await page.getByRole('button', { name: 'Back to shop orders' }).click();
@@ -765,9 +761,7 @@ test('approved Orders 1536×1024 reference composition remains fully navigable',
   await page.goto('/orders');
   const stripPosition = await page.locator('dl[aria-label="Orders key metrics"]').boundingBox();
   expect(stripPosition?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(300);
-  await expect(
-    page.getByText('Search order history for TUX Maadi', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText('Search order history.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Online orders' })).toBeVisible();
   const kpis = page.getByLabel('Orders key metrics');
   for (const exactLabel of ['Total Orders', 'Net Revenue', 'Active Orders']) {

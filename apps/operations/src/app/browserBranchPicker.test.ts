@@ -10,13 +10,11 @@ describe('PIN-only Operations login', () => {
     expect(gate).not.toContain('/api/operations-shops');
     expect(gate).toContain('client.submitPin(pin)');
   });
-  it('migrates the Maadi device identity instead of an unrelated pre-existing browser identity', async () => {
-    const maadi = '10000000-0000-4000-8000-000000000001';
-    const old = '20000000-0000-4000-8000-000000000001';
-    const stored = new Map([
-      ['tux.operations.device-id', old],
-      ['tux.operations.device-id.c5579c9a-b2f2-5aa2-b1ed-a3a9b2492b46', maadi],
-    ]);
+  it('recovers the verified device for any configured restaurant, never a hard-coded shop', async () => {
+    const shopId = '30000000-0000-4000-8000-000000000033';
+    const device = '10000000-0000-4000-8000-000000000001';
+    const unrelated = '20000000-0000-4000-8000-000000000001';
+    const stored = new Map([['tux.operations.device-id', unrelated]]);
     vi.stubGlobal('window', {
       location: { hostname: 'ops.example', origin: 'https://ops.example' },
       localStorage: {
@@ -24,14 +22,22 @@ describe('PIN-only Operations login', () => {
         setItem: (k: string, v: string) => stored.set(k, v),
       },
     });
-    const fetch = vi.fn(async (_: string, init: RequestInit) => {
-      expect(JSON.parse(String(init.body)).deviceId).toBe(maadi);
-      return new Response(JSON.stringify({ error: 'invalid_pin' }), { status: 401 });
-    });
-    vi.stubGlobal('fetch', fetch);
-    await expect(new VercelBrowserRemoteGateway().bootstrap('1234')).rejects.toThrow('Invalid PIN');
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(stored.get('tux.operations.device-id')).toBe(maadi);
+    let requests = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url === '/api/device-session')
+          return new Response(JSON.stringify({ shopId, deviceId: device }), { status: 200 });
+        requests++;
+        expect(JSON.parse(String(init.body)).deviceId).toBe(device);
+        return new Response(JSON.stringify({ error: 'invalid_pin' }), { status: 401 });
+      }),
+    );
+    const gateway = new VercelBrowserRemoteGateway();
+    expect(await gateway.currentSession()).toEqual({ shopId, deviceId: device });
+    await expect(gateway.bootstrap('1234')).rejects.toThrow('Invalid PIN');
+    expect(requests).toBe(1);
+    expect(stored.get('tux.operations.device-id.v2')).toBe(device);
   });
 
   it('uses stable browser identity without selected shop in first-PIN request', async () => {

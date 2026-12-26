@@ -74,7 +74,7 @@ describe('renderOrderReceiptHtml', () => {
     const html = renderOrderReceiptHtml(order);
     expect(html).toContain('Order No: <strong>#42</strong>');
     expect(html).toContain('TUX — Burger Truck');
-    expect(html).toContain('El-Saada St – Zahraa El-Maadi');
+    expect(html).not.toContain('El-Saada St – Zahraa El-Maadi');
     expect(html).toContain('Order Date: <strong>18/08/2026</strong>');
     expect(html).toContain('Time: <strong>12:30</strong>');
     expect(html).toContain('>Qty</div>');

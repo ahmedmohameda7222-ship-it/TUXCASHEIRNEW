@@ -130,11 +130,6 @@ export function OrdersPage() {
     if (selectedId) navigate('/orders');
   }, [shopId, selectedId, navigate]);
 
-  const authorizedShop =
-    shopId && principal.shopIds.includes(shopId)
-      ? principal.shopSummaries?.find((shop) => shop.id === shopId)
-      : undefined;
-  const shopName = authorizedShop?.name?.trim() || (shopId ? `Shop ${shopId}` : '');
   const hasActiveFilters = Boolean(query.trim() || status || source || period !== 'today');
   const clearFilters = () => {
     setQuery('');
@@ -240,7 +235,7 @@ export function OrdersPage() {
           </label>
         ) : undefined
       }
-      description={`Search order history for ${shopName}.`}
+      description="Search order history."
     >
       <nav aria-label="Orders workspace views" className="admin-orders-context-bar">
         <button
@@ -455,7 +450,7 @@ export function OrdersPage() {
                 title={hasActiveFilters ? 'No orders match these filters' : 'No orders today'}
                 description={
                   hasActiveFilters
-                    ? `No results in ${shopName}. Clear the filters to return to its complete order history.`
+                    ? 'No results. Clear the filters to return to the complete order history.'
                     : `New orders will appear here. Choose another date to review order history.`
                 }
                 action={
@@ -593,9 +588,7 @@ export function OrdersPage() {
             <header className="admin-order-detail__summary">
               <div>
                 <h2>Net revenue details</h2>
-                <p>
-                  {shopName} · {periodLabel}
-                </p>
+                <p>{periodLabel}</p>
               </div>
               <strong className="admin-order-detail__total">
                 {verifiedKpis?.netSalesMinor == null
@@ -630,7 +623,7 @@ export function OrdersPage() {
         ) : ordersApi.detailQuery.isError ? (
           <ErrorState
             title="Order unavailable"
-            description={`This order may not exist or may not be accessible in ${shopName}. Return to the current shop's orders.`}
+            description="This order may not exist or may not be accessible. Return to the order history."
             action={
               <button
                 className="admin-secondary-button"
@@ -646,7 +639,7 @@ export function OrdersPage() {
         ) : (
           <EmptyState
             title="Order unavailable in this shop"
-            description={`This order is not available in ${shopName}. Open an order from the current shop's history instead.`}
+            description="This order is not available. Open an order from the order history instead."
             action={
               <button
                 className="admin-secondary-button"

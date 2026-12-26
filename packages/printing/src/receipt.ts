@@ -98,7 +98,7 @@ export function renderOrderReceiptHtml(
     shopDisplayName && !['TUX', 'TUX — Burger Truck'].includes(shopDisplayName)
       ? `<div class="meta address">${escapeHtml(shopDisplayName)}</div>`
       : '';
-  const address = receiptSnapshot ? receiptSnapshot.address : 'El-Saada St – Zahraa El-Maadi';
+  const address = receiptSnapshot?.address;
   const receiptIdentity = [address, receiptSnapshot?.contactPhone]
     .filter((value): value is string => !!value)
     .map((value) => `<div class="meta address">${escapeHtml(value)}</div>`)

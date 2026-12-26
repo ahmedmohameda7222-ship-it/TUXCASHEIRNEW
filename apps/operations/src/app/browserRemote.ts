@@ -28,7 +28,7 @@ import {
   type WorkerSessionId,
 } from '@tux/domain';
 
-const DEVICE_ID_STORAGE_KEY = 'tux.operations.device-id';
+const DEVICE_ID_STORAGE_KEY = 'tux.operations.device-id.v2';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface BrowserRemoteSession {
@@ -142,27 +142,26 @@ function isLoopbackHost(): boolean {
   return window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 }
 
-function browserDeviceId(): string {
-  // Reuse the canonical browser identity. Preserve the old Maadi-specific key
-  // once when upgrading from the retired branch-picker workflow.
-  const legacyMaadiKey = `${DEVICE_ID_STORAGE_KEY}.c5579c9a-b2f2-5aa2-b1ed-a3a9b2492b46`;
+function rememberBrowserDeviceId(deviceId: string): void {
+  if (!UUID_PATTERN.test(deviceId)) throw new TypeError('Invalid remote device identity.');
   try {
-    const legacy = window.localStorage.getItem(legacyMaadiKey)?.trim() ?? '';
-    if (UUID_PATTERN.test(legacy)) {
-      window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, legacy);
-      return legacy;
-    }
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, deviceId);
+  } catch {
+    // The verified session remains authoritative if local browser storage is unavailable.
+  }
+}
+
+function browserDeviceId(): string {
+  // The key belongs to this installation, not a branch. Previously scoped
+  // identities are recovered only from a verified server session, never guessed.
+  try {
     const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY)?.trim() ?? '';
     if (UUID_PATTERN.test(stored)) return stored;
   } catch {
-    /* HttpOnly server session remains authoritative. */
+    /* Optional browser cache. */
   }
   const created = crypto.randomUUID();
-  try {
-    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
-  } catch {
-    /* optional browser cache */
-  }
+  rememberBrowserDeviceId(created);
   return created;
 }
 
@@ -229,7 +228,9 @@ export class VercelBrowserRemoteGateway
       throw new Error('Device session service is temporarily unavailable.');
     if (!response.ok)
       throw new Error(`Device session request failed with HTTP ${response.status}.`);
-    return parseSession(await jsonObject(response, 'Device session'));
+    const session = parseSession(await jsonObject(response, 'Device session'));
+    rememberBrowserDeviceId(session.deviceId);
+    return session;
   }
 
   async readCanonicalOpenBusinessDay(
@@ -306,6 +307,7 @@ export class VercelBrowserRemoteGateway
 
   async bootstrap(pin: string): Promise<BrowserBootstrapResult> {
     if (isLoopbackHost()) throw new Error('Remote worker sign-in is unavailable on localhost.');
+    const deviceId = browserDeviceId();
     const response = await fetch('/api/device-bootstrap', {
       method: 'POST',
       credentials: 'same-origin',
@@ -316,7 +318,7 @@ export class VercelBrowserRemoteGateway
       },
       body: JSON.stringify({
         pin: requiredString(pin, 'Worker PIN'),
-        deviceId: browserDeviceId(),
+        deviceId,
         deviceLabel: 'TUX Operations Web',
       }),
     });
@@ -330,7 +332,11 @@ export class VercelBrowserRemoteGateway
       }
       throw new Error('Sign-in is temporarily unavailable. Try again shortly.');
     }
-    return parseBootstrap(await jsonObject(response, 'Worker sign-in'));
+    const result = parseBootstrap(await jsonObject(response, 'Worker sign-in'));
+    if (result.deviceId !== deviceId)
+      throw new TypeError('Bootstrap device identity does not match.');
+    rememberBrowserDeviceId(result.deviceId);
+    return result;
   }
 
   async authenticateWorker(pin: string): Promise<AuthoritativeWorkerAuthenticationResult> {

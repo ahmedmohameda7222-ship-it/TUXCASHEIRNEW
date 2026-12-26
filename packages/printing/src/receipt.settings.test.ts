@@ -72,11 +72,11 @@ describe('configured receipt rendering', () => {
     expect(html).not.toContain('Order No: <strong>#42</strong>');
   });
 
-  it('keeps explicit legacy fallback for orders created before receipt snapshots existed', () => {
+  it('preserves legacy receipt layout without inventing a restaurant address', () => {
     const html = renderOrderReceiptHtml(baseOrder);
     expect(html).toContain('TUX — Burger Truck');
     expect(html).toContain('Order No: <strong>#42</strong>');
     expect(html).not.toContain('Saved locally before printing');
-    expect(html).toContain('El-Saada St – Zahraa El-Maadi');
+    expect(html).not.toContain('El-Saada St – Zahraa El-Maadi');
   });
 });
