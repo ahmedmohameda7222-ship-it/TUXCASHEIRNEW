@@ -17,8 +17,8 @@ async function request(path, options={}) {const res=await fetch(new URL(`/rest/v
 const select='id,business_id,display_name,role,active,pin_lookup_hash,pin_hash,credential_version,profile_version';
 const rows=await request(`business_employees?business_id=eq.${business}&active=eq.true&role=eq.OWNER&select=${select}`);
 const targetLookups=pins.map(lookup);
-const workers=await request(`business_employees?business_id=eq.${business}&active=eq.true&role=neq.OWNER&pin_lookup_hash=in.(${targetLookups.join(',')})&select=id`);
-if(workers.length)throw Error('maintenance_employee_collision');
+const workers=await request(`business_employees?business_id=eq.${business}&active=eq.true&role=neq.OWNER&pin_lookup_hash=in.(${targetLookups.join(',')})&select=id,display_name,pin_lookup_hash`);
+if(workers.length){ console.error('Existing staff credential conflicts: '+workers.map(w=>w.display_name+' conflicts with '+names[targetLookups.indexOf(w.pin_lookup_hash)]).join('; ')); throw Error('maintenance_employee_collision'); }
 const existingAll=rows.length===5&&requested.owners.every((a,i)=>rows.some(r=>r.display_name===a.name&&r.pin_lookup_hash===targetLookups[i]&&matches(a.pin,r.pin_hash)));
 if(!existingAll){
   if(rows.length!==1||rows[0].display_name!=='Ahmed'||Number(rows[0].credential_version)!==1)throw Error('maintenance_owner_state_changed');
