@@ -116,3 +116,21 @@ order-lifecycle RPC signature remains unchanged. The production accounts and
 historical recipes are incomplete; no balances, recipe quantities or historical
 sales were invented or changed. No remote migration, Edge deployment, GitHub
 synchronization or Production change has been performed for this candidate.
+
+### Production release, 2026-12-26
+
+All 13 listed source migrations were applied together in the Supabase-managed
+transaction recorded as **20261226143113** (`tux_inventory_backend_audit_release_20261226`).
+The remote history has one entry for the batch, not 13 independent entries. Do
+not replay any of the constituent files against this database. The source
+migration files remain the authoritative fresh-database sequence. The
+preflight verified the previous 234 remote entries and all 13 SHA-256 digests.
+`operations-inventory` was deployed as version 3 with JWT verification enabled;
+the deployed entrypoint and import map were verified byte-for-byte. PR #182 was
+squash-merged as `64487191309ad86418979893631e64eb227be258`. Production read-only
+smoke preserved all six existing orders, two inventory items, and twelve order
+feed events. Both owner-scoped stock alerts and balances returned successfully;
+no app constraint remained unvalidated or index invalid. A live Menu check then
+exposed legacy PostgreSQL modifier UUID variants; the solution preserves their
+existing keys and exact relations without changing stored data or weakening
+shop, product, or new modifier ID validation.

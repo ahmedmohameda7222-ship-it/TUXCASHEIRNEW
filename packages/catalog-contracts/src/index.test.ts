@@ -81,6 +81,34 @@ describe('PublicCatalogSnapshotV1', () => {
     expect(parsePublicCatalogSnapshotV1(withStandaloneIdentity)).toEqual(withStandaloneIdentity);
   });
 
+  it('preserves existing PostgreSQL modifier IDs and exact links even with legacy non-RFC variant bits', () => {
+    const legacyId = '12345678-9abc-0def-1234-56789abcdef0';
+    const snapshot = validSnapshot();
+    const legacySnapshot = {
+      ...snapshot,
+      modifiers: [{ ...snapshot.modifiers[0], id: legacyId }],
+      productModifierLinks: [{ ...snapshot.productModifierLinks[0], modifierId: legacyId }],
+    };
+    expect(parsePublicCatalogSnapshotV1(legacySnapshot)).toEqual(legacySnapshot);
+    expect(() => parsePublicCatalogSnapshotV1({ ...legacySnapshot, shopId: legacyId })).toThrow(
+      /shopId/,
+    );
+    expect(() =>
+      parsePublicCatalogSnapshotV1({
+        ...legacySnapshot,
+        modifiers: [{ ...legacySnapshot.modifiers[0], id: 'invalid' }],
+      }),
+    ).toThrow(/modifiers/);
+    expect(() =>
+      parsePublicCatalogSnapshotV1({
+        ...legacySnapshot,
+        productModifierLinks: [
+          { ...legacySnapshot.productModifierLinks[0], modifierId: 'invalid' },
+        ],
+      }),
+    ).toThrow();
+  });
+
   it('rejects unknown schema versions', () =>
     expect(() => parsePublicCatalogSnapshotV1({ ...validSnapshot(), schemaVersion: 2 })).toThrow(
       CatalogContractError,
@@ -151,6 +179,37 @@ describe('CatalogAdminCommandV1', () => {
       },
     };
     expect(parseCatalogAdminCommandV1(command)).toEqual(command);
+  });
+
+  it('allows updates and links to legacy modifier IDs but still requires RFC UUIDs for new IDs', () => {
+    const modifierId = '12345678-9abc-0def-1234-56789abcdef0';
+    const envelope = { schemaVersion: 1, shopId: SHOP_ID, commandId: COMMAND_ID };
+    for (const command of [
+      { type: 'modifier.update', modifierId, patch: { name: 'Updated cheese' } },
+      { type: 'modifier.retire', modifierId },
+      {
+        type: 'product_modifier_link.set',
+        productId: PRODUCT_ID,
+        modifierId,
+        maxQuantity: 2,
+        sortOrder: 1,
+      },
+      { type: 'product_modifier_link.remove', productId: PRODUCT_ID, modifierId },
+    ]) {
+      expect(parseCatalogAdminCommandV1({ ...envelope, command })).toEqual({
+        ...envelope,
+        command,
+      });
+    }
+    expect(() =>
+      parseCatalogAdminCommandV1({
+        ...envelope,
+        command: {
+          type: 'modifier.create',
+          modifier: { id: modifierId, name: 'New', priceMinor: 10, active: true, sortOrder: 1 },
+        },
+      }),
+    ).toThrow(/modifier.id/);
   });
 
   it('rejects role spoofing fields in a command envelope', () => {
