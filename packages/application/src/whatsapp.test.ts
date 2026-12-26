@@ -269,6 +269,35 @@ describe('OperationsWhatsAppService', () => {
     expect(store.upsertRemoteSnapshot).toHaveBeenCalledWith(remoteSnapshot());
   });
 
+  it('reopens an inbox via its last confirmed in-process cursor, retaining history', async () => {
+    const service = new OperationsWhatsAppService(remote, store, session, () => now);
+    const message = sentMessage();
+    const conversation = {
+      id: conversationId,
+      shopId,
+      normalizedPhone: '01012345678',
+      displayPhone: '+201012345678',
+      customerName: 'Synthetic',
+      context: 'DIRECT',
+      linkedOrderId: null,
+      unreadCount: 0,
+      archived: false,
+      followUp: false,
+      lastMessageAt: now,
+    } as const;
+    const first = {
+      ...remoteSnapshot(),
+      conversations: [conversation],
+      nextCursor: '2026-09-03T12:00:00.000Z',
+    };
+    vi.mocked(remote.loadInbox)
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, messages: [], nextCursor: '2026-09-03T11:58:00.000Z' });
+    await service.loadInbox();
+    const reopened = await service.loadInbox();
+    expect(remote.loadInbox).toHaveBeenNthCalledWith(2, '2026-09-03T11:58:00.000Z');
+    expect(reopened).toEqual({ ok: true, value: { ...first, messages: [message] } });
+  });
   it('falls back to the current shop cache when the inbox remote is unavailable', async () => {
     vi.mocked(remote.loadInbox).mockRejectedValue(remoteError('REMOTE_UNAVAILABLE'));
     const service = new OperationsWhatsAppService(remote, store, session, () => now);

@@ -105,6 +105,12 @@ export interface WhatsAppOperationsRepository {
     readonly after: string | null;
   }): Promise<WhatsAppInboxSnapshot>;
 
+  loadInboxPage?(input: {
+    readonly shopId: ShopId;
+    readonly after: string | null;
+    readonly pageAfter: { readonly timestamp: string; readonly id: string } | null;
+  }): Promise<WhatsAppInboxSnapshot & { readonly nextPage: string | null }>;
+
   materializeInboundMedia(
     input: WhatsAppInboundMediaMaterializationInput,
   ): Promise<WhatsAppInboundMediaMaterializationResult>;
@@ -618,6 +624,41 @@ export class SupabaseWhatsAppOperationsRepository implements WhatsAppOperationsR
         p_cursor: input.after,
       }),
     );
+    return this.#parseInbox(source, input.after);
+  }
+
+  async loadInboxPage(input: {
+    readonly shopId: ShopId;
+    readonly after: string | null;
+    readonly pageAfter: { readonly timestamp: string; readonly id: string } | null;
+  }): Promise<WhatsAppInboxSnapshot & { readonly nextPage: string | null }> {
+    const source = record(
+      await this.#callRpc('get_tux_whatsapp_inbox_page_v1', {
+        p_shop_id: input.shopId,
+        p_cursor: input.after,
+        p_page_timestamp: input.pageAfter?.timestamp ?? null,
+        p_page_id: input.pageAfter?.id ?? null,
+        p_include_metadata: input.pageAfter === null,
+      }),
+    );
+    const nextPage = source['nextPage'];
+    if (
+      nextPage !== null &&
+      (typeof nextPage !== 'string' || nextPage.length === 0 || nextPage.length > 200)
+    )
+      throw protocolError();
+    const snapshot = this.#parseInbox(source, input.after);
+    // Even an empty final delta advances to the SQL statement's trusted
+    // high water. The client deliberately overlaps this value on each poll.
+    const through = source['cursorThrough'] == null ? null : parseInstant(source['cursorThrough']);
+    const nextCursor =
+      through !== null && (snapshot.nextCursor === null || through > snapshot.nextCursor)
+        ? through
+        : snapshot.nextCursor;
+    return { ...snapshot, nextCursor, nextPage };
+  }
+
+  #parseInbox(source: Record<string, unknown>, after: string | null): WhatsAppInboxSnapshot {
     if (
       !Array.isArray(source['conversations']) ||
       !Array.isArray(source['messages']) ||
@@ -636,7 +677,7 @@ export class SupabaseWhatsAppOperationsRepository implements WhatsAppOperationsR
     }
 
     const parsedMessages = source['messages'].map(parseMessage);
-    let nextCursor = input.after;
+    let nextCursor = after;
     for (const parsed of parsedMessages) {
       if (nextCursor === null || parsed.updatedAt > nextCursor) nextCursor = parsed.updatedAt;
     }

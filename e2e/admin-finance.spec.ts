@@ -625,6 +625,15 @@ for (const theme of ['light', 'dark'] as const) {
     await capturePremiumScreenshot(page, `finance-variance-${theme}`);
     await page.screenshot({ path: `test-results/finance-variance-${theme}.png`, fullPage: true });
     await page.getByRole('button', { name: /InstaPay 2 orders/ }).click();
+    if (theme === 'light') {
+      const back = page.getByRole('link', { name: 'Back to daily close' });
+      await expect(back).toBeInViewport();
+    } else {
+      const metricColumns = await grid.evaluate(
+        (node) => getComputedStyle(node).gridTemplateColumns.split(' ').length,
+      );
+      expect(metricColumns).toBe(2);
+    }
     const facts = page.locator('.tux-finance-cash-detail');
     await expect(facts.locator('[data-variance="positive"]').first()).toHaveText('EGP +5.00');
     await expect(facts.locator('[data-variance="negative"]')).toHaveText('EGP -5.00');

@@ -6,7 +6,7 @@ import type {
   DailyCloseVariance,
 } from '@tux/admin-contracts';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import { ArrowDownRight, ArrowUpRight, ChevronRight, Minus } from 'lucide-react';
 import { PageScaffold } from '../components/layout/PageScaffold';
@@ -128,6 +128,16 @@ export function FinanceReconciliationPage() {
   const [period, setPeriod] = useState<FinanceRange>(validLinkedDate ? 'day' : 'month'),
     [date, setDate] = useState(validLinkedDate ?? cairoToday()),
     [offset, setOffset] = useState(0);
+  const listScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!window.matchMedia('(max-width: 1100px)').matches) return;
+    if (dayId) window.scrollTo({ top: 0, behavior: 'instant' });
+    else if (listScroll.current !== null) {
+      const top = listScroll.current;
+      listScroll.current = null;
+      window.scrollTo({ top, behavior: 'instant' });
+    }
+  }, [dayId]);
   const range = rangeForPeriod(period, period === 'lifetime' ? cairoToday() : date);
   const base = '/finance/reconciliation';
   const query = useQuery({
@@ -170,6 +180,8 @@ export function FinanceReconciliationPage() {
       ),
   });
   function open(id: string, method?: string) {
+    if (!dayId && window.matchMedia('(max-width: 1100px)').matches)
+      listScroll.current = window.scrollY;
     setOffset(0);
     navigate(
       base +
@@ -243,7 +255,7 @@ export function FinanceReconciliationPage() {
           detailActive={!!dayId}
           backHref={base}
           list={
-            <section className="tux-finance-flow">
+            <section className="tux-finance-flow tux-finance-daily-list">
               <div className="tux-finance-list-heading">
                 <div className="tux-finance-date-controls">
                   <label>
@@ -332,7 +344,7 @@ export function FinanceReconciliationPage() {
             </section>
           }
           detail={
-            <section className="tux-finance-flow">
+            <section className="tux-finance-flow tux-finance-daily-detail">
               <div className="tux-finance-balance">
                 <span>{day ? dateLabel(day.localDate) : 'Business day'}</span>
                 <strong>

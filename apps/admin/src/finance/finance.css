@@ -128,6 +128,19 @@
   min-width: 0;
   align-content: start;
 }
+/* When the record panel takes workspace width, keep the same two-column
+   metric rhythm rather than compressing four values into tall narrow tiles. */
+.tux-finance-daily-list {
+  container-type: inline-size;
+}
+@container (max-width: 780px) {
+  .tux-finance-daily-list .admin-metric-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.admin-record-panel[data-panel-mode='split'] .tux-finance-daily-detail {
+  padding: 16px;
+}
 .tux-finance-flow h2 {
   font-size: 1.04rem;
   margin: 0;

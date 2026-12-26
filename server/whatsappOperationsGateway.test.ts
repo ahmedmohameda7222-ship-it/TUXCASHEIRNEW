@@ -140,6 +140,14 @@ function createDependencies() {
       orderLinks: [],
       nextCursor: null,
     })),
+    loadInboxPage: vi.fn(async () => ({
+      conversations: [],
+      messages: [],
+      quickReplies: [],
+      orderLinks: [],
+      nextCursor: null,
+      nextPage: null,
+    })),
     claimOutboundTextIntent: vi.fn(async () => ({
       created: true,
       recipientNormalizedPhone: '01012345678',
@@ -474,6 +482,30 @@ describe('handleWhatsAppOperations', () => {
     expect(deps.factory.createProviderGateway).not.toHaveBeenCalled();
   });
 
+  it('routes bounded inbox pages using derived tenant authority and full-precision page cursor', async () => {
+    const deps = createDependencies();
+    const token = '2026-09-02T20:00:00.123456+00:00|50000000-0000-4000-8000-000000000001';
+    const url =
+      '/api/whatsapp?' +
+      new URLSearchParams({ paged: '1', pageAfter: token, after: '2026-09-02T19:58:00.000Z' });
+    const result = await execute(request({ method: 'GET', url, origin: null }), deps.factory);
+    expect(result.status()).toBe(200);
+    expect(deps.repository.loadInboxPage).toHaveBeenCalledWith({
+      shopId,
+      after: '2026-09-02T19:58:00.000Z',
+      pageAfter: {
+        timestamp: '2026-09-02T20:00:00.123456+00:00',
+        id: '50000000-0000-4000-8000-000000000001',
+      },
+    });
+    expect(deps.repository.loadInbox).not.toHaveBeenCalled();
+    const malformed = await execute(
+      request({ method: 'GET', url: '/api/whatsapp?paged=1&pageAfter=bad', origin: null }),
+      deps.factory,
+    );
+    expect(malformed.status()).toBe(400);
+    expect(deps.repository.loadInboxPage).toHaveBeenCalledTimes(1);
+  });
   it('acknowledges local unread only at the presented version without contacting Meta', async () => {
     const deps = createDependencies();
     const result = await execute(

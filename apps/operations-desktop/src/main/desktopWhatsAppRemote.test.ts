@@ -90,7 +90,7 @@ describe('DesktopWhatsAppRemote', () => {
 
     expect(manager.resolveSession).toHaveBeenCalledTimes(1);
     const [target, init] = fetcher.mock.calls[0] ?? [];
-    expect(String(target)).toBe('https://ops.example/api/whatsapp?after=cursor+one');
+    expect(String(target)).toBe('https://ops.example/api/whatsapp?paged=1&after=cursor+one');
     expect(init).toEqual({
       method: 'GET',
       headers: {

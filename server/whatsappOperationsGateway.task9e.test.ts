@@ -152,6 +152,14 @@ afterEach(() => {
 });
 
 describe('Task 9E notification envelope privacy fence', () => {
+  it('starts the notification feed from recent server time instead of replaying every historical message', async () => {
+    const factory = dependencies(false);
+    const repo = factory.createRepository();
+    const harness = responseHarness();
+    await handleWhatsAppOperations(request(null), harness.response, factory);
+    expect(harness.status()).toBe(200);
+    expect(repo.loadInbox).toHaveBeenCalledWith({ shopId, after: '2026-09-05T20:30:00.000Z' });
+  });
   it('returns generic-only server metadata without an active operator', async () => {
     const result = await execute(dependencies(false));
 

@@ -1,4 +1,10 @@
-import type { WhatsAppCustomerOrderContext, WhatsAppInboxSnapshot } from '@tux/application';
+import {
+  inboxOverlapCursor,
+  mergeInboxChanges,
+  WHATSAPP_FULL_REBASE_MS,
+  type WhatsAppCustomerOrderContext,
+  type WhatsAppInboxSnapshot,
+} from '@tux/application';
 import type {
   OrderId,
   WhatsAppConversation,
@@ -110,6 +116,7 @@ export class WhatsAppInboxController {
 
   #refreshPromise: Promise<void> | null = null;
   #refreshPending = false;
+  #lastFullInboxAt: number | null = null;
 
   #selectionGeneration = 0;
   #readInFlight = new Set<string>();
@@ -840,9 +847,21 @@ export class WhatsAppInboxController {
   }
 
   async #refreshOnce(): Promise<void> {
+    const previousSnapshot = this.#state.snapshot;
+    const previousCursor = previousSnapshot?.nextCursor;
+    const overlapCursor = inboxOverlapCursor(previousCursor);
+    const now = this.#environment.nowMs();
+    const useDelta =
+      previousSnapshot !== null &&
+      overlapCursor !== undefined &&
+      this.#lastFullInboxAt !== null &&
+      now - this.#lastFullInboxAt < WHATSAPP_FULL_REBASE_MS &&
+      this.#environment.isOnline();
+    const after = useDelta ? overlapCursor : undefined;
     let result: Awaited<ReturnType<TuxWhatsAppApi['loadInbox']>>;
     try {
-      result = await this.#client.loadInbox();
+      result =
+        after === undefined ? await this.#client.loadInbox() : await this.#client.loadInbox(after);
     } catch {
       this.#publish({ errorMessage: 'WhatsApp inbox refresh failed.' });
       return;
@@ -853,8 +872,14 @@ export class WhatsAppInboxController {
       return;
     }
 
-    const previousSnapshot = this.#state.snapshot;
-    const nextSnapshot = result.value;
+    // Offline cache fallback is a complete snapshot with a null cursor. Never
+    // merge it as a delta or advance the remote watermark from local data.
+    const deltaCursor = result.value.nextCursor;
+    const isDelta = useDelta && deltaCursor !== null && Number.isFinite(Date.parse(deltaCursor));
+    const nextSnapshot = isDelta
+      ? mergeInboxChanges(previousSnapshot!, result.value)
+      : result.value;
+    if (!isDelta) this.#lastFullInboxAt = deltaCursor === null ? null : now;
     const visibleConversations = this.#visibleConversations(nextSnapshot);
     this.#publish({
       snapshot: nextSnapshot,

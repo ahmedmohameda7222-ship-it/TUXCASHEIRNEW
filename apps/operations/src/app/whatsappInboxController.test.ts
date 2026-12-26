@@ -320,6 +320,29 @@ describe('WhatsAppInboxController refresh lifecycle', () => {
     expect(controller.getState().snapshot?.conversations.map((item) => item.id)).toEqual(['a']);
   });
 
+  it('polls bounded changes rather than retransmitting history, preserving both old and updated messages', async () => {
+    const selected = conversation('active');
+    const initial = message('old', selected.id);
+    const latest = message('latest', selected.id, {
+      createdAt: '2026-09-04T12:00:00.000Z' as Instant,
+    });
+    const cursor = '2026-09-04T12:00:00.000Z';
+    const { client, controller } = await loadController({
+      ...snapshot([selected], [initial, latest]),
+      nextCursor: cursor,
+    });
+    controller.setComposerText('unsent draft');
+    const updated = { ...latest, status: 'READ' as const };
+    const next = message('new', selected.id, { createdAt: '2026-09-04T12:00:03.000Z' as Instant });
+    client.loadInbox.mockResolvedValueOnce(
+      ok({ ...snapshot([selected], [updated, next]), nextCursor: '2026-09-04T12:00:03.000Z' }),
+    );
+    client.loadConversation.mockResolvedValue(ok([initial, updated, next]));
+    await controller.refresh();
+    expect(client.loadInbox.mock.calls[1]?.[0]).toBe('2026-09-04T11:58:00.000Z');
+    expect(controller.getState().snapshot?.messages).toEqual([initial, updated, next]);
+    expect(controller.getState().composerText).toBe('unsent draft');
+  });
   it('updates the visible conversation from a refreshed inbox without replacing the unsent draft', async () => {
     const selected = conversation('active');
     const initial = message('first', selected.id);

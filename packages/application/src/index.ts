@@ -112,8 +112,14 @@ export type {
   WorkerAuthenticationLocalSession,
   WorkerCredentialStore,
 } from './workerAuthentication';
-export { WhatsAppRemoteError } from './whatsappRemote';
 export {
+  WhatsAppRemoteError,
+  inboxOverlapCursor,
+  mergeInboxChanges,
+  WHATSAPP_FULL_REBASE_MS,
+} from './whatsappRemote';
+export {
+  loadWhatsAppInboxPages,
   parseWhatsAppInboxSnapshot,
   parseWhatsAppMessage,
   parseWhatsAppMessagingTarget,
