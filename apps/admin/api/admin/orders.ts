@@ -114,27 +114,6 @@ type BusinessDayRow = {
   ended_at: string | null;
 };
 
-type DeliveryStateRow = {
-  order_id: string;
-  state: string;
-  rider_id: string | null;
-};
-
-type DeliveryEventRow = {
-  id: string;
-  from_state: string | null;
-  to_state: string;
-  employee_id: string | null;
-  rider_id: string | null;
-  note: string | null;
-  created_at: string;
-};
-
-type DeliveryRiderRow = {
-  id: string;
-  display_name: string;
-};
-
 type OnlineRequestRow = {
   id: string;
   shop_id: string;
@@ -176,6 +155,9 @@ type OrderRow = {
   address_snapshot: string | null;
   delivery_zone_label_snapshot: string | null;
   final_delivery_fee_minor: number | string;
+  dispatched_at?: string | null;
+  done_at?: string | null;
+  delivery_settlement_deferred?: boolean;
 };
 
 type PaymentRow = {
@@ -483,7 +465,7 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
       const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
       const query = new URLSearchParams({
         select:
-          'id,shop_id,status,operational_revision,source,display_order_no,created_at,business_day_id,operator_name_snapshot,items_subtotal_minor,discount_minor,service_charge_minor,tax_minor,total_minor,customer_contact_id,customer_name_snapshot,normalized_phone_snapshot,order_type_label_snapshot,order_type_behavior_snapshot,address_snapshot,delivery_zone_label_snapshot,final_delivery_fee_minor',
+          'id,shop_id,status,operational_revision,source,display_order_no,created_at,business_day_id,operator_name_snapshot,items_subtotal_minor,discount_minor,service_charge_minor,tax_minor,total_minor,customer_contact_id,customer_name_snapshot,normalized_phone_snapshot,order_type_label_snapshot,order_type_behavior_snapshot,address_snapshot,delivery_zone_label_snapshot,final_delivery_fee_minor,dispatched_at,done_at,delivery_settlement_deferred',
         shop_id: `eq.${input.shopId}`,
         order: 'created_at.desc,id.desc',
         limit: String(limit + 1),
@@ -575,6 +557,20 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
           customerName: row.customer_name_snapshot,
           normalizedPhone: row.normalized_phone_snapshot,
           orderTypeLabel: row.order_type_label_snapshot,
+          deliveryState:
+            row.order_type_behavior_snapshot === 'DELIVERY'
+              ? row.status === 'DONE'
+                ? 'DELIVERED'
+                : row.status === 'RETURNED'
+                  ? 'RETURNED'
+                  : row.status === 'CANCELLED'
+                    ? 'CANCELLED'
+                    : row.dispatched_at
+                      ? 'OUT_FOR_DELIVERY'
+                      : 'PENDING'
+              : null,
+          dispatchedAt: row.dispatched_at ?? null,
+          deliverySettlementDeferred: row.delivery_settlement_deferred === true,
           paymentMethodLabels: [...(paymentLabels.get(row.id) ?? [])],
         })),
         nextCursor: next ? encodeCursor(next) : null,
@@ -587,7 +583,7 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
         'orders',
         new URLSearchParams({
           select:
-            'id,shop_id,status,operational_revision,source,display_order_no,created_at,business_day_id,operator_name_snapshot,items_subtotal_minor,discount_minor,service_charge_minor,tax_minor,total_minor,customer_contact_id,customer_name_snapshot,normalized_phone_snapshot,order_type_label_snapshot,order_type_behavior_snapshot,address_snapshot,delivery_zone_label_snapshot,final_delivery_fee_minor',
+            'id,shop_id,status,operational_revision,source,display_order_no,created_at,business_day_id,operator_name_snapshot,items_subtotal_minor,discount_minor,service_charge_minor,tax_minor,total_minor,customer_contact_id,customer_name_snapshot,normalized_phone_snapshot,order_type_label_snapshot,order_type_behavior_snapshot,address_snapshot,delivery_zone_label_snapshot,final_delivery_fee_minor,dispatched_at,done_at,delivery_settlement_deferred',
           id: `eq.${input.orderId}`,
           shop_id: `eq.${input.shopId}`,
           limit: '1',
@@ -674,44 +670,6 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
         ]);
 
       const isDelivery = order.order_type_behavior_snapshot === 'DELIVERY';
-      const [deliveryStates, deliveryEvents] = isDelivery
-        ? await Promise.all([
-            client.select<DeliveryStateRow[]>(
-              'delivery_order_states',
-              new URLSearchParams({
-                select: 'order_id,state,rider_id',
-                business_id: `eq.${input.businessId}`,
-                shop_id: `eq.${input.shopId}`,
-                order_id: `eq.${input.orderId}`,
-                limit: '1',
-              }),
-            ),
-            client.select<DeliveryEventRow[]>(
-              'delivery_order_state_events',
-              new URLSearchParams({
-                select: 'id,from_state,to_state,employee_id,rider_id,note,created_at',
-                business_id: `eq.${input.businessId}`,
-                shop_id: `eq.${input.shopId}`,
-                order_id: `eq.${input.orderId}`,
-                order: 'created_at.asc,id.asc',
-              }),
-            ),
-          ])
-        : [[], []];
-      const deliveryRiderId = deliveryStates[0]?.rider_id ?? null;
-      const riderRows = deliveryRiderId
-        ? await client.select<DeliveryRiderRow[]>(
-            'delivery_riders',
-            new URLSearchParams({
-              select: 'id,display_name',
-              business_id: `eq.${input.businessId}`,
-              shop_id: `eq.${input.shopId}`,
-              id: `eq.${deliveryRiderId}`,
-              limit: '1',
-            }),
-          )
-        : [];
-
       const itemIds = items.map((item) => item.id);
       const inventoryItemIds = [
         ...new Set(movementRows.map((movement) => movement.inventory_item_id)),
@@ -926,19 +884,21 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
         },
         delivery: isDelivery
           ? {
-              state: deliveryStates[0]?.state ?? null,
-              riderName: riderRows[0]?.display_name ?? null,
-              timeline: deliveryEvents.map((event) => ({
-                id: event.id,
-                fromState: event.from_state,
-                toState: event.to_state,
-                employeeId: event.employee_id,
-                riderId: event.rider_id,
-                note: event.note,
-                createdAt: event.created_at,
-              })),
+              state:
+                order.status === 'DONE'
+                  ? 'DELIVERED'
+                  : order.status === 'RETURNED'
+                    ? 'RETURNED'
+                    : order.status === 'CANCELLED'
+                      ? 'CANCELLED'
+                      : order.dispatched_at
+                        ? 'OUT_FOR_DELIVERY'
+                        : 'PENDING',
+              dispatchedAt: order.dispatched_at ?? null,
+              settledAt: order.done_at ?? null,
             }
           : null,
+        deliverySettlementDeferred: order.delivery_settlement_deferred === true,
         payments: payments.map((payment) => ({
           id: payment.id,
           methodLabel: payment.payment_method_label_snapshot,
@@ -949,6 +909,9 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
           changeMinor: payment.change_minor === null ? null : safeInteger(payment.change_minor),
           refundAllowedSnapshot: payment.refund_allowed_snapshot,
           ...paymentBalances.get(payment.id),
+          ...(order.delivery_settlement_deferred && order.status !== 'DONE'
+            ? { remainingRefundableMinor: 0 }
+            : {}),
         })),
         items: items.map((item) => ({
           id: item.id,

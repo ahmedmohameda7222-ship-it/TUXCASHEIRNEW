@@ -194,6 +194,25 @@ describe('End Day domain rules', () => {
     ]);
   });
 
+  it('includes verified purchase payments exactly once including signed reversals', () => {
+    const orders = [order('b2000000-0000-4000-8000-000000000001', 'DONE', 10_000, 5_000)];
+    const projection = calculateEndDayFinancialProjection({
+      configuration: configuration(),
+      expenses: [cashExpense()],
+      orders,
+      purchasePayments: { totalMinor: moneyMinor(7000), cashMinor: moneyMinor(4000) },
+    });
+    expect(projection.totalExpensesMinor).toBe(9500);
+    expect(projection.cashExpensesMinor).toBe(6500);
+    expect(projection.expectedPayments.map((p) => p.expectedMinor)).toEqual([3500, 5000]);
+    const refund = calculateEndDayFinancialProjection({
+      configuration: configuration(),
+      expenses: [],
+      orders,
+      purchasePayments: { totalMinor: moneyMinor(-3000), cashMinor: moneyMinor(-2000) },
+    });
+    expect(refund.expectedPayments.map((p) => p.expectedMinor)).toEqual([12000, 5000]);
+  });
   it('builds exact signed variance and requires a reason only when non-zero', () => {
     const lines = buildEndDayReconciliationProjection(
       [

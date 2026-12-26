@@ -97,6 +97,7 @@ export {
   cancelActiveOrder,
   canUndoOrderDone,
   DONE_UNDO_WINDOW_MS,
+  dispatchDeliveryOrder,
   markOrderDone,
   orderLifecycle,
   returnFailedDelivery,
@@ -189,3 +190,15 @@ export {
   type WorkerUiPreferences,
   type WorkerUiPreferencesSyncState,
 } from './workerUiPreferences.js';
+export {
+  INVENTORY_BASE_UNIT_OPTIONS,
+  INVENTORY_PACKAGE_UNIT_SUGGESTIONS,
+  isStandardInventoryUnit,
+  inventoryUnitIdentity,
+  inventoryUnitFactor,
+  inventoryUnitOptions,
+  convertInventoryMicros,
+  convertBaseToInventoryMicros,
+  type InventoryUnitOption,
+  type InventoryUnitConversionInput,
+} from './inventoryUnits.js';

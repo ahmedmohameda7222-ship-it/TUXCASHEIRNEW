@@ -15,17 +15,9 @@ import { configuredOrderShopId, submitOnlineOrder } from '@/lib/order-intake';
 import {
   calculatePublishedCheckoutEstimate,
   checkoutBlockReason,
-  type PublishedOrderTypeLabel,
   type PublishedPaymentMethodLabel,
 } from '@/lib/published-checkout-policy';
 
-const DELIVERY_FEE_MESSAGE =
-  'Delivery fee is not included in this estimate. After you place the order, we will confirm the delivery fee; final tax and total will be recalculated from the same published checkout rules.';
-
-const DELIVERY_MIXED_PAYMENT_MESSAGE =
-  'Because this is a delivery order, the delivery fee has not been calculated yet. After you place the order, we will contact you to confirm the delivery fee and arrange the mixed payment details.';
-
-type OrderType = PublishedOrderTypeLabel | '';
 type PaymentMethod = PublishedPaymentMethodLabel | '';
 type SubmissionStatus = 'idle' | 'submitting' | 'success' | 'error';
 type OrderIntent = Omit<OnlineOrderRequestV1, 'idempotencyKey'>;
@@ -35,11 +27,9 @@ export function CartDrawer() {
   const { extrasByProduct, comboBeveragesByProduct, products, checkoutPolicy } = useMenu();
   const [, navigate] = useLocation();
 
-  const [orderType, setOrderType] = useState<OrderType>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('');
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
-  const [deliveryAddress, setDeliveryAddress] = useState<string>('');
   const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>('idle');
   const [pendingAttempt, setPendingAttempt] = useState<PendingCheckoutAttempt | null>(() =>
     loadPendingCheckoutAttempt(),
@@ -49,14 +39,7 @@ export function CartDrawer() {
     {},
   );
 
-  const availableOrderTypes = checkoutPolicy ? checkoutPolicy.orderTypes : [];
   const availablePaymentMethods = checkoutPolicy ? checkoutPolicy.paymentMethods : [];
-
-  useEffect(() => {
-    if (orderType !== '' && !availableOrderTypes.includes(orderType)) {
-      setOrderType('');
-    }
-  }, [availableOrderTypes, orderType]);
 
   useEffect(() => {
     if (paymentMethod !== '' && !availablePaymentMethods.includes(paymentMethod)) {
@@ -90,20 +73,15 @@ export function CartDrawer() {
   const checkoutEstimate = checkoutPolicy
     ? calculatePublishedCheckoutEstimate(checkoutPolicy, canonicalCartTotal)
     : null;
-  const hasAllowedOrderType = orderType !== '' && availableOrderTypes.includes(orderType);
+  const hasAllowedPickup =
+    checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Pick up');
   const hasAllowedPaymentMethod =
     paymentMethod !== '' && availablePaymentMethods.includes(paymentMethod);
-  const isDelivery = orderType === 'Delivery';
-  const phoneRequiredForCheckout = checkoutPolicy
-    ? isDelivery || checkoutPolicy.requireCustomerPhone
-    : isDelivery;
-  const isDeliveryMixedPayment = isDelivery && paymentMethod === 'Mixed Payment';
+  const phoneRequiredForCheckout = checkoutPolicy?.requireCustomerPhone ?? false;
   const displayedCheckoutTotal = checkoutEstimate
     ? (checkoutEstimate.totalMinor / 100).toFixed(2)
     : canonicalCartTotal.toFixed(2);
-  const displayTotal = isDelivery
-    ? `${displayedCheckoutTotal} EGP + Delivery Fee`
-    : `${displayedCheckoutTotal} EGP`;
+  const displayTotal = displayedCheckoutTotal + ' EGP';
   const isCustomerNameMissing = !customerName.trim();
 
   const isCheckoutDisabled =
@@ -112,10 +90,9 @@ export function CartDrawer() {
     items.length === 0 ||
     hasUnpriceableCartItem ||
     isCustomerNameMissing ||
-    !hasAllowedOrderType ||
+    !hasAllowedPickup ||
     !hasAllowedPaymentMethod ||
-    (phoneRequiredForCheckout && !customerPhone.trim()) ||
-    (isDelivery && !deliveryAddress.trim());
+    (phoneRequiredForCheckout && !customerPhone.trim());
 
   const handleStartOrdering = () => {
     setSubmissionStatus('idle');
@@ -125,7 +102,7 @@ export function CartDrawer() {
   };
 
   const buildOrderIntent = (): OrderIntent => {
-    if (!orderType || !paymentMethod) {
+    if (!hasAllowedPickup || !hasAllowedPaymentMethod) {
       throw new Error('order_intent_incomplete');
     }
 
@@ -138,9 +115,9 @@ export function CartDrawer() {
       customer: {
         name: customerName.trim(),
         phone: phoneRequiredForCheckout ? customerPhone.trim() : null,
-        address: isDelivery ? deliveryAddress.trim() : null,
+        address: null,
       },
-      fulfillmentPreference: isDelivery ? 'DELIVERY' : 'PICKUP',
+      fulfillmentPreference: 'PICKUP',
       paymentPreference,
       items: items.map((item) => ({
         productId: item.baseProductId ?? item.id,
@@ -168,16 +145,12 @@ export function CartDrawer() {
       alert('Please enter your name.');
       return;
     }
-    if (!hasAllowedOrderType) {
-      alert('Please select an order type.');
+    if (!hasAllowedPickup) {
+      alert('Pickup ordering is temporarily unavailable.');
       return;
     }
     if (phoneRequiredForCheckout && !customerPhone.trim()) {
       alert('Please enter your phone number.');
-      return;
-    }
-    if (isDelivery && !deliveryAddress.trim()) {
-      alert('Please enter your delivery address.');
       return;
     }
     if (!hasAllowedPaymentMethod) {
@@ -429,10 +402,14 @@ export function CartDrawer() {
         {items.length > 0 && submissionStatus !== 'success' && (
           <div className="p-4 border-t border-white/10 bg-black/50 space-y-4 overflow-y-auto max-h-[55vh] no-scrollbar">
             <div className="space-y-1">
-              <label className="text-sm text-gray-400 font-semibold">
+              <label
+                htmlFor="checkout-customer-name"
+                className="text-sm text-gray-400 font-semibold"
+              >
                 Your Name <span className="text-red-400">*</span>
               </label>
               <input
+                id="checkout-customer-name"
                 type="text"
                 value={customerName}
                 onChange={(event) => setCustomerName(event.target.value)}
@@ -448,55 +425,42 @@ export function CartDrawer() {
             <div className="space-y-2">
               <label className="text-sm text-gray-400 font-semibold">Order Type</label>
               <div className="flex gap-2">
-                {availableOrderTypes.map((type) => (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => setOrderType(type)}
-                    className={`flex-1 py-2 rounded-lg text-sm font-bold transition-all ${
-                      orderType === type
-                        ? 'bg-[#D4AF37] text-black'
-                        : 'bg-white/10 text-white border border-white/5 hover:bg-white/20'
-                    }`}
-                  >
-                    {type}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  disabled={!hasAllowedPickup || submissionStatus === 'submitting'}
+                  aria-pressed={hasAllowedPickup}
+                  className="flex-1 min-h-11 rounded-lg px-2 py-2 text-sm font-bold bg-[#D4AF37] text-black disabled:bg-white/10 disabled:text-gray-400 disabled:cursor-not-allowed"
+                >
+                  Pick up
+                </button>
+                <button
+                  type="button"
+                  disabled
+                  aria-label="Delivery – Currently unavailable"
+                  className="flex-1 min-h-11 rounded-lg px-2 py-2 text-sm font-bold bg-white/5 text-gray-300 border border-white/10 cursor-not-allowed"
+                >
+                  <span className="block">Delivery</span>
+                  <span className="block text-xs font-medium text-gray-400">
+                    Currently unavailable
+                  </span>
+                </button>
               </div>
             </div>
 
             {phoneRequiredForCheckout && (
-              <>
-                <div className="space-y-1">
-                  <label className="text-sm text-gray-400 font-semibold">
-                    Phone Number <span className="text-red-400">*</span>
-                  </label>
-                  <input
-                    type="tel"
-                    value={customerPhone}
-                    onChange={(event) => setCustomerPhone(event.target.value)}
-                    placeholder="e.g. 01001234567"
-                    aria-required="true"
-                    className="w-full bg-black border border-white/20 rounded px-3 py-2 text-white text-sm focus:outline-none focus:border-[#D4AF37]"
-                  />
-                </div>
-
-                {isDelivery && (
-                  <div className="space-y-1">
-                    <label className="text-sm text-gray-400 font-semibold">
-                      Delivery Address <span className="text-red-400">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={deliveryAddress}
-                      onChange={(event) => setDeliveryAddress(event.target.value)}
-                      placeholder="Enter your full address"
-                      aria-required="true"
-                      className="w-full bg-black border border-white/20 rounded px-3 py-2 text-white text-sm focus:outline-none focus:border-[#D4AF37]"
-                    />
-                  </div>
-                )}
-              </>
+              <div className="space-y-1">
+                <label className="text-sm text-gray-400 font-semibold">
+                  Phone Number <span className="text-red-400">*</span>
+                </label>
+                <input
+                  type="tel"
+                  value={customerPhone}
+                  onChange={(event) => setCustomerPhone(event.target.value)}
+                  placeholder="e.g. 01001234567"
+                  aria-required="true"
+                  className="w-full bg-black border border-white/20 rounded px-3 py-2 text-white text-sm focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
             )}
 
             <div className="space-y-2">
@@ -518,20 +482,6 @@ export function CartDrawer() {
                 ))}
               </div>
             </div>
-
-            {isDelivery && !isDeliveryMixedPayment && (
-              <div className="rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/10 p-3 text-sm leading-relaxed text-[#F5EDD8]">
-                <p className="font-bold text-[#D4AF37] mb-1">Delivery Fee</p>
-                <p>{DELIVERY_FEE_MESSAGE}</p>
-              </div>
-            )}
-
-            {isDeliveryMixedPayment && (
-              <div className="rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/10 p-3 text-sm leading-relaxed text-[#F5EDD8]">
-                <p className="font-bold text-[#D4AF37] mb-1">Mixed Payment for Delivery</p>
-                <p>{DELIVERY_MIXED_PAYMENT_MESSAGE}</p>
-              </div>
-            )}
 
             {checkoutPolicyBlock === 'unavailable' && (
               <div
@@ -588,24 +538,17 @@ export function CartDrawer() {
                 )}
                 {checkoutEstimate.taxMinor > 0 && (
                   <div className="flex justify-between">
-                    <span>{isDelivery ? 'Tax/VAT before delivery fee' : 'Tax/VAT'}</span>
+                    <span>Tax/VAT</span>
                     <span>{(checkoutEstimate.taxMinor / 100).toFixed(2)} EGP</span>
                   </div>
                 )}
               </div>
             )}
             <div className="flex justify-between items-center mb-2 text-white">
-              <span className="font-bold text-gray-400">
-                {isDelivery ? 'Estimated total' : 'Total'}
-              </span>
+              <span className="font-bold text-gray-400">Total</span>
               <span className="text-xl font-bold text-[#D4AF37]">{displayTotal}</span>
             </div>
-            {isDelivery && (
-              <p className="mb-4 text-xs leading-relaxed text-[#F5EDD8]/80">
-                Delivery fee will be confirmed after placing the order.
-              </p>
-            )}
-            {!isDelivery && <div className="mb-4" />}
+            <div className="mb-4" />
             <button
               onClick={() => void handleCheckout()}
               disabled={isCheckoutDisabled}

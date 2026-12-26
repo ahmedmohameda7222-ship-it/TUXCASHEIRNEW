@@ -135,6 +135,21 @@ describe('HttpOutboxTransport', () => {
     await expect(transport.deliver(event)).resolves.toBeUndefined();
   });
 
+  it('preserves explicit stale End Day purchase projection diagnostics for owner recovery', async () => {
+    const transport = new HttpOutboxTransport({
+      endpoint: 'https://sync.example.test/events',
+      fetcher: async () =>
+        new Response(JSON.stringify({ error: 'business_day_purchase_projection_stale' }), {
+          status: 409,
+        }),
+    });
+    await expect(transport.deliver(event)).rejects.toMatchObject({
+      message: expect.stringMatching(
+        /closed locally but not accepted remotely.*owner to reconcile/,
+      ),
+      kind: 'PERMANENT',
+    });
+  });
   it('sends immutable event identity and idempotency headers', async () => {
     const calls: Array<Parameters<typeof fetch>> = [];
     const fetcher: typeof fetch = async (...args) => {

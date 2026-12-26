@@ -64,6 +64,7 @@ export interface AdminInventoryUnitConversion {
 export type InventoryDefinitionAction =
   | 'item.create'
   | 'item.update'
+  | 'item.delete'
   | 'item.archive'
   | 'item.restore'
   | 'conversion.create'
@@ -194,30 +195,35 @@ export interface AdminStocktakeSessions {
   readonly sessions: readonly AdminStocktakeDraftSession[];
 }
 
+/** New clients supply the written reason. Older clients may still use a configured code. */
+export type AdminInventoryReasonInput =
+  | { readonly reason: string; readonly reasonCodeId?: never }
+  | { readonly reasonCodeId: string; readonly reason?: never };
+
 export type AdminInventoryCommand =
   | AdminInventoryDefinitionCommand
-  | {
+  | ({
       readonly type: 'adjust';
       readonly shopId: string;
       readonly inventoryItemId: string;
       readonly quantityDeltaMicros: number;
-      readonly reasonCodeId: string;
       readonly note: string | null;
-      readonly emergencyNegativeOverride: boolean;
+      /** Old clients may still send false; new negative overrides are not supported. */
+      readonly emergencyNegativeOverride?: false;
       readonly requesterPin?: string;
       readonly commandId: string;
-    }
-  | {
+    } & AdminInventoryReasonInput)
+  | ({
       readonly type: 'waste';
       readonly shopId: string;
       readonly inventoryItemId: string;
       readonly quantityMicros: number;
-      readonly reasonCodeId: string;
       readonly note: string | null;
-      readonly emergencyNegativeOverride: boolean;
+      /** Old clients may still send false; new negative overrides are not supported. */
+      readonly emergencyNegativeOverride?: false;
       readonly requesterPin?: string;
       readonly commandId: string;
-    }
+    } & AdminInventoryReasonInput)
   | {
       readonly type: 'stocktake.begin';
       readonly shopId: string;

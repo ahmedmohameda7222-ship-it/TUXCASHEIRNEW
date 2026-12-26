@@ -65,7 +65,9 @@ export function SyncStatusIndicator() {
     syncStatusStore.getSnapshot,
     syncStatusStore.getSnapshot,
   );
-  const text = STATUS_TEXT[snapshot.state];
+  const text = snapshot.lastError?.includes('End Day purchase totals changed')
+    ? 'End Day review required'
+    : STATUS_TEXT[snapshot.state];
   const visibleText =
     snapshot.pendingCount > 0 ? `${text} · ${snapshot.pendingCount} pending` : text;
   const diagnostics = [

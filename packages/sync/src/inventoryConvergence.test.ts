@@ -124,7 +124,17 @@ describe('canonical stock alert thresholds', () => {
           JSON.stringify({
             shopId: SHOP_ID,
             items: [
-              { ...item, lowStockThresholdMicros: 500_000_000 },
+              {
+                ...item,
+                lowStockThresholdMicros: 500_000_000,
+                unitConversions: [
+                  {
+                    purchaseUnitLabel: 'bottle',
+                    baseMicrosPerPurchaseUnit: 750_000_000,
+                    active: true,
+                  },
+                ],
+              },
               {
                 ...item,
                 id: '11000000-0000-4000-8000-000000000002',
@@ -141,5 +151,9 @@ describe('canonical stock alert thresholds', () => {
     });
     const page = await transport.pull(SHOP_ID, null);
     expect(page.items.map((row) => row.lowStockThresholdMicros)).toEqual([500_000_000, null]);
+    expect(page.items[0]?.unitConversions).toEqual([
+      { purchaseUnitLabel: 'bottle', baseMicrosPerPurchaseUnit: 750_000_000, active: true },
+    ]);
+    expect(page.items[1]?.unitConversions).toBeUndefined();
   });
 });

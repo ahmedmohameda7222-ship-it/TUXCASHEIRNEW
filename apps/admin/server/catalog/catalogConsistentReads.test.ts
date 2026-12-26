@@ -59,6 +59,18 @@ it('returns inventory cost only when authorized and scopes its source to the sel
           tracking_mode: 'RECIPE_TRACKED',
         },
       ];
+    if (table === 'inventory_unit_conversions') {
+      expect(query.get('shop_id')).toBe('eq.shop');
+      return Number(query.get('offset') ?? 0) === 0
+        ? [
+            {
+              inventory_item_id: 'i',
+              purchase_unit_label: 'box',
+              base_micros_per_purchase_unit: '2000000000',
+            },
+          ]
+        : [];
+    }
     if (table === 'inventory_cost_state') {
       expect(query.get('shop_id')).toBe('eq.shop');
       return [{ inventory_item_id: 'i', weighted_unit_cost_minor: '2.5' }];
@@ -72,5 +84,14 @@ it('returns inventory cost only when authorized and scopes its source to the sel
   ]);
   expect(select.mock.calls.some(([table]) => table === 'inventory_cost_state')).toBe(false);
   const visible = await store.loadAdvanced!('shop', 'business', true);
-  expect(visible.inventoryItems).toEqual([expect.objectContaining({ weightedUnitCostMinor: 2.5 })]);
+  expect(visible.inventoryItems).toEqual([
+    expect.objectContaining({
+      weightedUnitCostMinor: 2.5,
+      unitOptions: [
+        { label: 'g', baseMicrosPerUnit: 1000000 },
+        { label: 'kg', baseMicrosPerUnit: 1000000000 },
+        { label: 'box', baseMicrosPerUnit: 2000000000 },
+      ],
+    }),
+  ]);
 });

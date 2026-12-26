@@ -31,6 +31,22 @@ describe('browser End Day delivery handoff', () => {
     expect(order).toEqual(['close', 'flush']);
   });
 
+  it('surfaces a stale canonical purchase projection without claiming remote closure', async () => {
+    const issue = 'End Day purchase totals changed on another device. Preserve the outbox.';
+    const result = {
+      ok: true as const,
+      value: { businessDayId: 'day', closedAt: '2026-10-25T06:10:00.000Z', replayed: false },
+    };
+    await expect(
+      closeBrowserDayAndFlush({
+        shopId: 'shop' as never,
+        input: {} as never,
+        closeDay: vi.fn(async () => result as never),
+        flushShopOutbox: vi.fn(async () => undefined),
+        getSyncIssue: vi.fn(async () => issue),
+      }),
+    ).resolves.toEqual({ ok: true, value: { ...result.value, syncIssue: issue } });
+  });
   it('does not flush when the local End Day commit fails', async () => {
     const result = { ok: false as const, error: { code: 'VALIDATION_ERROR', message: 'blocked' } };
     const flushShopOutbox = vi.fn(async () => undefined);

@@ -186,5 +186,22 @@ describe('published checkout policy', () => {
       true,
     );
     expect(validateOrderDraft(pickupDraft(''), pickupConfiguration(false)).valid).toBe(true);
+    const optional = validateOrderDraft(
+      pickupDraft('01012345678'),
+      pickupConfiguration(false),
+      'ONLINE',
+    );
+    expect(optional).toMatchObject({
+      valid: true,
+      value: { normalizedDeliveryPhone: '01012345678' },
+    });
+    // Switching from an incomplete Delivery draft to pickup must never trap the user behind a hidden invalid phone.
+    expect(validateOrderDraft(pickupDraft('01'), pickupConfiguration(false), 'POS')).toMatchObject({
+      valid: true,
+      value: { normalizedDeliveryPhone: null },
+    });
+    expect(validateOrderDraft(pickupDraft('01'), pickupConfiguration(false), 'ONLINE').valid).toBe(
+      false,
+    );
   });
 });

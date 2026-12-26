@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { AdminShopIdentitySummary, ShopScope } from '@tux/admin-contracts';
 
 import { ConfirmationDialog } from '../components/overlay/AdminDialog';
-import { useShopScope } from './ShopScopeProvider';
+import { activeShopIds, useShopScope } from './ShopScopeProvider';
 
 function scopeValue(scope: ShopScope): string {
   return scope.kind === 'all-shops' ? '__all__' : scope.shopId;
@@ -10,7 +10,6 @@ function scopeValue(scope: ShopScope): string {
 
 function shopOptionLabel(shop: AdminShopIdentitySummary | undefined): string {
   if (!shop) return 'Shop unavailable';
-  if (!shop.active) return `${shop.name} · Inactive`;
   if (shop.temporaryClosed) return `${shop.name} · Temporarily closed`;
   return shop.name;
 }
@@ -27,7 +26,8 @@ export function ShopSwitcher() {
       .filter((shop) => principal.shopIds.includes(shop.id))
       .map((shop) => [shop.id, shop]),
   );
-  if (principal.shopIds.length <= 1 && principal.role !== 'OWNER') return null;
+  const activeIds = activeShopIds(principal);
+  if (activeIds.length === 0 || (activeIds.length <= 1 && principal.role !== 'OWNER')) return null;
 
   return (
     <>
@@ -51,8 +51,10 @@ export function ShopSwitcher() {
             setScope(nextScope);
           }}
         >
-          {principal.role === 'OWNER' ? <option value="__all__">All Shops</option> : null}
-          {principal.shopIds.map((shopId) => {
+          {principal.role === 'OWNER' && activeIds.length > 1 ? (
+            <option value="__all__">All Shops</option>
+          ) : null}
+          {activeIds.map((shopId) => {
             const label = shopOptionLabel(authorizedMetadata.get(shopId));
             return (
               <option key={shopId} value={shopId}>

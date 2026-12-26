@@ -3,8 +3,18 @@ import type {
   AdminInventoryItem,
   AdminInventoryUnitConversion,
 } from '@tux/admin-contracts';
-import { useState, type FormEvent } from 'react';
-import { formatPurchaseMicros, parsePurchaseDecimalMicros } from '../purchasing/purchaseOrderDraft';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  INVENTORY_BASE_UNIT_OPTIONS,
+  INVENTORY_PACKAGE_UNIT_SUGGESTIONS,
+  inventoryUnitOptions,
+  inventoryUnitIdentity,
+  isStandardInventoryUnit,
+  inventoryUnitFactor,
+  convertInventoryMicros,
+  convertBaseToInventoryMicros,
+} from '@tux/domain';
+import { formatPurchaseMicros, parsePurchaseDecimalMicros } from '../purchasing/purchaseQuantity';
 
 type DefinitionInput = Pick<
   AdminInventoryDefinitionCommand,
@@ -16,20 +26,25 @@ type ConversionDraft = {
   expectedVersion: number | null;
   label: string;
   baseQuantity: string;
+  contentUnit: string;
 };
 
-function conversionToDraft(conversion: AdminInventoryUnitConversion): ConversionDraft {
+function conversionToDraft(
+  conversion: AdminInventoryUnitConversion,
+  unitLabel: string,
+): ConversionDraft {
   return {
     id: conversion.id,
     expectedVersion: conversion.definitionVersion,
     label: conversion.purchaseUnitLabel,
     baseQuantity: formatPurchaseMicros(conversion.baseMicrosPerPurchaseUnit),
+    contentUnit: unitLabel,
   };
 }
 
 function thresholdMicros(value: string): number | null | undefined {
   if (!value.trim()) return null;
-  if (value.trim() === '0') return 0;
+  if (/^0(?:\.0{1,6})?$/.test(value.trim())) return 0;
   return parsePurchaseDecimalMicros(value) ?? undefined;
 }
 
@@ -42,6 +57,7 @@ export function InventoryDefinitionEditor({
   closeLabel = 'Close',
   existingItems = [],
   purchaseUnitsOnly = false,
+  onDirtyChange,
 }: {
   item: AdminInventoryItem | null;
   pending: boolean;
@@ -51,17 +67,28 @@ export function InventoryDefinitionEditor({
   closeLabel?: string;
   existingItems?: readonly Pick<AdminInventoryItem, 'id' | 'name'>[];
   purchaseUnitsOnly?: boolean;
+  onDirtyChange?(dirty: boolean): void;
 }) {
   const [name, setName] = useState(item?.name ?? '');
   const [unitLabel, setUnitLabel] = useState(item?.unitLabel ?? '');
+  const [customBase, setCustomBase] = useState(false);
   const [trackingMode, setTrackingMode] = useState(item?.trackingMode ?? 'RECIPE_TRACKED');
   const [threshold, setThreshold] = useState(
     item?.lowStockThresholdMicros === null || item?.lowStockThresholdMicros === undefined
       ? ''
       : formatPurchaseMicros(item.lowStockThresholdMicros),
   );
+  const [thresholdUnit, setThresholdUnit] = useState(item?.unitLabel ?? '');
+  const thresholdOptions = inventoryUnitOptions(unitLabel, item?.conversions);
+  const selectedThresholdUnit =
+    thresholdOptions.find((option) => option.label === thresholdUnit) ?? thresholdOptions[0];
   const [conversion, setConversion] = useState<ConversionDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const formState = JSON.stringify([name, unitLabel, trackingMode, threshold, thresholdUnit]);
+  const [savedFormState, setSavedFormState] = useState(formState);
+  useEffect(() => {
+    onDirtyChange?.((!purchaseUnitsOnly && formState !== savedFormState) || conversion !== null);
+  }, [formState, savedFormState, conversion, onDirtyChange, purchaseUnitsOnly]);
 
   // The parent keys the editor by item ID. A polling response must never
   // reset typed fields; the original version is retained until a confirmed save.
@@ -74,7 +101,13 @@ export function InventoryDefinitionEditor({
   function submitItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (versionConflict) return;
-    const micros = thresholdMicros(threshold);
+    const entered = thresholdMicros(threshold);
+    const micros =
+      entered === null
+        ? null
+        : entered === undefined || !selectedThresholdUnit
+          ? undefined
+          : (convertInventoryMicros(entered, selectedThresholdUnit.baseMicrosPerUnit) ?? undefined);
     if (!name.trim() || !unitLabel.trim() || micros === undefined) {
       setError('Enter valid item details and a non-negative threshold with up to 6 decimals.');
       return;
@@ -86,9 +119,7 @@ export function InventoryDefinitionEditor({
           candidate.name.trim().toLocaleLowerCase('en') === name.trim().toLocaleLowerCase('en'),
       )
     ) {
-      setError(
-        'An inventory item with this name already exists. Select or restore the existing item.',
-      );
+      setError('An inventory item with this name already exists. Select the existing item.');
       return;
     }
     setError(null);
@@ -106,6 +137,7 @@ export function InventoryDefinitionEditor({
       },
       (entityId, version) => {
         if (item && version !== undefined) setExpectedVersion(version);
+        setSavedFormState(formState);
         if (!item && entityId) {
           if (onCreated) onCreated(entityId);
           else onClose();
@@ -117,14 +149,19 @@ export function InventoryDefinitionEditor({
   function submitConversion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!item || !conversion) return;
-    const baseMicrosPerPurchaseUnit = parsePurchaseDecimalMicros(conversion.baseQuantity);
+    const inputMicros = parsePurchaseDecimalMicros(conversion.baseQuantity);
+    const factor = inventoryUnitFactor(item.unitLabel, conversion.contentUnit);
+    const baseMicrosPerPurchaseUnit =
+      inputMicros === null || factor === null ? null : convertInventoryMicros(inputMicros, factor);
     if (
       !baseMicrosPerPurchaseUnit ||
       !conversion.label.trim() ||
-      conversion.label.trim().toLocaleLowerCase('en') ===
-        item.unitLabel.trim().toLocaleLowerCase('en')
+      isStandardInventoryUnit(conversion.label) ||
+      inventoryUnitIdentity(conversion.label) === inventoryUnitIdentity(item.unitLabel)
     ) {
-      setError('Enter a valid purchase unit and positive base-unit quantity.');
+      setError(
+        'Enter a custom packaging name and a positive quantity. Standard units are automatic.',
+      );
       return;
     }
     const duplicate = (item.conversions ?? []).some(
@@ -134,9 +171,7 @@ export function InventoryDefinitionEditor({
           conversion.label.trim().toLocaleLowerCase('en'),
     );
     if (duplicate) {
-      setError(
-        'A purchase unit with this label already exists. Edit or restore the existing unit.',
-      );
+      setError('This packaging unit already exists. Edit it instead.');
       return;
     }
     setError(null);
@@ -157,10 +192,10 @@ export function InventoryDefinitionEditor({
 
   return (
     <section
-      className="admin-card admin-form-grid"
+      className="admin-inventory-definition-editor admin-form-grid"
       aria-label={item ? 'Edit inventory item' : 'Add inventory item'}
     >
-      <div className="admin-inventory-list__header">
+      <header className="admin-inventory-definition-heading">
         <h2>
           {purchaseUnitsOnly && item
             ? item.name
@@ -176,7 +211,7 @@ export function InventoryDefinitionEditor({
         >
           {closeLabel}
         </button>
-      </div>
+      </header>
       {versionConflict && !purchaseUnitsOnly ? (
         <p role="status">
           This item changed elsewhere. Close and reopen before editing its definition. Your typed
@@ -196,16 +231,53 @@ export function InventoryDefinitionEditor({
             />
           </label>
           <label>
-            Base unit
-            <input
-              value={unitLabel}
-              required
-              maxLength={80}
-              placeholder="g, kg, piece"
-              disabled={pending}
-              onChange={(event) => setUnitLabel(event.currentTarget.value)}
-            />
+            Inventory unit
+            {item ? (
+              <input
+                value={unitLabel}
+                readOnly
+                aria-label="Inventory unit"
+                aria-describedby="inventory-unit-help"
+              />
+            ) : (
+              <select
+                aria-label="Inventory unit"
+                value={customBase ? '__custom' : unitLabel}
+                required
+                disabled={pending}
+                onChange={(event) => {
+                  const selected = event.currentTarget.value;
+                  setCustomBase(selected === '__custom');
+                  setUnitLabel(selected === '__custom' ? '' : selected);
+                  setThreshold('');
+                  setThresholdUnit(selected === '__custom' ? '' : selected);
+                }}
+              >
+                <option value="">Choose unit</option>
+                {INVENTORY_BASE_UNIT_OPTIONS.map((unit) => (
+                  <option value={unit} key={unit}>
+                    {unit}
+                  </option>
+                ))}
+                <option value="__custom">Other unit</option>
+              </select>
+            )}
           </label>
+          {customBase && !item ? (
+            <label>
+              Custom unit name
+              <input
+                required
+                maxLength={80}
+                value={unitLabel}
+                disabled={pending}
+                onChange={(event) => setUnitLabel(event.currentTarget.value)}
+              />
+            </label>
+          ) : null}
+          <small id="inventory-unit-help" className="admin-inventory-muted">
+            Compatible units convert automatically. Existing stock records keep their original unit.
+          </small>
           <label>
             Tracking mode
             <select
@@ -217,144 +289,191 @@ export function InventoryDefinitionEditor({
               <option value="BULK_MANUAL">Bulk / manual</option>
             </select>
           </label>
-          {item ? (
-            <p className="admin-inventory-muted">
-              After an item is used in recipes, purchasing or stock history, its base unit and
-              tracking mode cannot be changed. Archive it and create a replacement instead.
-            </p>
-          ) : null}
-          <label>
-            Low-stock limit ({unitLabel.trim() || 'base units'})
-            <input
-              value={threshold}
-              inputMode="decimal"
-              placeholder="Optional"
-              disabled={pending}
-              onChange={(event) => setThreshold(event.currentTarget.value)}
-            />
+          <div className="admin-form-grid admin-inventory-threshold-fields">
+            <label>
+              Low-stock limit ({selectedThresholdUnit?.label || unitLabel.trim() || 'units'})
+              <input
+                value={threshold}
+                inputMode="decimal"
+                placeholder="Optional"
+                disabled={pending}
+                onChange={(event) => setThreshold(event.currentTarget.value)}
+              />
+            </label>
+            {thresholdOptions.length > 1 ? (
+              <label>
+                Threshold unit
+                <select
+                  aria-label="Threshold unit"
+                  value={selectedThresholdUnit?.label}
+                  disabled={pending}
+                  onChange={(event) => {
+                    const next = thresholdOptions.find(
+                      (option) => option.label === event.currentTarget.value,
+                    );
+                    if (!next) return;
+                    const input = thresholdMicros(threshold);
+                    if (input === undefined) return;
+                    if (input !== null && selectedThresholdUnit) {
+                      const base = convertInventoryMicros(
+                        input,
+                        selectedThresholdUnit.baseMicrosPerUnit,
+                      );
+                      const converted =
+                        base === null
+                          ? null
+                          : convertBaseToInventoryMicros(base, next.baseMicrosPerUnit);
+                      if (converted === null) {
+                        setError(
+                          'This threshold cannot be represented exactly in the selected unit.',
+                        );
+                        return;
+                      }
+                      setThreshold(formatPurchaseMicros(converted));
+                    }
+                    setThresholdUnit(next.label);
+                    setError(null);
+                  }}
+                >
+                  {thresholdOptions.map((unit) => (
+                    <option key={unit.label} value={unit.label}>
+                      {unit.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <small className="admin-inventory-muted">
-              A low-stock alert appears when available stock is at or below this quantity. Zero
-              available means out of stock.
+              Alerts at or below the limit. Zero available means out of stock.
             </small>
-          </label>
-          <button
-            className="admin-primary-button"
-            type="submit"
-            disabled={pending || versionConflict}
-          >
-            {item ? 'Save item' : 'Create inventory item'}
-          </button>
+          </div>
+          <div className="admin-inventory-item-save">
+            <button
+              className="admin-primary-button"
+              type="submit"
+              disabled={pending || versionConflict}
+            >
+              {item ? 'Save item' : 'Create inventory item'}
+            </button>
+          </div>
         </form>
       ) : null}
       {item ? (
-        <>
-          {!purchaseUnitsOnly ? (
-            <button
-              className="admin-secondary-button"
-              type="button"
-              disabled={pending || versionConflict}
-              onClick={() =>
-                onCommand(
-                  {
-                    type: item.active ? 'item.archive' : 'item.restore',
-                    entityId: item.id,
-                    expectedVersion,
-                    payload: {},
-                  },
-                  (_id, version) => {
-                    if (version !== undefined) setExpectedVersion(version);
-                  },
-                )
-              }
-            >
-              {item.active ? 'Archive inventory item' : 'Restore inventory item'}
-            </button>
-          ) : null}
-          <section className="admin-form-grid" aria-labelledby="inventory-purchase-units-title">
-            <h3 id="inventory-purchase-units-title">Purchase units</h3>
-            <p>Base unit: {item.unitLabel}. Conversion updates apply to future purchases only.</p>
-            {(item.conversions ?? []).map((entry) => (
-              <div className="admin-inventory-list__header" key={entry.id}>
+        <section
+          className="admin-inventory-packaging admin-form-grid"
+          aria-labelledby="inventory-units-title"
+        >
+          <div>
+            <h3 id="inventory-units-title">Automatic units</h3>
+            <p className="admin-inventory-muted">
+              {inventoryUnitOptions(item.unitLabel)
+                .map((unit) => unit.label)
+                .join(' · ')}
+              . Enter any compatible size without a manual conversion.
+            </p>
+          </div>
+          <div>
+            <h3>Packaging</h3>
+            <p className="admin-inventory-muted">
+              Define the contents of a package once for future entries.
+            </p>
+          </div>
+          {(item.conversions ?? [])
+            .filter((entry) => entry.active && !isStandardInventoryUnit(entry.purchaseUnitLabel))
+            .map((entry) => (
+              <div className="admin-inventory-unit-row" key={entry.id}>
                 <div>
                   <strong>{entry.purchaseUnitLabel}</strong>
                   <small>
                     1 {entry.purchaseUnitLabel} ={' '}
-                    {formatPurchaseMicros(entry.baseMicrosPerPurchaseUnit)} {item.unitLabel} ·{' '}
-                    {entry.active ? 'Active' : 'Archived'}
+                    {formatPurchaseMicros(entry.baseMicrosPerPurchaseUnit)} {item.unitLabel}
                   </small>
                 </div>
-                <div className="admin-inventory-page-actions">
-                  <button
-                    className="admin-secondary-button"
-                    type="button"
-                    disabled={pending}
-                    onClick={() => setConversion(conversionToDraft(entry))}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className="admin-secondary-button"
-                    type="button"
-                    disabled={pending}
-                    onClick={() =>
-                      onCommand(
-                        {
-                          type: entry.active ? 'conversion.archive' : 'conversion.restore',
-                          entityId: entry.id,
-                          expectedVersion: entry.definitionVersion,
-                          payload: {},
-                        },
-                        () => undefined,
-                      )
-                    }
-                  >
-                    {entry.active ? 'Archive' : 'Restore'}
-                  </button>
-                </div>
+                <button
+                  className="admin-secondary-button"
+                  type="button"
+                  disabled={pending}
+                  onClick={() => setConversion(conversionToDraft(entry, item.unitLabel))}
+                >
+                  Edit
+                </button>
               </div>
             ))}
+          {!conversion ? (
             <button
               className="admin-secondary-button"
               type="button"
               disabled={pending || !item.active}
               onClick={() =>
-                setConversion({ id: null, expectedVersion: null, label: '', baseQuantity: '' })
+                setConversion({
+                  id: null,
+                  expectedVersion: null,
+                  label: '',
+                  baseQuantity: '',
+                  contentUnit: item.unitLabel,
+                })
               }
             >
-              Add purchase unit
+              Add packaging
             </button>
-            {conversion ? (
-              <form className="admin-form-grid" onSubmit={submitConversion}>
-                <label>
-                  Purchase unit label
-                  <input
-                    required
-                    maxLength={120}
-                    value={conversion.label}
-                    disabled={pending}
-                    onChange={(event) => {
-                      const label = event.currentTarget.value;
-                      setConversion((current) => (current ? { ...current, label } : current));
-                    }}
-                  />
-                </label>
-                <label>
-                  Base units per purchase unit
-                  <input
-                    required
-                    inputMode="decimal"
-                    value={conversion.baseQuantity}
-                    disabled={pending}
-                    onChange={(event) => {
-                      const baseQuantity = event.currentTarget.value;
-                      setConversion((current) =>
-                        current ? { ...current, baseQuantity } : current,
-                      );
-                    }}
-                  />
-                </label>
+          ) : (
+            <form
+              className="admin-form-grid admin-inventory-package-form"
+              onSubmit={submitConversion}
+            >
+              <label>
+                Packaging name
+                <input
+                  required
+                  list="inventory-package-units"
+                  maxLength={120}
+                  value={conversion.label}
+                  disabled={pending}
+                  onChange={(event) => {
+                    const label = event.currentTarget.value;
+                    setConversion((current) => (current ? { ...current, label } : current));
+                  }}
+                />
+              </label>
+              <datalist id="inventory-package-units">
+                {INVENTORY_PACKAGE_UNIT_SUGGESTIONS.map((unit) => (
+                  <option key={unit} value={unit} />
+                ))}
+              </datalist>
+              <label>
+                Quantity in one package
+                <input
+                  required
+                  inputMode="decimal"
+                  value={conversion.baseQuantity}
+                  disabled={pending}
+                  onChange={(event) => {
+                    const baseQuantity = event.currentTarget.value;
+                    setConversion((current) => (current ? { ...current, baseQuantity } : current));
+                  }}
+                />
+              </label>
+              <label>
+                Contents unit
+                <select
+                  aria-label="Contents unit"
+                  value={conversion.contentUnit}
+                  disabled={pending}
+                  onChange={(event) => {
+                    const contentUnit = event.currentTarget.value;
+                    setConversion((current) => (current ? { ...current, contentUnit } : current));
+                  }}
+                >
+                  {inventoryUnitOptions(item.unitLabel).map((unit) => (
+                    <option key={unit.label} value={unit.label}>
+                      {unit.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="admin-inventory-definition-actions">
                 <button className="admin-primary-button" type="submit" disabled={pending}>
-                  Save purchase unit
+                  Save packaging
                 </button>
                 <button
                   className="admin-secondary-button"
@@ -362,12 +481,12 @@ export function InventoryDefinitionEditor({
                   disabled={pending}
                   onClick={() => setConversion(null)}
                 >
-                  Cancel purchase unit
+                  Cancel
                 </button>
-              </form>
-            ) : null}
-          </section>
-        </>
+              </div>
+            </form>
+          )}
+        </section>
       ) : null}
       {error ? <p role="alert">{error}</p> : null}
     </section>

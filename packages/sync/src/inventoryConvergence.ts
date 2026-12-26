@@ -2,6 +2,9 @@ import {
   instant,
   parseEntityId,
   stockQuantityMicros,
+  inventoryUnitIdentity,
+  inventoryUnitFactor,
+  isStandardInventoryUnit,
   type EntityId,
   type InventoryItem,
   type InventoryMovement,
@@ -139,12 +142,44 @@ function parseItem(value: unknown): InventoryItem {
     safeInteger(threshold, 'Inventory low-stock threshold') < 0
   )
     throw new TypeError('Inventory low-stock threshold must be non-negative.');
+  const unitLabel = stringValue(source['unitLabel'], 'Inventory item unit');
+  const rawConversions = source['unitConversions'];
+  if (rawConversions !== undefined && !Array.isArray(rawConversions))
+    throw new TypeError('Inventory units must be an array.');
+  const seen = new Set<string>();
+  const unitConversions =
+    rawConversions === undefined
+      ? undefined
+      : rawConversions.flatMap((raw) => {
+          const row = object(raw, 'Inventory unit');
+          const purchaseUnitLabel = stringValue(row['purchaseUnitLabel'], 'Inventory unit label');
+          const baseMicrosPerPurchaseUnit = safeInteger(
+            row['baseMicrosPerPurchaseUnit'],
+            'Inventory unit factor',
+          );
+          const identity = inventoryUnitIdentity(purchaseUnitLabel);
+          if (row['active'] !== true || baseMicrosPerPurchaseUnit <= 0)
+            throw new TypeError('Inventory unit is invalid.');
+          if (
+            isStandardInventoryUnit(purchaseUnitLabel) ||
+            inventoryUnitIdentity(unitLabel) === identity
+          ) {
+            if (inventoryUnitFactor(unitLabel, purchaseUnitLabel) !== baseMicrosPerPurchaseUnit)
+              throw new TypeError('Inventory standard unit is invalid.');
+            // Old matching explicit standard rows are redundant, not custom definitions.
+            return [];
+          }
+          if (seen.has(identity)) throw new TypeError('Inventory unit is ambiguous.');
+          seen.add(identity);
+          return [{ purchaseUnitLabel, baseMicrosPerPurchaseUnit, active: true }];
+        });
   return {
     ...(threshold === undefined ? {} : { lowStockThresholdMicros: threshold as number | null }),
+    ...(unitConversions === undefined ? {} : { unitConversions }),
     id: parseEntityId<InventoryItem['id']>(stringValue(source['id'], 'Inventory item id')),
     shopId: parseEntityId<ShopId>(stringValue(source['shopId'], 'Inventory item shop')),
     name: stringValue(source['name'], 'Inventory item name'),
-    unitLabel: stringValue(source['unitLabel'], 'Inventory item unit'),
+    unitLabel,
     trackingMode,
     active: source['active'],
   };

@@ -139,8 +139,14 @@ describe('delivery fee override authority', () => {
     );
   });
 
-  it('allows a manual delivery fee only when the published policy enables it', () => {
-    expect(validateOrderDraft(draft(3_000), config(true)).valid).toBe(true);
+  it('rejects POS manual fees even when a historical override policy was enabled', () => {
+    expect(issueCodes(validateOrderDraft(draft(3_000), config(true)))).toContain(
+      'DELIVERY_FEE_OVERRIDE_NOT_ALLOWED',
+    );
+    expect(validateOrderDraft(draft(2_000), config(true)).valid).toBe(true);
+    expect(issueCodes(validateOrderDraft(draft(3_000), config(true), 'ONLINE'))).toContain(
+      'DELIVERY_FEE_OVERRIDE_NOT_ALLOWED',
+    );
   });
 
   it('rejects a stale draft configured fee even when overrides are enabled', () => {

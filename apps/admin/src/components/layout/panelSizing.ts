@@ -2,7 +2,7 @@ export const DETAIL_MIN_WIDTH = 340;
 export const DETAIL_DEFAULT_WIDTH = 440;
 export const DETAIL_MAX_WIDTH = 760;
 export const DETAIL_LIST_MIN_WIDTH = 330;
-export const DETAIL_SPLITTER_WIDTH = 16;
+export const DETAIL_SPLITTER_WIDTH = 8;
 
 export function panelBounds(workspaceWidth: number): { min: number; max: number } | null {
   const max = Math.min(

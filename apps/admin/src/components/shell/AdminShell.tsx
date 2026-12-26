@@ -1,6 +1,7 @@
 import type { AdminSessionPrincipal } from '@tux/admin-contracts';
 import { useState, type PropsWithChildren, type ReactNode } from 'react';
 
+import { AdminDockContext } from '../layout/AdminDockContext';
 import { AdminTopBar } from './AdminTopBar';
 import { DesktopSidebar } from './DesktopSidebar';
 import { MobileTabBar, type AdminPrimaryDestination } from './MobileTabBar';
@@ -33,6 +34,7 @@ export function AdminShell({
       return false;
     }
   });
+  const [dockHost, setDockHost] = useState<HTMLDivElement | null>(null);
   function toggleSidebar() {
     const next = !sidebarCollapsed;
     setSidebarCollapsed(next);
@@ -43,18 +45,27 @@ export function AdminShell({
     }
   }
   return (
-    <div className="admin-shell" data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}>
-      <a href="#main-content" className="admin-skip-link">
-        Skip to main content
-      </a>
-      <DesktopSidebar principal={principal} collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
-      <div className="admin-shell__workspace">
-        <AdminTopBar shopControl={shopControl} onLogout={onLogout} />
-        <main id="main-content" tabIndex={-1} className="admin-shell__content">
-          {children}
-        </main>
+    <AdminDockContext.Provider value={dockHost}>
+      <div className="admin-shell" data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}>
+        <a href="#main-content" className="admin-skip-link">
+          Skip to main content
+        </a>
+        <DesktopSidebar
+          principal={principal}
+          collapsed={sidebarCollapsed}
+          onToggle={toggleSidebar}
+        />
+        <div className="admin-shell__workspace">
+          <AdminTopBar shopControl={shopControl} onLogout={onLogout} />
+          <div className="admin-shell__body">
+            <main id="main-content" tabIndex={-1} className="admin-shell__content">
+              {children}
+            </main>
+            <div className="admin-shell__dock" ref={setDockHost} />
+          </div>
+        </div>
+        <MobileTabBar permitted={primaryDestinationsFor(principal)} />
       </div>
-      <MobileTabBar permitted={primaryDestinationsFor(principal)} />
-    </div>
+    </AdminDockContext.Provider>
   );
 }

@@ -1,79 +1,52 @@
 import './delivery.css';
 import type {
   AdminDeliveryConfigMutationResult,
-  AdminDeliveryMutationResult,
   AdminDeliveryWorkspace,
 } from '@tux/admin-contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
-
+import { ChevronRight } from 'lucide-react';
 import { useAdminSession } from '../auth/useAdminSession';
-import {
-  EmptyState,
-  ErrorState,
-  InlineError,
-  LoadingState,
-} from '../components/feedback/AdminStates';
+import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { PageScaffold } from '../components/layout/PageScaffold';
-import { AdminApiError, adminFetch } from '../lib/adminApi';
-import { createRetainedCommandIds } from '../lib/retainedCommandIds';
+import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
+import { ConfirmationDialog } from '../components/overlay/AdminDialog';
+import { adminFetch, AdminApiError } from '../lib/adminApi';
 import { useShopScope } from '../shops/ShopScopeProvider';
-import { DeliveryOrderPanel } from './DeliveryOrderPanel';
-import { RidersPage, type DeliveryRiderDraft } from './RidersPage';
-import { ZoneEditor, type DeliveryZoneDraft } from './ZoneEditor';
-
-function csrfToken(session: ReturnType<typeof useAdminSession>): string {
-  if (session.state.status !== 'authenticated') {
-    throw new Error('session_required');
-  }
-  return session.state.session.csrfToken;
-}
-
-function formatMinor(value: number): string {
-  return `${(value / 100).toFixed(2)} EGP`;
-}
-
-type DeliverySection = 'active' | 'zones' | 'riders';
-
-function deliveryStateLabel(state: string): string {
-  return (
-    (
-      {
-        UNASSIGNED: 'Waiting for rider',
-        ASSIGNED: 'Rider assigned',
-        OUT_FOR_DELIVERY: 'Out for delivery',
-        DELIVERED: 'Delivered',
-        FAILED: 'Delivery failed',
-        RETURNED: 'Returned',
-      } as Record<string, string>
-    )[state] ?? 'Delivery in progress'
-  );
-}
+import { ZoneEditor } from './ZoneEditor';
+import {
+  formatZoneFee,
+  legacyDeliveryDestination,
+  type DeliveryZoneDraft,
+  type ZoneDeletion,
+} from './deliveryZone';
 
 export function DeliveryPage() {
   const { scope, principal } = useShopScope();
   const session = useAdminSession();
   const queryClient = useQueryClient();
   const [location, navigate] = useLocation();
-  const requestedOrderId =
-    typeof window !== 'undefined'
-      ? new URLSearchParams(window.location.search).get('orderId')
-      : null;
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
-  const section: DeliverySection =
-    location === '/delivery/zones'
-      ? 'zones'
-      : location === '/delivery/riders'
-        ? 'riders'
-        : 'active';
-  const [editingZoneId, setEditingZoneId] = useState<string | null | undefined>(undefined);
-  const namespace =
-    session.state.status === 'authenticated'
-      ? `${session.state.session.principal.businessId}:${session.state.session.principal.employeeId}`
-      : 'unauthenticated';
-  const commandIds = useMemo(() => createRetainedCommandIds(namespace), [namespace]);
-
+  const canManage = principal.role === 'OWNER' && principal.permissions.includes('delivery.manage');
+  const [selectedId, setSelectedId] = useState<string | null | undefined>();
+  const [dirty, setDirty] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<ZoneDeletion | null>(null);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    const destination = legacyDeliveryDestination(
+      location,
+      window.location.search,
+      principal.permissions.includes('orders.view'),
+    );
+    if (destination) navigate(destination, { replace: true });
+  }, [location, navigate, principal.permissions]);
+  useEffect(() => {
+    setSelectedId(undefined);
+    setDirty(false);
+    setConfirmDelete(null);
+    setNotice('');
+  }, [shopId]);
   const workspaceQuery = useQuery({
     queryKey: ['admin', 'delivery', shopId],
     enabled: Boolean(shopId),
@@ -82,131 +55,126 @@ export function DeliveryPage() {
         `/api/admin/delivery?shopId=${encodeURIComponent(shopId!)}`,
       ),
   });
-
-  async function refreshWorkspace(): Promise<void> {
-    await queryClient.invalidateQueries({ queryKey: ['admin', 'delivery', shopId] });
-  }
-
-  const saveZone = useMutation({
-    mutationFn: async (input: DeliveryZoneDraft) => {
-      if (!shopId) throw new Error('concrete_shop_required');
-      return adminFetch<AdminDeliveryConfigMutationResult>(
+  type Command =
+    | ({ type: 'delivery.zone.upsert' } & DeliveryZoneDraft)
+    | { type: 'delivery.zone.delete'; zoneId: string; expectedVersion: number };
+  const mutation = useMutation({
+    mutationFn: async (input: Command) => {
+      if (!shopId || session.state.status !== 'authenticated' || !canManage)
+        throw new Error('session_required');
+      const result = await adminFetch<AdminDeliveryConfigMutationResult>(
         '/api/admin/delivery',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            type: 'delivery.zone.upsert',
-            shopId,
-            ...input,
-          }),
-        },
-        csrfToken(session),
+        { method: 'POST', body: JSON.stringify({ shopId, ...input }) },
+        session.state.session.csrfToken,
       );
+      if (!result.ok) throw new AdminApiError(409, result.code);
+      return result;
     },
-    onSuccess: async () => {
-      setEditingZoneId(undefined);
-      await refreshWorkspace();
-    },
-  });
-
-  const saveRider = useMutation({
-    mutationFn: async (input: DeliveryRiderDraft) => {
-      if (!shopId) throw new Error('concrete_shop_required');
-      return adminFetch<AdminDeliveryConfigMutationResult>(
-        '/api/admin/delivery',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            type: 'delivery.rider.upsert',
-            shopId,
-            ...input,
-          }),
-        },
-        csrfToken(session),
+    onSuccess: async (_result, command) => {
+      setDirty(false);
+      setConfirmDelete(null);
+      setSelectedId(undefined);
+      setNotice(
+        command.type === 'delivery.zone.delete' ? 'Delivery zone deleted.' : 'Delivery zone saved.',
       );
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'delivery', shopId] });
     },
-    onSuccess: refreshWorkspace,
+    onError: () => setConfirmDelete(null),
   });
-
-  const transitionOrder = useMutation({
-    mutationFn: async (input: {
-      orderId: string;
-      riderId: string | null;
-      expectedVersion: number;
-      toState: 'UNASSIGNED' | 'ASSIGNED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'FAILED' | 'RETURNED';
-      note: string | null;
-    }) => {
-      if (!shopId) throw new Error('concrete_shop_required');
-      const intent = { shopId, ...input };
-      const commandId = commandIds.forIntent('delivery.transition', intent);
-      try {
-        const result = await adminFetch<AdminDeliveryMutationResult>(
-          '/api/admin/delivery',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              type: 'delivery.transition',
-              ...intent,
-              commandId,
-            }),
-          },
-          csrfToken(session),
-        );
-        commandIds.complete('delivery.transition', intent);
-        return result;
-      } catch (error) {
-        if (error instanceof AdminApiError) {
-          commandIds.complete('delivery.transition', intent);
-        }
-        throw error;
-      }
-    },
-    onSuccess: refreshWorkspace,
-  });
-
-  if (!shopId) {
-    return (
-      <PageScaffold
-        eyebrow="Delivery"
-        title="Delivery"
-        description="Select a shop to manage its delivery zones, riders, and active deliveries."
-      />
-    );
+  const pending = mutation.isPending;
+  const selectedZone = workspaceQuery.data?.zones.find((zone) => zone.id === selectedId) ?? null;
+  function select(id: string | null | undefined) {
+    if (id === selectedId || pending || (dirty && !window.confirm('Discard unsaved changes?')))
+      return;
+    setDirty(false);
+    mutation.reset();
+    setNotice('');
+    setSelectedId(id);
   }
-
+  useEffect(() => {
+    if (!dirty && !pending) return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const path = window.location.pathname + window.location.search + window.location.hash;
+    const onClick = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      )
+        return;
+      const link = event.target.closest('a[href]');
+      if (
+        !link ||
+        link.hasAttribute('download') ||
+        link.getAttribute('target') ||
+        link.closest('.admin-master-detail__back')
+      )
+        return;
+      const url = new URL(link.getAttribute('href') ?? '', window.location.href);
+      if (url.origin !== window.location.origin || url.pathname + url.search + url.hash === path)
+        return;
+      if (pending || !window.confirm('Discard unsaved changes?')) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else setDirty(false);
+    };
+    const onPop = (event: PopStateEvent) => {
+      if (window.location.pathname + window.location.search + window.location.hash === path) return;
+      if (pending || !window.confirm('Discard unsaved changes?')) {
+        event.stopImmediatePropagation();
+        window.history.pushState(window.history.state, '', path);
+      } else setDirty(false);
+    };
+    window.addEventListener('beforeunload', guard);
+    document.addEventListener('click', onClick, true);
+    window.addEventListener('popstate', onPop, true);
+    return () => {
+      window.removeEventListener('beforeunload', guard);
+      document.removeEventListener('click', onClick, true);
+      window.removeEventListener('popstate', onPop, true);
+    };
+  }, [dirty, pending]);
+  const error = mutation.isError
+    ? 'The delivery zone could not be saved or deleted. Refresh to check for recent changes and try again.'
+    : null;
   const workspace = workspaceQuery.data;
-  const visibleDeliveryOrders = requestedOrderId
-    ? (workspace?.orders ?? []).filter((order) => order.orderId === requestedOrderId)
-    : (workspace?.orders ?? []);
-  const canManage = principal.permissions.includes('delivery.manage');
-  const editingZone =
-    typeof editingZoneId === 'string'
-      ? (workspace?.zones.find((zone) => zone.id === editingZoneId) ?? null)
-      : null;
-  const fallbackShops = (workspace?.shops ?? [])
-    .filter((option) => option.id !== shopId)
-    .map((option) => ({ id: option.id, label: option.name }));
-
   return (
     <PageScaffold
-      eyebrow="Delivery"
       title="Delivery"
-      description="Manage delivery zones, riders, routing, and delivery status for the selected shop."
+      description="Manage delivery areas and fees."
+      className="delivery-zones-page"
+      primaryAction={
+        shopId && workspace && !workspaceQuery.isError && canManage && selectedId !== null ? (
+          <button
+            type="button"
+            className="admin-primary-button"
+            onClick={() => select(null)}
+            disabled={pending}
+          >
+            Add zone
+          </button>
+        ) : undefined
+      }
     >
-      {workspaceQuery.isLoading ? (
-        <LoadingState
-          title="Loading delivery"
-          description="Getting the latest zones, riders, and delivery status."
-        />
+      {!shopId ? (
+        <EmptyState title="Select a shop" description="Select a shop to view its delivery areas." />
       ) : null}
-      {workspaceQuery.isError ? (
+      {workspaceQuery.isLoading ? <LoadingState title="Loading delivery zones" /> : null}
+      {workspaceQuery.isError && !workspace ? (
         <ErrorState
-          title="Delivery unavailable"
-          description="The delivery workspace could not be loaded."
+          title="Delivery zones unavailable"
+          description="The latest delivery zones could not be loaded."
           action={
             <button
-              className="admin-secondary-button"
               type="button"
+              className="admin-secondary-button"
               onClick={() => void workspaceQuery.refetch()}
             >
               Try again
@@ -214,194 +182,121 @@ export function DeliveryPage() {
           }
         />
       ) : null}
-
-      <div className="tux-delivery-tabs" role="tablist" aria-label="Delivery workspace">
-        {[
-          { id: 'active' as const, label: 'Active deliveries', href: '/delivery' },
-          { id: 'zones' as const, label: 'Zones', href: '/delivery/zones' },
-          { id: 'riders' as const, label: 'Riders', href: '/delivery/riders' },
-        ].map((item) => (
+      {notice ? (
+        <p className="delivery-zone-notice" role="status">
+          {notice}
+        </p>
+      ) : null}
+      {workspaceQuery.isError && workspace ? (
+        <p className="admin-inline-error" role="alert">
+          Could not refresh delivery zones. Existing information and unsaved changes are preserved.{' '}
           <button
-            className="tux-delivery-tab"
-            role="tab"
-            aria-selected={section === item.id}
-            aria-current={section === item.id ? 'page' : undefined}
-            tabIndex={section === item.id ? 0 : -1}
+            className="admin-secondary-button"
             type="button"
-            key={item.id}
-            onClick={() => navigate(item.href)}
-            onKeyDown={(event) => {
-              const tabs = [
-                { href: '/delivery', id: 'active' },
-                { href: '/delivery/zones', id: 'zones' },
-                { href: '/delivery/riders', id: 'riders' },
-              ];
-              const index = tabs.findIndex((tab) => tab.id === item.id);
-              const nextIndex =
-                event.key === 'ArrowRight'
-                  ? (index + 1) % tabs.length
-                  : event.key === 'ArrowLeft'
-                    ? (index + tabs.length - 1) % tabs.length
-                    : event.key === 'Home'
-                      ? 0
-                      : event.key === 'End'
-                        ? tabs.length - 1
-                        : -1;
-              if (nextIndex === -1) return;
-              event.preventDefault();
-              const next = tabs[nextIndex]!;
-              navigate(next.href);
-              const nextTab =
-                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-                  '[role="tab"]',
-                )[nextIndex];
-              nextTab?.focus();
-            }}
+            onClick={() => void workspaceQuery.refetch()}
           >
-            {item.label}
+            Try again
           </button>
-        ))}
-      </div>
-
-      {workspace && !workspaceQuery.isError ? (
-        <>
-          {section === 'zones' ? (
-            <section aria-label="Delivery zones">
-              <header className="admin-section-header">
-                <div>
-                  <h2>Delivery zones</h2>
-                  <p>
-                    Configure fees, minimum orders, coverage, routing priority, and fallback
-                    behavior.
-                  </p>
+        </p>
+      ) : null}
+      {workspace ? (
+        <ResponsiveMasterDetail
+          className="delivery-zones-master"
+          listLabel="Delivery zones"
+          detailLabel="Delivery zone"
+          backHref="/delivery"
+          detailActive={selectedId !== undefined && canManage}
+          activeTabId={selectedId ?? (selectedId === null ? 'new' : null)}
+          onClosePanel={() => select(undefined)}
+          list={
+            workspace.zones.length === 0 ? (
+              <EmptyState
+                title="No delivery zones yet"
+                description="Add an area and set its delivery fee."
+              />
+            ) : (
+              <div className="tux-delivery-zone-list">
+                <div className="delivery-zone-list-header" aria-hidden="true">
+                  <span>Zone</span>
+                  <span>Delivery fee</span>
+                  <span>Status</span>
+                  <span />
                 </div>
-                {canManage ? (
-                  <button
-                    className="admin-primary-button"
-                    type="button"
-                    onClick={() => setEditingZoneId(null)}
-                  >
-                    New delivery zone
-                  </button>
-                ) : null}
-              </header>
-
-              {workspace.zones.length === 0 ? (
-                <EmptyState
-                  title="No delivery zones yet"
-                  description={
-                    canManage
-                      ? 'Create a delivery zone to define coverage and fees.'
-                      : 'No delivery zones are configured for this shop.'
-                  }
-                />
-              ) : (
-                <div className="tux-delivery-zone-list">
-                  {workspace.zones.map((zone) =>
-                    canManage ? (
-                      <button
-                        className="tux-delivery-zone-row"
-                        type="button"
-                        key={zone.id}
-                        onClick={() => setEditingZoneId(zone.id)}
-                      >
-                        <span>
-                          <strong>{zone.name}</strong>
-                          <small>
-                            Priority {zone.priority} · {zone.active ? 'Active' : 'Inactive'}
-                          </small>
-                        </span>
-                        <span>
-                          <strong>{formatMinor(zone.feeMinor)}</strong>
-                          <small>{formatMinor(zone.minimumOrderMinor)} minimum</small>
-                        </span>
-                      </button>
-                    ) : (
-                      <article className="tux-delivery-zone-row" key={zone.id}>
-                        <span>
-                          <strong>{zone.name}</strong>
-                          <small>
-                            Priority {zone.priority} · {zone.active ? 'Active' : 'Inactive'}
-                          </small>
-                        </span>
-                        <span>
-                          <strong>{formatMinor(zone.feeMinor)}</strong>
-                          <small>{formatMinor(zone.minimumOrderMinor)} minimum</small>
-                        </span>
-                      </article>
-                    ),
-                  )}
-                </div>
-              )}
-
-              {editingZoneId !== undefined && canManage ? (
-                <ZoneEditor
-                  zone={editingZone}
-                  fallbackShops={fallbackShops}
-                  saving={saveZone.isPending}
-                  onSave={(input) => saveZone.mutate(input)}
-                  onCancel={() => setEditingZoneId(undefined)}
-                />
-              ) : null}
-            </section>
-          ) : null}
-
-          {section === 'riders' ? (
-            <RidersPage
-              riders={workspace.riders}
-              saving={saveRider.isPending}
-              canManage={canManage}
-              onSave={(input) => saveRider.mutate(input)}
-            />
-          ) : null}
-
-          {section === 'active' ? (
-            <section aria-label="Active deliveries">
-              <h2>Active deliveries</h2>
-              {requestedOrderId ? (
-                <p>
-                  Filtered to order <code>{requestedOrderId}</code>.{' '}
-                  <a href="/delivery">Show all active deliveries</a>
-                </p>
-              ) : null}
-              {visibleDeliveryOrders.length === 0 ? (
-                <EmptyState
-                  title="No active delivery orders"
-                  description={
-                    requestedOrderId
-                      ? 'This order has no active delivery task in this shop. Historical transitions remain visible in the order detail.'
-                      : 'Delivery orders that need dispatch attention will appear here.'
-                  }
-                />
-              ) : (
-                visibleDeliveryOrders.map((order) =>
-                  canManage ? (
-                    <DeliveryOrderPanel
-                      key={order.orderId}
-                      order={order}
-                      riders={workspace.riders}
-                      saving={transitionOrder.isPending}
-                      onTransition={(input) => transitionOrder.mutate(input)}
-                    />
+                {workspace.zones.map((zone) => {
+                  const content = (
+                    <>
+                      <strong>{zone.name}</strong>
+                      <span className="delivery-zone-fee">{formatZoneFee(zone.feeMinor)} EGP</span>
+                      <span className="delivery-zone-status" data-active={zone.active}>
+                        {zone.active ? 'Available' : 'Unavailable'}
+                      </span>
+                      <span className="delivery-zone-chevron">
+                        {canManage ? <ChevronRight size={18} aria-hidden="true" /> : null}
+                      </span>
+                    </>
+                  );
+                  return canManage ? (
+                    <button
+                      className="tux-delivery-zone-row"
+                      key={zone.id}
+                      type="button"
+                      aria-current={selectedId === zone.id ? 'true' : undefined}
+                      disabled={pending}
+                      onClick={() => select(zone.id)}
+                    >
+                      {content}
+                    </button>
                   ) : (
-                    <article key={order.orderId} aria-label="Delivery order">
-                      <strong>
-                        {order.displayOrderLabel ??
-                          (order.displayOrderNo ? `#${order.displayOrderNo}` : 'Delivery order')}
-                      </strong>
-                      <span>{deliveryStateLabel(order.state)}</span>
+                    <article className="tux-delivery-zone-row" key={zone.id}>
+                      {content}
                     </article>
-                  ),
-                )
-              )}
-            </section>
-          ) : null}
-        </>
+                  );
+                })}
+              </div>
+            )
+          }
+          detail={
+            selectedId !== undefined && canManage ? (
+              selectedId === null || selectedZone ? (
+                <ZoneEditor
+                  key={selectedId ?? 'new'}
+                  zone={selectedZone}
+                  pending={pending}
+                  error={error}
+                  onDirty={setDirty}
+                  onSave={(input) => mutation.mutate({ type: 'delivery.zone.upsert', ...input })}
+                  onCancel={() => select(undefined)}
+                  onDelete={setConfirmDelete}
+                />
+              ) : (
+                <EmptyState
+                  title="Zone not available"
+                  description="This zone is no longer available."
+                />
+              )
+            ) : undefined
+          }
+        />
       ) : null}
-
-      {saveZone.isError || saveRider.isError || transitionOrder.isError ? (
-        <InlineError>Delivery action failed. Refresh the workspace and try again.</InlineError>
-      ) : null}
+      <ConfirmationDialog
+        open={confirmDelete !== null}
+        title="Delete delivery zone?"
+        description={`${confirmDelete?.name ?? 'This zone'} will no longer be offered for delivery. Existing order history is preserved.`}
+        confirmLabel="Delete zone"
+        destructive
+        pending={pending}
+        onOpenChange={(open) => {
+          if (!pending && !open) setConfirmDelete(null);
+        }}
+        onConfirm={() => {
+          if (confirmDelete)
+            mutation.mutate({
+              type: 'delivery.zone.delete',
+              zoneId: confirmDelete.zoneId,
+              expectedVersion: confirmDelete.expectedVersion,
+            });
+        }}
+      />
     </PageScaffold>
   );
 }

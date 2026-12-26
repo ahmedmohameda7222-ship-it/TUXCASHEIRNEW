@@ -80,7 +80,9 @@ const openOrdering: OrderingFixture = {
   paymentPreferences: ['CASH', 'INSTAPAY', 'MIXED'],
 };
 
-test('renders only checkout choices exposed by the published public policy', async ({ page }) => {
+test('renders published payment choices and keeps public delivery visibly unavailable', async ({
+  page,
+}) => {
   await openCart(page, {
     ...openOrdering,
     fulfillmentPreferences: ['PICKUP'],
@@ -88,7 +90,12 @@ test('renders only checkout choices exposed by the published public policy', asy
   });
 
   await expect(page.getByRole('button', { name: 'Pick up' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Delivery' })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: /Delivery.*Currently unavailable/i }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /Delivery.*Currently unavailable/i }),
+  ).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Cash' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'InstaPay' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Mixed Payment' })).toHaveCount(0);
@@ -128,3 +135,47 @@ test('blocks checkout UX below the published minimum order in minor units', asyn
   await expect(page.getByRole('button', { name: 'Place Order' })).toBeDisabled();
   expect(orderIntakeRequests).toBe(0);
 });
+
+test('stale published delivery-only capability cannot enable website checkout', async ({
+  page,
+}) => {
+  let requests = 0;
+  await page.route(`${ORDER_INTAKE_URL}**`, async (route) => {
+    requests += 1;
+    await route.abort();
+  });
+  await openCart(page, { ...openOrdering, fulfillmentPreferences: ['DELIVERY'] });
+  await expect(
+    page.getByRole('button', { name: /Delivery.*Currently unavailable/i }),
+  ).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Pick up' })).toBeDisabled();
+  await expect(page.getByRole('alert')).toContainText(
+    'Online ordering is temporarily unavailable.',
+  );
+  await expect(page.getByRole('button', { name: 'Place Order' })).toBeDisabled();
+  expect(requests).toBe(0);
+});
+
+for (const width of [390, 1440]) {
+  test(`pickup-only checkout clearly exposes unavailable delivery at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    await openCart(page, openOrdering);
+    await page.getByLabel('Your Name').fill('Demo customer');
+    await expect(page.getByText('Added to Cart', { exact: true })).toBeHidden();
+    const pickup = page.getByRole('button', { name: 'Pick up', exact: true });
+    const delivery = page.getByRole('button', { name: /Delivery.*Currently unavailable/i });
+    await expect(pickup).toHaveAttribute('aria-pressed', 'true');
+    await expect(delivery).toBeDisabled();
+    await expect(delivery).toBeInViewport({ ratio: 1 });
+    await expect(pickup).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await page.screenshot({
+      path: info.outputPath(`menu-pickup-only-${width}.png`),
+      animations: 'disabled',
+    });
+  });
+}

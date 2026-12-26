@@ -295,7 +295,7 @@ describe('Admin inventory route', () => {
       'utf8',
     );
     const purchasingSource = await readFile(
-      resolve('apps/admin/src/purchasing/usePurchasing.ts'),
+      resolve('apps/admin/src/purchasing/useDirectPurchasing.ts'),
       'utf8',
     );
 

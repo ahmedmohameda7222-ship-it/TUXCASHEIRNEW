@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { shouldApplyRemoteMutation, type RemoteTableMutation } from './remoteMaterializer';
 
-const reviewedDomainSha = 'f26b4eb040050226412668d84461dd4697d1069b';
-const reviewedMaterializerSha = 'cccefb47726a11b61aafae0092cd4d1b0f374a67';
+const reviewedDomainSha = '61c6c03c83973b153f36736fde76b5a91723b6a5';
+const reviewedMaterializerSha = '61c6c03c83973b153f36736fde76b5a91723b6a5';
 const rawBase = 'https://raw.githubusercontent.com/ahmedmohameda7222-ship-it/TUXCASHEIRNEW/';
 
 describe('operations-sync deployment dependency provenance', () => {
@@ -55,10 +55,43 @@ describe('operations-sync deployment dependency provenance', () => {
       expect(imports[`${specifier}.js`]).toBe(target);
     }
 
-    const domainIndex = readFileSync(new URL('../../domain/src/index.ts', import.meta.url), 'utf8');
-    const exportedModules = [...domainIndex.matchAll(/from '\.\/([A-Za-z]+)\.js'/g)];
-    for (const match of exportedModules) {
-      const moduleName = match[1];
+    // Exact barrel export inventory from immutable reviewedDomainSha (verified via GitHub).
+    // Local client-only modules need not exist in the deployed pinned Edge barrel.
+    const pinnedModuleNames = [
+      'brand',
+      'bulkStock',
+      'businessDay',
+      'catalog',
+      'checkoutPolicy',
+      'configurationBundle',
+      'deliveryRouting',
+      'draftOperations',
+      'endDay',
+      'errors',
+      'expense',
+      'ids',
+      'json',
+      'models',
+      'money',
+      'order',
+      'orderLifecycle',
+      'orderDraft',
+      'parkedOrderDraft',
+      'orderDraftParser',
+      'payment',
+      'phone',
+      'pricing',
+      'orderValidation',
+      'quantity',
+      'settings',
+      'syncContract',
+      'tender',
+      'time',
+      'whatsapp',
+      'workerMenuLayout',
+      'workerUiPreferences',
+    ];
+    for (const moduleName of pinnedModuleNames) {
       expect(imports[`${domainPrefix}${moduleName}.js`]).toBe(`${domainPrefix}${moduleName}.ts`);
     }
 

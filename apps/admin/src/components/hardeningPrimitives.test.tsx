@@ -34,6 +34,8 @@ describe('Admin hardening primitives', () => {
     );
 
     expect(html).toContain('data-detail-active="true"');
+    expect(html).toContain('data-anchored-panel="true"');
+    expect(html).toContain('Collapse order detail');
     expect(html).toContain('href="/orders"');
     expect(html).toContain('Back to orders');
     expect(html).toContain('Order detail');

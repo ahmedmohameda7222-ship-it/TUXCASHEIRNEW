@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { panelBounds, clampPanelWidth, panelDragWidth } from './panelSizing';
 describe('shared inspector sizing', () => {
   it('reserves the minimum list and separator inside the measured workspace', () => {
-    expect(panelBounds(680)).toBeNull();
-    expect(panelBounds(686)).toEqual({ min: 340, max: 340 });
-    expect(panelBounds(1000)).toEqual({ min: 340, max: 654 });
+    expect(panelBounds(677)).toBeNull();
+    expect(panelBounds(678)).toEqual({ min: 340, max: 340 });
+    expect(panelBounds(1000)).toEqual({ min: 340, max: 662 });
     expect(panelBounds(2000)).toEqual({ min: 340, max: 760 });
   });
   it('clamps a restored width to the current container', () => {
-    expect(clampPanelWidth(900, 1000)).toBe(654);
+    expect(clampPanelWidth(900, 1000)).toBe(662);
     expect(clampPanelWidth(100, 1000)).toBe(340);
     expect(clampPanelWidth(Number.NaN, 1000)).toBe(440);
     expect(clampPanelWidth(500, 500)).toBe(440);

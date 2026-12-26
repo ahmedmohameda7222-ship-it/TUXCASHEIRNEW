@@ -1,45 +1,29 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 import { describe, expect, it } from 'vitest';
-
 const directory = dirname(fileURLToPath(import.meta.url));
 const read = (file: string) => readFileSync(join(directory, file), 'utf8');
-
-describe('delivery Round 2 presentation', () => {
-  it('uses route-backed Active Deliveries, Zones, and Riders workspaces', () => {
+describe('delivery zone presentation', () => {
+  it('uses the single shared responsive inspector and removes retired UI owners', () => {
     const page = read('DeliveryPage.tsx');
-    expect(page).toContain("'/delivery/zones'");
-    expect(page).toContain("'/delivery/riders'");
-    expect(page).toContain('Active deliveries');
+    expect(page).toContain('<ResponsiveMasterDetail');
+    expect(page).not.toContain('role="tablist"');
+    for (const file of ['RidersPage.tsx', 'DeliveryOrderPanel.tsx'])
+      expect(existsSync(join(directory, file))).toBe(false);
   });
-
-  it('uses business order labels and verb-based delivery actions', () => {
-    const panel = read('DeliveryOrderPanel.tsx');
-    expect(panel).toContain('displayOrderLabel');
-    for (const label of [
-      'Assign rider',
-      'Unassign rider',
-      'Start delivery',
-      'Mark delivered',
-      'Delivery failed',
-      'Return order',
-    ]) {
-      expect(panel).toContain(label);
-    }
-    expect(panel).not.toContain('<strong>{order.orderId}</strong>');
-  });
-
-  it('uses focused editors, friendly rider availability, and structured zone points', () => {
-    const zones = read('ZoneEditor.tsx');
-    const riders = read('RidersPage.tsx');
-    expect(zones).toContain('<AdminDialog');
-    expect(zones).toContain('Add point');
-    expect(zones).toContain('Remove point');
-    expect(zones).not.toContain('Polygon points (latitude, longitude per line)');
-    expect(riders).toContain('<AdminDialog');
-    expect(riders).toContain('Available for delivery');
-    expect(riders).toContain('Not available');
+  it('only exposes name, fee, availability and guarded deletion', () => {
+    const editor = read('ZoneEditor.tsx');
+    for (const text of [
+      'Zone name',
+      'Delivery fee (EGP)',
+      'Available for delivery',
+      'Delete zone',
+      'Save zone',
+    ])
+      expect(editor).toContain(text);
+    for (const text of ['Minimum order', 'Fallback shop', 'Coverage type', 'Latitude', 'Priority'])
+      expect(editor).not.toContain(text);
+    expect(read('DeliveryPage.tsx')).toContain('<ConfirmationDialog');
   });
 });

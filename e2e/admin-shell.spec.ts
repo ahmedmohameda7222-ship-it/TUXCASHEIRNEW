@@ -104,7 +104,9 @@ test('OWNER sees authorized real shop names without Settings reads', async ({ pa
   await expect(switcher).toHaveValue('shop-b');
 });
 
-test('restricted multi-shop MANAGER sees only assigned identities', async ({ page }) => {
+test('restricted MANAGER uses the only active assigned shop and cannot see inactive or unauthorized shops', async ({
+  page,
+}) => {
   await page.route('**/api/admin/session', (route) =>
     route.fulfill({
       status: 200,
@@ -137,10 +139,10 @@ test('restricted multi-shop MANAGER sees only assigned identities', async ({ pag
   });
   await page.goto('/');
   const switcher = page.locator('.shop-switcher select');
-  await expect(switcher.locator('option')).toHaveCount(2);
-  await expect(switcher.locator('option[value="shop-a"]')).toHaveText('TUX Maadi');
-  await expect(switcher.locator('option[value="shop-b"]')).toHaveText('TUX Zamalek · Inactive');
-  await expect(switcher).not.toContainText('Unauthorized Branch');
+  await expect(switcher).toHaveCount(0);
+  await expect(page.getByText('TUX Maadi', { exact: true })).toBeVisible();
+  await expect(page.getByText('TUX Zamalek', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Unauthorized Branch', { exact: false })).toHaveCount(0);
   expect(settingsReads).toEqual([]);
 });
 for (const viewport of [

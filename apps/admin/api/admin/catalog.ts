@@ -198,6 +198,13 @@ const directPatchSchema = z.discriminatedUnion('kind', [
     .strict(),
   z
     .object({
+      kind: z.literal('delete'),
+      entity: z.enum(['product', 'category', 'modifier']),
+      id: uuidSchema,
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal('reorder'),
       collection: z.enum(['categories', 'modifiers', 'products']),
       categoryId: uuidSchema.optional(),
@@ -331,7 +338,7 @@ export const catalogCommandSchema = z
         (patch.collection === 'products') !== Boolean(patch.categoryId)
       )
         invalid();
-    } else if (patch.definition.shopId !== shopId) invalid();
+    } else if (patch.kind !== 'delete' && patch.definition.shopId !== shopId) invalid();
   });
 
 function handleFailure(response: AdminResponse, error: unknown): void {

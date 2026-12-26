@@ -162,6 +162,7 @@ export function useInventory(
       type:
         | 'item.create'
         | 'item.update'
+        | 'item.delete'
         | 'item.archive'
         | 'item.restore'
         | 'conversion.create'
@@ -192,14 +193,14 @@ export function useInventory(
     mutationFn: async (input: {
       inventoryItemId: string;
       quantityDeltaMicros: number;
-      reasonCodeId: string;
+      reason: string;
       note: string | null;
-      emergencyNegativeOverride: boolean;
       requesterPin?: string;
     }) => {
       // Do not put the PIN in the retained command fingerprint: it is used
       // as a persistent command key. Only the one-shot HTTPS request may carry it.
-      const { requesterPin, ...intent } = input;
+      const { requesterPin, ...adjustment } = input;
+      const intent = { ...adjustment, emergencyNegativeOverride: false as const };
       return postRetained('adjust', intent, (retainedCommandId) => ({
         type: 'adjust',
         shopId: shopId!,
@@ -215,15 +216,15 @@ export function useInventory(
     mutationFn: async (input: {
       inventoryItemId: string;
       quantityMicros: number;
-      reasonCodeId: string;
+      reason: string;
       note: string | null;
-      emergencyNegativeOverride: boolean;
     }) => {
-      return postRetained('waste', input, (retainedCommandId) => ({
+      const intent = { ...input, emergencyNegativeOverride: false as const };
+      return postRetained('waste', intent, (retainedCommandId) => ({
         type: 'waste',
         shopId: shopId!,
         commandId: retainedCommandId,
-        ...input,
+        ...intent,
       }));
     },
     onSuccess: invalidate,

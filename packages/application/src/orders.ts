@@ -1174,6 +1174,9 @@ export class OperationsOrdersService {
         orderTypeLabel: orderType.name,
         behavior: orderType.behavior,
         customerPhone: normalizedDeliveryPhone ?? '',
+        ...(draft.delivery.customerName.trim()
+          ? { customerName: draft.delivery.customerName.trim() }
+          : {}),
         delivery: null,
       };
     }

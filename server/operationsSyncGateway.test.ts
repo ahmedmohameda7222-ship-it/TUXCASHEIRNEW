@@ -164,4 +164,63 @@ describe('operations sync gateway', () => {
     });
     expect(JSON.parse(String(init.body))).toEqual(envelope);
   });
+  it('routes purchase workspace GET using the authenticated existing inventory function slot', async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ purchases: [] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetcher);
+    const captured = responseCapture();
+    const handler = (await import('../api/operations-inventory')).default;
+    const url =
+      '/api/operations-inventory?route=purchases&shopId=' +
+      SHOP_ID +
+      '&sessionId=session&workerId=worker';
+    await handler({ ...request({}), method: 'GET', url } as GatewayRequest, captured.response);
+    expect(captured.status()).toBe(200);
+    const [target, init] = fetcher.mock.calls[0] as [URL, RequestInit];
+    expect(target.pathname).toBe('/functions/v1/operations-purchases');
+    expect(target.searchParams.get('shopId')).toBe(SHOP_ID);
+    expect(target.searchParams.get('sessionId')).toBe('session');
+    expect(init.method).toBe('GET');
+    expect(init.headers).toMatchObject({ 'x-tux-device-id': DEVICE_ID });
+  });
+
+  it('posts the purchase command through the same authenticated proxy and keeps the response', async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ ok: true, purchaseId: 'purchase' }), { status: 200 }),
+      );
+    vi.stubGlobal('fetch', fetcher);
+    const captured = responseCapture();
+    const handler = (await import('../api/operations-inventory')).default;
+    const payload = { type: 'purchase.create', shopId: SHOP_ID, commandId: 'purchase-command' };
+    await handler(
+      { ...request(payload), url: '/api/operations-inventory?route=purchases' } as GatewayRequest,
+      captured.response,
+    );
+    expect(captured.json()).toEqual({ ok: true, purchaseId: 'purchase' });
+    const [target, init] = fetcher.mock.calls[0] as [URL, RequestInit];
+    expect(target.pathname).toBe('/functions/v1/operations-purchases');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual(payload);
+  });
+
+  it('refuses cross-origin purchase submission before any upstream call', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const captured = responseCapture();
+    const handler = (await import('../api/operations-inventory')).default;
+    const req = request({ type: 'purchase.create' });
+    await handler(
+      {
+        ...req,
+        url: '/api/operations-inventory?route=purchases',
+        headers: { ...req.headers, origin: 'https://other.invalid' },
+      } as GatewayRequest,
+      captured.response,
+    );
+    expect(captured.status()).toBe(403);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });

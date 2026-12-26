@@ -1,13 +1,11 @@
-.admin-inventory-page-actions,
-.admin-inventory-actions {
+.admin-inventory-page-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
 }
 
 .admin-inventory-list,
-.admin-inventory-workflow,
-.admin-inventory-item {
+.admin-inventory-workflow {
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-lg);
   background: var(--tux-surface-panel);
@@ -18,7 +16,6 @@
 }
 
 .admin-inventory-list__header,
-.admin-inventory-item__header,
 .admin-inventory-workflow__header,
 .admin-inventory-history__header {
   display: flex;
@@ -74,9 +71,97 @@
 .admin-inventory-workflow {
   display: grid;
   gap: 1rem;
-  padding: 1rem;
+  padding: 1.25rem;
 }
-
+.admin-inventory-item__header {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+.admin-inventory-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.3rem), 1fr));
+  gap: 0.5rem;
+}
+.admin-inventory-actions > button {
+  min-width: 0;
+  white-space: normal;
+}
+.admin-inventory-definition-editor {
+  padding: 1.25rem;
+  min-width: 0;
+  gap: 1.25rem;
+}
+.admin-inventory-definition-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.admin-inventory-definition-heading h2 {
+  font-size: 1.25rem;
+  margin: 0;
+  font-weight: 650;
+}
+.admin-inventory-definition-editor label {
+  min-width: 0;
+}
+/* Keep the record's primary form action reachable without squeezing the fields.
+   The sticky footer is bounded by the item form; packaging has its own action. */
+.admin-inventory-item-save {
+  display: grid;
+}
+.admin-record-panel[data-panel-owner='admin-inventory-master-detail'][data-panel-mode='split']
+  .admin-inventory-item-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--tux-surface-panel);
+  padding-block: 0.65rem;
+}
+.admin-inventory-packaging {
+  border-top: 1px solid var(--tux-border-subtle);
+  padding-top: 1rem;
+}
+.admin-inventory-packaging h3 {
+  font-weight: 650;
+  margin: 0 0 0.25rem;
+}
+.admin-inventory-packaging p {
+  margin: 0;
+}
+.admin-inventory-unit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: var(--tux-surface-subtle);
+  border-radius: var(--tux-radius-control);
+}
+.admin-inventory-unit-row > div {
+  min-width: 0;
+  display: grid;
+  overflow-wrap: anywhere;
+  gap: 0.25rem;
+}
+.admin-inventory-unit-row small {
+  color: var(--tux-text-secondary);
+}
+.admin-inventory-package-form {
+  padding: 0.85rem;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
+}
+.admin-inventory-definition-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.admin-inventory-definition-actions > button {
+  flex: 1 1 7rem;
+}
 .admin-inventory-item__header h2,
 .admin-inventory-workflow__header h2,
 .admin-inventory-history h3 {
@@ -91,8 +176,8 @@
 }
 .inventory-balance-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.65rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
   margin: 0;
 }
 
@@ -100,7 +185,9 @@
 .admin-inventory-stocktake-row {
   border: 1px solid var(--tux-border-subtle);
   border-radius: 14px;
-  padding: 0.85rem;
+  padding: 0.75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .inventory-balance-grid dt,
@@ -195,12 +282,6 @@
   gap: 0.25rem 1rem;
 }
 
-@media (min-width: 768px) {
-  .inventory-balance-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 @media (min-width: 1200px) {
   .admin-inventory-stocktake-row {
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.5fr) minmax(0, 0.9fr) minmax(0, 1.4fr);
@@ -217,7 +298,6 @@
   }
 }
 @media (max-width: 767px) {
-  .admin-inventory-item__header,
   .admin-inventory-workflow__header,
   .admin-stocktake-history-row {
     align-items: stretch;
@@ -324,7 +404,7 @@
   min-width: 0;
 }
 .admin-inventory-master-detail .admin-master-detail__list,
-.admin-inventory-master-detail .admin-master-detail__detail {
+.admin-record-panel[data-panel-owner='admin-inventory-master-detail'] .admin-master-detail__detail {
   min-width: 0;
 }
 .admin-inventory-table-header,
@@ -466,23 +546,6 @@
   font-size: 0.78rem;
   color: var(--tux-text-secondary);
   margin-top: 0.5rem;
-}
-.admin-inventory-item-active,
-.admin-inventory-item-inactive {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 5px;
-  font-size: 0.7rem;
-  font-weight: 650;
-  padding: 0.18rem 0.4rem;
-}
-.admin-inventory-item-active {
-  color: var(--tux-positive-text);
-  background: #eef8f1;
-}
-.admin-inventory-item-inactive {
-  color: #69746e;
-  background: #f2f3f1;
 }
 .admin-inventory-inspector-tabs {
   display: flex;
@@ -632,16 +695,6 @@
   }
 }
 
-/* I2: on phone/tablet, Add/Edit definitions are a focused single-pane
-   workspace. Keep global navigation, but remove the directory heading and
-   KPI tiles while its editor is active. Close restores the previous context. */
-@media (max-width: 1150px) {
-  .admin-page:has(.admin-card[aria-label$='inventory item']) > .admin-page__header,
-  .admin-page:has(.admin-card[aria-label$='inventory item']) .admin-inventory-summary {
-    display: none;
-  }
-}
-
 /* I3: the approved stock adjustment/waste sheets are proper touch-first
    form dialogs, not an inline select label and body-level action buttons. */
 .admin-dialog:has(input[aria-label='Quantity change']) .admin-dialog__body,
@@ -689,4 +742,28 @@
   .admin-dialog:has(input[aria-label='Waste quantity']) .admin-dialog__footer button {
     min-height: 44px;
   }
+}
+
+.admin-inventory-count-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.admin-inventory-count-input > label {
+  min-width: 0;
+}
+
+.admin-inventory-threshold-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: end;
+}
+.admin-inventory-threshold-fields > small {
+  grid-column: 1/-1;
+}
+.admin-inventory-threshold-fields:has(> label:only-of-type) {
+  grid-template-columns: 1fr;
 }

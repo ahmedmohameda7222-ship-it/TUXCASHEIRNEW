@@ -449,6 +449,7 @@ async function callSupabaseFunction(
     | 'operations-config'
     | 'operations-sync'
     | 'operations-inventory'
+    | 'operations-purchases'
     | 'operations-order-lifecycle'
     | 'operations-order-rewards'
     | 'operations-session-exit',
@@ -460,6 +461,7 @@ async function callSupabaseFunction(
   if (
     functionName === 'operations-config' ||
     functionName === 'operations-inventory' ||
+    (functionName === 'operations-purchases' && request.method === 'GET') ||
     functionName === 'operations-order-lifecycle' ||
     (functionName === 'operations-sync' && request.method === 'GET')
   ) {
@@ -470,7 +472,8 @@ async function callSupabaseFunction(
     method:
       functionName === 'operations-order-rewards' ||
       functionName === 'operations-session-exit' ||
-      (functionName === 'operations-sync' && request.method === 'POST')
+      ((functionName === 'operations-sync' || functionName === 'operations-purchases') &&
+        request.method === 'POST')
         ? 'POST'
         : 'GET',
     headers: {
@@ -491,6 +494,7 @@ export async function proxyAuthenticatedFunction(
     | 'operations-config'
     | 'operations-sync'
     | 'operations-inventory'
+    | 'operations-purchases'
     | 'operations-order-lifecycle'
     | 'operations-order-rewards'
     | 'operations-session-exit',
@@ -498,7 +502,8 @@ export async function proxyAuthenticatedFunction(
   const expectedMethod =
     functionName === 'operations-order-rewards' ||
     functionName === 'operations-session-exit' ||
-    (functionName === 'operations-sync' && request.method !== 'GET')
+    ((functionName === 'operations-sync' || functionName === 'operations-purchases') &&
+      request.method !== 'GET')
       ? 'POST'
       : 'GET';
   if (request.method !== expectedMethod) {

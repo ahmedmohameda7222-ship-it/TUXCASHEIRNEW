@@ -423,7 +423,7 @@ export function prepareOnlineOrderAcceptanceDraft(
     delivery = {
       displayPhone: request.normalizedPhone ?? '',
       normalizedPhone: request.normalizedPhone ?? '',
-      customerName: '',
+      customerName: request.customerName.trim(),
       address: '',
       zoneId: null,
       zoneLabel: '',

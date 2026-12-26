@@ -1,5 +1,6 @@
 import type {
   OperationsBulkStockService,
+  OperationsPurchasesService,
   OperationsEndDayService,
   OperationsExpensesService,
   OperationsOnlineOrderAcceptanceService,
@@ -124,7 +125,7 @@ export type TuxOrdersApi = Pick<
 
 export type TuxOrdersBoardApi = Pick<
   OperationsOrdersBoardService,
-  'loadBoard' | 'markDone' | 'undoDone' | 'cancelOrder' | 'returnDelivery'
+  'loadBoard' | 'dispatchDelivery' | 'markDone' | 'undoDone' | 'cancelOrder' | 'returnDelivery'
 >;
 
 export type TuxExpensesApi = Pick<
@@ -172,6 +173,8 @@ export type TuxWhatsAppApi = Pick<
   | 'getDraft'
 >;
 
+export type TuxPurchasesApi = Pick<OperationsPurchasesService, 'loadWorkspace' | 'recordPurchase'>;
+
 export interface TuxDesktopApi {
   readonly app: {
     readonly getVersion: () => Promise<string>;
@@ -188,6 +191,7 @@ export interface TuxDesktopApi {
   readonly ordersBoard: TuxOrdersBoardApi;
   readonly expenses: TuxExpensesApi;
   readonly bulkStock: TuxBulkStockApi;
+  readonly purchases: TuxPurchasesApi;
   readonly endDay: TuxEndDayApi;
   readonly onlineOrders: TuxOnlineOrdersApi;
   readonly whatsapp: TuxWhatsAppApi & {

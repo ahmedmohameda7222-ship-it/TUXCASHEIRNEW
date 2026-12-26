@@ -22,7 +22,7 @@ function ordering(overrides: Partial<PublicOrderingV2> = {}): PublicOrderingV2 {
 }
 
 describe('published Menu checkout policy', () => {
-  it('maps only the published fulfillment, payment, and financial rules to customer-safe policy', () => {
+  it('allows pickup only even when a stale public policy advertises delivery, preserving payment and financial rules', () => {
     expect(
       projectPublishedCheckoutPolicy(
         ordering({
@@ -39,9 +39,18 @@ describe('published Menu checkout policy', () => {
       serviceChargeBps: 500,
       taxBps: 1400,
       requireCustomerPhone: true,
-      orderTypes: ['Delivery', 'Pick up'],
+      orderTypes: ['Pick up'],
       paymentMethods: ['Mixed Payment', 'InstaPay'],
     });
+  });
+
+  it('fails closed when the published shop offers delivery but not pickup', () => {
+    const policy = projectPublishedCheckoutPolicy(
+      ordering({ fulfillmentPreferences: ['DELIVERY'] }),
+    );
+    expect(policy.orderTypes).toEqual([]);
+    expect(policy.available).toBe(false);
+    expect(checkoutBlockReason(policy, 100)).toBe('unavailable');
   });
 
   it('fails closed when the published shop ordering policy is unavailable', () => {

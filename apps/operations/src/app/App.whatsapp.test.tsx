@@ -18,11 +18,20 @@ function indexOrFail(text: string, value: string): number {
 
 describe('Operations WhatsApp ACTIVE-shell integration', () => {
   it('adds WHATSAPP to OperationsArea and preserves the exact visual navigation order', () => {
-    expect(source).toContain(
-      "type OperationsArea = 'ORDERS' | 'ORDERS_BOARD' | 'WHATSAPP' | 'EXPENSES' | 'BULK_STOCK'",
+    const declaredArea = source.slice(
+      source.indexOf('type OperationsArea ='),
+      source.indexOf(';', source.indexOf('type OperationsArea =')),
     );
+    expect(declaredArea.match(/'[^']+'/g)).toEqual([
+      "'ORDERS'",
+      "'ORDERS_BOARD'",
+      "'WHATSAPP'",
+      "'EXPENSES'",
+      "'BULK_STOCK'",
+      "'PURCHASES'",
+    ]);
 
-    const labels = ['Orders', 'Orders Board', 'WhatsApp', 'Expenses', 'Bulk Stock'];
+    const labels = ['Orders', 'Orders Board', 'WhatsApp', 'Expenses', 'Purchases', 'Bulk Stock'];
     const positions = labels.map((label) =>
       indexOrFail(activeShellSource, `\n            ${label}\n`),
     );

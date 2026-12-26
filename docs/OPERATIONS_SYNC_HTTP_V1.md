@@ -76,3 +76,9 @@ When the new V2 Supabase project exists, apply manually and in timestamp order:
 3. `20260820023000_operations_sync_domain_parity.sql`
 
 This correction does **not** apply any migration remotely. Real receiver authentication, deployment, migration application, and the final Supabase-connected Electron end-to-end validation remain external blockers.
+
+### Delivery dispatch and settlement (local candidate, awaiting release approval)
+
+`ORDER_DISPATCHED` is a revision-fenced ACTIVE → ACTIVE transition, with matching `dispatchedAt`, no inventory or settlement movement, and exactly one status event. New configured delivery orders must be dispatched before `ORDER_MARKED_DONE`; failed dispatched deliveries transition directly to RETURNED, consuming remaining reservations once and recording the existing locked failure expense. No rider identity is required. The server validates the original published zone and exact fee; accepted historical online quote behavior is retained. The public website intake permits pickup only for new requests.
+
+New payment allocations for configured delivery orders are expected tender until settlement. Recognition occurs at DONE, not at order placement or dispatch. Undo/return compensates the original settlement without deleting immutable history. Existing legacy orders retain their earlier accounting contract. Release migrations and Edge functions must be verified together; the reviewed immutable dependency provenance gate must pass before any production rollout.

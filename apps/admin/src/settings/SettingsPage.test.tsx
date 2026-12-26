@@ -268,8 +268,8 @@ describe('Settings workspace', () => {
     expect(payments).toContain('Edit Cash');
 
     const checkout = renderSection('checkout');
-    expect(checkout).toContain('Maadi');
-    expect(checkout).toContain('30.00 EGP');
+    expect(checkout).not.toContain('30.00 EGP');
+    expect(checkout).not.toContain('Allow delivery fee override');
     expect(checkout).toContain('Minimum order (EGP)');
     expect(checkout).toContain('Service charge (%)');
     expect(checkout).toContain('Tax / VAT (%)');

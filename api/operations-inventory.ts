@@ -8,5 +8,10 @@ export default async function handler(
   request: GatewayRequest,
   response: GatewayResponse,
 ): Promise<void> {
-  await proxyAuthenticatedFunction(request, response, 'operations-inventory');
+  const query = new URL(request.url ?? '/', 'http://operations.local').searchParams;
+  await proxyAuthenticatedFunction(
+    request,
+    response,
+    query.get('route') === 'purchases' ? 'operations-purchases' : 'operations-inventory',
+  );
 }

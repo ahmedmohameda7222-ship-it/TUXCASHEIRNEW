@@ -1,3 +1,4 @@
+import { inventoryUnitOptions } from '@tux/domain';
 import type {
   AdminSessionPrincipal,
   CatalogCancelScheduleInput,
@@ -805,6 +806,31 @@ async function loadCurrentPublishVersion(
   return rows.length === 0 ? 0 : readVersion(rows[0]?.publish_version);
 }
 
+async function loadInventoryUnitConversions(client: AdminSupabaseClient, shopId: string) {
+  const rows: Array<{
+    inventory_item_id: string;
+    purchase_unit_label: string;
+    base_micros_per_purchase_unit: number | string;
+  }> = [];
+  for (let offset = 0; ;) {
+    const page = await client.select<typeof rows>(
+      'inventory_unit_conversions',
+      new URLSearchParams({
+        select: 'inventory_item_id,purchase_unit_label,base_micros_per_purchase_unit',
+        shop_id: `eq.${shopId}`,
+        active: 'eq.true',
+        order: 'inventory_item_id.asc,id.asc',
+        limit: '500',
+        offset: String(offset),
+      }),
+    );
+    if (page.length === 0) break;
+    rows.push(...page);
+    offset += page.length;
+  }
+  return rows;
+}
+
 export function createSupabaseCatalogStore(client: AdminSupabaseClient): CatalogStore {
   return {
     getCurrentPublishVersion(shopId) {
@@ -859,7 +885,7 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
 
     async loadAdvanced(shopId, businessId, includeCosts = false) {
       const currentPublishVersion = await loadCurrentPublishVersion(client, shopId);
-      const [published, inventory, recipes, costs] = await Promise.all([
+      const [published, inventory, recipes, costs, unitConversions] = await Promise.all([
         client.select<PublishedBundleRow[]>(
           'catalog_publish_versions',
           new URLSearchParams({
@@ -913,7 +939,21 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
               }),
             )
           : Promise.resolve([]),
+        loadInventoryUnitConversions(client, shopId),
       ]);
+      const conversionsByItem = new Map<
+        string,
+        { purchaseUnitLabel: string; baseMicrosPerPurchaseUnit: number; active: boolean }[]
+      >();
+      for (const row of unitConversions) {
+        const list = conversionsByItem.get(row.inventory_item_id) ?? [];
+        list.push({
+          purchaseUnitLabel: row.purchase_unit_label,
+          baseMicrosPerPurchaseUnit: Number(row.base_micros_per_purchase_unit),
+          active: true,
+        });
+        conversionsByItem.set(row.inventory_item_id, list);
+      }
       const costById = new Map(
         costs.map((row) => [row.inventory_item_id, Number(row.weighted_unit_cost_minor)]),
       );
@@ -943,6 +983,7 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
             shopId: row.shop_id,
             name: row.name,
             unitLabel: row.unit_label,
+            unitOptions: inventoryUnitOptions(row.unit_label, conversionsByItem.get(row.id)),
             trackingMode: row.tracking_mode,
             active: row.active,
             ...(includeCosts ? { weightedUnitCostMinor: costById.get(row.id) ?? null } : {}),
@@ -966,6 +1007,7 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
           shopId: row.shop_id,
           name: row.name,
           unitLabel: row.unit_label,
+          unitOptions: inventoryUnitOptions(row.unit_label, conversionsByItem.get(row.id)),
           trackingMode: row.tracking_mode,
           active: row.active,
           ...(includeCosts ? { weightedUnitCostMinor: costById.get(row.id) ?? null } : {}),

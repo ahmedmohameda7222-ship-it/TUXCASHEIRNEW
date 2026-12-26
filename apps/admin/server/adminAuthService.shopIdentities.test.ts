@@ -89,6 +89,7 @@ describe('authorized shop identity projection', () => {
     const { client, calls } = sessionClient('MANAGER');
     const result = await loadAdminSession(token, client);
     expect(result.principal.shopIds).toEqual(['shop-b', 'shop-a']);
+    expect(result.principal.displayName).toBe('Manager');
     expect(calls.some((call) => call.table === 'shops')).toBe(false);
   });
 
@@ -96,6 +97,7 @@ describe('authorized shop identity projection', () => {
     const { client } = sessionClient('MANAGER', true);
     const result = await loadAdminSession(token, client);
     expect(result.principal.shopIds).toEqual(['shop-b', 'shop-a']);
+    expect(result.principal.displayName).toBe('Manager');
     expect(result.principal.shopSummaries).toEqual([]);
   });
 });

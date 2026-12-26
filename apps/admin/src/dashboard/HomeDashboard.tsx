@@ -6,7 +6,7 @@ import { PageScaffold } from '../components/layout/PageScaffold';
 import { formatEgp } from '../finance/money';
 import { adminFetch } from '../lib/adminApi';
 import { useReports, type ReportFilters } from '../reports/useReports';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { activeShopIds, useShopScope } from '../shops/ShopScopeProvider';
 
 import { OwnerSummaryCard } from './OwnerSummaryCard';
 import { TargetsPanel } from './TargetsPanel';
@@ -23,7 +23,6 @@ type HomeMetrics = {
   outOfStockCount: number | null;
   failedOnlineOrderCount: number;
   staffOnShiftCount: number | null;
-  deliveryOpenCount: number | null;
   salesTrend: readonly { date: string; netSalesMinor: number }[];
   topProducts: readonly { name: string; quantity: number; recordedSalesMinor: number }[];
   sourceMix: readonly { source: string; orderCount: number }[];
@@ -58,7 +57,8 @@ function MetricCard({
 
 export function HomeDashboard() {
   const { principal, scope } = useShopScope();
-  const shopId = scope.kind === 'shop' ? scope.shopId : principal.shopIds[0];
+  const activeIds = activeShopIds(principal);
+  const shopId = scope.kind === 'shop' ? scope.shopId : activeIds[0];
   const isAllShops = scope.kind === 'all-shops';
   const permissions = principal.permissions;
   const canReport = permissions.includes('reports.view');
@@ -70,7 +70,7 @@ export function HomeDashboard() {
   const canOrders = permissions.includes('orders.view');
   const ownerView = principal.role === 'OWNER' || principal.role === 'ADMIN';
   const canShowAll = ownerView;
-  const scopeIds = isAllShops && canShowAll ? principal.shopIds : shopId ? [shopId] : [];
+  const scopeIds = isAllShops && canShowAll ? activeIds : shopId ? [shopId] : [];
   const selectedShop = principal.shopSummaries?.find(
     (shop) => shop.id === shopId && principal.shopIds.includes(shop.id),
   );
@@ -166,7 +166,7 @@ export function HomeDashboard() {
     { label: 'Inspect inventory', href: '/inventory', permitted: canInventory },
     { label: 'Open reports', href: '/reports', permitted: canReport },
     { label: 'Cash reconciliation', href: '/finance/end-day', permitted: canFinance },
-    { label: 'Delivery status', href: '/delivery', permitted: canDelivery },
+    { label: 'Delivery zones', href: '/delivery', permitted: canDelivery },
     { label: 'Staff overview', href: '/staff', permitted: canStaff },
   ].filter((action) => action.permitted);
 
@@ -312,7 +312,7 @@ export function HomeDashboard() {
                     ) : null}
                   </dl>
                 </section>
-                {canStaff || canDelivery ? (
+                {canStaff ? (
                   <section className="tux-home-operations" aria-label="Operations snapshot">
                     <div className="tux-home-section-heading">
                       <h2>Operations snapshot</h2>
@@ -323,13 +323,6 @@ export function HomeDashboard() {
                           label="Staff clocked in"
                           value={current.staffOnShiftCount}
                           description="Reported on shift"
-                        />
-                      ) : null}
-                      {canDelivery ? (
-                        <MetricCard
-                          label="Active deliveries"
-                          value={current.deliveryOpenCount}
-                          description="Reported open deliveries"
                         />
                       ) : null}
                     </dl>

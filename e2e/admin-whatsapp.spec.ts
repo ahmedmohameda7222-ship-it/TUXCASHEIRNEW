@@ -233,3 +233,87 @@ test('supports keyboard navigation, dark theme and cold routes', async ({ page }
   await expect(page.locator('.admin-whatsapp-grid')).toBeVisible();
   await page.screenshot({ path: 'artifacts/final/p10/whatsapp-dark-390x844.png', fullPage: true });
 });
+
+test('quick replies allow correcting, removing and restoring the same versioned snippet', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWhatsApp(page);
+  const id = '88888888-8888-4888-8888-888888888888';
+  let row = {
+    id,
+    shopId: SHOP,
+    title: 'Greeting',
+    body: 'Original reply',
+    enabled: true,
+    sortPosition: 7,
+    version: 1,
+  };
+  const commands: Record<string, unknown>[] = [];
+  let rejectEdit = true;
+  await page.route('**/api/admin/whatsapp*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'GET' && url.searchParams.get('view') === 'quick-replies') {
+      await route.fulfill({ json: { view: 'quick-replies', canManage: true, rows: [row] } });
+      return;
+    }
+    if (request.method() === 'POST') {
+      const command = request.postDataJSON() as Record<string, unknown>;
+      expect(request.headers()['x-tux-admin-csrf']).toBe('a'.repeat(64));
+      commands.push(command);
+      if (command.type === 'quick-reply.upsert') {
+        expect(command.expectedVersion).toBe(row.version);
+        const payload = command.payload as Record<string, unknown>;
+        expect(payload.id).toBe(id);
+        expect(payload.sortPosition).toBe(7);
+        if (rejectEdit) {
+          rejectEdit = false;
+          await route.fulfill({ status: 503, json: { error: 'admin_backend_unavailable' } });
+          return;
+        }
+        row = {
+          ...row,
+          title: String(payload.title),
+          body: String(payload.body),
+          enabled: true,
+          version: row.version + 1,
+        };
+      } else if (command.type === 'quick-reply.disable') {
+        expect(command.payload).toEqual({ id });
+        expect(command.expectedVersion).toBe(row.version);
+        row = { ...row, enabled: false, version: row.version + 1 };
+      }
+      await route.fulfill({ json: { ok: true, code: 'updated', version: row.version } });
+      return;
+    }
+    await route.fallback();
+  });
+  await page.goto('/whatsapp/quick-replies');
+  await page.getByRole('button', { name: 'Edit Greeting' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit quick reply' });
+  await editor.getByLabel('Body').fill('Corrected reply');
+  await editor.getByRole('button', { name: 'Save quick reply' }).click();
+  await expect(editor.getByRole('alert')).toBeVisible();
+  await expect(editor.getByLabel('Body')).toHaveValue('Corrected reply');
+  await editor.getByRole('button', { name: 'Save quick reply' }).click();
+  await expect(page.getByText('Corrected reply', { exact: true })).toBeVisible();
+  expect(commands[0]?.commandId).toBe(commands[1]?.commandId);
+  await page.getByRole('button', { name: 'Remove Greeting' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Remove quick reply' });
+  await expect(confirmation.getByText(/sent messages.*unchanged/i)).toBeVisible();
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  expect(commands).toHaveLength(2);
+  await page.getByRole('button', { name: 'Remove Greeting' }).click();
+  await confirmation.getByRole('button', { name: 'Remove quick reply' }).click();
+  await expect(page.getByText('Corrected reply', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Removed quick replies' }).click();
+  await expect(page.getByText('Corrected reply', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('removed-quick-reply.png') });
+  await page.getByRole('button', { name: 'Restore Greeting' }).click();
+  await page.getByRole('button', { name: 'Active quick replies' }).click();
+  await expect(page.getByText('Corrected reply', { exact: true })).toBeVisible();
+  expect(commands).toHaveLength(4);
+  expect(row).toMatchObject({ id, enabled: true, version: 4 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

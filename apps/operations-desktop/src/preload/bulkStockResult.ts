@@ -42,6 +42,21 @@ export function assertBulkStockBoardResult(value: unknown): BulkStockBoardResult
       ) {
         throw new TypeError('Bulk Stock item is invalid.');
       }
+      if (item['unitOptions'] !== undefined) {
+        if (!Array.isArray(item['unitOptions']))
+          throw new TypeError('Bulk Stock unit options are invalid.');
+        for (const unit of item['unitOptions']) {
+          assertObject(unit, 'Bulk Stock unit');
+          if (
+            typeof unit['label'] !== 'string' ||
+            !unit['label'].trim() ||
+            typeof unit['baseMicrosPerUnit'] !== 'number' ||
+            !Number.isSafeInteger(unit['baseMicrosPerUnit']) ||
+            unit['baseMicrosPerUnit'] <= 0
+          )
+            throw new TypeError('Bulk Stock unit is invalid.');
+        }
+      }
     }
   }
   return value as unknown as BulkStockBoardResult;

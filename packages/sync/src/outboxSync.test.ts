@@ -454,6 +454,66 @@ describe('OutboxSyncService', () => {
     },
   );
 
+  it('preserves dispatched ACTIVE order and its unresolved reservation after canonical placement rejection', async () => {
+    const database = new MemoryDatabase();
+    const placement = outbox('21000000-0000-4000-8000-000000000022', '2026-08-18T10:00:00.000Z');
+    const orderId = parseEntityId<OrderId>(placement.aggregateId);
+    database.events.set(placement.id, placement);
+    const dispatchedAt = instant('2026-08-18T10:05:00.000Z');
+    database.orders.set(orderId, {
+      id: orderId,
+      shopId: SHOP_ID,
+      businessDayId: parseEntityId('31000000-0000-4000-8000-000000000001'),
+      displayOrderNo: 22,
+      status: 'ACTIVE',
+      lifecycle: { revision: 1, dispatchedAt, doneAt: null, cancellation: null, returned: null },
+      operatorWorkerId: parseEntityId('41000000-0000-4000-8000-000000000001'),
+      operatorName: 'Worker',
+    } as unknown as OrderSnapshot);
+    database.movements.push({
+      id: parseEntityId('61000000-0000-4000-8000-000000000022'),
+      shopId: SHOP_ID,
+      businessDayId: null,
+      itemId: parseEntityId('51000000-0000-4000-8000-000000000022'),
+      movementType: 'ORDER_RESERVATION',
+      quantityDeltaMicros: stockQuantityMicros(0),
+      reservedDeltaMicros: stockQuantityMicros(1000000),
+      idempotencyKey: 'dispatch-reservation',
+      workerId: null,
+      orderId,
+      createdAt: instant('2026-08-18T10:00:00.000Z'),
+      compensatesMovementId: null,
+    });
+    const service = new OutboxSyncService(
+      database,
+      {
+        deliver: async () => {
+          throw new OutboxDeliveryError(
+            'Canonical inventory reservation rejected.',
+            'PERMANENT',
+            422,
+          );
+        },
+      },
+      { now: () => instant('2026-08-18T11:00:00.000Z') },
+    );
+    const result = await service.syncOnce();
+    expect(result.lastError).toMatch(/Out for delivery.*manual reconciliation required/i);
+    expect(database.orders.get(orderId)?.status).toBe('ACTIVE');
+    expect(database.movements).toHaveLength(1);
+    expect(database.auditEvents).toContainEqual(
+      expect.objectContaining({
+        eventType: 'ORDER_SYNC_CONFLICT',
+        details: expect.objectContaining({
+          localStatus: 'ACTIVE',
+          dispatchedAt,
+          manualReconciliationRequired: true,
+        }),
+      }),
+    );
+    expect(result.quarantinedCount).toBe(1);
+  });
+
   it('restores uncompensated legacy consumption after canonical placement rejection', async () => {
     const database = new MemoryDatabase();
     const placement = outbox('21000000-0000-4000-8000-000000000018', '2026-08-18T10:00:00.000Z');

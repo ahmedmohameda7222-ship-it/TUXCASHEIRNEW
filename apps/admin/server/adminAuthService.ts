@@ -180,6 +180,7 @@ async function resolvePrincipal(
 
   return {
     employeeId: employee.id,
+    displayName: employee.display_name,
     businessId: employee.business_id,
     role,
     permissions: ADMIN_PERMISSIONS.filter((permission) => granted.has(permission)),

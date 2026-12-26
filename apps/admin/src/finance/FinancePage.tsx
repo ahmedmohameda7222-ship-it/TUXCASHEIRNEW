@@ -17,6 +17,7 @@ import {
 } from '../components/feedback/AdminStates';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
+import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminDialog, ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { useShopScope } from '../shops/ShopScopeProvider';
@@ -225,6 +226,12 @@ export function FinancePage() {
   const accounts = workspace?.accounts ?? [];
   const paymentMethods = workspace?.paymentMethods ?? [];
   const selectedAccount = accounts.find((account) => account.id === selectedAccountId);
+  const accountPanel = useRecordPanelTabs(
+    shopId,
+    selectedAccountId,
+    selectedAccount?.name ?? null,
+    (id) => navigate(id ? detailPath('/finance', id) : '/finance'),
+  );
   const canManage = principal.permissions.includes('finance.manage_accounts');
   const canAdjust = principal.permissions.includes('finance.adjust');
 
@@ -391,6 +398,7 @@ export function FinancePage() {
         <section aria-label="Financial accounts">
           <h2>Accounts</h2>
           <ResponsiveMasterDetail
+            {...accountPanel}
             listLabel="Accounts"
             detailLabel="Account activity"
             detailActive={selectedAccountId !== null}

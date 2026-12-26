@@ -1,4 +1,8 @@
-import { OperationsEndDayService, type ApplicationCommandCoordinator } from '@tux/application';
+import {
+  OperationsEndDayService,
+  type EndDayPurchasePaymentsProvider,
+  type ApplicationCommandCoordinator,
+} from '@tux/application';
 import {
   moneyMinor,
   parseEntityId,
@@ -31,6 +35,8 @@ interface EndDayIpcRuntimeInput {
     createUuid(): string;
   };
   readonly coordinator: ApplicationCommandCoordinator;
+  readonly purchasePaymentsProvider?: EndDayPurchasePaymentsProvider;
+  readonly afterClose?: () => Promise<string | null>;
 }
 
 function assertObjectPayload(
@@ -89,7 +95,11 @@ export class EndDayIpcRuntime {
   readonly #expenseStore: SqliteExpenseLedgerStore;
   readonly #service: OperationsEndDayService;
 
-  private constructor(expenseStore: SqliteExpenseLedgerStore, service: OperationsEndDayService) {
+  private constructor(
+    expenseStore: SqliteExpenseLedgerStore,
+    service: OperationsEndDayService,
+    private readonly afterClose?: () => Promise<string | null>,
+  ) {
     this.#expenseStore = expenseStore;
     this.#service = service;
   }
@@ -106,7 +116,9 @@ export class EndDayIpcRuntime {
         expenseStore,
         input.runtime,
         input.coordinator,
+        input.purchasePaymentsProvider,
       ),
+      input.afterClose,
     );
   }
 
@@ -143,12 +155,32 @@ export class EndDayIpcRuntime {
     ipcMain.handle(IPC_END_DAY_CLOSE, async (event, input: unknown) => {
       assertTrustedIpcSender(event, window.webContents.id);
       assertObjectPayload(input, 'End Day close');
-      return this.#service.closeDay({
+      const projection = input['purchaseProjection'];
+      if (projection !== undefined) assertObjectPayload(projection, 'Purchase projection');
+      const result = await this.#service.closeDay({
         businessDayId: assertBusinessDayId(input['businessDayId']),
         draftScopeId: assertDraftScope(input['draftScopeId']),
         actualPayments: parseActualPayments(input['actualPayments']),
         varianceReasons: parseVarianceReasons(input['varianceReasons']),
+        ...(projection === undefined
+          ? {}
+          : {
+              purchaseProjection: {
+                totalMinor: moneyMinor((projection as Record<string, number>)['totalMinor']!),
+                cashMinor: moneyMinor((projection as Record<string, number>)['cashMinor']!),
+              },
+            }),
       });
+      if (result.ok && this.afterClose) {
+        try {
+          const issue = await this.afterClose();
+          if (issue?.includes('End Day purchase totals changed'))
+            return { ok: true, value: { ...result.value, syncIssue: issue } };
+        } catch {
+          /* local event remains durable */
+        }
+      }
+      return result;
     });
   }
 

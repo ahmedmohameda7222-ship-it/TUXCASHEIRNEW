@@ -24,6 +24,7 @@ import type { JsonValue } from './json.ts';
 import type { ConfiguredReasonFamily, PaymentMethodChannel } from './settings.ts';
 import type { MoneyMinor } from './money.ts';
 import type { StockQuantityMicros } from './quantity.ts';
+import type { InventoryUnitConversionInput } from './inventoryUnits.ts';
 import type { Instant } from './time.ts';
 
 export interface Shop {
@@ -141,6 +142,7 @@ export type OrderFulfillmentSnapshot =
       readonly behavior: Exclude<OrderTypeBehavior, 'DELIVERY'>;
       /** Present for new non-delivery orders when customer phone is required/captured. */
       readonly customerPhone?: string;
+      readonly customerName?: string;
       readonly delivery: null;
     })
   | (FulfillmentBase & {
@@ -202,6 +204,8 @@ export interface OrderReturnSnapshot {
 
 export interface OrderLifecycleSnapshot {
   readonly revision: number;
+  /** Optional for historical orders. Dispatch preserves ACTIVE until courier settlement. */
+  readonly dispatchedAt?: Instant | null;
   readonly doneAt: Instant | null;
   readonly cancellation: OrderCancellationSnapshot | null;
   readonly returned: OrderReturnSnapshot | null;
@@ -347,6 +351,8 @@ export interface InventoryItem {
   readonly active: boolean;
   /** Canonical base-unit threshold. Missing means the inventory feed has not supplied it. */
   readonly lowStockThresholdMicros?: number | null;
+  /** Optional canonical feed-owned packaging definitions. Old feeds omit this field. */
+  readonly unitConversions?: readonly InventoryUnitConversionInput[];
 }
 
 export type InventoryMovementType =
@@ -411,6 +417,7 @@ export type AuditEventType =
   | 'WORKER_SIGNED_OUT'
   | 'WORKER_SWITCHED'
   | 'ORDER_PLACED'
+  | 'ORDER_DISPATCHED'
   | 'ORDER_MARKED_DONE'
   | 'ORDER_DONE_UNDONE'
   | 'ORDER_CANCELLED'

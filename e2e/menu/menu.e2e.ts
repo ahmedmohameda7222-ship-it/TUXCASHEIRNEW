@@ -287,7 +287,7 @@ test('canonical category slug survives product deep-route entry', async ({ page 
   await expect(page.getByText('Canonical Tuxify', { exact: true })).toBeVisible();
 });
 
-test('delivery checkout persists a PENDING canonical order before any WhatsApp continuation', async ({
+test('pickup-only checkout persists a PENDING canonical order before any WhatsApp continuation even with stale delivery policy', async ({
   page,
 }) => {
   await openCartWithFirstProduct(page);
@@ -306,9 +306,11 @@ test('delivery checkout persists a PENDING canonical order before any WhatsApp c
   });
 
   await page.getByPlaceholder('e.g. Ahmed').fill('Ahmed Mohamed');
-  await page.getByRole('button', { name: 'Delivery' }).click();
-  await page.getByPlaceholder('e.g. 01001234567').fill('+20 100 123 4567');
-  await page.getByPlaceholder('Enter your full address').fill('Nasr City, Cairo');
+  await expect(
+    page.getByRole('button', { name: /Delivery.*Currently unavailable/i }),
+  ).toBeDisabled();
+  await expect(page.getByPlaceholder('Enter your full address')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Pick up' }).click();
   await page.getByRole('button', { name: 'Mixed Payment' }).click();
   await page.getByRole('button', { name: 'Place Order' }).click();
 
@@ -324,10 +326,10 @@ test('delivery checkout persists a PENDING canonical order before any WhatsApp c
   );
   expect(payload.customer).toEqual({
     name: 'Ahmed Mohamed',
-    phone: '+20 100 123 4567',
-    address: 'Nasr City, Cairo',
+    phone: null,
+    address: null,
   });
-  expect(payload.fulfillmentPreference).toBe('DELIVERY');
+  expect(payload.fulfillmentPreference).toBe('PICKUP');
   expect(payload.paymentPreference).toBe('MIXED');
   expect(payload.items).toEqual([
     {

@@ -14,7 +14,8 @@ type FlowStage =
   | { readonly kind: 'LOADING' }
   | { readonly kind: 'GATE'; readonly gate: EndDayGate }
   | { readonly kind: 'COUNT'; readonly gate: Extract<EndDayGate, { kind: 'READY' }> }
-  | { readonly kind: 'SUMMARY'; readonly preview: EndDayPreview };
+  | { readonly kind: 'SUMMARY'; readonly preview: EndDayPreview }
+  | { readonly kind: 'REMOTE_CONFLICT'; readonly message: string };
 
 function actualPayments(
   methods: readonly EndDayPaymentMethod[],
@@ -136,10 +137,15 @@ export function EndDayFlow({
         actualMinor: line.actualMinor,
       })),
       varianceReasons,
+      ...(preview.purchaseProjection ? { purchaseProjection: preview.purchaseProjection } : {}),
     });
     setBusy(false);
     if (!result.ok) {
       setError(result.error.message);
+      return;
+    }
+    if (result.value.syncIssue) {
+      setStage({ kind: 'REMOTE_CONFLICT', message: result.value.syncIssue });
       return;
     }
     await onClosed();
@@ -158,11 +164,22 @@ export function EndDayFlow({
             <p className="eyebrow">Business Day close</p>
             <h2 id="end-day-title">End Day</h2>
           </div>
-          <button type="button" className="quiet-action" disabled={busy} onClick={onCancel}>
-            Cancel
-          </button>
+          {stage.kind !== 'REMOTE_CONFLICT' && (
+            <button type="button" className="quiet-action" disabled={busy} onClick={onCancel}>
+              Cancel
+            </button>
+          )}
         </header>
 
+        {stage.kind === 'REMOTE_CONFLICT' && (
+          <div className="end-day-blocked" role="alert">
+            <h3>Owner reconciliation required</h3>
+            <p>{stage.message}</p>
+            <button type="button" className="primary-action" onClick={() => void onClosed()}>
+              Return to sign-in
+            </button>
+          </div>
+        )}
         {stage.kind === 'LOADING' ? (
           <p className="end-day-muted">Checking local Business Day…</p>
         ) : null}

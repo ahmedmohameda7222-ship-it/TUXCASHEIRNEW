@@ -75,6 +75,8 @@ describe('simplified product editor', () => {
       />,
     );
     expect(html).toContain('Beef quantity in g');
+    expect(html).toContain('Beef unit');
+    expect(html).toContain('value="kg"');
     expect(html).not.toContain('Potatoes quantity in g');
     expect(html).toContain('Add ingredient');
   });

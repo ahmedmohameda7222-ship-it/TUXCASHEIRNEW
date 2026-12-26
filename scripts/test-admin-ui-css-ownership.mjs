@@ -37,8 +37,8 @@ for (const [owner, regex] of [
 for (const [foreign, forbidden] of [
   ['settings/SettingsPage.tsx', /admin-catalog-editor__section\b/],
   ['staff/StaffPage.tsx', /admin-inventory-(?:list|row|page-actions)\b/],
-  ['purchasing/SuppliersPage.tsx', /admin-(?:catalog-editor__|inventory-)/],
-  ['purchasing/PurchaseOrdersPage.tsx', /admin-(?:catalog-editor__|inventory-)/],
+  ['purchasing/PurchaseContacts.tsx', /admin-(?:catalog-editor__|inventory-)/],
+  ['purchasing/DirectPurchaseForm.tsx', /admin-(?:catalog-editor__|inventory-)/],
 ]) {
   assert.doesNotMatch(
     read(foreign),

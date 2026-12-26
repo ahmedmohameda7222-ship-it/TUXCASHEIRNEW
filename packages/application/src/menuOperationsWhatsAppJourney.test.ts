@@ -50,7 +50,7 @@ const WORKER_ID = parseEntityId<WorkerId>('33333333-3333-4333-8333-333333333333'
 const CATEGORY_ID = parseEntityId<MenuCategoryId>('44444444-4444-4444-8444-444444444444');
 const PRODUCT_ID = parseEntityId<ProductId>('55555555-5555-4555-8555-555555555555');
 const INVENTORY_ID = parseEntityId<InventoryItemId>('66666666-6666-4666-8666-666666666666');
-const DELIVERY_TYPE_ID = parseEntityId<OrderTypeId>('77777777-7777-4777-8777-777777777777');
+const PICKUP_TYPE_ID = parseEntityId<OrderTypeId>('77777777-7777-4777-8777-777777777777');
 const ZONE_ID = parseEntityId<DeliveryZoneId>('88888888-8888-4888-8888-888888888888');
 const CASH_ID = parseEntityId<PaymentMethodId>('99999999-9999-4999-8999-999999999999');
 const SESSION_ID = parseEntityId<WorkerSessionId>('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
@@ -95,10 +95,10 @@ const CONFIGURATION: OperationsConfigurationSnapshot = {
   ],
   orderTypes: [
     {
-      id: DELIVERY_TYPE_ID,
+      id: PICKUP_TYPE_ID,
       shopId: SHOP_ID,
-      name: 'Delivery',
-      behavior: 'DELIVERY',
+      name: 'Take Away',
+      behavior: 'TAKE_AWAY',
       active: true,
       sortOrder: 0,
     },
@@ -163,7 +163,7 @@ class MemoryIntakeStore implements OnlineOrderIntakeStore {
       temporaryClosed: false,
       onlineOrdersPaused: false,
       minimumOrderMinor: 0,
-      orderTypes: [{ behavior: 'DELIVERY' as const, active: true }],
+      orderTypes: [{ behavior: 'TAKE_AWAY' as const, active: true }],
       paymentMethods: [
         {
           id: CASH_ID,
@@ -219,9 +219,9 @@ function menuPayload() {
     customer: {
       name: 'Ahmed Mohamed',
       phone: '+20 100 123 4567',
-      address: 'Nasr City, Cairo',
+      address: null,
     },
-    fulfillmentPreference: 'DELIVERY',
+    fulfillmentPreference: 'PICKUP',
     paymentPreference: 'CASH',
     items: [
       {
@@ -234,10 +234,6 @@ function menuPayload() {
       },
     ],
     orderNote: 'Call on arrival',
-    deliveryLocation: {
-      latitude: 30.0566,
-      longitude: 31.3301,
-    },
   };
 }
 
@@ -462,9 +458,9 @@ describe('Menu → Operations → WhatsApp fake-provider journey', () => {
       reservationOriginDeviceId: DEVICE_ID,
     };
     const confirmation = {
-      orderTypeId: DELIVERY_TYPE_ID,
-      deliveryZoneId: ZONE_ID,
-      finalDeliveryFeeMinor: moneyMinor(3_000),
+      orderTypeId: PICKUP_TYPE_ID,
+      deliveryZoneId: null,
+      finalDeliveryFeeMinor: null,
       payment: {
         mode: 'SINGLE' as const,
         methodId: CASH_ID,
@@ -479,6 +475,13 @@ describe('Menu → Operations → WhatsApp fake-provider journey', () => {
     if (!placed.ok || !replayed.ok) return;
     expect(placed.value.order.id).toBe(RESERVED_ORDER_ID);
     expect(placed.value.order.source).toBe('ONLINE');
+    expect(placed.value.order.fulfillment).toMatchObject({
+      behavior: 'TAKE_AWAY',
+      customerPhone: CANONICAL_PHONE,
+      customerName: 'Ahmed Mohamed',
+      delivery: null,
+    });
+    expect(placed.value.order.deliveryFeeMinor).toBe(0);
     expect(replayed.value.replayed).toBe(true);
 
     const remote = fakeWhatsAppRemote();

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { InventoryDefinitionEditor } from './InventoryDefinitionEditor';
 
 describe('inventory item management', () => {
-  it('exposes a first-class add form with safe base unit and tracking selection', () => {
+  it('exposes a first-class add form with standard unit and tracking selection', () => {
     const html = renderToStaticMarkup(
       <InventoryDefinitionEditor
         item={null}
@@ -14,12 +14,16 @@ describe('inventory item management', () => {
       />,
     );
     expect(html).toContain('Create inventory item');
-    expect(html).toContain('Base unit');
+    expect(html).toContain('Inventory unit');
+    expect(html).toContain('value="kg"');
+    expect(html).toContain('value="ml"');
+    expect(html).not.toContain('tonne');
     expect(html).toContain('Tracking mode');
     expect(html).toContain('Low-stock limit');
-    expect(html).toContain('at or below this quantity');
+    expect(html).toContain('Alerts at or below the limit');
+    expect(html).toContain('Zero available means out of stock');
   });
-  it('discloses archival lifecycle and purchase-unit conversions for existing items', () => {
+  it('offers automatic standard units without archive or manual purchase units', () => {
     const html = renderToStaticMarkup(
       <InventoryDefinitionEditor
         item={{
@@ -52,9 +56,11 @@ describe('inventory item management', () => {
       />,
     );
     expect(html).toContain('Low-stock limit (g)');
-    expect(html).toContain('Archive inventory item');
-    expect(html).toContain('Purchase units');
-    expect(html).toContain('Add purchase unit');
+    expect(html).not.toContain('Archive inventory item');
+    expect(html).not.toContain('Purchase units');
+    expect(html).not.toContain('Add purchase unit');
+    expect(html).toContain('Add packaging');
+    expect(html).toContain('Automatic units');
     expect(html).toContain('kg');
   });
 });

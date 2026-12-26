@@ -14,6 +14,7 @@ import { useAdminSession } from '../auth/useAdminSession';
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
+import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminTabs } from '../components/navigation/AdminTabs';
 import { adminFetch } from '../lib/adminApi';
@@ -275,6 +276,19 @@ export function CustomersPage() {
     dismissedCustomerShop,
   ]);
 
+  const customers = customersQuery.data?.customers ?? [];
+  const detail = detailQuery.data;
+  const selectedCustomer =
+    detail?.id === selectedId ? detail : customers.find((customer) => customer.id === selectedId);
+  const customerPanel = useRecordPanelTabs(
+    section === 'customers' ? shopId : undefined,
+    selectedId,
+    selectedCustomer ? selectedCustomer.displayName?.trim() || 'Unnamed customer' : null,
+    (id) => {
+      setDismissedCustomerShop(id ? null : (shopId ?? null));
+      navigate(id ? detailPath('/customers', id) : '/customers', { replace: !id });
+    },
+  );
   if (!shopId) {
     return (
       <PageScaffold
@@ -285,8 +299,6 @@ export function CustomersPage() {
     );
   }
 
-  const customers = customersQuery.data?.customers ?? [];
-  const detail = detailQuery.data;
   const canMerge = principal.permissions.includes('customers.merge');
   const canManageLoyalty = principal.permissions.includes('loyalty.manage');
   const canManagePromotions = principal.permissions.includes('promotions.manage');
@@ -316,6 +328,7 @@ export function CustomersPage() {
             content: (
               <>
                 <ResponsiveMasterDetail
+                  {...customerPanel}
                   className="admin-customers-master-detail"
                   listLabel="Customers"
                   detailLabel="Customer detail"
@@ -356,10 +369,6 @@ export function CustomersPage() {
                           customer={detail}
                           program={programQuery.data ?? null}
                           canAdjustPoints={canManageLoyalty}
-                          onClose={() => {
-                            setDismissedCustomerShop(shopId);
-                            navigate('/customers', { replace: true });
-                          }}
                           loyalty={
                             <LoyaltyPanel
                               customer={detail}
@@ -376,6 +385,9 @@ export function CustomersPage() {
                             setMergeOpen(true);
                           }}
                         />
+                        <div className="admin-customers-activity-row">
+                          <CustomerActivityPanel customer={detail} />
+                        </div>
                       </>
                     ) : (
                       <EmptyState
@@ -391,11 +403,6 @@ export function CustomersPage() {
                     />
                   }
                 />
-                {selectedId && detail ? (
-                  <div className="admin-customers-activity-row">
-                    <CustomerActivityPanel customer={detail} />
-                  </div>
-                ) : null}
               </>
             ),
           },

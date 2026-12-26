@@ -1,4 +1,9 @@
 import {
+  parseOperationsPurchaseResult,
+  type OperationsPurchaseScope,
+  type DirectPurchaseWorkspace,
+} from '@tux/application';
+import {
   parseWorkerMenuLayout,
   parseWorkerUiPreferences,
   type OrderDraft,
@@ -77,6 +82,7 @@ const IPC_ORDERS_FIND_CUSTOMER = 'tux:orders:find-customer';
 const IPC_ORDERS_PLACE = 'tux:orders:place';
 const IPC_ORDERS_REPRINT = 'tux:orders:reprint';
 const IPC_BOARD_LOAD = 'tux:orders-board:load';
+const IPC_BOARD_DISPATCH_DELIVERY = 'tux:orders-board:dispatch-delivery';
 const IPC_BOARD_MARK_DONE = 'tux:orders-board:mark-done';
 const IPC_BOARD_UNDO_DONE = 'tux:orders-board:undo-done';
 const IPC_BOARD_CANCEL = 'tux:orders-board:cancel';
@@ -272,6 +278,10 @@ const api: TuxDesktopApi = Object.freeze({
   ordersBoard: Object.freeze({
     loadBoard: async () =>
       assertOrdersBoardResult((await ipcRenderer.invoke(IPC_BOARD_LOAD)) as unknown),
+    dispatchDelivery: async (orderId: OrderId) =>
+      assertOrderTransitionResult(
+        (await ipcRenderer.invoke(IPC_BOARD_DISPATCH_DELIVERY, orderId)) as unknown,
+      ),
     markDone: async (orderId: OrderId) =>
       assertOrderTransitionResult(
         (await ipcRenderer.invoke(IPC_BOARD_MARK_DONE, orderId)) as unknown,
@@ -298,6 +308,23 @@ const api: TuxDesktopApi = Object.freeze({
       assertExpenseMutationResult(
         (await ipcRenderer.invoke(IPC_EXPENSES_DELETE, expenseId)) as unknown,
       ),
+  }),
+  purchases: Object.freeze({
+    loadWorkspace: async (scope: OperationsPurchaseScope) => {
+      const result: unknown = await ipcRenderer.invoke('tux:purchases:load', scope);
+      if (
+        !result ||
+        typeof result !== 'object' ||
+        !('shopId' in result) ||
+        !('suppliers' in result) ||
+        !('inventoryItems' in result) ||
+        !('purchases' in result)
+      )
+        throw new Error('Purchases unavailable.');
+      return result as DirectPurchaseWorkspace;
+    },
+    recordPurchase: async (input: unknown, scope: OperationsPurchaseScope) =>
+      parseOperationsPurchaseResult(await ipcRenderer.invoke('tux:purchases:record', input, scope)),
   }),
   bulkStock: Object.freeze({
     loadBoard: async () =>

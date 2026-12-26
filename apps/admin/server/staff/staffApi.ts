@@ -24,6 +24,7 @@ import {
 } from '../http.js';
 import { AdminRecentReauthError, requireRecentReauth } from '../reauth.js';
 import { readAdminSessionToken } from '../session.js';
+import { createOwnerProfile, loadOwnerProfiles, removeOwnerProfile } from './ownerProfiles.js';
 import { prepareEmployeePinChange } from './employeePin.js';
 import { createSupabaseEmployeePinStore } from './employeePinStore.js';
 import { createStaffService, createSupabaseStaffStore, StaffServiceError } from './staffService.js';
@@ -44,6 +45,24 @@ const permissionSchema = z.custom<AdminPermission>(
 );
 
 const commandSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      type: z.literal('owner.create'),
+      shopId: uuidSchema,
+      displayName: z.string().trim().min(1).max(160),
+      newPin: staffPinSchema,
+      commandId: commandIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('owner.remove'),
+      shopId: uuidSchema,
+      employeeId: uuidSchema,
+      expectedVersion: z.number().int().positive(),
+      commandId: commandIdSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal('employee.create'),
@@ -356,6 +375,16 @@ export async function handleStaffRequest(
       const employeeIdValue = requestUrl.searchParams.get('employeeId');
       const context = await loadContext(request, client, false);
 
+      if (requestUrl.searchParams.get('view') === 'owners') {
+        const result = await loadOwnerProfiles(client, context.principal, shopId);
+        if (!result.ok) {
+          sendJson(response, 403, { error: result.code ?? 'owner_access_forbidden' });
+          return;
+        }
+        sendJson(response, 200, { owners: result.owners ?? [] });
+        return;
+      }
+
       if (employeeIdValue) {
         const employeeId = uuidSchema.parse(employeeIdValue);
         const employee = await service.loadEmployeeDetail(
@@ -379,6 +408,8 @@ export async function handleStaffRequest(
     const context = await loadContext(request, client, true);
 
     if (
+      command.type === 'owner.create' ||
+      command.type === 'owner.remove' ||
       command.type === 'employee.pin' ||
       command.type === 'employee.role' ||
       command.type === 'employee.permission' ||
@@ -391,6 +422,17 @@ export async function handleStaffRequest(
 
     let result: StaffCommandResult;
     switch (command.type) {
+      case 'owner.create':
+        result = await createOwnerProfile(
+          client,
+          context.principal,
+          command,
+          getAdminServerEnv().pinLookupSecret,
+        );
+        break;
+      case 'owner.remove':
+        result = await removeOwnerProfile(client, context.principal, command);
+        break;
       case 'employee.create':
         result = await service.createEmployee(command, context.principal);
         break;

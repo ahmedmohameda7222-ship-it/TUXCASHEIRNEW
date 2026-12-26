@@ -108,37 +108,8 @@ export function CheckoutPage({
           scope={scope}
           onRestore={onRestore}
         />
-        <SettingOverrideEditor
-          workspace={workspace}
-          settingKey="checkout.allowDeliveryFeeOverride"
-          label="Allow delivery fee override"
-          kind="boolean"
-          help="When off, delivery orders use the configured zone fee."
-          updating={updating}
-          onUpdate={onUpdate}
-          scope={scope}
-          onRestore={onRestore}
-        />
       </div>
-
-      <div className="admin-settings-subsection">
-        <h3>Delivery zones</h3>
-        {workspace.deliveryZones.length === 0 ? (
-          <p className="admin-settings-muted">No delivery zones configured.</p>
-        ) : (
-          <div className="admin-settings-list">
-            {workspace.deliveryZones.map((zone) => (
-              <div className="admin-settings-row" key={zone.id}>
-                <div>
-                  <strong>{zone.name}</strong>
-                  <span>{zone.active ? 'Available for delivery' : 'Not currently available'}</span>
-                </div>
-                <span>{zone.active ? `${(zone.feeMinor / 100).toFixed(2)} EGP` : 'Inactive'}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <p className="admin-field__help">Delivery fees are managed in Delivery → Zones.</p>
       {scope === 'shop' && canManagePaymentZones ? (
         <PaymentZoneRulesPanel workspace={workspace} />
       ) : null}

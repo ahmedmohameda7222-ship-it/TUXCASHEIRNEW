@@ -3,6 +3,7 @@ import {
   ZERO_MONEY,
   canUndoOrderDone,
   cancelActiveOrder,
+  dispatchDeliveryOrder,
   markOrderDone,
   operationsSyncPayloadJson,
   orderLifecycle,
@@ -199,9 +200,36 @@ export class OperationsOrdersBoardService {
     });
   }
 
+  async dispatchDelivery(orderId: OrderId): Promise<OrderTransitionResult> {
+    return this.#mutate(async (transaction, context, now) => {
+      const order = await this.#currentOrder(transaction, context, orderId);
+      const updated = dispatchDeliveryOrder(order, now);
+      const transition = this.#transition(
+        'ORDER_DISPATCHED',
+        order,
+        updated,
+        context.operator,
+        now,
+      );
+      await transaction.orders.updateOperationalState(updated);
+      await transaction.audit.append(
+        this.#audit(updated, context.operator, now, 'ORDER_DISPATCHED', {
+          fromStatus: 'ACTIVE',
+          toStatus: 'ACTIVE',
+          operationalRevision: transition.revision,
+        }),
+      );
+      await transaction.outbox.append(
+        this.#outbox(updated, now, 'ORDER_DISPATCHED', transition, [], null),
+      );
+      return updated;
+    });
+  }
+
   async markDone(orderId: OrderId): Promise<OrderTransitionResult> {
     return this.#mutate(async (transaction, context, now) => {
       const order = await this.#currentOrder(transaction, context, orderId);
+      const updated = markOrderDone(order, now);
       const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
       const reservationByItem = activeReservationByItem(existingMovements);
       const inventoryMovements: InventoryMovement[] = [];
@@ -227,7 +255,6 @@ export class OperationsOrdersBoardService {
         await transaction.inventory.appendMovement(movement);
       }
 
-      const updated = markOrderDone(order, now);
       const transition = this.#transition(
         'ORDER_MARKED_DONE',
         order,
@@ -512,6 +539,32 @@ export class OperationsOrdersBoardService {
         ...(reasonCode !== undefined ? { reasonCode } : {}),
         ...(input.note !== undefined ? { note: input.note } : {}),
       });
+      const inventoryMovements: InventoryMovement[] = [];
+      if (order.status === 'ACTIVE') {
+        const reservations = activeReservationByItem(
+          await transaction.inventory.listMovementsForOrder(order.id),
+        );
+        for (const [itemId, reservedMicros] of reservations) {
+          if (reservedMicros <= 0) continue;
+          const movement: InventoryMovement = {
+            id: this.#id<InventoryMovementId>(),
+            shopId: order.shopId,
+            businessDayId: order.businessDayId,
+            itemId,
+            movementType: 'ORDER_CONSUMPTION',
+            quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
+            reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
+            idempotencyKey: `delivery-failed-consumption:${order.id}:${orderLifecycle(updated).revision}:${itemId}`,
+            workerId: context.operator.id,
+            unitCostMinor: await transaction.inventory.getWeightedUnitCost(itemId),
+            orderId: order.id,
+            createdAt: now,
+            compensatesMovementId: null,
+          };
+          inventoryMovements.push(movement);
+          await transaction.inventory.appendMovement(movement);
+        }
+      }
       const returned = orderLifecycle(updated).returned;
       if (returned === null) throw new Error('Returned Delivery is missing return metadata.');
 
@@ -559,7 +612,7 @@ export class OperationsOrdersBoardService {
         }),
       );
       await transaction.outbox.append(
-        this.#outbox(updated, now, 'DELIVERY_RETURNED', transition, [], expense),
+        this.#outbox(updated, now, 'DELIVERY_RETURNED', transition, inventoryMovements, expense),
       );
       return updated;
     });
@@ -664,7 +717,11 @@ export class OperationsOrdersBoardService {
     createdAt: Instant,
     eventType: Extract<
       AuditEvent['eventType'],
-      'ORDER_MARKED_DONE' | 'ORDER_DONE_UNDONE' | 'ORDER_CANCELLED' | 'DELIVERY_RETURNED'
+      | 'ORDER_DISPATCHED'
+      | 'ORDER_MARKED_DONE'
+      | 'ORDER_DONE_UNDONE'
+      | 'ORDER_CANCELLED'
+      | 'DELIVERY_RETURNED'
     >,
     details: Readonly<Record<string, JsonValue>>,
   ): AuditEvent {
@@ -684,7 +741,12 @@ export class OperationsOrdersBoardService {
   #outbox(
     order: OrderSnapshot,
     createdAt: Instant,
-    eventType: 'ORDER_MARKED_DONE' | 'ORDER_DONE_UNDONE' | 'ORDER_CANCELLED' | 'DELIVERY_RETURNED',
+    eventType:
+      | 'ORDER_DISPATCHED'
+      | 'ORDER_MARKED_DONE'
+      | 'ORDER_DONE_UNDONE'
+      | 'ORDER_CANCELLED'
+      | 'DELIVERY_RETURNED',
     transition: OrderTransitionSyncSnapshotV1,
     inventoryMovements: readonly InventoryMovement[],
     deliveryFailedExpense: Extract<Expense, { kind: 'DELIVERY_FAILED' }> | null,

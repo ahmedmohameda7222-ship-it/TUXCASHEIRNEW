@@ -2,13 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   calculatePublishedCheckoutPricing,
-  handleOrderIntakeRequest,
+  handleOrderIntakeRequest as productionOrderIntake,
   isPublishedOnlineOrderingOpenAt,
   type OnlineOrderCatalogAuthority,
   type OnlineOrderIntakeStore,
   type OnlineOrderPendingInsert,
   type OnlineOrderStoredRequest,
 } from './order-intake';
+
+// Legacy routing rules remain unit-tested but are disabled at the public endpoint.
+const handleOrderIntakeRequest = (
+  request: Request,
+  store: Parameters<typeof productionOrderIntake>[1],
+) => productionOrderIntake(request, store, { publicDeliveryEnabled: true });
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
 const CATEGORY_ID = '22222222-2222-4222-8222-222222222222';

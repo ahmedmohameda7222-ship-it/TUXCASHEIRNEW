@@ -9,7 +9,7 @@ const fieldLabels: Record<string, string> = {
   imageKey: 'Product image',
   family: 'Product family',
   bestSeller: 'Best-seller flag',
-  active: 'Active / archived',
+  active: 'Availability',
   soldOut: 'Manual sold-out status',
   isCombo: 'Combo configuration',
   sortOrder: 'Display order',
@@ -20,7 +20,7 @@ function formatValue(field: string, value: CatalogJsonValue | undefined): string
   if (field === 'priceMinor' && typeof value === 'number') {
     return `EGP ${(value / 100).toFixed(2)}`;
   }
-  if (field === 'active' && typeof value === 'boolean') return value ? 'Active' : 'Archived';
+  if (field === 'active' && typeof value === 'boolean') return value ? 'Active' : 'Removed';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   return String(value);
 }

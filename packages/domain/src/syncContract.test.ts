@@ -320,6 +320,12 @@ describe('OperationsSyncPayloadV1', () => {
         businessDay: { ...businessDay, status: 'CLOSED', endedAt: at, endedByWorkerId: workerId },
       },
     ];
+    payloads.push({
+      eventType: 'BUSINESS_DAY_CLOSED',
+      version: 1,
+      businessDay: { ...businessDay, status: 'CLOSED', endedAt: at, endedByWorkerId: workerId },
+      purchaseProjection: { totalMinor: moneyMinor(-500), cashMinor: moneyMinor(100) },
+    });
     for (const payload of payloads) {
       expect(roundTrip(payload)).toEqual(payload);
     }

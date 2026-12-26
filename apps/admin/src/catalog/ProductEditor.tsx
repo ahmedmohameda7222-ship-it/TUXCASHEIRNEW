@@ -5,6 +5,7 @@ import type {
 } from '@tux/admin-contracts';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus } from 'lucide-react';
+import { ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import {
   buildProductAdvancedDraft,
@@ -30,6 +31,7 @@ export type ProductEditorProps = {
   onRequestAdvanced?(): void | Promise<void>;
   onPublish(value: ProductEditorDraft): void | Promise<void>;
   onCancel?(): void;
+  onDelete?(): Promise<void>;
   onDirtyChange?(dirty: boolean): void;
   onUploadImage?(file: File): Promise<{ imageKey: string; publicUrl: string }>;
 };
@@ -71,6 +73,7 @@ export function ProductEditor({
   onRequestAdvanced,
   onPublish,
   onCancel,
+  onDelete,
   onDirtyChange,
   onUploadImage,
 }: ProductEditorProps) {
@@ -82,9 +85,7 @@ export function ProductEditor({
   const [categoryId, setCategoryId] = useState(product.categoryId);
   const [family, setFamily] = useState(product.family);
   const [bestSeller, setBestSeller] = useState(product.bestSeller);
-  const [status, setStatus] = useState(
-    product.active ? (product.soldOut ? 'Sold out' : 'Available') : 'Archived',
-  );
+  const [status, setStatus] = useState(product.soldOut ? 'Sold out' : 'Available');
   const [combo, setCombo] = useState(product.isCombo);
   const [imageKey, setImageKey] = useState(product.imageKey);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -95,6 +96,7 @@ export function ProductEditor({
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [modifierState, setModifierState] = useState<
     Record<string, { linked: boolean; maxQuantity: string }>
   >({});
@@ -116,7 +118,7 @@ export function ProductEditor({
     categoryId !== product.categoryId ||
     family !== product.family ||
     bestSeller !== product.bestSeller ||
-    status !== (product.active ? (product.soldOut ? 'Sold out' : 'Available') : 'Archived') ||
+    status !== (product.soldOut ? 'Sold out' : 'Available') ||
     combo !== product.isCombo ||
     imageKey !== product.imageKey ||
     selectedImage !== null ||
@@ -178,6 +180,21 @@ export function ProductEditor({
       setImageBusy(false);
     }
   }
+  async function remove() {
+    if (readOnly || submitting.current || isNew || !onDelete) return;
+    submitting.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      await onDelete();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Delete could not be confirmed. Retry.');
+      setConfirmDelete(false);
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (readOnly || submitting.current || selectedImage) return;
@@ -188,12 +205,6 @@ export function ProductEditor({
       if (isBurgerCategory && family !== 'TUX' && family !== 'TUXIFY')
         throw new Error('Choose TUX Burger or TUXIFY.');
       if (!model) throw new Error('Recipe and extras have not loaded. Retry before publishing.');
-      if (
-        status === 'Archived' &&
-        product.active &&
-        !window.confirm('Archive this product? It will disappear from the live menu.')
-      )
-        return;
       next = {
         ...product,
         name: name.trim(),
@@ -202,7 +213,7 @@ export function ProductEditor({
         categoryId,
         family,
         bestSeller,
-        active: status !== 'Archived',
+        active: true,
         soldOut: status === 'Sold out',
         isCombo: combo,
         imageKey,
@@ -410,7 +421,7 @@ export function ProductEditor({
                 disabled={readOnly}
                 onChange={(e) => setStatus(e.currentTarget.value)}
               >
-                {['Available', 'Sold out', 'Archived'].map((value) => (
+                {['Available', 'Sold out'].map((value) => (
                   <option key={value}>{value}</option>
                 ))}
               </select>
@@ -546,6 +557,16 @@ export function ProductEditor({
         ) : null}
       </div>
       <footer className="admin-catalog-editor__actions">
+        {!isNew && canEdit && onDelete ? (
+          <button
+            type="button"
+            className="admin-destructive-button"
+            disabled={readOnly}
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete product
+          </button>
+        ) : null}
         {onCancel ? (
           <button
             className="admin-secondary-button"
@@ -564,6 +585,20 @@ export function ProductEditor({
           {busy || pending ? 'Publishing…' : 'Publish'}
         </button>
       </footer>
+      {confirmDelete ? (
+        <ConfirmationDialog
+          open={confirmDelete}
+          title={`Delete ${product.name}?`}
+          description={`Remove this product from the live catalog, Menu and Operations. Previous sales and recipes stay unchanged.${dirty ? ' Unsaved edits in this tab will be discarded.' : ''}`}
+          confirmLabel="Delete product"
+          destructive
+          pending={pending || busy}
+          onConfirm={remove}
+          onOpenChange={(open) => {
+            if (!pending) setConfirmDelete(open);
+          }}
+        />
+      ) : null}
     </form>
   );
 }

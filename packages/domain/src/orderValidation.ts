@@ -175,17 +175,24 @@ export function validateOrderDraft(
   let checkoutPolicy: EffectiveCheckoutPolicy | null = null;
   try {
     checkoutPolicy = resolveEffectiveCheckoutPolicy(configuration);
-    if (orderType?.behavior !== 'DELIVERY' && checkoutPolicy.requireCustomerPhone) {
+    // New delivery orders always use the selected zone price, even with a stale legacy policy.
+    checkoutPolicy = { ...checkoutPolicy, allowDeliveryFeeOverride: false };
+    if (
+      orderType?.behavior !== 'DELIVERY' &&
+      (checkoutPolicy.requireCustomerPhone || draft.delivery.displayPhone.trim().length > 0)
+    ) {
       const normalized = normalizeEgyptianPhone(draft.delivery.displayPhone);
-      if (!normalized.valid) {
+      if (normalized.valid) {
+        normalizedDeliveryPhone = normalized.normalizedPhone;
+      } else if (checkoutPolicy.requireCustomerPhone || channel === 'ONLINE') {
         issues.push({
           path: 'delivery.phone',
           code: 'CUSTOMER_PHONE_REQUIRED',
           message: 'Enter a valid Egyptian mobile number.',
         });
-      } else {
-        normalizedDeliveryPhone = normalized.normalizedPhone;
       }
+      // Optional POS pickup phone is not a visible field. An invalid stale delivery draft
+      // must not block pickup after the cashier switches order type.
     }
     if (
       orderType?.behavior === 'DELIVERY' &&

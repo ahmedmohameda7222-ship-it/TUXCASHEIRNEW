@@ -1,13 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  handleOrderIntakeRequest,
+  handleOrderIntakeRequest as productionOrderIntake,
   type OnlineOrderCatalogAuthority,
   type OnlineOrderIntakeStore,
   type OnlineOrderPendingInsert,
   type OnlineOrderPublishedCheckoutAuthority,
   type OnlineOrderStoredRequest,
 } from './order-intake';
+
+// Legacy routing rules remain unit-tested but are disabled at the public endpoint.
+const handleOrderIntakeRequest = (
+  request: Request,
+  store: Parameters<typeof productionOrderIntake>[1],
+) => productionOrderIntake(request, store, { publicDeliveryEnabled: true });
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111161';
 const CATEGORY_ID = '22222222-2222-4222-8222-222222222161';
@@ -85,10 +91,7 @@ class MemoryStore implements OnlineOrderIntakeStore {
     return shopId === SHOP_ID ? this.published : null;
   }
 
-  async resolveDeliveryRoute(input: {
-    requestedShopId: string;
-    subtotalMinor: number;
-  }) {
+  async resolveDeliveryRoute(input: { requestedShopId: string; subtotalMinor: number }) {
     return {
       ok: true as const,
       shopId: input.requestedShopId,

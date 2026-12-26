@@ -1572,11 +1572,15 @@ export function OrdersWorkspace({
           ...current,
           delivery: {
             ...current.delivery,
-            customerName: contact.name,
-            address: contact.latestAddress ?? current.delivery.address,
+            customerName: current.delivery.customerName.trim()
+              ? current.delivery.customerName
+              : contact.name,
+            address: current.delivery.address.trim()
+              ? current.delivery.address
+              : (contact.latestAddress ?? current.delivery.address),
           },
         };
-        return zone === null
+        return zone === null || current.delivery.zoneId !== null
           ? withContact
           : {
               ...withContact,

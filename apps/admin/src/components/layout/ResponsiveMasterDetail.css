@@ -1,4 +1,4 @@
-/* Opt-in in-flow inspection workspace. Legacy consumers retain their own layout. */
+/* Shared in-flow inspection workspace. */
 .admin-master-detail[data-anchored-panel='true'] {
   display: block;
 }
@@ -61,36 +61,47 @@
 .admin-detail-panel__tab button:focus-visible {
   outline-offset: -3px;
 }
-.admin-detail-panel__tab button:last-child {
+.admin-detail-panel__tab-close {
   min-width: 44px;
   display: grid;
   place-items: center;
 }
+/* Shared workspace inspector beneath the common top bar. The narrow resize
+   divider sits between adjacent panes; content scrolls independently. */
+.admin-record-panel__inline,
+.admin-record-panel__inline > div,
+.admin-record-panel {
+  min-width: 0;
+}
 @media (min-width: 1101px) {
-  .admin-master-detail[data-anchored-panel='true'][data-panel-mode='split'] {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 16px minmax(0, var(--admin-detail-width));
-    align-items: start;
-    gap: 0;
-  }
-  .admin-master-detail[data-anchored-panel='true'][data-panel-mode='split']
-    .admin-master-detail__list {
+  .admin-master-detail[data-panel-mode='split'] .admin-master-detail__list,
+  .admin-master-detail[data-panel-mode='rail'] .admin-master-detail__list {
     display: block;
   }
-  .admin-master-detail[data-anchored-panel='true'][data-panel-mode='split']
-    .admin-master-detail__detail {
-    position: sticky;
-    inset-block-start: 74px;
-    height: calc(100dvh - 104px);
-    max-height: calc(100dvh - 86px);
-    overflow: auto;
-    border-radius: var(--tux-radius-lg);
+  .admin-record-panel[data-panel-mode='split'] {
+    display: grid;
+    grid-template-columns: 8px minmax(0, var(--admin-detail-width));
+    width: calc(8px + var(--admin-detail-width));
+    height: 100%;
+  }
+  .admin-record-panel[data-panel-mode='split'] .admin-master-detail__detail,
+  .admin-record-panel[data-panel-mode='rail'] .admin-master-detail__detail {
+    position: static;
+    height: 100%;
+    max-height: none;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    border: 0;
+    border-inline-start: 1px solid var(--tux-border-subtle);
+    border-radius: 0;
     box-shadow: none;
+    background: var(--tux-surface-panel);
   }
   .admin-detail-panel__toolbar {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
+    flex: none;
+    min-height: 56px;
     background: var(--tux-surface-panel);
   }
   .admin-detail-panel__controls {
@@ -145,11 +156,15 @@
   .admin-detail-panel__controls {
   display: none;
 }
+/* A single record in compact mode already has a Back link and its own
+   title. Only show a tab strip when there are multiple open records. */
+.admin-record-panel[data-panel-mode='compact']
+  .admin-detail-panel__toolbar:not([data-multiple-tabs='true']) {
+  display: none;
+}
 .admin-detail-panel__splitter {
-  position: sticky;
-  inset-block-start: 74px;
-  height: calc(100dvh - 104px);
-  min-height: 120px;
+  height: 100%;
+  min-height: 0;
   cursor: col-resize;
   touch-action: none;
   display: grid;
@@ -166,7 +181,7 @@
 }
 .admin-detail-panel__splitter:hover::before,
 .admin-detail-panel__splitter:focus-visible::before,
-.admin-master-detail[data-panel-dragging='true'] .admin-detail-panel__splitter::before {
+.admin-record-panel[data-panel-dragging='true'] .admin-detail-panel__splitter::before {
   background: var(--tux-accent);
 }
 .admin-master-detail[data-panel-dragging='true'] {
@@ -176,5 +191,124 @@
 @media (prefers-reduced-motion: reduce) {
   .admin-detail-panel__splitter::before {
     transition: none;
+  }
+}
+
+.admin-detail-panel__content {
+  min-width: 0;
+  min-height: 0;
+}
+.admin-detail-panel__content[hidden] {
+  display: none;
+}
+.admin-detail-panel__tab-rail-label {
+  display: none;
+}
+.admin-detail-panel__tab-label {
+  overflow-wrap: anywhere;
+}
+.admin-detail-panel__tab {
+  max-inline-size: 100%;
+}
+@media (min-width: 1101px) {
+  .admin-record-panel[data-panel-mode='split'] .admin-detail-panel__content {
+    flex: 1;
+    overflow: auto;
+  }
+  .admin-record-panel[data-panel-mode='split'] .admin-master-detail__back,
+  .admin-record-panel[data-panel-mode='rail'] .admin-master-detail__back {
+    display: none;
+  }
+  .admin-detail-panel__toolbar[data-multiple-tabs='true'] {
+    flex-wrap: wrap;
+  }
+  .admin-detail-panel__toolbar[data-multiple-tabs='true'] .admin-detail-panel__controls {
+    order: -1;
+    flex-basis: 100%;
+    align-items: center;
+  }
+  .admin-detail-panel__tab-count {
+    margin-inline-end: auto;
+    padding-inline: 5px;
+    color: var(--tux-text-secondary);
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .admin-detail-panel__toolbar[data-multiple-tabs='true'] .admin-detail-panel__tabs {
+    flex-basis: 100%;
+  }
+  .admin-record-panel[data-panel-mode='rail'] {
+    display: block;
+    width: 56px;
+    height: 100%;
+  }
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__toolbar {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    padding: 5px;
+    border-bottom: 0;
+    min-height: 0;
+    flex: 1;
+    min-height: 0;
+  }
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__controls {
+    display: flex;
+    order: -1;
+    justify-content: center;
+    margin: 0;
+    flex-direction: column;
+    flex-basis: auto;
+  }
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__tab-count {
+    order: 2;
+    margin: 0;
+    padding: 3px 0;
+  }
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__expand,
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__close,
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__tab-close,
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__toolbar strong,
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__tab-label {
+    display: none;
+  }
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__tabs {
+    flex-direction: column;
+    align-items: stretch;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0;
+    min-height: 0;
+    flex-basis: auto;
+  }
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__tab {
+    width: 100%;
+  }
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__tab button {
+    width: 100%;
+    padding: 0;
+  }
+  .admin-record-panel[data-panel-mode='rail'] .admin-detail-panel__tab-rail-label {
+    display: inline;
+  }
+}
+@media print {
+  .admin-record-panel[data-panel-mode] {
+    display: block;
+    width: auto;
+    height: auto;
+  }
+  .admin-detail-panel__splitter {
+    display: none;
+  }
+  .admin-record-panel[data-panel-mode] .admin-master-detail__detail {
+    position: static;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .admin-record-panel[data-panel-mode] .admin-detail-panel__content {
+    display: block;
+    overflow: visible;
   }
 }

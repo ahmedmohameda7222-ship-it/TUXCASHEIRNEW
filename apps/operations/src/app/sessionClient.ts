@@ -3,6 +3,7 @@ import {
   ApplicationCommandCoordinator,
   CoordinatedOperationsSessionService,
   OperationsBulkStockService,
+  OperationsPurchasesService,
   OperationsConfigurationSyncService,
   OperationsEndDayService,
   OperationsExpensesService,
@@ -45,6 +46,7 @@ import {
 } from '@tux/persistence/browser';
 import type {
   TuxBulkStockApi,
+  TuxPurchasesApi,
   TuxEndDayApi,
   TuxExpensesApi,
   TuxOrdersApi,
@@ -81,6 +83,7 @@ export type OperationsOrdersClient = TuxOrdersApi;
 export type OperationsOrdersBoardClient = TuxOrdersBoardApi;
 export type OperationsExpensesClient = TuxExpensesApi;
 export type OperationsBulkStockClient = TuxBulkStockApi;
+export type OperationsPurchasesClient = TuxPurchasesApi;
 export type OperationsEndDayClient = TuxEndDayApi;
 export type OperationsWhatsAppClient = TuxWhatsAppApi;
 
@@ -89,11 +92,15 @@ export async function closeBrowserDayAndFlush(input: {
   readonly input: Parameters<TuxEndDayApi['closeDay']>[0];
   readonly closeDay: TuxEndDayApi['closeDay'];
   readonly flushShopOutbox: (shopId: ShopId) => Promise<void>;
+  readonly getSyncIssue?: () => Promise<string | null>;
 }): ReturnType<TuxEndDayApi['closeDay']> {
   const result = await input.closeDay(input.input);
   if (!result.ok) return result;
   try {
     await input.flushShopOutbox(input.shopId);
+    const issue = await input.getSyncIssue?.();
+    if (issue?.includes('End Day purchase totals changed'))
+      return { ok: true, value: { ...result.value, syncIssue: issue } };
   } catch {
     // The local close and immutable outbox remain authoritative for the next reconnect.
   }
@@ -119,6 +126,7 @@ interface BrowserRuntime {
   readonly ordersBoard: OperationsOrdersBoardService;
   readonly expenses: OperationsExpensesService;
   readonly bulkStock: OperationsBulkStockService;
+  readonly purchases: OperationsPurchasesService;
   readonly endDay: OperationsEndDayService;
   closeDay(input: Parameters<TuxEndDayApi['closeDay']>[0]): ReturnType<TuxEndDayApi['closeDay']>;
   getState(): Promise<OperationsSessionResult>;
@@ -793,6 +801,39 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         trackWorkerIdentity(await session.getState());
       }
 
+      const purchases = new OperationsPurchasesService(
+        async () => {
+          const state = await session.getState();
+          if (!state.ok || state.value.status !== 'ACTIVE')
+            throw new Error('Sign in before recording purchases.');
+          const workerSession = await readModel.getOpenWorkerSession(state.value.businessDayId);
+          if (!workerSession || workerSession.workerId !== state.value.operator.id)
+            throw new Error('Worker session is unavailable.');
+          await flushShopOutbox(state.value.shopId);
+          return {
+            shopId: state.value.shopId,
+            sessionId: workerSession.id,
+            workerId: workerSession.workerId,
+            businessDayId: state.value.businessDayId,
+          };
+        },
+        async (method, query, body) => {
+          const response = await fetch(`/api/operations-purchases${query ? `?${query}` : ''}`, {
+            method,
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: {
+              accept: 'application/json',
+              ...(body ? { 'content-type': 'application/json' } : {}),
+            },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+            signal: AbortSignal.timeout(10000),
+          });
+          if (response.status >= 500)
+            throw new Error('Purchase service did not confirm the response.');
+          return response.json();
+        },
+      );
       const endDay = new OperationsEndDayService(
         database,
         readModel,
@@ -800,15 +841,19 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         expenseStore,
         runtime,
         coordinator,
+        LEGACY_BROWSER_E2E ? undefined : (identity) => purchases.paymentProjection(identity),
       );
       const closeDay: BrowserRuntime['closeDay'] = async (input) => {
         const before = await session.getState();
         if (!before.ok || before.value.status !== 'ACTIVE') return endDay.closeDay(input);
+        const shopId = before.value.shopId;
         return closeBrowserDayAndFlush({
-          shopId: before.value.shopId,
+          shopId,
           input,
           closeDay: (closeInput) => endDay.closeDay(closeInput),
           flushShopOutbox,
+          getSyncIssue: async () =>
+            (await database.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).lastError,
         });
       };
 
@@ -841,6 +886,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           runtime,
           coordinator,
         ),
+        purchases,
         endDay,
         closeDay,
         getState,
@@ -998,6 +1044,8 @@ export function createOperationsOrdersBoardClient(): OperationsOrdersBoardClient
   if (desktop !== undefined) return desktop.ordersBoard;
   return {
     loadBoard: async () => (await browserRuntime()).ordersBoard.loadBoard(),
+    dispatchDelivery: async (orderId) =>
+      (await browserRuntime()).ordersBoard.dispatchDelivery(orderId),
     markDone: async (orderId) => (await browserRuntime()).ordersBoard.markDone(orderId),
     undoDone: async (orderId) => (await browserRuntime()).ordersBoard.undoDone(orderId),
     cancelOrder: async (input) => (await browserRuntime()).ordersBoard.cancelOrder(input),
@@ -1038,5 +1086,15 @@ export function createOperationsEndDayClient(): OperationsEndDayClient {
     previewReconciliation: async (input) =>
       (await browserRuntime()).endDay.previewReconciliation(input),
     closeDay: async (input) => (await browserRuntime()).closeDay(input),
+  };
+}
+
+export function createOperationsPurchasesClient(): OperationsPurchasesClient {
+  const desktop = window.tuxDesktop;
+  if (desktop !== undefined) return desktop.purchases;
+  return {
+    loadWorkspace: async (scope) => (await browserRuntime()).purchases.loadWorkspace(scope),
+    recordPurchase: async (input, scope) =>
+      (await browserRuntime()).purchases.recordPurchase(input, scope),
   };
 }

@@ -207,6 +207,21 @@ async function mockCatalog(
       categories = categories.filter((row) => row.id !== p.definition.id).concat(p.definition);
     if (p.kind === 'modifier')
       modifiers = modifiers.filter((row) => row.id !== p.definition.id).concat(p.definition);
+    if (p.kind === 'delete') {
+      if (
+        p.entity === 'category' &&
+        products.some((row) => row.categoryId === p.id && row.active)
+      ) {
+        await r.fulfill({ json: { ok: false, code: 'catalog_category_has_products' } });
+        return;
+      }
+      if (p.entity === 'product')
+        products = products.map((row) => (row.id === p.id ? { ...row, active: false } : row));
+      if (p.entity === 'category')
+        categories = categories.map((row) => (row.id === p.id ? { ...row, active: false } : row));
+      if (p.entity === 'modifier')
+        modifiers = modifiers.map((row) => (row.id === p.id ? { ...row, active: false } : row));
+    }
     if (p.kind === 'reorder' && p.collection === 'products')
       products = products.map((row) =>
         p.orderedIds.includes(row.id)
@@ -552,4 +567,81 @@ test('catalog editor resizes the content instead of overlaying it and remembers 
   await splitter.focus();
   await splitter.press('ArrowRight');
   await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(widened);
+});
+
+test('recipe unit selector writes exact canonical grams from kilograms without changing inventory identity', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const f = await mockCatalog(page);
+  const editor = await openBurger(page);
+  await editor.getByLabel('Meat unit').selectOption('kg');
+  await expect(editor.getByLabel('Meat quantity in kg')).toHaveValue('0.00025');
+  await editor.getByLabel('Meat quantity in kg').fill('0.125');
+  await editor.getByLabel('Meat unit').selectOption('g');
+  await expect(editor.getByLabel('Meat quantity in g')).toHaveValue('125');
+  await editor.getByLabel('Meat unit').selectOption('kg');
+  await expect(editor.getByLabel('Meat quantity in kg')).toHaveValue('0.125');
+  await editor.getByRole('region', { name: 'Recipe' }).scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({
+    path: testInfo.outputPath('catalog-recipe-unit-kg-mobile.png'),
+    animations: 'disabled',
+  });
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(f.recipeLines).toEqual([
+    { shopId, productId, inventoryItemId: ingredient, quantityMicros: 125000000 },
+  ]);
+});
+
+test('delete product confirms once, removes live item and leaves historical recipe intact', async ({
+  page,
+}) => {
+  const f = await mockCatalog(page);
+  const editor = await openBurger(page);
+  await editor.getByRole('button', { name: 'Delete product' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Delete Classic Smash?' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(f.commands).toHaveLength(0);
+  await editor.getByRole('button', { name: 'Delete product' }).click();
+  dialog = page.getByRole('dialog', { name: 'Delete Classic Smash?' });
+  await dialog.getByRole('button', { name: 'Delete product' }).click();
+  await expect(page.getByRole('button', { name: /Classic Smash/ })).toHaveCount(0);
+  expect(f.commands).toHaveLength(1);
+  expect(f.commands[0]?.patch).toEqual({ kind: 'delete', entity: 'product', id: productId });
+  expect(f.recipeLines).toHaveLength(1);
+  await page.goto('/catalog/products/' + productId);
+  await expect(page.getByText('This product is not available in the selected shop.')).toBeVisible();
+});
+
+test('category delete blocks active products but removes an empty category', async ({ page }) => {
+  const f = await mockCatalog(page);
+  await page.goto('/catalog/products');
+  await page.getByRole('button', { name: /TUX Burger/ }).click();
+  await page.getByRole('button', { name: 'Edit category' }).click();
+  const panel = page.getByRole('complementary', { name: 'Catalog editor' });
+  await panel.getByRole('button', { name: 'Delete category' }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete Burgers?' })
+    .getByRole('button', { name: 'Delete category' })
+    .click();
+  await expect(panel.getByRole('alert')).toContainText('Move or delete its products');
+  expect(f.commands[0]?.patch).toEqual({ kind: 'delete', entity: 'category', id: categoryId });
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'All categories' }).click();
+  await page.getByRole('button', { name: 'Add category' }).click();
+  await panel.getByLabel('Category name').fill('Empty category');
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Empty category', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit category' }).click();
+  await panel.getByRole('button', { name: 'Delete category' }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete Empty category?' })
+    .getByRole('button', { name: 'Delete category' })
+    .click();
+  await expect(page.getByRole('button', { name: /Empty category/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /TUX Burger/ })).toBeVisible();
+  expect(f.commands[2]?.patch).toMatchObject({ kind: 'delete', entity: 'category' });
 });

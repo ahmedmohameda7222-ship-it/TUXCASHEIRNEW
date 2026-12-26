@@ -95,13 +95,12 @@ const fixture: AdminOrderDetail = {
   ],
 };
 
-function render(order: AdminOrderDetail, canViewDelivery = false): string {
+function render(order: AdminOrderDetail): string {
   return renderToStaticMarkup(
     <OrderDetailPage
       order={order}
       canCancel
       canRefund
-      canViewDelivery={canViewDelivery}
       cancelling={false}
       refunding={false}
       returning={false}
@@ -138,33 +137,54 @@ describe('OrderDetailPage', () => {
     expect(html).not.toContain('New order</button>');
   });
 
-  it('shows scoped delivery status, assigned rider and immutable transition timestamps', () => {
-    const html = render(
-      {
-        ...fixture,
-        delivery: {
-          state: 'OUT_FOR_DELIVERY',
-          riderName: 'Hassan',
-          timeline: [
-            {
-              id: '12121212-1212-4121-8121-121212121212',
-              fromState: 'ASSIGNED',
-              toState: 'OUT_FOR_DELIVERY',
-              employeeId: null,
-              riderId: null,
-              note: 'Handed to rider',
-              createdAt: '2026-09-21T04:00:00.000Z',
-            },
-          ],
-        },
+  it('shows canonical delivery dispatch time, expected payment, and no rider workflow', () => {
+    const html = render({
+      ...fixture,
+      status: 'ACTIVE',
+      deliverySettlementDeferred: true,
+      delivery: {
+        state: 'OUT_FOR_DELIVERY',
+        dispatchedAt: '2026-09-21T04:00:00.000Z',
+        settledAt: null,
       },
-      true,
-    );
-    expect(html).toContain('Delivery tracking');
-    expect(html).toContain('Out For Delivery');
-    expect(html).toContain('Hassan');
-    expect(html).toContain('Handed to rider');
-    expect(html).toContain('/delivery?orderId=11111111-1111-4111-8111-111111111111');
+    });
+    expect(html).toContain('Out for delivery');
+    expect(html).toContain('Dispatched');
+    expect(html).toContain('2026-09-21T04:00:00.000Z');
+    expect(html).toContain('Expected payment');
+    expect(html).toContain('Awaiting settlement from the delivery company.');
+    expect(html).not.toContain('Cash received');
+    expect(html).not.toContain('Rider not assigned');
+    expect(html).not.toContain('Assigned rider:');
+    expect(html).not.toContain('/delivery?orderId=');
+  });
+
+  it('does not present failed delivery allocations as collected or refundable', () => {
+    const html = render({
+      ...fixture,
+      status: 'RETURNED',
+      deliverySettlementDeferred: true,
+      delivery: { state: 'RETURNED', dispatchedAt: '2026-09-21T04:00:00.000Z', settledAt: null },
+    });
+    expect(html).toContain('Payment not collected');
+    expect(html).not.toContain('Cash received');
+    expect(html).not.toContain('Issue refund');
+  });
+
+  it('shows a reversible historical settlement without allowing a second refund', () => {
+    const html = render({
+      ...fixture,
+      status: 'RETURNED',
+      deliverySettlementDeferred: true,
+      delivery: {
+        state: 'RETURNED',
+        dispatchedAt: '2026-09-21T04:00:00.000Z',
+        settledAt: '2026-09-21T05:00:00.000Z',
+      },
+    });
+    expect(html).toContain('Settlement reversed');
+    expect(html).not.toContain('Cash received');
+    expect(html).not.toContain('Issue refund');
   });
 
   it('renders immutable financial snapshots and distinct refund / return accounting totals', () => {
