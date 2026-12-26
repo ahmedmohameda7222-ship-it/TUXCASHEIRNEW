@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { cairoCalendarDayRange, type AdminOrderKpisResult } from '@tux/admin-contracts';
+import type { AdminOrderKpisResult } from '@tux/admin-contracts';
+import { cairoCalendarDayRange } from '../../shared/cairoCalendarDay';
 import { adminFetch } from '../lib/adminApi';
 import { formatEgp } from '../finance/money';
 import type { ReportFilters } from './useReports';
