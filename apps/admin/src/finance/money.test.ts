@@ -7,6 +7,8 @@ describe('Finance EGP presentation', () => {
     expect(formatEgp(125000)).toBe('EGP 1,250.00');
     expect(formatEgp(-2500)).toBe('EGP -25.00');
     expect(formatEgp(0)).toBe('EGP 0.00');
+    expect(formatEgp(Number.MAX_SAFE_INTEGER)).toBe('EGP 90,071,992,547,409.91');
+    expect(formatEgp(-Number.MAX_SAFE_INTEGER)).toBe('EGP -90,071,992,547,409.91');
   });
 
   it('converts decimal EGP to exact integer minor units without floating-point drift', () => {

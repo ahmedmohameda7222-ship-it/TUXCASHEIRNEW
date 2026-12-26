@@ -80,6 +80,8 @@ async function mockFinance(
     pendingSnapshot?: boolean;
     pendingWithdrawal?: boolean;
     pendingCashier?: boolean;
+    physicalCount?: boolean;
+    pendingMoney?: boolean;
   } = {},
 ) {
   const postedCommands: Array<Record<string, unknown>> = [];
@@ -123,7 +125,19 @@ async function mockFinance(
       return;
     }
     expect(url.searchParams.get('shopId')).toBe(shopId);
-    let data: unknown = workspace;
+    let data: unknown = {
+      ...workspace,
+      ...(options.pendingMoney
+        ? {
+            moneyPosition: {
+              ...workspace.moneyPosition,
+              totalTrackedMoneyMinor: 445000,
+              pendingSettlementMinor: 73000,
+            },
+          }
+        : {}),
+      profitSummary: { ...workspace.profitSummary, businessDayId, businessDayStatus: dayStatus },
+    };
     if (view === 'days') {
       data = {
         days: [
@@ -157,6 +171,31 @@ async function mockFinance(
         missingCashierReconciliationCount: 0,
         paymentBreakdown: { Cash: 74000, Card: 47000 },
         cashierReconciliations: [],
+        operationsReconciliation: options.physicalCount
+          ? {
+              countedAt: '2026-10-08T16:00:00Z',
+              lines: [
+                {
+                  paymentMethodId: cashAccountId,
+                  label: 'Cash',
+                  logicType: 'CASH',
+                  expectedMinor: 73000,
+                  actualMinor: 72500,
+                  varianceMinor: -500,
+                  reason: 'Cash short',
+                },
+                {
+                  paymentMethodId: bankAccountId,
+                  label: 'Card',
+                  logicType: 'CARD',
+                  expectedMinor: 47000,
+                  actualMinor: 47500,
+                  varianceMinor: 500,
+                  reason: 'Card over',
+                },
+              ],
+            }
+          : null,
         financialFinalized: false,
       };
     } else if (view === 'day-history') {
@@ -214,12 +253,12 @@ async function mockFinance(
   return postedCommands;
 }
 
-test('Bank & Cash keeps tracked money distinct from profit and posts a transfer command', async ({
+test('Money overview keeps tracked money distinct from profit and posts a transfer command', async ({
   page,
 }) => {
   const commands = await mockFinance(page);
   await page.goto('/finance');
-  await expect(page.getByRole('heading', { name: 'Bank & Cash' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Money overview' })).toBeVisible();
   await expect(page.getByText('Total tracked money')).toBeVisible();
   await expect(page.getByText('Estimated Operating Profit')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Money movement' })).toBeVisible();
@@ -415,6 +454,109 @@ test('cold End Day history hash directly opens the read-only history workspace',
   expect(commands).toHaveLength(0);
 });
 
+test('Money shows business performance before separately tracked account balances', async ({
+  page,
+}) => {
+  await mockFinance(page);
+  await page.goto('/finance');
+  const performance = page.getByRole('region', { name: 'Business Today' });
+  const money = page.getByRole('region', { name: 'Where your money is' });
+  await expect(performance).toContainText('Net sales');
+  await expect(performance).toContainText('Estimated Operating Profit');
+  await expect(money).toContainText('Pending settlement');
+  await expect(money).toContainText('not spendable');
+  expect((await performance.boundingBox())!.y).toBeLessThan((await money.boundingBox())!.y);
+});
+
+test('Money overview separates available balances from pending and shows costs', async ({
+  page,
+}) => {
+  await mockFinance(page, 'OPEN', { pendingMoney: true });
+  await page.goto('/finance');
+  await expect(page.getByRole('heading', { name: 'Money overview' })).toBeVisible();
+  const performance = page.getByRole('region', { name: 'Business Today' });
+  await expect(performance.getByText('Total costs')).toBeVisible();
+  await expect(performance.getByText('EGP 1,340.00', { exact: true })).toBeVisible();
+  const money = page.getByRole('region', { name: 'Where your money is' });
+  await expect(money.getByText('EGP 3,720.00', { exact: true })).toBeVisible();
+  await expect(money.getByText('EGP 730.00', { exact: true })).toBeVisible();
+  await expect(page.getByText('Awaiting Operations count')).toBeVisible();
+  await page.getByRole('link', { name: 'Review counts' }).click();
+  await expect(page.getByRole('heading', { name: 'Reconciliation', exact: true })).toBeVisible();
+});
+
+for (const width of [390, 1440]) {
+  test(`reconciliation approved summary, counted table and attention at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const commands = await mockFinance(page, 'CLOSED', { physicalCount: true });
+    await page.goto('/finance/reconciliation');
+    const close = page.getByRole('region', { name: 'Operations physical close' });
+    await expect(close.getByText('Expected cash', { exact: true })).toBeVisible();
+    await expect(close.getByText('Counted cash', { exact: true })).toBeVisible();
+    await expect(
+      close.getByRole('table', { name: 'Counted vs expected' }).getByRole('row'),
+    ).toHaveCount(3);
+    await expect(close.getByRole('heading', { name: 'What needs attention' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: test.info().outputPath(`reconciliation-${width}.png`),
+      fullPage: true,
+    });
+    expect(commands).toHaveLength(0);
+  });
+}
+for (const paid of [true, false]) {
+  test(`expense distinguishes ${paid ? 'paid now' : 'not paid yet'} before posting`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const commands = await mockFinance(page);
+    await page.goto('/finance/expenses');
+    await page.getByRole('button', { name: 'Record expense' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Record expense' });
+    await sheet.getByLabel('Amount (EGP)').fill('15.25');
+    await sheet.getByLabel('Description').fill('Test paper bags');
+    await sheet.getByLabel('Reason').fill('Supplies');
+    await expect(sheet.getByRole('button', { name: 'Post expense' })).toBeDisabled();
+    await sheet.getByLabel('Payment status').selectOption(paid ? 'paid' : 'unpaid');
+    if (paid) {
+      await expect(sheet.getByRole('button', { name: 'Post expense' })).toBeDisabled();
+      await sheet.getByLabel('Payment source').selectOption(cashAccountId);
+    } else await expect(sheet.getByLabel('Payment source')).toHaveCount(0);
+    await sheet.getByRole('button', { name: 'Post expense' }).click();
+    await expect.poll(() => commands.length).toBe(1);
+    expect(commands[0]).toMatchObject({
+      type: 'finance.expense.post',
+      shopId,
+      businessDayId,
+      amountMinor: 1525,
+      accountId: paid ? cashAccountId : null,
+    });
+  });
+}
+
+test('closed-day Operations physical counts show cash shortage and card overage separately', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const commands = await mockFinance(page, 'CLOSED', { physicalCount: true });
+  await page.goto('/finance/reconciliation');
+  const close = page.getByRole('region', { name: 'Operations physical close' });
+  await expect(close).toContainText('Cash short');
+  await expect(close).toContainText('Card over');
+  await expect(close).toContainText('Cash shortfall: EGP 5.00');
+  await expect(close).toContainText('Non-cash overage: EGP 5.00');
+  await expect(close).toContainText('Physical actual: EGP 725.00');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  expect(commands).toHaveLength(0);
+});
+
 test('expense due workspaces separate recurring, history and category setup without posting', async ({
   page,
 }) => {
@@ -501,7 +643,7 @@ if (process.env['P04_P07_TARGETED_CAPTURE'] === '1') {
           await mockFinance(page);
           await verifyTargetedVisualLayout(page, {
             route: '/finance',
-            heading: 'Bank & Cash',
+            heading: 'Money overview',
             theme,
             entry,
           });

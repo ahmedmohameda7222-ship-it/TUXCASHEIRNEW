@@ -254,6 +254,42 @@ test('rule safety switches remain compact and keyboard accessible on a phone', a
   }
 });
 
+// Chromium may round antialiased glyph channels by one RGB unit between
+// identical paints. Compare decoded pixels, not compressed buffer identity:
+// allow at most 32 single-unit RGB pixels, with alpha and dimensions exact.
+// All geometry and computed CSS assertions below remain exact.
+async function visuallyIdenticalRuleBuilder(page: Page, reference: Buffer, candidate: Buffer) {
+  return page.evaluate(
+    async ({ first, second }) => {
+      const decode = async (data: string) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + data;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(image, 0, 0);
+        return ctx.getImageData(0, 0, canvas.width, canvas.height);
+      };
+      const [a, b] = await Promise.all([decode(first), decode(second)]);
+      if (a.width !== b.width || a.height !== b.height) return false;
+      let changed = 0;
+      for (let i = 0; i < a.data.length; i += 4) {
+        if (a.data[i + 3] !== b.data[i + 3]) return false;
+        const delta = Math.max(
+          Math.abs(a.data[i]! - b.data[i]!),
+          Math.abs(a.data[i + 1]! - b.data[i + 1]!),
+          Math.abs(a.data[i + 2]! - b.data[i + 2]!),
+        );
+        if (delta > 1 || (delta === 1 && ++changed > 32)) return false;
+      }
+      return true;
+    },
+    { first: reference.toString('base64'), second: candidate.toString('base64') },
+  );
+}
+
 // Visual ownership contract: a lazy-loaded rule editor must look identical whether
 // entered directly or after visiting another feature in the same SPA document.
 for (const width of [320, 390, 1440]) {
@@ -370,7 +406,7 @@ for (const width of [320, 390, 1440]) {
               geometryBaselines.get(key),
             );
             expect(
-              screen.equals(screenshotBaselines.get(key)!),
+              await visuallyIdenticalRuleBuilder(page, screenshotBaselines.get(key)!, screen),
               `screenshot differs for ${entry} ${key} ${width}px`,
             ).toBe(true);
           }

@@ -80,10 +80,14 @@ const movementLabels: Readonly<Record<string, string>> = {
   ADJUSTMENT: 'Adjustment',
 };
 
-type AccountRow = { id: string; business_id: string; shop_id: string | null };
+type AccountRow = { id: string; business_id: string; shop_id: string | null; name: string };
 type MovementRow = {
   id: string;
   movement_type: string;
+  business_id: string;
+  shop_id: string | null;
+  finance_account_id: string;
+  command_id: string;
   amount_minor: string | number;
   created_at: string;
 };
@@ -94,7 +98,7 @@ function safeMinor(raw: string | number): number {
   return parsed;
 }
 
-async function readAccountHistory(
+export async function readAccountHistory(
   client: AdminSupabaseClient,
   businessId: string,
   shopId: string,
@@ -105,14 +109,19 @@ async function readAccountHistory(
   const accounts = await client.select<AccountRow[]>(
     'finance_accounts',
     new URLSearchParams({
-      select: 'id,business_id,shop_id',
+      select: 'id,business_id,shop_id,name',
       id: `eq.${accountId}`,
       business_id: `eq.${businessId}`,
       limit: '1',
     }),
   );
   const account = accounts[0];
-  if (!account || (account.shop_id !== null && account.shop_id !== shopId)) {
+  if (
+    !account ||
+    account.id !== accountId ||
+    account.business_id !== businessId ||
+    (account.shop_id !== null && account.shop_id !== shopId)
+  ) {
     throw new AdminAuthorizationError('shop_forbidden');
   }
   if (account.shop_id === null && role !== 'OWNER' && role !== 'ADMIN') {
@@ -120,7 +129,8 @@ async function readAccountHistory(
   }
 
   const movementQuery = new URLSearchParams({
-    select: 'id,movement_type,amount_minor,created_at',
+    select:
+      'id,movement_type,amount_minor,created_at,business_id,shop_id,finance_account_id,command_id',
     business_id: `eq.${businessId}`,
     finance_account_id: `eq.${accountId}`,
     order: 'created_at.desc,id.desc',
@@ -141,9 +151,85 @@ async function readAccountHistory(
     const exact = await client.select<MovementRow[]>('finance_movements', exactQuery);
     rows = [...exact, ...latest];
   }
+  rows = rows.filter(
+    (row) =>
+      row.business_id === businessId &&
+      row.finance_account_id === accountId &&
+      (account.shop_id === null || row.shop_id === shopId),
+  );
+  const isTransfer = (row: MovementRow) =>
+    row.movement_type === 'TRANSFER_IN' || row.movement_type === 'TRANSFER_OUT';
+  const commands = [
+    ...new Set(
+      rows
+        .filter(isTransfer)
+        .map((row) => row.command_id)
+        .filter((id) => /^[a-zA-Z0-9._:-]{1,180}$/.test(id)),
+    ),
+  ];
+  const counterpartByMovement = new Map<string, MovementRow>();
+  const peerNames = new Map<string, AccountRow>();
+  if (commands.length) {
+    const peerQuery = new URLSearchParams({
+      select:
+        'id,movement_type,amount_minor,created_at,business_id,shop_id,finance_account_id,command_id',
+      business_id: `eq.${businessId}`,
+      command_id: `in.(${commands.join(',')})`,
+      movement_type: 'in.(TRANSFER_IN,TRANSFER_OUT)',
+      limit: String(commands.length * 2 + 1),
+    });
+    if (account.shop_id !== null) peerQuery.set('shop_id', `eq.${shopId}`);
+    const peers = await client.select<MovementRow[]>('finance_movements', peerQuery);
+    if (peers.length <= commands.length * 2)
+      for (const row of rows.filter(isTransfer)) {
+        const matches = peers.filter(
+          (peer) =>
+            peer.business_id === businessId &&
+            peer.shop_id === row.shop_id &&
+            peer.command_id === row.command_id &&
+            peer.finance_account_id !== accountId &&
+            uuid.safeParse(peer.finance_account_id).success &&
+            peer.movement_type ===
+              (row.movement_type === 'TRANSFER_OUT' ? 'TRANSFER_IN' : 'TRANSFER_OUT') &&
+            BigInt(safeMinor(peer.amount_minor)) === -BigInt(safeMinor(row.amount_minor)),
+        );
+        if (matches.length === 1) counterpartByMovement.set(row.id, matches[0]!);
+      }
+    const ids = [
+      ...new Set([...counterpartByMovement.values()].map((peer) => peer.finance_account_id)),
+    ];
+    if (ids.length) {
+      const accountQuery = new URLSearchParams({
+        select: 'id,business_id,shop_id,name',
+        business_id: `eq.${businessId}`,
+        id: `in.(${ids.join(',')})`,
+        limit: String(ids.length),
+      });
+      if (role !== 'OWNER' && role !== 'ADMIN') accountQuery.set('shop_id', `eq.${shopId}`);
+      for (const peer of await client.select<AccountRow[]>('finance_accounts', accountQuery))
+        if (peer.business_id === businessId && ids.includes(peer.id)) peerNames.set(peer.id, peer);
+    }
+  }
+  const transferLabels = (row: MovementRow) => {
+    if (!isTransfer(row)) return {};
+    const counterpart = counterpartByMovement.get(row.id);
+    const peer = counterpart ? peerNames.get(counterpart.finance_account_id) : undefined;
+    const visibleName =
+      peer &&
+      ((peer.shop_id === row.shop_id &&
+        peer.shop_id !== null &&
+        (account.shop_id === null || peer.shop_id === shopId)) ||
+        (peer.shop_id === null && (role === 'OWNER' || role === 'ADMIN')))
+        ? peer.name
+        : null;
+    return row.movement_type === 'TRANSFER_OUT'
+      ? { fromAccountLabel: account.name, toAccountLabel: visibleName }
+      : { fromAccountLabel: visibleName, toAccountLabel: account.name };
+  };
   return {
     accountId,
     movements: rows.map((movement) => ({
+      ...transferLabels(movement),
       id: movement.id,
       label: movementLabels[movement.movement_type] ?? 'Account activity',
       amountMinor: safeMinor(movement.amount_minor),

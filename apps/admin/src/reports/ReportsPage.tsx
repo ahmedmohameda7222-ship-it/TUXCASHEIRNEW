@@ -10,6 +10,7 @@ import { useShopScope } from '../shops/ShopScopeProvider';
 
 import { REPORT_LABELS, ReportFilters } from './ReportFilters';
 import { ReportExportActions } from './ReportExportActions';
+import { OrderReportExtras } from './OrderReportExtras';
 import { cairoReportToday, reportDatePreset, validReportDateRange } from './reportDateRange';
 import { scopeReportFilters } from './reportScope';
 import { ReportView } from './ReportView';
@@ -193,6 +194,14 @@ export function ReportsPage() {
         retry={() => void reports.reportQuery.refetch()}
         onOffset={(offset) => setFilters((previous) => ({ ...previous, offset }))}
       />
+      {scopedFilters.area === 'sales' && principal.permissions.includes('orders.view') ? (
+        <OrderReportExtras
+          filters={scopedFilters}
+          shopId={shopId}
+          namespace={`${principal.businessId}:${principal.employeeId}`}
+          canViewFinance={principal.permissions.includes('finance.view')}
+        />
+      ) : null}
       {reports.configQuery.isLoading ? (
         <LoadingState title="Loading saved report settings" />
       ) : null}

@@ -1340,6 +1340,22 @@ if (process.env['P04_P07_CAPTURE'] === '1') {
   }
 }
 
+test('phone inventory disclosure has no hidden or clipped actions at 390px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockInventory(page);
+  await page.goto('/inventory');
+  const disclosure = page.locator('details.admin-inventory-more-actions');
+  const popup = disclosure.locator('div').first();
+  expect(await popup.evaluate((node) => node.getBoundingClientRect().width)).toBe(0);
+  await page.getByText('More actions', { exact: true }).click();
+  await expect(disclosure).toHaveAttribute('open', '');
+  const bounds = await popup.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  await expect(popup.getByRole('button', { name: 'Reorder suggestions' })).toBeVisible();
+});
+
 test('inventory More actions closes on Escape, outside click and workflow selection', async ({
   page,
 }) => {

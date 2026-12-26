@@ -305,6 +305,10 @@
 }
 
 .admin-inventory-more-actions > div {
+  display: none;
+}
+
+.admin-inventory-more-actions[open] > div {
   position: absolute;
   z-index: 10;
   inset-inline-end: 0;
@@ -316,6 +320,13 @@
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-control);
   background: var(--tux-surface-panel);
+}
+
+@media (max-width: 767px) {
+  .admin-inventory-page-actions > .admin-inventory-more-actions:nth-child(odd)[open] > div {
+    inset-inline-start: 0;
+    inset-inline-end: auto;
+  }
 }
 
 .admin-inventory-policy-actions {

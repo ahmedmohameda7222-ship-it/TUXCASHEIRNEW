@@ -1,11 +1,13 @@
 import type {
   FinanceAccountBalance,
+  FinanceAccountActivity,
+  MoneyPosition,
   FinanceAccountType,
   FinancePaymentMethod,
   ProfitSummary,
 } from '@tux/admin-contracts';
 import { useState } from 'react';
-import { useLocation, useSearch } from 'wouter';
+import { Link, useLocation, useSearch } from 'wouter';
 
 import {
   EmptyState,
@@ -50,12 +52,7 @@ function AccountDetail({
 }: {
   account: FinanceAccountBalance;
   canManage: boolean;
-  history: readonly {
-    id: string;
-    label: string;
-    amountMinor: number;
-    occurredAt: string;
-  }[];
+  history: readonly FinanceAccountActivity[];
   loading: boolean;
   error: boolean;
   onRetry(): void;
@@ -107,6 +104,12 @@ function AccountDetail({
           >
             <div>
               <strong>{movement.label}</strong>
+              {movement.fromAccountLabel !== undefined || movement.toAccountLabel !== undefined ? (
+                <small className="tux-finance-transfer-route">
+                  From {movement.fromAccountLabel ?? 'Account not available'} → To{' '}
+                  {movement.toAccountLabel ?? 'Account not available'}
+                </small>
+              ) : null}
               <small>{new Date(movement.occurredAt).toLocaleString('en-EG')}</small>
             </div>
             <span>{formatEgp(movement.amountMinor)}</span>
@@ -117,33 +120,37 @@ function AccountDetail({
   );
 }
 
-function FinancePosition({
-  position,
-}: {
-  position: {
-    totalTrackedMoneyMinor: number;
-    cashMinor: number;
-    bankMinor: number;
-    walletMinor: number;
-    pendingSettlementMinor: number;
-  };
-}) {
-  const categories = [
-    ['Cash', position.cashMinor],
-    ['Bank', position.bankMinor],
-    ['Wallet', position.walletMinor],
-    ['Pending settlement', position.pendingSettlementMinor],
-  ] as const;
+function FinancePosition({ position }: { position: MoneyPosition }) {
+  const available =
+    BigInt(position.cashMinor) + BigInt(position.bankMinor) + BigInt(position.walletMinor);
   return (
     <section className="tux-finance-position" aria-labelledby="finance-money-title">
-      <p id="finance-money-title" className="tux-finance-muted">
-        Total tracked money
-      </p>
-      <strong className="tux-finance-position__total">
-        {formatEgp(position.totalTrackedMoneyMinor)}
-      </strong>
-      <dl className="tux-finance-position__breakdown">
-        {categories.map(([label, amount]) => (
+      <h2 id="finance-money-title">Where your money is</h2>
+      <dl className="tux-finance-overview-facts">
+        <div>
+          <dt>Available in cash, bank &amp; wallets</dt>
+          <dd className="tux-finance-position__total">{formatEgp(available)}</dd>
+          <small>Excludes funds still on their way.</small>
+        </div>
+        <div>
+          <dt>Pending settlement</dt>
+          <dd>{formatEgp(position.pendingSettlementMinor)}</dd>
+          <small>Pending, not spendable</small>
+        </div>
+        <div>
+          <dt>Total tracked money</dt>
+          <dd>{formatEgp(position.totalTrackedMoneyMinor)}</dd>
+          <small>Includes pending funds.</small>
+        </div>
+      </dl>
+      <dl className="tux-finance-position__breakdown tux-finance-account-breakdown">
+        {(
+          [
+            ['Cash', position.cashMinor],
+            ['Bank', position.bankMinor],
+            ['Wallet', position.walletMinor],
+          ] as const
+        ).map(([label, amount]) => (
           <div key={label}>
             <dt>{label}</dt>
             <dd>{formatEgp(amount)}</dd>
@@ -157,31 +164,46 @@ function FinancePosition({
 function FinanceProfitSummary({ summary }: { summary: ProfitSummary | null }) {
   return (
     <section className="tux-finance-position" aria-labelledby="finance-profit-title">
-      <p id="finance-profit-title" className="tux-finance-muted">
-        Estimated Operating Profit
-      </p>
+      <div className="tux-finance-overview-heading">
+        <div>
+          <h2 id="finance-profit-title">
+            {summary?.businessDayStatus === 'OPEN'
+              ? 'Business Today'
+              : summary?.businessDayStatus === 'CLOSED'
+                ? 'Latest closed business day'
+                : 'Business performance'}
+          </h2>
+          <p className="tux-finance-muted">Sales and costs, not your cash balance.</p>
+        </div>
+        <Link href="/finance/reconciliation" className="admin-secondary-button">
+          Review counts
+        </Link>
+      </div>
       {summary ? (
-        <>
-          <strong className="tux-finance-position__total">
-            {formatEgp(summary.estimatedOperatingProfitMinor)}
-          </strong>
-          <dl className="tux-finance-position__breakdown">
-            <div>
-              <dt>Net sales</dt>
-              <dd>{formatEgp(summary.netSalesMinor)}</dd>
-            </div>
-            <div>
-              <dt>COGS</dt>
-              <dd>{formatEgp(summary.cogsMinor)}</dd>
-            </div>
-            <div>
-              <dt>Expenses</dt>
-              <dd>{formatEgp(summary.expensesMinor)}</dd>
-            </div>
-          </dl>
-        </>
+        <dl className="tux-finance-overview-facts tux-finance-performance-facts">
+          <div>
+            <dt>Net sales</dt>
+            <dd>{formatEgp(summary.netSalesMinor)}</dd>
+            <small>After refunds</small>
+          </div>
+          <div>
+            <dt>Total costs</dt>
+            <dd>{formatEgp(BigInt(summary.cogsMinor) + BigInt(summary.expensesMinor))}</dd>
+            <small>
+              COGS {formatEgp(summary.cogsMinor)} · Expenses {formatEgp(summary.expensesMinor)}
+            </small>
+          </div>
+          <div data-profit={summary.estimatedOperatingProfitMinor < 0 ? 'negative' : 'nonnegative'}>
+            <dt>Estimated Operating Profit</dt>
+            <dd>{formatEgp(summary.estimatedOperatingProfitMinor)}</dd>
+            <small>Sales minus recorded costs</small>
+          </div>
+        </dl>
       ) : (
-        <p>Not available until the supporting financial costs are verified.</p>
+        <p>
+          Estimated Operating Profit is not available until the supporting financial costs are
+          verified.
+        </p>
       )}
       <p className="tux-finance-muted">
         Operating profit is not cash received and does not increase any tracked account balance.
@@ -272,7 +294,7 @@ export function FinancePage() {
     return (
       <PageScaffold
         eyebrow="Finance"
-        title="Bank & Cash"
+        title="Money overview"
         description="Choose a shop to see its financial position and account setup."
       />
     );
@@ -283,8 +305,8 @@ export function FinancePage() {
   return (
     <PageScaffold
       eyebrow="Finance"
-      title="Bank & Cash"
-      description="Accounts and payment method links for this shop."
+      title="Money overview"
+      description="Your shop’s money, payments and daily finance, all in one place."
       primaryAction={
         canManage || canAdjust ? (
           <div className="tux-finance-toolbar">
@@ -347,8 +369,17 @@ export function FinancePage() {
           }
         />
       ) : null}
-      {workspace?.moneyPosition ? <FinancePosition position={workspace.moneyPosition} /> : null}
       {workspace ? <FinanceProfitSummary summary={workspace.profitSummary} /> : null}
+      {workspace?.moneyPosition ? <FinancePosition position={workspace.moneyPosition} /> : null}
+      {workspace?.profitSummary?.businessDayStatus === 'OPEN' ? (
+        <section className="tux-finance-attention" aria-label="Operations count status">
+          <strong>Awaiting Operations count</strong>
+          <p>
+            The Business Day is open. Operations counts and closes it; Finance reviews the recorded
+            results.
+          </p>
+        </section>
+      ) : null}
       {workspace && workspace.unmappedPaymentMethodCount > 0 ? (
         <p className="tux-finance-attention" role="status">
           {workspace.unmappedPaymentMethodCount} payment{' '}

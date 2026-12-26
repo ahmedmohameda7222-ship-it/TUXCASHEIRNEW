@@ -71,6 +71,8 @@ export type AdminOrderSummary = {
   customerName: string | null;
   normalizedPhone: string | null;
   orderTypeLabel: string;
+  /** Immutable recorded payment labels, empty if no payment is recorded. */
+  paymentMethodLabels?: readonly string[];
 };
 
 /**

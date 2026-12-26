@@ -98,6 +98,7 @@ export async function verifyTargetedVisualLayout(
     heading: string;
     theme: 'light' | 'dark';
     entry: 'cold' | 'warm';
+    horizontalScrollRegion?: string;
   },
 ): Promise<void> {
   await page.emulateMedia({ colorScheme: target.theme });
@@ -121,7 +122,31 @@ export async function verifyTargetedVisualLayout(
   ).toBeVisible();
   await expect(page.locator('.admin-page').first()).toBeVisible();
 
-  const computed = await page.evaluate(() => {
+  // An explicitly approved horizontal rail may render offscreen children by
+  // design, but every control must be scroll-reachable inside the viewport.
+  const scrollRegionSelector = target.horizontalScrollRegion;
+  if (scrollRegionSelector) {
+    const rail = page.locator(scrollRegionSelector);
+    await expect(rail).toBeVisible();
+    const railBounds = await rail.boundingBox();
+    const width = page.viewportSize()!.width;
+    expect(railBounds!.x).toBeGreaterThanOrEqual(-1);
+    expect(railBounds!.x + railBounds!.width).toBeLessThanOrEqual(width + 1);
+    expect(await rail.evaluate((node) => getComputedStyle(node).overflowX)).toMatch(/auto|scroll/);
+    for (const control of await rail.locator('button, input, select').all()) {
+      await control.scrollIntoViewIfNeeded();
+      const box = await control.boundingBox();
+      const visibleRail = await rail.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(visibleRail!.x - 2);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(visibleRail!.x + visibleRail!.width + 2);
+    }
+    await rail.evaluate((node) => {
+      node.scrollLeft = 0;
+    });
+  }
+
+  const computed = await page.evaluate((scrollRegionSelector) => {
     const root = getComputedStyle(document.documentElement);
     const body = getComputedStyle(document.body);
     const status = document.querySelector('.admin-order-row__status, .admin-state strong');
@@ -131,6 +156,7 @@ export async function verifyTargetedVisualLayout(
         const bounds = element.getBoundingClientRect();
         const style = getComputedStyle(element);
         return (
+          !(scrollRegionSelector && element.closest(scrollRegionSelector)) &&
           bounds.width > 0 &&
           bounds.height > 0 &&
           bounds.top < window.innerHeight &&
@@ -155,7 +181,7 @@ export async function verifyTargetedVisualLayout(
       statusColor: statusStyle?.color ?? null,
       focused,
     };
-  });
+  }, scrollRegionSelector);
   expect(computed.scheme).toContain(target.theme);
   expect(computed.canvas).not.toBe('rgba(0, 0, 0, 0)');
   expect(computed.overflow).toBeLessThanOrEqual(1);

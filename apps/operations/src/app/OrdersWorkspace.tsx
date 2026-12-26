@@ -409,6 +409,12 @@ export function OrdersWorkspace({
   const [quickInfoProductId, setQuickInfoProductId] = useState<ProductId | null>(null);
   const [showValidation, setShowValidation] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [prefillAttempt, setPrefillAttempt] = useState<{
+    intent: OrdersWorkspacePrefillIntent;
+    parkCurrent: boolean;
+    error: string | null;
+  } | null>(null);
+  const prefillInFlight = useRef(false);
   const [prefillConflict, setPrefillConflict] = useState<OrdersWorkspacePrefillIntent | null>(null);
   const [restoreConflictDraftId, setRestoreConflictDraftId] = useState<string | null>(null);
   const [discardParkedDraftId, setDiscardParkedDraftId] = useState<string | null>(null);
@@ -615,26 +621,30 @@ export function OrdersWorkspace({
     intent: OrdersWorkspacePrefillIntent,
     parkCurrent: boolean,
   ): Promise<void> {
+    if (prefillInFlight.current) return;
+    prefillInFlight.current = true;
     setGlobalError(null);
-    const result = parkCurrent
-      ? await client.startOrderFromCustomerPrefill({
-          draftScopeId,
-          prefill: intent.prefill,
-          parkCurrent: true,
-        })
-      : await client.startOrderFromCustomerPrefill({
-          draftScopeId,
-          prefill: intent.prefill,
-          parkCurrent: false,
-        });
-    if (!result.ok) {
-      setGlobalError(result.error.message);
-      return;
+    setPrefillAttempt({ intent, parkCurrent, error: null });
+    try {
+      const result = await client.startOrderFromCustomerPrefill({
+        draftScopeId,
+        prefill: intent.prefill,
+        parkCurrent,
+      });
+      if (!result.ok) {
+        setPrefillAttempt({ intent, parkCurrent, error: result.error.message });
+        return;
+      }
+      setCurrentWorkspace(result.value);
+      setPrefillConflict(null);
+      handledPrefillRequestRef.current = intent.requestId;
+      setPrefillAttempt(null);
+      onPrefillIntentHandled?.();
+    } catch {
+      setPrefillAttempt({ intent, parkCurrent, error: 'Could not load the customer order.' });
+    } finally {
+      prefillInFlight.current = false;
     }
-    setCurrentWorkspace(result.value);
-    setPrefillConflict(null);
-    handledPrefillRequestRef.current = intent.requestId;
-    onPrefillIntentHandled?.();
   }
 
   async function restoreParkedOrder(parkedDraftId: string, parkCurrent: boolean): Promise<void> {
@@ -1585,8 +1595,48 @@ export function OrdersWorkspace({
     window.setTimeout(() => setSuccessMessage(null), 4_500);
   }
 
-  if (loading) {
-    return <main className="orders-loading" aria-label="Loading Orders" />;
+  // Do not expose a blank editable order while the customer-prefilled draft is
+  // still being committed to local persistence. A failure retains the intent
+  // and requires an explicit retry or cancellation, rather than silently
+  // dropping the selected customer.
+  const awaitingAutomaticPrefill =
+    prefillIntent != null &&
+    draft !== null &&
+    handledPrefillRequestRef.current !== prefillIntent.requestId &&
+    !hasMeaningfulOrderDraft(draft);
+  if (
+    loading ||
+    awaitingAutomaticPrefill ||
+    (prefillAttempt !== null && prefillAttempt.error === null)
+  ) {
+    return <main className="orders-loading" aria-busy="true" aria-label="Loading Orders" />;
+  }
+  if (prefillAttempt !== null && prefillAttempt.error !== null) {
+    return (
+      <main className="orders-unavailable">
+        <h1>Customer order could not be opened</h1>
+        <p role="alert">{prefillAttempt.error}</p>
+        <button
+          type="button"
+          className="primary-action"
+          onClick={() => void startFromPrefill(prefillAttempt.intent, prefillAttempt.parkCurrent)}
+        >
+          Retry customer order
+        </button>
+        <button
+          type="button"
+          className="secondary-action"
+          onClick={() => {
+            handledPrefillRequestRef.current = prefillAttempt.intent.requestId;
+            setPrefillAttempt(null);
+            setPrefillConflict(null);
+            onPrefillIntentHandled?.();
+          }}
+        >
+          Keep current order
+        </button>
+      </main>
+    );
   }
   if (workspace === null || draft === null || configuration === null) {
     return (

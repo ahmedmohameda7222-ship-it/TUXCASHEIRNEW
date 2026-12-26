@@ -906,3 +906,26 @@
 .tux-report-source-card .tux-report-pagination > button {
   border-radius: 12px;
 }
+
+.tux-reports-order-extras {
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
+  background: var(--tux-surface-panel);
+  margin-block: 1rem;
+  padding: 0.75rem 1rem;
+}
+.tux-reports-order-extras summary {
+  cursor: pointer;
+  font-weight: 650;
+  min-height: 44px;
+}
+.tux-reports-order-extras dt,
+.tux-reports-order-extras small,
+.tux-reports-order-extras p {
+  color: var(--tux-text-secondary);
+  font-size: 0.85rem;
+}
+.tux-reports-order-extras dd {
+  margin: 0.3rem 0;
+  font-weight: 750;
+}

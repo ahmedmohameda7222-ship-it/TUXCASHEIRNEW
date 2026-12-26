@@ -18,6 +18,7 @@ import { maskOwnerSummaryForPrincipal } from './ownerSummaryAuthorization.js';
 import { executeFinanceSnapshotCommand } from './financeSnapshotApprovalRoute.js';
 import { executeOwnerWithdrawalCommand } from './financeOwnerWithdrawalApprovalRoute.js';
 import { executeCashierReconciliationCommand } from './financeCashierReconciliationApprovalRoute.js';
+import { readOperationsPhysicalReconciliation } from './operationsPhysicalReconciliation.js';
 
 const uuid = z.string().uuid();
 const commandId = uuid;
@@ -299,7 +300,17 @@ export async function handleAdvancedFinance(
           p_shop_id: shopId,
           p_business_day_id: businessDayId,
         });
-        sendCommandResponse(response, result);
+        if (result['ok'] === true) {
+          const operationsReconciliation = await readOperationsPhysicalReconciliation(
+            client,
+            shopId,
+            businessDayId,
+            result,
+          );
+          sendCommandResponse(response, { ...result, operationsReconciliation });
+        } else {
+          sendCommandResponse(response, result);
+        }
         return;
       }
       if (view === 'day-history') {
