@@ -3,11 +3,14 @@ import type {
   AdminLoyaltyLedgerEvent,
   AdminPromotion,
   AdminPromotionMutationResult,
-  CustomerDirectoryEntry,
+  CustomerDirectoryResult,
+  CustomerSort,
   CustomerOrderEntry,
   CustomerProfile,
 } from '@tux/admin-contracts';
 
+import { z } from 'zod';
+import { AdminAuthorizationError } from '../authorization.js';
 import type { AdminSupabaseClient } from '../supabaseAdmin.js';
 import type { CrmCustomerFacts, CrmStore } from './crmService.js';
 
@@ -422,46 +425,79 @@ async function directoryOrders(
   return grouped;
 }
 
-function directoryEntry(
-  customer: CustomerRow,
-  orders: readonly CustomerOrderEntry[],
-): CustomerDirectoryEntry {
-  return {
-    id: customer.id,
-    displayName: customer.display_name,
-    normalizedPhone: customer.normalized_phone,
-    orderCount: orders.length,
-    completedOrderValueMinor: safeInteger(
-      orders.reduce((sum, row) => sum + (row.status === 'DONE' ? row.totalMinor : 0), 0),
-    ),
-    lastOrderAt: orders[0]?.createdAt ?? null,
-  };
-}
-
+const directoryEntrySchema = z.object({
+  id: z.string().uuid(),
+  displayName: z.string().nullable(),
+  normalizedPhone: z.string(),
+  orderCount: z.number().int().safe().nonnegative(),
+  lifetimeSpendMinor: z.number().int().safe().nullable(),
+  lastOrderAt: z.string().nullable(),
+  lastOrderValueMinor: z.number().int().safe().nonnegative().nullable(),
+  lastOrderStatus: z.enum(['ACTIVE', 'DONE', 'CANCELLED', 'RETURNED']).nullable(),
+});
+const directoryResponseSchema = z.object({
+  ok: z.literal(true),
+  shopId: z.string().uuid(),
+  customers: z.array(directoryEntrySchema),
+  topCustomer: directoryEntrySchema.nullable(),
+  totalCustomers: z.number().int().safe().nonnegative(),
+  matchingCustomers: z.number().int().safe().nonnegative(),
+  canViewSpend: z.boolean(),
+});
 export async function readCustomerDirectory(
   client: AdminSupabaseClient,
-  input: { businessId: string; shopId: string; query: string },
-): Promise<CustomerDirectoryEntry[]> {
-  const links = await loadAllCustomerShopLinks(client, input.businessId, input.shopId);
-  const ids = [...new Set(links.map((link) => link.canonical_customer_id))];
-  if (!ids.length) return [];
-  const term = input.query
-    .trim()
-    .slice(0, 80)
-    .replace(/[,*().%]/g, '');
-  const customers = await loadCustomerSearchMatches(client, input.businessId, ids, term);
-  const selected = new Set(customers.map((customer) => customer.id));
-  const orders = await directoryOrders(
-    client,
-    input.shopId,
-    links.filter((link) => selected.has(link.canonical_customer_id)),
-  );
-  return customers.map((customer) => directoryEntry(customer, orders.get(customer.id) ?? []));
+  input: {
+    employeeId: string;
+    shopId: string;
+    query: string;
+    sort: CustomerSort;
+    limit: number;
+    offset: number;
+    customerId?: string;
+  },
+): Promise<CustomerDirectoryResult> {
+  const response = await client.rpc<unknown>('admin_customer_directory_v1', {
+    p_actor_employee_id: input.employeeId,
+    p_shop_id: input.shopId,
+    p_query: input.query,
+    p_sort: input.sort,
+    p_limit: input.limit,
+    p_offset: input.offset,
+    p_customer_id: input.customerId ?? null,
+  });
+  if (
+    response &&
+    typeof response === 'object' &&
+    'code' in response &&
+    response.code === 'permission_forbidden'
+  )
+    throw new AdminAuthorizationError('shop_forbidden');
+  const parsed = directoryResponseSchema.safeParse(response);
+  if (
+    !parsed.success ||
+    parsed.data.shopId !== input.shopId ||
+    parsed.data.matchingCustomers > parsed.data.totalCustomers ||
+    parsed.data.customers.length > input.limit ||
+    (!parsed.data.canViewSpend &&
+      (parsed.data.topCustomer !== null ||
+        parsed.data.customers.some(
+          (c) => c.lifetimeSpendMinor !== null || c.lastOrderValueMinor !== null,
+        )))
+  )
+    throw new Error('customer_directory_backend_contract_invalid');
+  const { customers, topCustomer, totalCustomers, matchingCustomers, canViewSpend } = parsed.data;
+  return { customers, topCustomer, totalCustomers, matchingCustomers, canViewSpend };
 }
 
 export async function readCustomerProfile(
   client: AdminSupabaseClient,
-  input: { businessId: string; shopId: string; customerId: string },
+  input: {
+    businessId: string;
+    employeeId: string;
+    shopId: string;
+    customerId: string;
+    includeOrders: boolean;
+  },
 ): Promise<CustomerProfile | null> {
   const links = await client.select<LinkRow[]>(
     'customer_shop_links',
@@ -474,20 +510,21 @@ export async function readCustomerProfile(
     }),
   );
   if (!links.length) return null;
-  const customers = await client.select<CustomerRow[]>(
-    'business_customers',
-    new URLSearchParams({
-      select: 'id,normalized_phone,display_name',
-      business_id: `eq.${input.businessId}`,
-      id: `eq.${input.customerId}`,
-      merged_into_customer_id: 'is.null',
-      limit: '1',
-    }),
-  );
-  const customer = customers[0];
-  if (!customer) return null;
+  const summary = await readCustomerDirectory(client, {
+    employeeId: input.employeeId,
+    shopId: input.shopId,
+    query: '',
+    sort: 'name',
+    limit: 1,
+    offset: 0,
+    customerId: input.customerId,
+  });
+  const customer = summary.customers[0];
+  if (!customer || customer.id !== input.customerId) return null;
   const [grouped, addresses] = await Promise.all([
-    directoryOrders(client, input.shopId, links),
+    input.includeOrders
+      ? directoryOrders(client, input.shopId, links)
+      : Promise.resolve(new Map<string, CustomerOrderEntry[]>()),
     client.select<AddressRow[]>(
       'customer_addresses',
       new URLSearchParams({
@@ -501,7 +538,7 @@ export async function readCustomerProfile(
   ]);
   const orders = grouped.get(customer.id) ?? [];
   return {
-    ...directoryEntry(customer, orders),
+    ...customer,
     addresses: addresses.map((address) => ({ id: address.id, address: address.address_text })),
     orders,
   };

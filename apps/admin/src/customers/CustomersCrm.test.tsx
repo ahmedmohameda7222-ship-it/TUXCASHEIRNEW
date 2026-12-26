@@ -8,8 +8,10 @@ const customer: CustomerProfile = {
   displayName: 'Mona',
   normalizedPhone: '+201012345678',
   orderCount: 1,
-  completedOrderValueMinor: 150000,
+  lifetimeSpendMinor: 150000,
   lastOrderAt: '2026-12-26T12:00:00Z',
+  lastOrderValueMinor: 150000,
+  lastOrderStatus: 'DONE',
   addresses: [{ id: 'address-id', address: 'Road 9, Maadi' }],
   orders: [
     {

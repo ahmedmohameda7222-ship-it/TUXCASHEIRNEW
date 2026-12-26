@@ -309,3 +309,41 @@
     padding: 12px;
   }
 }
+.admin-customers-workspace {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.admin-customers-workspace > .admin-metric-strip {
+  margin: 0;
+}
+.admin-customer-top {
+  display: grid;
+  gap: 4px;
+}
+.admin-customer-top small {
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.admin-customer-row__last {
+  display: grid;
+  gap: 4px;
+}
+.admin-customer-row__last strong {
+  font-weight: 550;
+  color: var(--tux-text-primary);
+}
+.admin-customer-row__last small {
+  color: var(--tux-text-secondary);
+}
+
+.admin-customer-row__last-label {
+  display: none;
+}
+@container (max-width:520px) {
+  .admin-customer-row__last-label {
+    display: inline;
+  }
+}

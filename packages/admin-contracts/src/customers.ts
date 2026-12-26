@@ -27,14 +27,26 @@ export type AdminCustomerMergeResult =
       code: string;
     };
 
-/** Current shop only. Completed-order value is gross order total, not a financial net-revenue metric. */
+/** Current shop only. Lifetime spend is recognized allocated payments minus POSTED refunds. */
 export type CustomerDirectoryEntry = {
   id: string;
   displayName: string | null;
   normalizedPhone: string;
   orderCount: number;
-  completedOrderValueMinor: number;
+  lifetimeSpendMinor: number | null;
+  lastOrderValueMinor: number | null;
+  lastOrderStatus: AdminOrderStatus | null;
   lastOrderAt: string | null;
+};
+
+export type CustomerSort = 'name' | 'spend' | 'orders' | 'recent';
+
+export type CustomerDirectoryResult = {
+  customers: readonly CustomerDirectoryEntry[];
+  topCustomer: CustomerDirectoryEntry | null;
+  totalCustomers: number;
+  matchingCustomers: number;
+  canViewSpend: boolean;
 };
 
 export type CustomerOrderEntry = {

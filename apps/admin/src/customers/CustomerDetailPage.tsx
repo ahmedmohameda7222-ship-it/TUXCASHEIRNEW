@@ -3,13 +3,8 @@ import { useState } from 'react';
 import { Link } from 'wouter';
 import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
 import { detailPath } from '../components/layout/detailRoute';
+import { moneyFromMinor as money } from './CustomerDirectory';
 
-export function money(minor: number): string {
-  if (!Number.isSafeInteger(minor)) return 'Unavailable';
-  const value = BigInt(minor),
-    abs = value < 0n ? -value : value;
-  return `EGP ${value < 0n ? '-' : ''}${new Intl.NumberFormat('en-EG').format(abs / 100n)}.${String(abs % 100n).padStart(2, '0')}`;
-}
 function date(value: string | null): string {
   if (!value) return '—';
   const parsed = new Date(value);
@@ -50,7 +45,8 @@ export function CustomerDetailPage({
           <h2>{customer.displayName ?? 'Unnamed customer'}</h2>
           <a href={`tel:${customer.normalizedPhone}`}>{customer.normalizedPhone}</a>
           <p className="admin-customer-muted admin-customer-last-order">
-            Last order: {date(customer.lastOrderAt)}
+            {customer.orderCount} {customer.orderCount === 1 ? 'order' : 'orders'} · Last order:{' '}
+            {date(customer.lastOrderAt)}
           </p>
         </div>
         {canMerge ? (
@@ -63,11 +59,17 @@ export function CustomerDetailPage({
         compact
         label="Customer summary"
         metrics={[
-          { id: 'orders', label: 'Orders', value: customer.orderCount },
           {
             id: 'value',
-            label: 'Completed order value',
-            value: money(customer.completedOrderValueMinor),
+            label: 'Lifetime spend',
+            value: money(customer.lifetimeSpendMinor),
+          },
+          {
+            id: 'last-value',
+            label: 'Last order value',
+            value:
+              customer.lastOrderValueMinor === null ? '—' : money(customer.lastOrderValueMinor),
+            ...(customer.lastOrderStatus ? { hint: statusLabel[customer.lastOrderStatus] } : {}),
           },
         ]}
       />

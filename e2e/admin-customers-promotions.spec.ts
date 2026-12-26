@@ -13,6 +13,7 @@ const session = {
       'customers.view',
       'customers.merge',
       'orders.view',
+      'finance.view',
       'loyalty.manage',
       'promotions.manage',
     ],
@@ -26,8 +27,10 @@ const customer = {
   displayName: 'Mona Saleh',
   normalizedPhone: '+201012345678',
   orderCount: 2,
-  completedOrderValueMinor: 42500,
+  lifetimeSpendMinor: 42500,
   lastOrderAt: '2026-12-26T12:00:00Z',
+  lastOrderValueMinor: 42500,
+  lastOrderStatus: 'DONE',
 };
 const other = {
   ...customer,
@@ -35,8 +38,10 @@ const other = {
   displayName: 'Nour Hassan',
   normalizedPhone: '+201099999999',
   orderCount: 0,
-  completedOrderValueMinor: 0,
+  lifetimeSpendMinor: 0,
   lastOrderAt: null,
+  lastOrderValueMinor: null,
+  lastOrderStatus: null,
 };
 const detail = {
   ...customer,
@@ -124,11 +129,23 @@ async function mock(
       : url.searchParams.get('shopId') === otherShopId
         ? [{ ...other, displayName: 'Other shop customer' }]
         : [customer, other];
+    const matches = rows.filter((c) =>
+      `${c.displayName} ${c.normalizedPhone}`.toLowerCase().includes(search),
+    );
+    const sorted =
+      url.searchParams.get('sort') === 'spend'
+        ? [...matches].sort((a, b) => b.lifetimeSpendMinor - a.lifetimeSpendMinor)
+        : [...matches].sort((a, b) => a.displayName.localeCompare(b.displayName));
     return route.fulfill({
       json: {
-        customers: rows.filter((c) =>
-          `${c.displayName} ${c.normalizedPhone}`.toLowerCase().includes(search),
+        customers: sorted.slice(
+          Number(url.searchParams.get('offset') ?? 0),
+          Number(url.searchParams.get('offset') ?? 0) + Number(url.searchParams.get('limit') ?? 10),
         ),
+        topCustomer: opts.restricted ? null : (rows.find((c) => c.lifetimeSpendMinor > 0) ?? null),
+        totalCustomers: rows.length,
+        matchingCustomers: matches.length,
+        canViewSpend: !opts.restricted,
       },
     });
   });
@@ -169,22 +186,22 @@ test('legacy CRM settings link returns to customer directory without CRM request
   const { calls } = await mock(page);
   await page.goto('/customers/settings');
   await expect(page).toHaveURL(/\/customers$/);
-  await expect(page.getByText('Mona Saleh')).toBeVisible();
+  await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toBeVisible();
   expect(calls).toEqual(['directory']);
 });
 test('search is debounced and shop change clears stale records', async ({ page }) => {
   await mock(page, { twoShops: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/customers');
-  await expect(page.getByText('Mona Saleh')).toBeVisible();
+  await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toBeVisible();
   await page.getByRole('searchbox', { name: 'Search customers' }).fill('Nour');
-  await expect(page.getByText('Mona Saleh')).toHaveCount(0);
+  await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toHaveCount(0);
   await expect(page.getByText('Nour Hassan')).toBeVisible();
   await page.getByRole('searchbox', { name: 'Search customers' }).clear();
-  await expect(page.getByText('Mona Saleh')).toBeVisible();
+  await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toBeVisible();
   await page.locator('.shop-switcher select').selectOption(otherShopId);
   await expect(page.getByText('Other shop customer')).toBeVisible();
-  await expect(page.getByText('Mona Saleh')).toHaveCount(0);
+  await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toHaveCount(0);
 });
 test('restricted customer reader cannot merge or drill into protected order history', async ({
   page,
@@ -222,12 +239,62 @@ test('empty directory has no fake customers', async ({ page }) => {
   await mock(page, { empty: true });
   await page.goto('/customers');
   await expect(page.getByText('No matching customers')).toBeVisible();
-  await expect(page.getByText('0 loaded customers')).toBeVisible();
+  await expect(page.getByText('0 customers')).toBeVisible();
 });
 test('failed directory offers working retry', async ({ page }) => {
   await mock(page, { fail: true });
   await page.goto('/customers');
   await expect(page.getByText('Customers could not be loaded')).toBeVisible({ timeout: 15000 });
   await page.getByRole('button', { name: 'Retry' }).click();
-  await expect(page.getByText('Mona Saleh')).toBeVisible();
+  await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toBeVisible();
+});
+
+test('global top spender stays actionable during search and lifetime sort goes to server', async ({
+  page,
+}) => {
+  await mock(page);
+  const captured: URL[] = [];
+  await page.route('**/api/admin/customers**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('view') !== 'directory') {
+      await route.fallback();
+      return;
+    }
+    captured.push(url);
+    const rich = {
+      ...other,
+      orderCount: 4,
+      lifetimeSpendMinor: 100000,
+      lastOrderAt: '2026-12-24T11:00:00Z',
+      lastOrderValueMinor: 40000,
+      lastOrderStatus: 'DONE',
+    };
+    const q = url.searchParams.get('q') ?? '';
+    const customers = q
+      ? [customer]
+      : url.searchParams.get('sort') === 'spend'
+        ? [rich, customer]
+        : [customer, rich];
+    await route.fulfill({
+      json: {
+        customers,
+        topCustomer: rich,
+        totalCustomers: 2,
+        matchingCustomers: customers.length,
+        canViewSpend: true,
+      },
+    });
+  });
+  await page.goto('/customers');
+  const insights = page.getByLabel('Customer insights');
+  await expect(insights).toContainText('Nour Hassan');
+  await expect(insights).toContainText('EGP 1,000.00');
+  await page.getByRole('combobox', { name: 'Sort customers' }).selectOption('spend');
+  await expect(page.locator('.admin-customer-row').first()).toContainText('Nour Hassan');
+  expect(captured.some((u) => u.searchParams.get('sort') === 'spend')).toBe(true);
+  await page.getByRole('searchbox', { name: 'Search customers' }).fill('Mona');
+  await expect(page.locator('.admin-customer-row')).toHaveCount(1);
+  await expect(insights).toContainText('Nour Hassan');
+  await page.getByRole('button', { name: 'Top spender' }).click();
+  await expect(page).toHaveURL(new RegExp(`/customers/${otherId}$`));
 });

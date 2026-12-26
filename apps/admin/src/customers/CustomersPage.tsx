@@ -1,5 +1,7 @@
 import type {
   CustomerDirectoryEntry,
+  CustomerDirectoryResult,
+  CustomerSort,
   CustomerProfile,
   AdminCustomerMergeResult,
 } from '@tux/admin-contracts';
@@ -40,6 +42,8 @@ export function CustomersPage() {
   useEffect(() => {
     if (location === '/customers/settings') navigate('/customers', { replace: true });
   }, [location, navigate]);
+  const [sort, setSort] = useState<CustomerSort>('name');
+  const [page, setPage] = useState(0);
   const [query, setQuery] = useState(''),
     [mergeOpen, setMergeOpen] = useState(false),
     [mergeSearch, setMergeSearch] = useState('');
@@ -47,6 +51,8 @@ export function CustomersPage() {
     mergeQuery = useDebouncedQuery(mergeSearch);
   useEffect(() => {
     setQuery('');
+    setPage(0);
+    setSort('name');
     setMergeOpen(false);
     setMergeSearch('');
   }, [shopId]);
@@ -55,14 +61,14 @@ export function CustomersPage() {
       ? `${session.state.session.principal.businessId}:${session.state.session.principal.employeeId}`
       : 'unauthenticated';
   const commandIds = useMemo(() => createRetainedCommandIds(namespace), [namespace]);
-  const directory = (term: string) =>
-    adminFetch<{ customers: CustomerDirectoryEntry[] }>(
-      `/api/admin/customers?shopId=${encodeURIComponent(shopId!)}&view=directory&q=${encodeURIComponent(term)}`,
+  const directory = (term: string, sortValue: CustomerSort, offset: number, limit: number) =>
+    adminFetch<CustomerDirectoryResult>(
+      `/api/admin/customers?shopId=${encodeURIComponent(shopId!)}&view=directory&q=${encodeURIComponent(term)}&sort=${sortValue}&offset=${offset}&limit=${limit}`,
     );
   const list = useQuery({
-    queryKey: ['admin', 'customers', shopId, 'directory', search],
+    queryKey: ['admin', 'customers', shopId, 'directory', search, sort, page],
     enabled: Boolean(shopId),
-    queryFn: () => directory(search),
+    queryFn: () => directory(search, sort, page * 10, 10),
   });
   const profile = useQuery({
     queryKey: ['admin', 'customers', shopId, 'profile', selectedId],
@@ -76,7 +82,7 @@ export function CustomersPage() {
   const candidates = useQuery({
     queryKey: ['admin', 'customers', shopId, 'merge-candidates', mergeQuery],
     enabled: Boolean(shopId && selectedId && canMerge && mergeOpen),
-    queryFn: () => directory(mergeQuery),
+    queryFn: () => directory(mergeQuery, 'name', 0, 50),
   });
   const merge = useMutation({
     mutationFn: async (candidate: CustomerDirectoryEntry) => {
@@ -98,6 +104,7 @@ export function CustomersPage() {
       return result;
     },
     onSuccess: async () => {
+      setPage(0);
       setMergeOpen(false);
       setMergeSearch('');
       await client.invalidateQueries({ queryKey: ['admin', 'customers', shopId] });
@@ -128,7 +135,11 @@ export function CustomersPage() {
         list={
           <CustomerDirectory
             key={shopId}
-            customers={customers}
+            result={list.data}
+            sort={sort}
+            page={page}
+            onSortChange={setSort}
+            onPageChange={setPage}
             selectedId={selectedId}
             query={query}
             onQueryChange={setQuery}

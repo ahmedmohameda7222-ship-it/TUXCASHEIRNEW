@@ -4,8 +4,8 @@ import { useMemo, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { AdminDialog } from '../components/overlay/AdminDialog';
 
-function money(minor: number): string {
-  if (!Number.isSafeInteger(minor)) return 'Unavailable';
+function money(minor: number | null): string {
+  if (minor === null || !Number.isSafeInteger(minor)) return 'Unavailable';
   const cents = BigInt(minor);
   const abs = cents < 0n ? -cents : cents;
   const pounds = abs / 100n;
@@ -20,7 +20,7 @@ function CustomerSnapshot({
   label: string;
   customer: Pick<
     CustomerDirectoryEntry,
-    'displayName' | 'normalizedPhone' | 'orderCount' | 'completedOrderValueMinor' | 'lastOrderAt'
+    'displayName' | 'normalizedPhone' | 'orderCount' | 'lifetimeSpendMinor' | 'lastOrderAt'
   >;
 }) {
   return (
@@ -31,8 +31,8 @@ function CustomerSnapshot({
       <dl>
         <dt>Orders</dt>
         <dd>{customer.orderCount}</dd>
-        <dt>Completed order value</dt>
-        <dd>{money(customer.completedOrderValueMinor)}</dd>
+        <dt>Lifetime spend</dt>
+        <dd>{money(customer.lifetimeSpendMinor)}</dd>
         <dt>Last order</dt>
         <dd>
           {customer.lastOrderAt

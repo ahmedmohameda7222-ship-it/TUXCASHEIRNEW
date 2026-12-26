@@ -200,14 +200,22 @@ for (const sample of samples) {
                   normalizedPhone: '+201012345678',
                   displayName: 'Mona VIP',
                   orderCount: 2,
-                  completedOrderValueMinor: 5000,
+                  lifetimeSpendMinor: 5000,
+                  lastOrderValueMinor: null,
+                  lastOrderStatus: null,
                   lastOrderAt: null,
                   addresses: [],
                   orders: [],
                 },
               }
             : view === 'directory'
-              ? { customers: [] }
+              ? {
+                  customers: [],
+                  topCustomer: null,
+                  totalCustomers: 0,
+                  matchingCustomers: 0,
+                  canViewSpend: true,
+                }
               : view === 'loyalty-program'
                 ? { program: null }
                 : { reasons: [] };

@@ -1,29 +1,50 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AdminSupabaseClient } from '../supabaseAdmin.js';
 import { readCustomerDirectory, readCustomerProfile } from './crmStore.js';
-
-const businessId = '10000000-0000-4000-8000-000000000001';
-const shopId = '20000000-0000-4000-8000-000000000001';
-const customerId = '30000000-0000-4000-8000-000000000001';
-const contactId = '40000000-0000-4000-8000-000000000001';
-const orderId = '50000000-0000-4000-8000-000000000001';
-const identity = { id: customerId, display_name: 'Mona', normalized_phone: '+201012345678' };
-const link = {
-  shop_id: shopId,
-  canonical_customer_id: customerId,
-  legacy_customer_contact_id: contactId,
+const businessId = '10000000-0000-4000-8000-000000000001',
+  shopId = '20000000-0000-4000-8000-000000000001',
+  customerId = '30000000-0000-4000-8000-000000000001',
+  contactId = '40000000-0000-4000-8000-000000000001',
+  orderId = '50000000-0000-4000-8000-000000000001',
+  employeeId = '60000000-0000-4000-8000-000000000001';
+const customer = {
+  id: customerId,
+  displayName: 'Mona',
+  normalizedPhone: '+201012345678',
+  orderCount: 1,
+  lifetimeSpendMinor: 10500,
+  lastOrderAt: '2026-12-26T12:00:00Z',
+  lastOrderValueMinor: 12500,
+  lastOrderStatus: 'DONE',
+};
+const result = {
+  ok: true,
+  shopId,
+  customers: [customer],
+  topCustomer: customer,
+  totalCustomers: 20,
+  matchingCustomers: 1,
+  canViewSpend: true,
 };
 function fixture(linked = true) {
-  const select = vi.fn(async (table: string, query: URLSearchParams) => {
+  const rpc = vi.fn(async () => result);
+  const select = vi.fn(async (table: string, q: URLSearchParams) => {
     if (table === 'customer_shop_links') {
-      expect(query.get('business_id')).toBe(`eq.${businessId}`);
-      expect(query.get('shop_id')).toBe(`eq.${shopId}`);
-      return linked ? [link] : [];
+      expect(q.get('business_id')).toBe(`eq.${businessId}`);
+      expect(q.get('shop_id')).toBe(`eq.${shopId}`);
+      return linked
+        ? [
+            {
+              shop_id: shopId,
+              canonical_customer_id: customerId,
+              legacy_customer_contact_id: contactId,
+            },
+          ]
+        : [];
     }
-    if (table === 'business_customers') return [identity];
     if (table === 'orders') {
-      expect(query.get('shop_id')).toBe(`eq.${shopId}`);
-      expect(query.get('customer_contact_id')).toBe(`in.(${contactId})`);
+      expect(q.get('shop_id')).toBe(`eq.${shopId}`);
+      expect(q.get('customer_contact_id')).toBe(`in.(${contactId})`);
       return [
         {
           id: orderId,
@@ -34,55 +55,85 @@ function fixture(linked = true) {
           created_at: '2026-12-26T12:00:00Z',
           order_type_label_snapshot: 'Delivery',
         },
-        {
-          id: '50000000-0000-4000-8000-000000000002',
-          customer_contact_id: contactId,
-          display_order_no: 11,
-          status: 'CANCELLED',
-          total_minor: 9000,
-          created_at: '2026-12-25T12:00:00Z',
-          order_type_label_snapshot: 'Delivery',
-        },
       ];
     }
-    if (table === 'customer_addresses') {
-      expect(query.get('business_id')).toBe(`eq.${businessId}`);
-      expect(query.get('canonical_customer_id')).toBe(`eq.${customerId}`);
-      expect(query.get('or')).toContain(`shop_id.eq.${shopId}`);
-      return [];
-    }
-    throw new Error(`Unexpected CRM fetch ${table}`);
+    if (table === 'customer_addresses') return [];
+    throw new Error(table);
   });
-  return { select, client: { select } as unknown as AdminSupabaseClient };
+  return { rpc, select, client: { rpc, select } as unknown as AdminSupabaseClient };
 }
-describe('lean customer directory', () => {
-  it('reads shop-scoped order facts without loyalty, segments or per-customer CRM fetches', async () => {
-    const { client, select } = fixture();
-    const result = await readCustomerDirectory(client, { businessId, shopId, query: '' });
-    expect(result).toEqual([
-      {
-        id: customerId,
-        displayName: 'Mona',
-        normalizedPhone: '+201012345678',
-        orderCount: 2,
-        completedOrderValueMinor: 12500,
-        lastOrderAt: '2026-12-26T12:00:00Z',
-      },
-    ]);
-    expect(select).toHaveBeenCalledTimes(3);
+describe('authoritative customer directory', () => {
+  it('forwards global sort, search and pagination to one scoped rpc', async () => {
+    const { client, rpc, select } = fixture();
+    const r = await readCustomerDirectory(client, {
+      employeeId,
+      shopId,
+      query: 'Mona',
+      sort: 'spend',
+      limit: 10,
+      offset: 10,
+    });
+    expect(r.topCustomer).toEqual(customer);
+    expect(r.totalCustomers).toBe(20);
+    expect(rpc).toHaveBeenCalledWith('admin_customer_directory_v1', {
+      p_actor_employee_id: employeeId,
+      p_shop_id: shopId,
+      p_query: 'Mona',
+      p_sort: 'spend',
+      p_limit: 10,
+      p_offset: 10,
+      p_customer_id: null,
+    });
+    expect(select).not.toHaveBeenCalled();
   });
-  it('returns actual linked order IDs and never reads an unlinked profile', async () => {
-    const { client } = fixture();
-    const result = await readCustomerProfile(client, { businessId, shopId, customerId });
-    expect(result?.orders.map((row) => [row.id, row.status])).toEqual([
-      [orderId, 'DONE'],
-      ['50000000-0000-4000-8000-000000000002', 'CANCELLED'],
-    ]);
-    expect(result?.completedOrderValueMinor).toBe(12500);
+  it('uses actual order IDs, skips order read for restricted users and denies unlinked profile', async () => {
+    const { client, select } = fixture();
+    const profile = await readCustomerProfile(client, {
+      businessId,
+      employeeId,
+      shopId,
+      customerId,
+      includeOrders: true,
+    });
+    expect(profile?.orders.map((row) => row.id)).toEqual([orderId]);
+    expect(profile?.lifetimeSpendMinor).toBe(10500);
+    select.mockClear();
+    expect(
+      (
+        await readCustomerProfile(client, {
+          businessId,
+          employeeId,
+          shopId,
+          customerId,
+          includeOrders: false,
+        })
+      )?.orders,
+    ).toEqual([]);
+    expect(select.mock.calls.some((call) => call[0] === 'orders')).toBe(false);
     const unlinked = fixture(false);
     expect(
-      await readCustomerProfile(unlinked.client, { businessId, shopId, customerId }),
+      await readCustomerProfile(unlinked.client, {
+        businessId,
+        employeeId,
+        shopId,
+        customerId,
+        includeOrders: true,
+      }),
     ).toBeNull();
-    expect(unlinked.select).toHaveBeenCalledTimes(1);
+    expect(unlinked.rpc).not.toHaveBeenCalled();
+  });
+  it('fails closed on a crossed shop response', async () => {
+    const { client, rpc } = fixture();
+    rpc.mockResolvedValueOnce({ ...result, shopId: '20000000-0000-4000-8000-000000000002' });
+    await expect(
+      readCustomerDirectory(client, {
+        employeeId,
+        shopId,
+        query: '',
+        sort: 'name',
+        limit: 10,
+        offset: 0,
+      }),
+    ).rejects.toThrow('customer_directory_backend_contract_invalid');
   });
 });
