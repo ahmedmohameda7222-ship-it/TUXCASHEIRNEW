@@ -326,8 +326,12 @@ test('Owners list visible, only own profile changes PIN, employees not repeated'
   await expect(page.getByText('Karim', { exact: true })).toBeVisible();
   if (process.env['STAFF_SCREENSHOTS'])
     await page.screenshot({ path: '/tmp/tux-staff-owners-390.png', fullPage: true });
-  await expect(page.getByRole('button', { name: 'My profile' })).toHaveCount(1);
+  // The approved profile moved from Staff into the single top-right account menu.
+  await expect(page.getByRole('button', { name: 'My profile' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Reset employee PIN' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'User menu' }).click();
+  await expect(page.getByRole('button', { name: 'My profile' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
   await page.getByRole('button', { name: 'My profile' }).click();
   const d = page.getByRole('dialog', { name: 'My profile' });
   await expect(d.getByLabel('Current PIN')).toHaveCount(0);
