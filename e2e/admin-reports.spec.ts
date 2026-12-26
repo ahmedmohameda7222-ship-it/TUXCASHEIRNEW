@@ -533,3 +533,54 @@ test('owner can review trusted order average and export orders from Reports, not
   await expect(csv).toHaveAttribute('href', /view=export/);
   await expect(csv).toHaveAttribute('href', /shopId=/);
 });
+
+test('authorized Reports loads inventory variance only on demand', async ({ page }) => {
+  await mockReports(page);
+  await page.route('**/api/admin/session', async (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        ...session,
+        principal: {
+          ...session.principal,
+          permissions: [...session.principal.permissions, 'inventory.view', 'finance.view'],
+        },
+      },
+    }),
+  );
+  const reads: string[] = [];
+  await page.route('**/api/admin/inventory**', async (route) => {
+    reads.push(new URL(route.request().url()).searchParams.get('view') ?? '');
+    await route.fulfill({
+      status: 200,
+      json: {
+        periodLabel: 'Last 30 days',
+        reorderSuggestions: [],
+        variances: [
+          {
+            inventoryItemId: 'ingredient-a',
+            itemName: 'Garlic Sauce',
+            unitLabel: 'g',
+            actualUsageMicros: 40_000_000,
+            theoreticalUsageMicros: 30_000_000,
+            varianceMicros: 10_000_000,
+            variancePercent: 33.3,
+          },
+        ],
+        marginAlerts: [],
+      },
+    });
+  });
+  await page.goto('/reports');
+  await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
+  expect(reads).toHaveLength(0);
+  await page
+    .getByRole('navigation', { name: 'Quick reports' })
+    .getByRole('button', { name: 'Inventory', exact: true })
+    .click();
+  expect(reads).toHaveLength(0);
+  await page.getByRole('button', { name: 'Inventory variance & margins' }).click();
+  await expect(page.getByRole('heading', { name: 'Inventory variance & margins' })).toBeVisible();
+  await expect(page.getByText('Garlic Sauce', { exact: true })).toBeVisible();
+  expect(reads).toEqual(['variance']);
+});

@@ -336,6 +336,8 @@ describe('Operations order inventory lifecycle', () => {
       if (placed.ok) return;
       expect(placed.error.code).toBe('CONFLICT_ERROR');
       expect(placed.error.message).toMatch(/insufficient available stock/i);
+      expect(placed.error.message).not.toContain(INVENTORY_ITEM_ID);
+      expect(placed.error.message).toContain('Beef');
 
       const balance = await test.database.transaction((transaction) =>
         transaction.inventory.getBalance(INVENTORY_ITEM_ID),

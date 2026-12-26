@@ -13,7 +13,11 @@ import {
   parseWhatsAppSendLocationInput,
   parseWhatsAppSendMediaInput,
 } from '../whatsappBoundary';
-import { assertBulkStockBoardResult, assertBulkStockMutationResult } from './bulkStockResult';
+import {
+  assertBulkStockBoardResult,
+  assertBulkStockMutationResult,
+  assertStockAlertsResult,
+} from './bulkStockResult';
 import {
   assertEndDayCloseResult,
   assertEndDayDiscardResult,
@@ -82,6 +86,7 @@ const IPC_EXPENSES_CREATE = 'tux:expenses:create';
 const IPC_EXPENSES_EDIT = 'tux:expenses:edit';
 const IPC_EXPENSES_DELETE = 'tux:expenses:delete';
 const IPC_BULK_LOAD = 'tux:bulk-stock:load';
+const IPC_STOCK_ALERTS = 'tux:bulk-stock:alerts';
 const IPC_BULK_FINISH_ONE = 'tux:bulk-stock:finish-one';
 const IPC_BULK_ADD = 'tux:bulk-stock:add';
 const IPC_BULK_UNDO = 'tux:bulk-stock:undo';
@@ -297,6 +302,8 @@ const api: TuxDesktopApi = Object.freeze({
   bulkStock: Object.freeze({
     loadBoard: async () =>
       assertBulkStockBoardResult((await ipcRenderer.invoke(IPC_BULK_LOAD)) as unknown),
+    loadStockAlerts: async () =>
+      assertStockAlertsResult((await ipcRenderer.invoke(IPC_STOCK_ALERTS)) as unknown),
     finishOne: async (input: Parameters<TuxDesktopApi['bulkStock']['finishOne']>[0]) =>
       assertBulkStockMutationResult(
         (await ipcRenderer.invoke(IPC_BULK_FINISH_ONE, input)) as unknown,

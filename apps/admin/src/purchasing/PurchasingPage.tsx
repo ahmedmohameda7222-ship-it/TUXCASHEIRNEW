@@ -1,4 +1,5 @@
 import './purchasing.css';
+import '../inventory/inventory.css';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
@@ -9,6 +10,9 @@ import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDet
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminTabs } from '../components/navigation/AdminTabs';
 import { useShopScope } from '../shops/ShopScopeProvider';
+import { ReorderSuggestionsPage } from '../inventory/ReorderSuggestionsPage';
+import { useInventory } from '../inventory/useInventory';
+import { PurchaseInventoryItemEditor } from './PurchaseInventoryItemEditor';
 import { PurchaseOrderPage } from './PurchaseOrderPage';
 import { PurchaseOrdersPage } from './PurchaseOrdersPage';
 import { ReceivePurchasePage } from './ReceivePurchasePage';
@@ -17,7 +21,7 @@ import { usePurchasing } from './usePurchasing';
 import { purchaseHistoryKey, usePurchaseHistory } from './usePurchaseHistory';
 
 type ActionMode = 'receive' | 'return' | null;
-type PurchasingSection = 'orders' | 'suppliers';
+type PurchasingSection = 'orders' | 'suppliers' | 'reorder';
 
 function latestMutationError(
   mutations: readonly { error: unknown; submittedAt: number }[],
@@ -68,6 +72,12 @@ export function PurchasingPage() {
   );
   const [action, setAction] = useState<ActionMode>(null);
   const [section, setSection] = useState<PurchasingSection>('orders');
+  const canViewInventory = principal.permissions.includes('inventory.view');
+  const reorder = useInventory(shopId, null, {
+    directory: false,
+    stocktake: false,
+    intelligence: canViewInventory && section === 'reorder' ? 'reorder' : false,
+  });
 
   const selected = useMemo(
     () => workspace?.purchaseOrders.find((order) => order.id === selectedId) ?? null,
@@ -163,13 +173,11 @@ export function PurchasingPage() {
       ) : null}
       <ResponsiveMasterDetail
         className={
-          section === 'suppliers'
-            ? 'admin-purchasing-master is-suppliers'
-            : 'admin-purchasing-master'
+          section !== 'orders' ? 'admin-purchasing-master is-suppliers' : 'admin-purchasing-master'
         }
         listLabel="Purchasing"
         detailLabel="Purchase order detail"
-        detailActive={selectedId !== null}
+        detailActive={section === 'orders' && selectedId !== null}
         backHref="/purchasing"
         list={
           <AdminTabs<PurchasingSection>
@@ -177,7 +185,7 @@ export function PurchasingPage() {
             value={section}
             onChange={(nextSection) => {
               setSection(nextSection);
-              if (nextSection === 'suppliers') {
+              if (nextSection !== 'orders') {
                 navigate('/purchasing');
                 setAction(null);
               }
@@ -194,6 +202,22 @@ export function PurchasingPage() {
                     selectedId={selectedId}
                     canManage={canManage}
                     pending={purchasing.createPurchaseOrder.isPending}
+                    {...(canManage && principal.permissions.includes('inventory.view')
+                      ? {
+                          renderAddItem: (
+                            onUse: (id: string, baseUnit: string) => void,
+                            onBack: () => void,
+                          ) => (
+                            <PurchaseInventoryItemEditor
+                              shopId={shopId}
+                              onUse={onUse}
+                              onBack={onBack}
+                              purchasingItems={workspace.inventoryItems}
+                              onRefreshPurchasing={() => void purchasing.workspace.refetch()}
+                            />
+                          ),
+                        }
+                      : {})}
                     onSelect={(id) => {
                       navigate(detailPath('/purchasing', id));
                       setAction(null);
@@ -229,6 +253,47 @@ export function PurchasingPage() {
                   />
                 ),
               },
+              ...(canViewInventory
+                ? [
+                    {
+                      id: 'reorder' as const,
+                      label: 'Reorder suggestions',
+                      content: reorder.intelligenceQuery.isLoading ? (
+                        <LoadingState title="Loading reorder suggestions" />
+                      ) : reorder.intelligenceQuery.isError || !reorder.intelligenceQuery.data ? (
+                        <ErrorState
+                          title="Reorder suggestions unavailable"
+                          action={
+                            <button
+                              type="button"
+                              className="admin-secondary-button"
+                              onClick={() => void reorder.intelligenceQuery.refetch()}
+                            >
+                              Retry
+                            </button>
+                          }
+                        />
+                      ) : (
+                        <>
+                          {reorder.updateReplenishment.isError ? (
+                            <p role="alert" className="admin-inline-error">
+                              {mutationErrorMessage(reorder.updateReplenishment.error)}
+                            </p>
+                          ) : null}
+                          <ReorderSuggestionsPage
+                            suggestions={reorder.intelligenceQuery.data.reorderSuggestions}
+                            canManage={canManage}
+                            saving={reorder.updateReplenishment.isPending}
+                            onBack={() => setSection('orders')}
+                            onSave={(inventoryItemId, input) =>
+                              reorder.updateReplenishment.mutate({ inventoryItemId, ...input })
+                            }
+                          />
+                        </>
+                      ),
+                    },
+                  ]
+                : []),
             ]}
           />
         }

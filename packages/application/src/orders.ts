@@ -806,12 +806,18 @@ export class OperationsOrdersService {
               throw new Error('The Current Operator is no longer valid for checkout.');
             }
 
+            const inventoryItems = new Map(
+              (await transaction.inventory.listItemsForShop(context.shopId)).map((item) => [
+                item.id,
+                item,
+              ]),
+            );
             for (const [itemId, requiredMicros] of inventoryUsage) {
               if (requiredMicros === 0) continue;
               const balance = await transaction.inventory.getBalance(itemId);
               if (balance.availableMicros < requiredMicros) {
                 throw new DomainInvariantError(
-                  `Insufficient available stock for inventory item ${itemId}.`,
+                  `Insufficient available stock for ${inventoryItems.get(itemId)?.name ?? 'a required ingredient'}. Review stock or remove the affected item from this order.`,
                 );
               }
             }

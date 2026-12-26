@@ -5,7 +5,7 @@ import {
   verifyTargetedVisualLayout,
 } from './premiumVisualEvidence';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import type { AdminSupplier } from '@tux/admin-contracts';
+import type { AdminSupplier, AdminPurchasingInventoryItem } from '@tux/admin-contracts';
 import { ADMIN_CORE_VIEWPORTS } from './adminViewports';
 
 const shopId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -42,6 +42,7 @@ async function mockPurchasing(
     supplierCreateResponseLossOnce?: boolean;
     noReference?: boolean;
     expectedCostMinor?: number;
+    extraInventoryItems?: () => AdminPurchasingInventoryItem[];
   } = {},
 ) {
   const commands: Command[] = [];
@@ -112,6 +113,7 @@ async function mockPurchasing(
               unitLabel: 'kg',
               purchaseUnits: [{ label: 'case', baseMicrosPerPurchaseUnit }],
             },
+            ...(options.extraInventoryItems?.() ?? []),
           ],
           purchaseOrders: [
             {
@@ -1106,3 +1108,137 @@ if (process.env['P04_P07_TARGETED_CAPTURE'] === '1') {
     }
   }
 }
+
+test('purchasing creates a canonical ingredient and packaging unit without losing purchase draft', async ({
+  page,
+}) => {
+  const newId = 'bbbbbbbb-bbbb-4bbb-8bbb-cccccccccccc';
+  const conversionId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  let created = false;
+  let converted = false;
+  const inventoryCommands: Record<string, unknown>[] = [];
+  const fixture = await mockPurchasing(page, {
+    extraInventoryItems: () =>
+      created
+        ? [
+            {
+              id: newId,
+              name: 'Garlic Sauce',
+              unitLabel: 'g',
+              purchaseUnits: [
+                { label: 'g', baseMicrosPerPurchaseUnit: 1_000_000 },
+                ...(converted
+                  ? [{ label: 'Bottle', baseMicrosPerPurchaseUnit: 1_000_000_000 }]
+                  : []),
+              ],
+            },
+          ]
+        : [],
+  });
+  await page.route('**/api/admin/inventory**', async (route) => {
+    if (route.request().method() === 'POST') {
+      const input = route.request().postDataJSON();
+      inventoryCommands.push(input);
+      if (input.type === 'item.create') created = true;
+      if (input.type === 'conversion.create') converted = true;
+      await route.fulfill({
+        status: 200,
+        json: {
+          ok: true,
+          code: 'ok',
+          entityId: input.type === 'item.create' ? newId : conversionId,
+        },
+      });
+    } else {
+      await route.fulfill({
+        status: 200,
+        json: {
+          shopId,
+          reasonCodes: [],
+          items: created
+            ? [
+                {
+                  id: newId,
+                  name: 'Garlic Sauce',
+                  unitLabel: 'g',
+                  trackingMode: 'RECIPE_TRACKED',
+                  active: true,
+                  definitionVersion: 1,
+                  lowStockThresholdMicros: 500_000_000,
+                  onHandMicros: 0,
+                  reservedMicros: 0,
+                  availableMicros: 0,
+                  weightedUnitCostMinor: 0,
+                  history: [],
+                  conversions: converted
+                    ? [
+                        {
+                          id: conversionId,
+                          inventoryItemId: newId,
+                          purchaseUnitLabel: 'Bottle',
+                          baseMicrosPerPurchaseUnit: 1_000_000_000,
+                          active: true,
+                          definitionVersion: 1,
+                        },
+                      ]
+                    : [],
+                },
+              ]
+            : [],
+        },
+      });
+    }
+  });
+  await page.goto('/purchasing');
+  await page.getByRole('button', { name: 'New purchase order' }).click();
+  const po = page.getByRole('dialog', { name: 'New purchase order' });
+  await po.getByLabel('Reference').fill('Sauce delivery');
+  await po.getByRole('button', { name: 'Add item', exact: true }).click();
+  await po.getByLabel('Item name').fill('Garlic Sauce');
+  await po.getByLabel('Base unit', { exact: true }).fill('g');
+  await po.getByLabel(/Low-stock limit/).fill('500');
+  await page.screenshot({ path: 'test-results/inventory-purchase-create-item.png' });
+  await po.getByRole('button', { name: 'Create inventory item' }).click();
+  await po.getByRole('button', { name: 'Add purchase unit' }).click();
+  await po.getByLabel('Purchase unit label').fill('Bottle');
+  await po.getByLabel('Base units per purchase unit').fill('1000');
+  await page.screenshot({ path: 'test-results/inventory-purchase-unit-conversion.png' });
+  await po.getByRole('button', { name: 'Save purchase unit' }).click();
+  await po.getByRole('button', { name: 'Use item' }).click();
+  await expect(po.getByLabel('Reference')).toHaveValue('Sauce delivery');
+  const selectedItemControl = po.getByRole('combobox', { name: 'Inventory item', exact: true });
+  await expect(selectedItemControl).toHaveValue(newId);
+  expect((await selectedItemControl.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+  await po.getByRole('combobox', { name: 'Purchase unit', exact: true }).selectOption('Bottle');
+  await po.getByLabel('Quantity (purchase units)').fill('3');
+  await po.getByLabel('Expected cost per purchase unit (EGP)').fill('100');
+  await page.screenshot({ path: 'test-results/inventory-purchase-canonical-line.png' });
+  await po.getByRole('button', { name: 'Create purchase order' }).click();
+  await expect.poll(() => fixture.commands.length).toBe(1);
+  expect(fixture.commands[0]).toMatchObject({
+    type: 'po.create',
+    reference: 'Sauce delivery',
+    lines: [
+      {
+        inventoryItemId: newId,
+        purchaseUnitLabel: 'Bottle',
+        orderedPurchaseUnitsMicros: 3_000_000,
+        expectedPurchaseUnitCostMinor: 10_000,
+      },
+    ],
+  });
+  expect(inventoryCommands).toMatchObject([
+    {
+      type: 'item.create',
+      payload: { name: 'Garlic Sauce', unitLabel: 'g', lowStockThresholdMicros: 500_000_000 },
+    },
+    {
+      type: 'conversion.create',
+      payload: {
+        inventoryItemId: newId,
+        purchaseUnitLabel: 'Bottle',
+        baseMicrosPerPurchaseUnit: 1_000_000_000,
+      },
+    },
+  ]);
+});

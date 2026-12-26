@@ -22,6 +22,7 @@ const ownerSession = {
     businessId: '55555555-5555-4555-8555-555555555555',
     role: 'OWNER',
     permissions: [
+      'purchasing.view',
       'inventory.view',
       'inventory.adjust',
       'inventory.stocktake',
@@ -67,6 +68,12 @@ async function mockInventory(
     });
   });
 
+  await page.route('**/api/admin/purchasing**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      json: { shopId, suppliers: [], inventoryItems: [], purchaseOrders: [] },
+    });
+  });
   await page.route('**/api/admin/inventory**', async (route: Route) => {
     const request = route.request();
     if (request.method() === 'GET') {
@@ -122,136 +129,139 @@ async function mockInventory(
         });
         return;
       }
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          shopId,
-          shops: [
-            { id: shopId, name: 'TUX Maadi' },
-            { id: otherShopId, name: 'TUX Zamalek' },
-          ],
-          items: [
-            {
-              id: itemId,
-              name: 'Beef',
-              unitLabel: 'kg',
-              trackingMode: 'RECIPE_TRACKED',
-              active: options.itemActive ?? true,
-              onHandMicros,
-              reservedMicros,
-              availableMicros: onHandMicros - reservedMicros,
-              weightedUnitCostMinor: 12000,
-              history: [],
-              ...(options.exactThresholdMicros === undefined
-                ? {}
-                : { lowStockThresholdMicros: options.exactThresholdMicros }),
-              ...(options.includePurchaseConversion
-                ? {
-                    definitionVersion: 7,
-                    conversions: [
-                      {
-                        id: '66666666-6666-4666-8666-666666666667',
-                        inventoryItemId: itemId,
-                        purchaseUnitLabel: 'case',
-                        baseMicrosPerPurchaseUnit: 12_000_000,
-                        active: true,
-                        definitionVersion: 3,
-                      },
-                    ],
-                  }
-                : {}),
-            },
-            ...(options.includeSecondTrackedItem
-              ? [
-                  {
-                    id: '99999999-9999-4999-8999-999999999998',
-                    name: 'Rice',
-                    unitLabel: 'g',
-                    trackingMode: 'RECIPE_TRACKED',
-                    active: true,
-                    definitionVersion: 1,
-                    onHandMicros: 1_000_000,
-                    reservedMicros: 0,
-                    availableMicros: 1_000_000,
-                    weightedUnitCostMinor: 0,
-                    history: [],
-                  },
-                ]
-              : []),
-            ...(options.includeAlphabeticalFirst
-              ? [
-                  {
-                    id: alphabeticalFirstItemId,
-                    name: 'Apple',
-                    unitLabel: 'kg',
-                    trackingMode: 'RECIPE_TRACKED',
-                    active: true,
-                    onHandMicros: 2_000_000,
-                    reservedMicros: 0,
-                    availableMicros: 2_000_000,
-                    weightedUnitCostMinor: 12000,
-                    history: [],
-                  },
-                ]
-              : []),
-          ],
-          reasonCodes: [
-            {
-              id: adjustmentReasonId,
-              key: 'COUNT_CORRECTION',
-              family: 'STOCK_ADJUSTMENT',
-              label: 'Count correction',
-            },
-            {
-              id: wasteReasonId,
-              key: 'SPOILAGE',
-              family: 'WASTE',
-              label: 'Spoilage',
-            },
-          ],
-          transfers: [
-            {
-              id: '77777777-7777-4777-8777-777777777777',
-              sourceShopId: otherShopId,
-              destinationShopId: shopId,
-              status: 'SENT',
-              sentAt: '2026-09-19T03:00:00.000Z',
-              receivedAt: null,
-              lines: [
+      const workspace = {
+        shopId,
+        shops: [
+          { id: shopId, name: 'TUX Maadi' },
+          { id: otherShopId, name: 'TUX Zamalek' },
+        ],
+        items: [
+          {
+            id: itemId,
+            name: 'Beef',
+            unitLabel: 'kg',
+            trackingMode: 'RECIPE_TRACKED',
+            active: options.itemActive ?? true,
+            onHandMicros,
+            reservedMicros,
+            availableMicros: onHandMicros - reservedMicros,
+            weightedUnitCostMinor: 12000,
+            history: [],
+            lowStockThresholdMicros: options.exactThresholdMicros ?? 1_000_000,
+            ...(options.includePurchaseConversion
+              ? {
+                  definitionVersion: 7,
+                  conversions: [
+                    {
+                      id: '66666666-6666-4666-8666-666666666667',
+                      inventoryItemId: itemId,
+                      purchaseUnitLabel: 'case',
+                      baseMicrosPerPurchaseUnit: 12_000_000,
+                      active: true,
+                      definitionVersion: 3,
+                    },
+                  ],
+                }
+              : {}),
+          },
+          ...(options.includeSecondTrackedItem
+            ? [
                 {
-                  inventoryItemId: itemId,
-                  itemName: 'Beef',
-                  unitLabel: 'kg',
-                  quantityMicros: 400_000,
+                  id: '99999999-9999-4999-8999-999999999998',
+                  name: 'Rice',
+                  unitLabel: 'g',
+                  trackingMode: 'RECIPE_TRACKED',
+                  active: true,
+                  definitionVersion: 1,
+                  onHandMicros: 1_000_000,
+                  reservedMicros: 0,
+                  availableMicros: 1_000_000,
+                  weightedUnitCostMinor: 0,
+                  history: [],
                 },
-              ],
-            },
-          ],
-          intelligence: {
-            periodLabel: 'Last 30 days',
-            reorderSuggestions: [
+              ]
+            : []),
+          ...(options.includeAlphabeticalFirst
+            ? [
+                {
+                  id: alphabeticalFirstItemId,
+                  name: 'Apple',
+                  unitLabel: 'kg',
+                  trackingMode: 'RECIPE_TRACKED',
+                  active: true,
+                  onHandMicros: 2_000_000,
+                  reservedMicros: 0,
+                  availableMicros: 2_000_000,
+                  weightedUnitCostMinor: 12000,
+                  history: [],
+                },
+              ]
+            : []),
+        ],
+        reasonCodes: [
+          {
+            id: adjustmentReasonId,
+            key: 'COUNT_CORRECTION',
+            family: 'STOCK_ADJUSTMENT',
+            label: 'Count correction',
+          },
+          {
+            id: wasteReasonId,
+            key: 'SPOILAGE',
+            family: 'WASTE',
+            label: 'Spoilage',
+          },
+        ],
+        transfers: [
+          {
+            id: '77777777-7777-4777-8777-777777777777',
+            sourceShopId: otherShopId,
+            destinationShopId: shopId,
+            status: 'SENT',
+            sentAt: '2026-09-19T03:00:00.000Z',
+            receivedAt: null,
+            lines: [
               {
                 inventoryItemId: itemId,
                 itemName: 'Beef',
                 unitLabel: 'kg',
-                availableMicros: onHandMicros - reservedMicros,
-                incomingMicros: 0,
-                parLevelMicros: 3_000_000,
-                reorderPointMicros: 2_500_000,
-                suggestedOrderMicros: 900_000,
-                preferredSupplierId: null,
-                preferredPurchaseUnit: 'case',
-                leadTimeDays: 2,
-                minimumOrderMicros: null,
-                orderMultipleMicros: null,
-                version: 4,
+                quantityMicros: 400_000,
               },
             ],
-            variances: [],
-            marginAlerts: [],
           },
-        }),
+        ],
+        intelligence: {
+          periodLabel: 'Last 30 days',
+          reorderSuggestions: [
+            {
+              inventoryItemId: itemId,
+              itemName: 'Beef',
+              unitLabel: 'kg',
+              availableMicros: onHandMicros - reservedMicros,
+              incomingMicros: 0,
+              parLevelMicros: 3_000_000,
+              reorderPointMicros: 2_500_000,
+              suggestedOrderMicros: 900_000,
+              preferredSupplierId: null,
+              preferredPurchaseUnit: 'case',
+              leadTimeDays: 2,
+              minimumOrderMicros: null,
+              orderMultipleMicros: null,
+              version: 4,
+            },
+          ],
+          variances: [],
+          marginAlerts: [],
+        },
+      };
+      await route.fulfill({
+        status: 200,
+        json:
+          view === 'reorder'
+            ? workspace.intelligence
+            : view === 'directory'
+              ? { shopId, items: workspace.items, reasonCodes: workspace.reasonCodes }
+              : workspace,
       });
       return;
     }
@@ -333,14 +343,15 @@ async function mockInventory(
   return { commands };
 }
 
-test('I1 desktop inventory defaults to the first authorized item and approved action order', async ({
+test('I1 desktop inventory starts with a full-width directory and approved action order', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 940 });
   await mockInventory(page);
   await page.goto('/inventory');
-  await expect(page.getByLabel('Inventory item detail')).toBeVisible();
-  await expect(page.locator('.admin-inventory-row.is-selected')).toContainText('Beef');
+  await expect(page.getByRole('region', { name: 'Inventory items' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Inventory item detail' })).toBeHidden();
+  await expect(page.locator('.admin-inventory-row.is-selected')).toHaveCount(0);
 
   const actions = await page
     .locator('.admin-inventory-page-actions')
@@ -351,19 +362,23 @@ test('I1 desktop inventory defaults to the first authorized item and approved ac
           : child.textContent?.trim(),
       ),
     );
-  expect(actions).toEqual(['Export CSV', 'Stock count', 'More actions', 'Add inventory item']);
+  expect(actions).toEqual(['Stock count', 'Add item']);
   await page.screenshot({ path: 'test-results/inventory-i1-desktop-1440.png' });
 });
 
-test('I1 desktop selects the alphabetically first displayed item, not the API row order', async ({
-  page,
-}) => {
+test('I1 desktop sorts the first displayed item without opening it', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 940 });
   await mockInventory(page, { includeAlphabeticalFirst: true });
   await page.goto('/inventory');
   await expect(page.locator('.admin-inventory-row').first()).toContainText('Apple');
-  await expect(page.locator('.admin-inventory-row.is-selected')).toContainText('Apple');
-  await expect(page.getByLabel('Inventory item detail')).toContainText('Apple');
+  await expect(page.locator('.admin-inventory-row.is-selected')).toHaveCount(0);
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Apple/ })
+    .click();
+  await expect(page.getByRole('complementary', { name: 'Inventory item detail' })).toContainText(
+    'Apple',
+  );
 });
 
 test('I1 mobile-first phone shows a complete first item above fixed navigation', async ({
@@ -393,7 +408,7 @@ test('I1 phone opens the inventory list without forcing an inspector route', asy
   await mockInventory(page);
   await page.goto('/inventory');
   await expect(page.getByRole('region', { name: 'Inventory items' })).toBeVisible();
-  await expect(page.getByLabel('Inventory item detail')).toBeHidden();
+  await expect(page.getByRole('complementary', { name: 'Inventory item detail' })).toBeHidden();
   await page.screenshot({ path: 'test-results/inventory-i1-mobile-390.png' });
 });
 
@@ -408,7 +423,7 @@ test('I1 mobile item detail replaces the directory header with a visible single-
     .getByRole('button', { name: /Beef/ })
     .click();
 
-  const inspector = page.getByLabel('Inventory item detail');
+  const inspector = page.getByRole('complementary', { name: 'Inventory item detail' });
   const itemHeading = inspector.getByRole('heading', { name: 'Beef' });
   await expect(itemHeading).toBeVisible();
   await expect(page.getByRole('link', { name: /back to inventory items/i })).toBeVisible();
@@ -447,7 +462,7 @@ test('I2 mobile create and edit forms are focused above the directory and restor
   await mockInventory(page);
   await page.goto('/inventory');
 
-  await page.getByRole('button', { name: 'Add inventory item' }).click();
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
   const addEditor = page.getByRole('region', { name: 'Add inventory item' });
   await expect(addEditor.getByLabel('Item name')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Inventory', exact: true })).toBeHidden();
@@ -475,7 +490,7 @@ test('I2 mobile create and edit forms are focused above the directory and restor
   );
   await page.screenshot({ path: 'test-results/inventory-i2-edit-mobile-390.png' });
   await editEditor.getByRole('button', { name: 'Close' }).click();
-  await expect(page.getByLabel('Inventory item detail')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Inventory item detail' })).toBeVisible();
 });
 
 test('I2 rejects case-insensitive duplicate purchase-unit labels before any command', async ({
@@ -514,9 +529,7 @@ test('I2 preserves exact six-decimal threshold micros after edit form initializa
   await page.getByRole('button', { name: 'Edit item' }).click();
 
   await expect(
-    page
-      .getByRole('region', { name: 'Edit inventory item' })
-      .getByLabel('Low-stock threshold (base units)'),
+    page.getByRole('region', { name: 'Edit inventory item' }).getByLabel(/Low-stock limit/),
   ).toHaveValue('9007199254.740991');
 });
 
@@ -526,12 +539,12 @@ test('I2 create submits accurate zero threshold and tracking selection without s
   await page.setViewportSize({ width: 390, height: 844 });
   const { commands } = await mockInventory(page);
   await page.goto('/inventory');
-  await page.getByRole('button', { name: 'Add inventory item' }).click();
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
   const editor = page.getByRole('region', { name: 'Add inventory item' });
   await editor.getByLabel('Item name').fill('Minced beef');
   await editor.getByLabel('Base unit', { exact: true }).fill('kg');
   await editor.getByLabel('Tracking mode').selectOption('BULK_MANUAL');
-  await editor.getByLabel('Low-stock threshold (base units)').fill('0');
+  await editor.getByLabel(/Low-stock limit/).fill('0');
   await editor.getByRole('button', { name: 'Create inventory item' }).click();
 
   await expect.poll(() => commands.length).toBe(1);
@@ -562,7 +575,7 @@ test('I2 edit archive and conversion commands keep independent optimistic versio
   await page.getByRole('button', { name: 'Edit item' }).click();
 
   const editor = page.getByRole('region', { name: 'Edit inventory item' });
-  await editor.getByLabel('Low-stock threshold (base units)').fill('0.000001');
+  await editor.getByLabel(/Low-stock limit/).fill('0.000001');
   await editor.getByRole('button', { name: 'Save item' }).click();
   await expect.poll(() => commands.length).toBe(1);
   expect(commands[0]).toMatchObject({
@@ -603,7 +616,7 @@ test('inventory renders on-hand, reserved, available, history, and action entry 
   await expect(page.getByRole('heading', { name: 'Inventory' })).toBeVisible();
   await page.getByRole('button', { name: /Beef/ }).click();
 
-  const inspector = page.getByLabel('Inventory item detail');
+  const inspector = page.getByRole('complementary', { name: 'Inventory item detail' });
   await expect(inspector.getByText('On hand', { exact: true })).toBeVisible();
   await expect(page.getByRole('definition').filter({ hasText: /^3\.2 kg$/ })).toBeVisible();
   await expect(inspector.getByText('Reserved', { exact: true })).toBeVisible();
@@ -617,8 +630,8 @@ test('inventory renders on-hand, reserved, available, history, and action entry 
   await expect(page.getByRole('button', { name: 'Adjust stock' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Record waste' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Stock count' })).toBeVisible();
-  await page.getByText('More actions', { exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Transfer stock' })).toBeVisible();
+  await expect(page.getByText('More actions', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Transfer stock' })).toHaveCount(0);
 });
 
 test('inventory keeps inactive item history read-only without adjustment actions', async ({
@@ -704,9 +717,8 @@ test('I4 mobile replenishment rejects sub-micro policy values instead of silentl
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { commands } = await mockInventory(page);
-  await page.goto('/inventory');
-  await page.getByText('More actions', { exact: true }).click();
-  await page.getByRole('button', { name: 'Reorder suggestions' }).click();
+  await page.goto('/purchasing');
+  await page.getByRole('tab', { name: 'Reorder suggestions' }).click();
   await page.getByRole('button', { name: 'Edit policy for Beef' }).click();
 
   await page.getByLabel('Par level (kg)').fill('0.0000004');
@@ -728,10 +740,8 @@ test('replenishment save submits the workspace version the admin actually edited
   page,
 }) => {
   const fixture = await mockInventory(page);
-  await page.goto('/inventory');
-
-  await page.getByText('More actions', { exact: true }).click();
-  await page.getByRole('button', { name: 'Reorder suggestions' }).click();
+  await page.goto('/purchasing');
+  await page.getByRole('tab', { name: 'Reorder suggestions' }).click();
   await page.getByRole('button', { name: 'Edit policy for Beef' }).click();
   await page.getByLabel('Par level (kg)').fill('3.5');
   await page.getByRole('button', { name: 'Save policy' }).click();
@@ -872,7 +882,9 @@ test('I3 mobile adjustment pending approval does not post stock or change shown 
   await expect(
     page.getByText(/Server workflow update required. No stock adjustment was posted/),
   ).toBeVisible();
-  await expect(page.getByLabel('Inventory item detail').getByText('3.2 kg')).toBeVisible();
+  await expect(
+    page.getByRole('complementary', { name: 'Inventory item detail' }).getByText('3.2 kg'),
+  ).toBeVisible();
   expect(commands).toHaveLength(1);
   expect(commands[0]).toMatchObject({
     type: 'adjust',
@@ -906,7 +918,9 @@ test('I3 rejected adjustment retains command ID for exact retry but changes it f
   await submit.click();
   await expect.poll(() => commands.length).toBe(3);
   expect(commands[2]?.commandId).not.toBe(commands[1]?.commandId);
-  await expect(page.getByLabel('Inventory item detail').getByText('3.2 kg')).toBeVisible();
+  await expect(
+    page.getByRole('complementary', { name: 'Inventory item detail' }).getByText('3.2 kg'),
+  ).toBeVisible();
 });
 
 test('I3 390px adjustment and waste dialogs keep labeled selects and action footers accessible', async ({
@@ -961,6 +975,7 @@ test('inventory stocktake shows business quantities and preserves count authorit
   const fixture = await mockInventory(page);
   await page.goto('/inventory');
   await page.getByRole('button', { name: 'Stock count' }).click();
+  await page.getByRole('button', { name: 'Start count' }).click();
 
   await expect(page.getByText('Expected stock')).toBeVisible();
   await expect(page.getByText('Captured when this count started')).toBeVisible();
@@ -971,9 +986,10 @@ test('inventory stocktake shows business quantities and preserves count authorit
   await expect(page.getByText('1 / 1 counted')).toBeVisible();
   await expect(page.getByText('-0.2 kg')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Post stock count' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('button', { name: 'Save draft' })).toHaveCount(0);
   await expect.poll(() => fixture.commands.length).toBe(2);
   await expect(page.getByRole('button', { name: 'Post stock count' })).toBeEnabled();
+  await page.screenshot({ path: 'test-results/inventory-stocktake-confirm.png' });
   await page.getByRole('button', { name: 'Post stock count' }).click();
 
   await expect.poll(() => fixture.commands.length).toBe(3);
@@ -997,135 +1013,16 @@ test('inventory stocktake shows business quantities and preserves count authorit
   });
 });
 
-test('I4 clears accepted mobile transfer draft to block repeat sends', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const { commands } = await mockInventory(page);
-  await page.goto('/inventory');
-  await page.getByText('More actions', { exact: true }).click();
-  await page.getByRole('button', { name: 'Transfer stock' }).click();
-  await page.getByLabel('Quantity (base units)').fill('0.000001');
-  await page.getByRole('button', { name: 'Add to transfer' }).click();
-  await page.getByRole('button', { name: 'Review transfer' }).click();
-  await page.getByRole('button', { name: 'Confirm send' }).click();
-
-  await expect.poll(() => commands.length).toBe(1);
-  expect(commands[0]).toMatchObject({ type: 'transfer.send' });
-  await expect(page.getByRole('button', { name: 'Confirm send' })).toHaveCount(0);
-  await expect(page.getByText('Draft items (0)')).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
-});
-
-test('inventory can receive a sent inter-shop transfer without using purchasing receive', async ({
+test('single-shop inventory has no transfer or manual master management controls even for owner', async ({
   page,
 }) => {
   const fixture = await mockInventory(page);
   await page.goto('/inventory');
-  await page.getByText('More actions', { exact: true }).click();
-  await page.getByRole('button', { name: 'Transfer stock' }).click();
-
-  await expect(page.getByText('Incoming sent transfers')).toBeVisible();
-  await expect(page.getByText('0.4 kg Beef')).toBeVisible();
-  await expect(page.getByText('From TUX Zamalek')).toBeVisible();
-  await page.getByRole('button', { name: 'Receive transfer' }).click();
-
-  await expect.poll(() => fixture.commands.length).toBe(1);
-  expect(fixture.commands[0]).toMatchObject({
-    type: 'transfer.receive',
-    transferId: '77777777-7777-4777-8777-777777777777',
-  });
+  await expect(page.getByRole('heading', { name: 'Inventory', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Transfer stock' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Manage recipe master bindings' })).toHaveCount(0);
+  expect(fixture.commands).toHaveLength(0);
 });
-
-for (const viewport of premiumVisualViewports([{ name: 'desktop', width: 1440, height: 900 }])) {
-  test(
-    'authorized owner explicitly creates an audited recipe inventory master binding at ' +
-      viewport.width +
-      'px',
-    async ({ page }) => {
-      await page.setViewportSize(viewport);
-      await mockInventory(page);
-      await page.route('**/api/admin/session', async (route) => {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            ...ownerSession,
-            principal: {
-              ...ownerSession.principal,
-              permissions: [...ownerSession.principal.permissions, 'catalog.edit'],
-            },
-          }),
-        });
-      });
-      const recorded: Record<string, unknown>[] = [];
-      const masterId = '88888888-8888-4888-8888-888888888888';
-      await page.route('**/api/admin/inventory**', async (route) => {
-        const req = route.request();
-        const url = new URL(req.url());
-        if (req.method() === 'GET' && url.searchParams.get('view') === 'master-bindings') {
-          await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-              ok: true,
-              shopId,
-              masters: recorded.length
-                ? [
-                    {
-                      id: masterId,
-                      canonicalName: 'Business-wide beef',
-                      baseUnitLabel: 'kg',
-                      trackingMode: 'RECIPE_TRACKED',
-                      inventoryItemId: itemId,
-                      inventoryItemName: 'Beef',
-                    },
-                  ]
-                : [],
-            }),
-          });
-          return;
-        }
-        if (req.method() !== 'POST' || req.postDataJSON().type !== 'master.bind') {
-          await route.fallback();
-          return;
-        }
-        expect(req.headers()['x-tux-admin-csrf']).toBe(csrfToken);
-        recorded.push(req.postDataJSON() as Record<string, unknown>);
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            ok: true,
-            masterInventoryItemId: masterId,
-            inventoryItemId: itemId,
-            shopId,
-            createdMaster: true,
-          }),
-        });
-      });
-      await page.goto('/inventory');
-      await page.getByText('More actions', { exact: true }).click();
-      await page.getByRole('button', { name: 'Manage recipe master bindings' }).click();
-      await expect(
-        page.getByRole('heading', { name: 'Recipe inventory master bindings' }),
-      ).toBeVisible();
-      await page.getByLabel('Master name').fill('Business-wide beef');
-      await capturePremiumScreenshot(page, 'recipe-binding');
-      await page.getByRole('button', { name: 'Save explicit mapping' }).click();
-      await expect(page.getByText(/Already bound to Business-wide beef/)).toBeVisible();
-      expect(recorded).toHaveLength(1);
-      expect(recorded[0]).toMatchObject({
-        type: 'master.bind',
-        shopId,
-        inventoryItemId: itemId,
-        masterInventoryItemId: null,
-        canonicalName: 'Business-wide beef',
-      });
-      expect(recorded[0]?.commandId).toMatch(/^[0-9a-f-]{36}$/);
-    },
-  );
-}
 
 test('I2 restores an archived definition through the trusted versioned command', async ({
   page,
@@ -1180,28 +1077,21 @@ test('I2 creates exact micro conversion through trusted inventory definition com
   });
 });
 
-test('I2 recipe master controls stay hidden for Manager even with composite permissions', async ({
+test('manager cannot discover retired manual master binding or transfer controls', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockInventory(page);
-  await page.route('**/api/admin/session', async (route) => {
-    await route.fulfill({
+  const fixture = await mockInventory(page);
+  await page.route('**/api/admin/session', async (route) =>
+    route.fulfill({
       status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ...ownerSession,
-        principal: {
-          ...ownerSession.principal,
-          role: 'MANAGER',
-          permissions: [...ownerSession.principal.permissions, 'catalog.edit'],
-        },
-      }),
-    });
-  });
+      json: { ...ownerSession, principal: { ...ownerSession.principal, role: 'MANAGER' } },
+    }),
+  );
   await page.goto('/inventory');
-  await page.getByText('More actions', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Inventory', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Manage recipe master bindings' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Transfer stock' })).toHaveCount(0);
+  expect(fixture.commands).toHaveLength(0);
 });
 
 test('I2 stale item detail link cannot expose a foreign inventory record or edit actions', async ({
@@ -1210,89 +1100,10 @@ test('I2 stale item detail link cannot expose a foreign inventory record or edit
   await page.setViewportSize({ width: 390, height: 844 });
   await mockInventory(page, { allowStaleItemHistory: true });
   await page.goto('/inventory/ffffffff-ffff-4fff-8fff-ffffffffffff');
-  const detail = page.getByLabel('Inventory item detail');
+  const detail = page.getByRole('complementary', { name: 'Inventory item detail' });
   await expect(detail).toContainText('Inventory item unavailable');
   await expect(detail.getByRole('button', { name: 'Edit item' })).toHaveCount(0);
   await expect(detail.getByRole('button', { name: 'Adjust stock' })).toHaveCount(0);
-});
-
-test('I2 mobile master mapping clears incompatible preview after source-unit switch', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockInventory(page, { includeSecondTrackedItem: true });
-  await page.route('**/api/admin/session', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ...ownerSession,
-        principal: {
-          ...ownerSession.principal,
-          permissions: [...ownerSession.principal.permissions, 'catalog.edit'],
-        },
-      }),
-    });
-  });
-  const posted: unknown[] = [];
-  await page.route('**/api/admin/inventory**', async (route) => {
-    const request = route.request();
-    if (
-      request.method() === 'GET' &&
-      new URL(request.url()).searchParams.get('view') === 'master-bindings'
-    ) {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          shopId,
-          masters: [
-            {
-              id: '77777777-7777-4777-8777-777777777771',
-              canonicalName: 'Beef master',
-              baseUnitLabel: 'kg',
-              trackingMode: 'RECIPE_TRACKED',
-              inventoryItemId: null,
-              inventoryItemName: null,
-            },
-            {
-              id: '77777777-7777-4777-8777-777777777772',
-              canonicalName: 'Rice master',
-              baseUnitLabel: 'g',
-              trackingMode: 'RECIPE_TRACKED',
-              inventoryItemId: null,
-              inventoryItemName: null,
-            },
-          ],
-        }),
-      });
-      return;
-    }
-    if (request.method() === 'POST' && request.postDataJSON().type === 'master.bind') {
-      posted.push(request.postDataJSON());
-      await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
-      return;
-    }
-    await route.fallback();
-  });
-
-  await page.goto('/inventory');
-  await page.getByText('More actions', { exact: true }).click();
-  await page.getByRole('button', { name: 'Manage recipe master bindings' }).click();
-  await page.getByLabel('Attach to an existing master').check();
-  await page
-    .getByLabel('Existing compatible master')
-    .selectOption('77777777-7777-4777-8777-777777777771');
-  const preview = page.getByRole('region', { name: 'Mapping review' });
-  await expect(preview).toContainText('Beef master (kg)');
-
-  await page.getByLabel('Shop inventory item').selectOption('99999999-9999-4999-8999-999999999998');
-  await expect(preview).toContainText('Rice (g)');
-  await expect(page.getByLabel('Existing compatible master')).toHaveValue('');
-  await expect(preview).toContainText('Select a verified compatible master');
-  await expect(preview).not.toContainText('Beef master (kg)');
-  expect(posted).toHaveLength(0);
 });
 
 for (const viewport of premiumVisualViewports(ADMIN_CORE_VIEWPORTS)) {
@@ -1309,9 +1120,12 @@ for (const viewport of premiumVisualViewports(ADMIN_CORE_VIEWPORTS)) {
 
     const list = page.getByRole('region', { name: 'Inventory items' });
     await list.getByRole('button', { name: /Beef/ }).click();
-    await expect(page.getByLabel('Inventory item detail')).toBeVisible();
+    await expect(page.getByRole('complementary', { name: 'Inventory item detail' })).toBeVisible();
 
-    if (viewport.width <= 1150) {
+    if (
+      (await page.locator('.admin-inventory-master-detail').getAttribute('data-panel-mode')) ===
+      'compact'
+    ) {
       await expect(list).toBeHidden();
       await expect(page.getByRole('link', { name: /back to inventory/i })).toBeVisible();
     } else {
@@ -1325,61 +1139,16 @@ for (const viewport of premiumVisualViewports(ADMIN_CORE_VIEWPORTS)) {
   });
 }
 
-if (process.env['P04_P07_CAPTURE'] === '1') {
-  for (const viewport of PREMIUM_EVIDENCE_VIEWPORTS) {
-    test('inventory More actions menu scene at ' + viewport.width + 'px', async ({ page }) => {
-      await page.setViewportSize(viewport);
-      await mockInventory(page);
-      await page.goto('/inventory');
-      await page.getByText('More actions', { exact: true }).click();
-      await expect(page.locator('details.admin-inventory-more-actions')).toHaveAttribute(
-        'open',
-        '',
-      );
-      await expect(page.getByRole('button', { name: 'Reorder suggestions' })).toBeVisible();
-      await capturePremiumScreenshot(page, 'inventory-more-actions');
-    });
-  }
-}
-
-test('phone inventory disclosure has no hidden or clipped actions at 390px', async ({ page }) => {
+test('inventory phone has two visible primary actions, no overflowing disclosure', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockInventory(page);
   await page.goto('/inventory');
-  const disclosure = page.locator('details.admin-inventory-more-actions');
-  const popup = disclosure.locator('div').first();
-  expect(await popup.evaluate((node) => node.getBoundingClientRect().width)).toBe(0);
-  await page.getByText('More actions', { exact: true }).click();
-  await expect(disclosure).toHaveAttribute('open', '');
-  const bounds = await popup.boundingBox();
-  expect(bounds).not.toBeNull();
-  expect(bounds!.x).toBeGreaterThanOrEqual(0);
-  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
-  await expect(popup.getByRole('button', { name: 'Reorder suggestions' })).toBeVisible();
-});
-
-test('inventory More actions closes on Escape, outside click and workflow selection', async ({
-  page,
-}) => {
-  await mockInventory(page);
-  await page.goto('/inventory');
-  const disclosure = page.locator('details.admin-inventory-more-actions');
-  const more = page.getByText('More actions', { exact: true });
-
-  await more.click();
-  await expect(disclosure).toHaveAttribute('open', '');
-  await page.keyboard.press('Escape');
-  await expect(disclosure).not.toHaveAttribute('open');
-  await expect(more).toBeFocused();
-
-  await more.click();
-  await page.getByRole('heading', { name: 'Inventory', exact: true }).click();
-  await expect(disclosure).not.toHaveAttribute('open');
-
-  await more.click();
-  await page.getByRole('button', { name: 'Reorder suggestions' }).click();
-  await expect(disclosure).not.toHaveAttribute('open');
-  await expect(page.getByRole('heading', { name: 'Reorder suggestions' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add item', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stock count', exact: true })).toBeVisible();
+  await expect(page.getByText('More actions', { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 if (process.env['P04_P07_CAPTURE'] === '1') {
@@ -1389,9 +1158,8 @@ if (process.env['P04_P07_CAPTURE'] === '1') {
     }) => {
       await page.setViewportSize(viewport);
       const fixture = await mockInventory(page);
-      await page.goto('/inventory');
-      await page.getByText('More actions', { exact: true }).click();
-      await page.getByRole('button', { name: 'Reorder suggestions' }).click();
+      await page.goto('/purchasing');
+      await page.getByRole('tab', { name: 'Reorder suggestions' }).click();
       await page.getByRole('button', { name: 'Edit policy for Beef' }).click();
       await expect(page.getByLabel('Par level (kg)')).toBeVisible();
       const policyForm = page.locator('.admin-inventory-policy-form');
@@ -1459,21 +1227,20 @@ for (const width of [360, 1100] as const) {
     await page.goto('/inventory');
     await expect(page.getByRole('heading', { name: 'Inventory' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Stock count' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
 
     const list = page.getByRole('region', { name: 'Inventory items' });
     await expect(list).toBeVisible();
     await list.getByRole('button', { name: /Beef/ }).click();
     await expect(list).toBeHidden();
-    const inspector = page.getByLabel('Inventory item detail');
+    const inspector = page.getByRole('complementary', { name: 'Inventory item detail' });
     await expect(inspector).toBeVisible();
     await expect(inspector.getByRole('link', { name: /back to inventory items/i })).toBeVisible();
     await inspector.getByRole('tab', { name: 'Stock & movements' }).click();
     await expect(inspector.getByText('Bulk stock received')).toBeVisible();
-    await inspector.getByRole('tab', { name: 'Settings' }).click();
-    await expect(
-      inspector.getByRole('tabpanel', { name: 'Settings' }).getByText('Base unit', { exact: true }),
-    ).toBeVisible();
+    await inspector.getByRole('tab', { name: 'Overview' }).click();
+    await expect(inspector.getByText('Low-stock threshold', { exact: true })).toBeVisible();
+    await expect(inspector.getByRole('tab', { name: 'Settings', exact: true })).toHaveCount(0);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
@@ -1481,3 +1248,168 @@ for (const width of [360, 1100] as const) {
     await expect(list).toBeVisible();
   });
 }
+
+test('single-restaurant inventory shows three actionable metrics and opens the inspector only from selection', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await mockInventory(page);
+  await page.goto('/inventory');
+  const metrics = page.getByLabel('Inventory summary');
+  await expect(metrics.getByRole('button', { name: 'All items' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(metrics.getByRole('button')).toHaveCount(3);
+  await expect(page.getByRole('complementary', { name: 'Inventory item detail' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Add item', exact: true })).toBeVisible();
+  await expect(page.getByText('More actions', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await metrics.getByRole('button', { name: 'Out of stock' }).click();
+  await expect(metrics.getByRole('button', { name: 'Out of stock' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await metrics.getByRole('button', { name: 'All items' }).click();
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  await expect(page.getByRole('separator', { name: 'Resize inventory item detail' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Beef', exact: true })).toBeVisible();
+});
+
+test('stock count autosave failure retains the value and retries before stock is posted', async ({
+  page,
+}) => {
+  const fixture = await mockInventory(page);
+  let failed = false;
+  await page.route('**/api/admin/inventory**', async (route) => {
+    if (
+      route.request().method() === 'POST' &&
+      route.request().postDataJSON().type === 'stocktake.save' &&
+      !failed
+    ) {
+      failed = true;
+      await route.fulfill({ status: 502, json: { error: 'admin_backend_unavailable' } });
+    } else await route.fallback();
+  });
+  await page.goto('/inventory');
+  await page.getByRole('button', { name: 'Stock count', exact: true }).click();
+  await page.getByRole('button', { name: 'Start count' }).click();
+  await page.getByLabel('Actual count for Beef').fill('2.75');
+  await expect(page.getByText('Count could not be saved.', { exact: false })).toBeVisible();
+  await expect(page.getByLabel('Actual count for Beef')).toHaveValue('2.75');
+  await expect(page.getByRole('button', { name: 'Post stock count' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Retry saving' }).click();
+  await expect(page.getByRole('button', { name: 'Post stock count' })).toBeEnabled();
+  expect(fixture.commands.map((c) => c.type)).toEqual(['stocktake.begin', 'stocktake.save']);
+  await page.getByRole('button', { name: 'Post stock count' }).click();
+  await expect
+    .poll(() => fixture.commands.map((c) => c.type))
+    .toEqual(['stocktake.begin', 'stocktake.save', 'stocktake.post']);
+});
+
+test('inventory lazy directory and draggable inspector retain multiple selected items', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 940 });
+  await mockInventory(page, { includeAlphabeticalFirst: true });
+  const reads: string[] = [];
+  page.on('request', (req) => {
+    if (req.method() === 'GET' && req.url().includes('/api/admin/inventory'))
+      reads.push(new URL(req.url()).searchParams.get('view') ?? 'history');
+  });
+  await page.goto('/inventory');
+  const list = page.getByRole('region', { name: 'Inventory items' });
+  await expect(list.getByRole('button', { name: /Apple/ })).toBeVisible();
+  expect(reads).toEqual(['directory']);
+  await list.getByRole('button', { name: /Apple/ }).click();
+  await list.getByRole('button', { name: /Beef/ }).click();
+  const tabs = page.getByRole('tablist', { name: 'Open inventory items tabs' });
+  await expect(tabs.getByRole('tab')).toHaveCount(2);
+  await tabs.getByRole('tab', { name: 'Apple' }).click();
+  const panel = page.getByRole('complementary', { name: 'Inventory item detail' });
+  await expect(panel.getByRole('heading', { name: 'Apple', exact: true })).toBeVisible();
+  const splitter = page.getByRole('separator', { name: 'Resize inventory item detail' });
+  const before = (await panel.boundingBox())!.width;
+  await splitter.focus();
+  await splitter.press('ArrowLeft');
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(before);
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement)?.blur();
+    window.scrollTo(0, 0);
+  });
+  await page.screenshot({ path: 'test-results/inventory-i1-panel-desktop-1600.png' });
+  await tabs.getByRole('button', { name: 'Close Apple tab' }).click();
+  await expect(panel.getByRole('heading', { name: 'Beef', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Close inventory item detail' }).click();
+  await expect(panel).toBeHidden();
+  expect(reads).not.toContain('reorder');
+  expect(reads).not.toContain('variance');
+});
+
+test('dirty physical count cannot be lost by accidentally navigating through the sidebar', async ({
+  page,
+}) => {
+  await mockInventory(page);
+  await page.goto('/inventory');
+  await page.getByRole('button', { name: 'Stock count', exact: true }).click();
+  await page.getByRole('button', { name: 'Start count' }).click();
+  await page.getByLabel('Actual count for Beef').fill('0.0000005');
+  await expect(page.getByText('A count must be nonnegative', { exact: false })).toBeVisible();
+  let prompted = false;
+  page.once('dialog', async (dialog) => {
+    prompted = true;
+    await dialog.dismiss();
+  });
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await expect(page.getByLabel('Actual count for Beef')).toHaveValue('0.0000005', {
+    timeout: 3000,
+  });
+  expect(prompted).toBe(true);
+});
+
+test('stock alert deep links select the matching inventory filter', async ({ page }) => {
+  await mockInventory(page);
+  await page.goto('/inventory?stock=low');
+  await expect(page.getByRole('button', { name: /Low stock/ }).first()).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.goto('/inventory?stock=out');
+  await expect(page.getByRole('button', { name: /Out of stock/ }).first()).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+
+test('stock limit is editable in the original item and visible in the add form', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await mockInventory(page);
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  await page.getByRole('button', { name: 'Edit item' }).click();
+  const edit = page.getByRole('region', { name: 'Edit inventory item' });
+  await expect(edit.getByLabel(/Low-stock limit \(kg\)/)).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath('stock-threshold-edit.png'),
+    animations: 'disabled',
+  });
+  await edit.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  const add = page.getByRole('region', { name: 'Add inventory item' });
+  await add.getByLabel('Item name').fill('Garlic Sauce');
+  await add.getByLabel('Base unit', { exact: true }).fill('g');
+  await add.getByLabel(/Low-stock limit \(g\)/).fill('500');
+  await page.screenshot({
+    path: testInfo.outputPath('stock-threshold-add.png'),
+    animations: 'disabled',
+  });
+});

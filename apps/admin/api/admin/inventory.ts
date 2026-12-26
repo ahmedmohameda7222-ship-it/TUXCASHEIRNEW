@@ -2,6 +2,8 @@ import type {
   AdminInventoryCommand,
   AdminInventoryCommandResult,
   AdminInventoryItem,
+  AdminInventoryDirectory,
+  AdminInventoryIntelligence,
   AdminInventoryItemHistory,
   AdminInventoryReasonCode,
   AdminInventoryTransfer,
@@ -658,12 +660,35 @@ function selectScopedReasons(
     );
 }
 
+export function loadInventoryWorkspace(
+  client: AdminSupabaseClient,
+  context: AdminSessionContext,
+  shopId: string,
+): Promise<AdminInventoryWorkspace>;
+export function loadInventoryWorkspace(
+  client: AdminSupabaseClient,
+  context: AdminSessionContext,
+  shopId: string,
+  view: 'directory',
+): Promise<AdminInventoryDirectory>;
+export function loadInventoryWorkspace(
+  client: AdminSupabaseClient,
+  context: AdminSessionContext,
+  shopId: string,
+  view: 'reorder' | 'variance',
+): Promise<AdminInventoryIntelligence>;
 export async function loadInventoryWorkspace(
   client: AdminSupabaseClient,
   context: AdminSessionContext,
   shopId: string,
-): Promise<AdminInventoryWorkspace> {
+  view: 'directory' | 'reorder' | 'variance' | 'full' = 'full',
+): Promise<AdminInventoryWorkspace | AdminInventoryDirectory | AdminInventoryIntelligence> {
   requirePermission(context.principal, 'inventory.view', shopId);
+  if (view === 'reorder') requirePermission(context.principal, 'purchasing.view', shopId);
+  if (view === 'variance') {
+    requirePermission(context.principal, 'reports.view', shopId);
+    requirePermission(context.principal, 'finance.view', shopId);
+  }
 
   const [
     itemRows,
@@ -688,33 +713,29 @@ export async function loadInventoryWorkspace(
         order: 'family.asc,reason_key.asc,version.desc',
       }),
     ),
-    loadTransferRows(client, shopId),
-    client.select<ShopNameRow[]>(
-      'shops',
-      new URLSearchParams({
-        select: 'id,name',
-        id: `in.(${context.principal.shopIds.join(',')})`,
-        order: 'name.asc,id.asc',
-      }),
-    ),
-    client.select<SupplierNameRow[]>(
-      'suppliers',
-      new URLSearchParams({
-        select: 'id,name',
-        business_id: `eq.${context.principal.businessId}`,
-        order: 'name.asc,id.asc',
-      }),
-    ),
+    view === 'full' ? loadTransferRows(client, shopId) : Promise.resolve([]),
+    view === 'full'
+      ? client.select<ShopNameRow[]>(
+          'shops',
+          new URLSearchParams({
+            select: 'id,name',
+            id: `in.(${context.principal.shopIds.join(',')})`,
+            order: 'name.asc,id.asc',
+          }),
+        )
+      : Promise.resolve([]),
+    view === 'full' || view === 'reorder'
+      ? client.select<SupplierNameRow[]>(
+          'suppliers',
+          new URLSearchParams({
+            select: 'id,name',
+            business_id: `eq.${context.principal.businessId}`,
+            order: 'name.asc,id.asc',
+          }),
+        )
+      : Promise.resolve([]),
     loadInventoryUnitConversionRows(client, shopId),
   ]);
-
-  const transferIds = transferRows.map((row) => row.id);
-  const transferLineRows =
-    transferIds.length === 0 ? [] : await loadTransferLines(client, transferIds);
-
-  const transferItemIds = [...new Set(transferLineRows.map((line) => line.inventory_item_id))];
-  const transferItemRows =
-    transferItemIds.length === 0 ? [] : await loadTransferItems(client, transferItemIds);
 
   const costs = new Map(
     costRows.map((row) => [row.inventory_item_id, finiteNumber(row.weighted_unit_cost_minor)]),
@@ -766,6 +787,40 @@ export async function loadInventoryWorkspace(
     };
   });
 
+  const directory: AdminInventoryDirectory = {
+    shopId,
+    items,
+    reasonCodes: selectScopedReasons(reasonRows, shopId),
+  };
+  if (view === 'directory') return directory;
+
+  const intelligenceResult = await loadInventoryIntelligence(
+    client,
+    shopId,
+    items,
+    Date.now(),
+    view,
+  );
+  const supplierNames = new Map(supplierRows.map((row) => [row.id, row.name]));
+  const intelligence = {
+    ...intelligenceResult,
+    reorderSuggestions: intelligenceResult.reorderSuggestions.map((row) => ({
+      ...row,
+      preferredSupplierName: row.preferredSupplierId
+        ? (supplierNames.get(row.preferredSupplierId) ?? 'Supplier')
+        : null,
+    })),
+  };
+
+  if (view === 'reorder' || view === 'variance') return intelligence;
+  const transferIds = transferRows.map((row) => row.id);
+  const transferLineRows =
+    transferIds.length === 0 ? [] : await loadTransferLines(client, transferIds);
+
+  const transferItemIds = [...new Set(transferLineRows.map((line) => line.inventory_item_id))];
+  const transferItemRows =
+    transferItemIds.length === 0 ? [] : await loadTransferItems(client, transferItemIds);
+
   const itemNames = new Map(
     [...itemRows, ...transferItemRows].map((row) => [
       row.id,
@@ -796,23 +851,9 @@ export async function loadInventoryWorkspace(
     }),
   }));
 
-  const intelligenceResult = await loadInventoryIntelligence(client, shopId, items);
-  const supplierNames = new Map(supplierRows.map((row) => [row.id, row.name]));
-  const intelligence = {
-    ...intelligenceResult,
-    reorderSuggestions: intelligenceResult.reorderSuggestions.map((row) => ({
-      ...row,
-      preferredSupplierName: row.preferredSupplierId
-        ? (supplierNames.get(row.preferredSupplierId) ?? 'Supplier')
-        : null,
-    })),
-  };
-
   return {
-    shopId,
+    ...directory,
     shops: shopRows,
-    items,
-    reasonCodes: selectScopedReasons(reasonRows, shopId),
     transfers,
     intelligence,
   };
@@ -1095,6 +1136,18 @@ export default async function handler(
           },
         );
         sendJson(response, 200, result);
+        return;
+      }
+      if (view === 'directory' && inventoryItemId === null) {
+        sendJson(response, 200, {
+          ...(await loadInventoryWorkspace(client, context, shopId, 'directory')),
+        });
+        return;
+      }
+      if ((view === 'reorder' || view === 'variance') && inventoryItemId === null) {
+        sendJson(response, 200, {
+          ...(await loadInventoryWorkspace(client, context, shopId, view)),
+        });
         return;
       }
       if (view !== null) {

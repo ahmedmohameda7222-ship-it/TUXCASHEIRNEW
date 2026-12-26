@@ -84,7 +84,7 @@ describe('inventory intelligence purchasing integration', () => {
     const result = await loadInventoryIntelligence(
       { select } as unknown as AdminSupabaseClient,
       'shop-a',
-      [item],
+      [{ ...item, lowStockThresholdMicros: 9_000 }],
       Date.parse('2026-09-19T06:00:00.000Z'),
     );
 
@@ -92,6 +92,7 @@ describe('inventory intelligence purchasing integration', () => {
     expect(result.reorderSuggestions[0]).toMatchObject({
       inventoryItemId: 'item-1',
       incomingMicros: 3_000,
+      reorderPointMicros: 9_000,
       suggestedOrderMicros: 6_000,
     });
   });
@@ -636,4 +637,39 @@ describe('inventory intelligence purchasing integration', () => {
     expect(insert).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
   });
+});
+
+it('reorder reads no period movements, products, recipes or margin settings', async () => {
+  const select = vi.fn<(table: string) => Promise<never[]>>(async () => []);
+  const result = await loadInventoryIntelligence(
+    { select } as unknown as AdminSupabaseClient,
+    'shop',
+    [item],
+    Date.now(),
+    'reorder',
+  );
+  expect(select.mock.calls.map(([table]) => table).sort()).toEqual([
+    'inventory_replenishment_settings',
+    'purchase_orders',
+  ]);
+  expect(result.reorderSuggestions).toHaveLength(1);
+  expect(result.variances).toEqual([]);
+  expect(result.marginAlerts).toEqual([]);
+});
+it('variance reads no replenishment or purchase-order tables', async () => {
+  const select = vi.fn<(table: string) => Promise<never[]>>(async () => []);
+  const result = await loadInventoryIntelligence(
+    { select } as unknown as AdminSupabaseClient,
+    'shop',
+    [item],
+    Date.now(),
+    'variance',
+  );
+  expect(select.mock.calls.map(([table]) => table).sort()).toEqual([
+    'inventory_margin_settings',
+    'inventory_movements',
+    'products',
+    'recipe_lines',
+  ]);
+  expect(result.reorderSuggestions).toEqual([]);
 });

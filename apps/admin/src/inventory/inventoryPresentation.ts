@@ -1,3 +1,6 @@
+import { inventoryStatus, type InventoryStatus } from '@tux/domain';
+export { inventoryStatus, type InventoryStatus };
+
 type InventorySummary = {
   id: string;
   name: string;
@@ -7,8 +10,6 @@ type InventorySummary = {
   lowStockThresholdMicros: number | null;
 };
 
-export type InventoryStatus =
-  'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'UNCONFIGURED' | 'ARCHIVED';
 export type InventoryFilter = 'all' | 'in' | 'low' | 'out';
 export type InventorySort = 'name' | 'available-desc' | 'priority';
 
@@ -16,14 +17,6 @@ export function trackingModeLabel(mode: string): string {
   if (mode === 'RECIPE_TRACKED') return 'Recipe tracked';
   if (mode === 'BULK_MANUAL') return 'Bulk / manual';
   return 'Unknown tracking mode';
-}
-
-/** Compare signed precise micros, never visually rounded formatted quantities. */
-export function inventoryStatus(item: InventorySummary): InventoryStatus {
-  if (!item.active) return 'ARCHIVED';
-  if (item.availableMicros <= 0) return 'OUT_OF_STOCK';
-  if (item.lowStockThresholdMicros === null) return 'UNCONFIGURED';
-  return item.availableMicros <= item.lowStockThresholdMicros ? 'LOW_STOCK' : 'IN_STOCK';
 }
 
 export function inventoryCounts(items: readonly InventorySummary[]) {

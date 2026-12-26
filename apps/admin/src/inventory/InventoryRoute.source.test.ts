@@ -250,24 +250,15 @@ describe('Admin inventory route', () => {
     expect(rpc).toHaveBeenCalledTimes(1);
   });
 
-  it('excludes inactive inventory items from the transfer send selector', async () => {
-    const source = await readFile(resolve('apps/admin/src/inventory/TransferPage.tsx'), 'utf8');
-    expect(source).toContain('const transferableItems = useMemo(');
-    expect(source).toContain('items.filter((item) => item.active)');
-    expect(source).toContain('transferableItems[0]?.id');
-    expect(source).toContain('{transferableItems.map((item) => (');
-    expect(source).not.toContain('{items.map((item) => (');
-  });
-
-  it('revalidates the transfer destination when the active shop changes', async () => {
-    const source = await readFile(resolve('apps/admin/src/inventory/TransferPage.tsx'), 'utf8');
-    expect(source).toContain(
-      'const selectedDestinationShopId = destinations.some((shop) => shop.id === destinationShopId)',
-    );
-    expect(source).toContain('{shop.name}');
-    expect(source).toContain('value={selectedDestinationShopId}');
-    expect(source).toContain('selectedDestinationShopId.length === 0');
-    expect(source).toContain('destinationShopId: selectedDestinationShopId');
+  it('does not expose transfer or manual binding actions in the single-restaurant directory', async () => {
+    const source = await readFile(resolve('apps/admin/src/inventory/InventoryPage.tsx'), 'utf8');
+    expect(source).not.toContain('TransferPage');
+    expect(source).not.toContain('InventoryMasterBindingPanel');
+    expect(source).not.toContain('inventoryCsv');
+    const api = await readFile(resolve('apps/admin/api/admin/inventory.ts'), 'utf8');
+    expect(api).toContain("case 'transfer.send'");
+    expect(api).toContain("case 'transfer.receive'");
+    expect(api).toContain("body.type === 'master.bind'");
   });
 
   it('resolves shop and supplier names inside the business-scoped inventory BFF', async () => {

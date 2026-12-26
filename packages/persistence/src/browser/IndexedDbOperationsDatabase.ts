@@ -215,9 +215,16 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
           inventoryItems.index('shopId').getAll(shopId),
         )) as InventoryItem[];
         const incomingIds = new Set(items.map((item) => item.id));
-        for (const item of items) await requestResult(inventoryItems.put(item));
+        const previous = new Map(existing.map((item) => [item.id, item]));
+        // Catalog snapshots can predate independently edited inventory. Once the
+        // canonical feed supplies the threshold (including explicit null), it owns
+        // the complete current item definition and archival state.
+        for (const item of items) {
+          if (previous.get(item.id)?.lowStockThresholdMicros !== undefined) continue;
+          await requestResult(inventoryItems.put(item));
+        }
         for (const item of existing) {
-          if (!incomingIds.has(item.id)) {
+          if (!incomingIds.has(item.id) && item.lowStockThresholdMicros === undefined) {
             await requestResult(inventoryItems.put({ ...item, active: false }));
           }
         }
@@ -227,7 +234,9 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
       },
       async getBalance(itemId) {
         const movements = (await requestResult(
-          store('inventoryMovements').getAll(),
+          store('inventoryMovements')
+            .index('itemCreatedAt')
+            .getAll(IDBKeyRange.bound([itemId, ''], [itemId, '\uffff'])),
         )) as InventoryMovement[];
         let onHandMicros = 0;
         let reservedMicros = 0;
@@ -272,9 +281,15 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         );
         return row?.cursor ?? null;
       },
-      async setInventorySyncCursor(shopId, cursor) {
+      async getInventorySyncVerifiedAt(shopId) {
+        const row = await recordOrNull<{ verifiedAt?: string | null }>(
+          store('inventorySyncCursor').get(shopId),
+        );
+        return row?.verifiedAt ?? null;
+      },
+      async setInventorySyncCursor(shopId, cursor, verifiedAt = null) {
         if (!cursor) throw new Error('Inventory sync cursor must not be empty.');
-        await requestResult(store('inventorySyncCursor').put({ shopId, cursor }));
+        await requestResult(store('inventorySyncCursor').put({ shopId, cursor, verifiedAt }));
       },
       async listMovementsForOrder(orderId: OrderId) {
         return (await requestResult(

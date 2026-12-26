@@ -41,7 +41,8 @@ describe('ReorderSuggestionsPage', () => {
     expect(html.toLowerCase()).toContain('recommendation only');
     expect(html.toLowerCase()).toContain('does not create a purchase order');
     expect(html).toContain('Edit policy');
-    expect(html).toContain('Reorder trigger');
+    expect(html).toContain('Low-stock limit');
+    expect(html).toContain('Edit the limit in Inventory');
     expect(html).not.toContain('admin-inventory-policy-form');
   });
 });

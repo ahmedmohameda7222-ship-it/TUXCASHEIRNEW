@@ -115,7 +115,7 @@ Deno.serve(async (request) => {
     for (;;) {
       const { data, error } = await serviceClient
         .from('inventory_items')
-        .select('id,shop_id,name,unit_label,tracking_mode,active')
+        .select('id,shop_id,name,unit_label,tracking_mode,active,low_stock_threshold_micros')
         .eq('shop_id', shopId)
         .order('id', { ascending: true })
         .range(offset, offset + PROJECTION_PAGE_SIZE - 1);
@@ -146,13 +146,11 @@ Deno.serve(async (request) => {
   }
 
   const [feedResult, itemsResult, costsResult] = await Promise.all([
-    serviceClient
-      .from('inventory_movement_feed')
-      .select('sequence,movement_id')
-      .eq('shop_id', shopId)
-      .gt('sequence', cursor)
-      .order('sequence', { ascending: true })
-      .limit(PAGE_SIZE + 1),
+    serviceClient.rpc('read_operations_inventory_feed_page_v1', {
+      p_shop_id: shopId,
+      p_cursor: cursor,
+      p_limit: PAGE_SIZE + 1,
+    }),
     loadAllInventoryItems(),
     loadAllInventoryCosts(),
   ]);
@@ -222,6 +220,7 @@ Deno.serve(async (request) => {
       unitLabel: String(row.unit_label),
       trackingMode: String(row.tracking_mode),
       active: row.active === true,
+      lowStockThresholdMicros: row.low_stock_threshold_micros === null ? null : integer(row.low_stock_threshold_micros, 'Inventory low-stock threshold'),
     }));
     const costs = (costsResult.data ?? []).map((row) => ({
       itemId: String(row.inventory_item_id),

@@ -46,7 +46,7 @@ function movementDate(value: string): string {
   });
 }
 
-type InspectorTab = 'overview' | 'movements' | 'settings';
+type InspectorTab = 'overview' | 'movements';
 
 export function InventoryItemPage({
   item,
@@ -65,7 +65,6 @@ export function InventoryItemPage({
   const tabs: readonly { key: InspectorTab; label: string }[] = [
     { key: 'overview', label: 'Overview' },
     { key: 'movements', label: 'Stock & movements' },
-    { key: 'settings', label: 'Settings' },
   ];
 
   const threshold = item.lowStockThresholdMicros;
@@ -73,7 +72,6 @@ export function InventoryItemPage({
     <section className="admin-inventory-item" aria-labelledby="inventory-item-title">
       <header className="admin-inventory-item__header">
         <div>
-          <p className="admin-page__eyebrow">Inventory item</p>
           <h2 id="inventory-item-title">{item.name}</h2>
           <span className="admin-inventory-inspector-meta">
             <span
@@ -152,36 +150,24 @@ export function InventoryItemPage({
               <dd>{formatInventoryQuantity(item.availableMicros, item.unitLabel)}</dd>
             </div>
           </dl>
-          <div className="admin-inventory-stock-threshold">
-            <strong>Stock level</strong>
-            <span>Available = On hand − Reserved</span>
-            <dl>
-              <div>
-                <dt>Low-stock threshold</dt>
-                <dd>
-                  {threshold === null || threshold === undefined
-                    ? 'Not configured'
-                    : formatInventoryQuantity(threshold, item.unitLabel)}
-                </dd>
-              </div>
-            </dl>
-          </div>
           <dl className="admin-inventory-definition-overview">
             <div>
-              <dt>Name</dt>
-              <dd>{item.name}</dd>
+              <dt>Low-stock threshold</dt>
+              <dd>
+                {threshold == null
+                  ? 'Not configured'
+                  : formatInventoryQuantity(threshold, item.unitLabel)}
+              </dd>
             </div>
             <div>
-              <dt>Base unit</dt>
-              <dd>{item.unitLabel}</dd>
-            </div>
-            <div>
-              <dt>Tracking mode</dt>
-              <dd>{item.trackingMode === 'RECIPE_TRACKED' ? 'Recipe tracked' : 'Bulk / manual'}</dd>
-            </div>
-            <div>
-              <dt>Availability</dt>
-              <dd>{item.active ? 'Active' : 'Archived'}</dd>
+              <dt>Average cost per {item.unitLabel}</dt>
+              <dd>
+                {new Intl.NumberFormat('en-EG', {
+                  style: 'currency',
+                  currency: 'EGP',
+                  maximumFractionDigits: 6,
+                }).format(item.weightedUnitCostMinor / 100)}
+              </dd>
             </div>
           </dl>
         </div>
@@ -224,45 +210,6 @@ export function InventoryItemPage({
             </div>
           )}
         </section>
-      ) : null}
-      {tab === 'settings' ? (
-        <div
-          role="tabpanel"
-          id="inventory-panel-settings"
-          aria-labelledby="inventory-tab-settings"
-          className="admin-inventory-inspector-panel"
-        >
-          <dl className="admin-inventory-definition-overview">
-            <div>
-              <dt>Name</dt>
-              <dd>{item.name}</dd>
-            </div>
-            <div>
-              <dt>Base unit</dt>
-              <dd>{item.unitLabel}</dd>
-            </div>
-            <div>
-              <dt>Tracking mode</dt>
-              <dd>{item.trackingMode === 'RECIPE_TRACKED' ? 'Recipe tracked' : 'Bulk / manual'}</dd>
-            </div>
-            <div>
-              <dt>Low-stock threshold</dt>
-              <dd>
-                {threshold === null || threshold === undefined
-                  ? 'Not configured'
-                  : formatInventoryQuantity(threshold, item.unitLabel)}
-              </dd>
-            </div>
-            <div>
-              <dt>Status</dt>
-              <dd>{item.active ? 'Active' : 'Archived'}</dd>
-            </div>
-          </dl>
-          <p className="admin-inventory-muted">
-            Use Edit item to manage thresholds, base units, purchase-unit conversions and the
-            archival lifecycle when authorized.
-          </p>
-        </div>
       ) : null}
     </section>
   );

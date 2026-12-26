@@ -38,3 +38,45 @@ describe('Inventory canonical shop lookup', () => {
     expect(shopQuery?.params.get('id')).toBe(`in.(${allowed})`);
   });
 });
+
+it('loads the single restaurant directory without transfer, supplier or intelligence queries', async () => {
+  const shop = '32000000-0000-4000-8000-000000000001';
+  const select = vi.fn(async () => []);
+  const rpc = vi.fn(async () => []);
+  const client = { select, rpc } as unknown as AdminSupabaseClient;
+  const context = {
+    principal: {
+      employeeId: 'owner',
+      businessId: 'business',
+      role: 'OWNER',
+      permissions: ['inventory.view'],
+      shopIds: [shop],
+    },
+  } as unknown as AdminSessionContext;
+  const result = await loadInventoryWorkspace(client, context, shop, 'directory');
+  expect(result).toEqual({ shopId: shop, items: [], reasonCodes: [] });
+  const tables = select.mock.calls.map((call) => (call as unknown[])[0]);
+  expect(tables).not.toContain('stock_transfers');
+  expect(tables).not.toContain('shops');
+  expect(tables).not.toContain('suppliers');
+});
+
+it('rejects unauthorized variance and reorder views before issuing database reads', async () => {
+  const shop = '32000000-0000-4000-8000-000000000001';
+  const select = vi.fn(async () => []);
+  const rpc = vi.fn(async () => []);
+  const client = { select, rpc } as unknown as AdminSupabaseClient;
+  const context = {
+    principal: {
+      employeeId: 'worker',
+      businessId: 'business',
+      role: 'MANAGER',
+      permissions: ['inventory.view'],
+      shopIds: [shop],
+    },
+  } as unknown as AdminSessionContext;
+  await expect(loadInventoryWorkspace(client, context, shop, 'reorder')).rejects.toThrow();
+  await expect(loadInventoryWorkspace(client, context, shop, 'variance')).rejects.toThrow();
+  expect(select).not.toHaveBeenCalled();
+  expect(rpc).not.toHaveBeenCalled();
+});

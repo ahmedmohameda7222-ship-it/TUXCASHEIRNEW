@@ -50,6 +50,22 @@ describe('report shop scope transitions', () => {
     expect(result.shopIds).toEqual(['shop-a', 'shop-b']);
   });
 
+  it('clears a stale order source from whole-business profit and shared expense reports', () => {
+    for (const area of ['profit', 'expenses'] as const) {
+      expect(
+        scopeReportFilters(
+          { ...filters, area, context: {} },
+          { kind: 'shop', shopId: 'shop-a' },
+          ['shop-a'],
+          false,
+        ).source,
+      ).toBeNull();
+    }
+    expect(
+      scopeReportFilters(filters, { kind: 'shop', shopId: 'shop-a' }, ['shop-a'], false).source,
+    ).toBe('POS');
+  });
+
   it('never allows unauthorized stored report selections into a request', () => {
     expect(
       scopeReportFilters(

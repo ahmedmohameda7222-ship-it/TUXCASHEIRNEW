@@ -70,7 +70,7 @@ export function EndDayPage() {
           ? `${report.missingCashierReconciliationCount} cashier count(s) still require review.`
           : null,
         report.missingInventoryCostCount > 0
-          ? `${report.missingInventoryCostCount} inventory cost event(s) have no verified cost.`
+          ? `${report.missingInventoryCostCount} inventory cost or recipe coverage issue(s) require review.`
           : null,
         report.unattributedPaymentCount > 0
           ? `${report.unattributedPaymentCount} payment(s) lack original finance attribution.`

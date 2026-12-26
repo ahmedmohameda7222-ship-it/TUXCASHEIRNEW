@@ -4,7 +4,8 @@ import type {
   AdminInventoryCommand,
   AdminInventoryCommandResult,
   AdminInventoryItemHistory,
-  AdminInventoryWorkspace,
+  AdminInventoryDirectory,
+  AdminInventoryIntelligence,
   AdminStocktakeSessions,
 } from '@tux/admin-contracts';
 
@@ -32,7 +33,15 @@ function csrfTokenForMutation(session: ReturnType<typeof useAdminSession>): stri
   return session.state.session.csrfToken;
 }
 
-export function useInventory(shopId: string | undefined, inventoryItemId: string | null) {
+export function useInventory(
+  shopId: string | undefined,
+  inventoryItemId: string | null,
+  options: {
+    stocktake?: boolean;
+    directory?: boolean;
+    intelligence?: 'reorder' | 'variance' | false;
+  } = {},
+) {
   const session = useAdminSession();
   const queryClient = useQueryClient();
   const commandNamespace =
@@ -43,13 +52,32 @@ export function useInventory(shopId: string | undefined, inventoryItemId: string
 
   const workspaceQuery = useQuery({
     queryKey: shopId ? inventoryQueryKey(shopId) : ['admin', 'inventory', 'no-shop'],
-    enabled: Boolean(shopId),
-    queryFn: async () => {
+    enabled: Boolean(shopId) && options.directory !== false,
+    staleTime: 5_000,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    queryFn: async ({ signal }) => {
       if (!shopId) throw new InventoryUiError('concrete_shop_required');
-      return adminFetch<AdminInventoryWorkspace>(
-        `/api/admin/inventory?shopId=${encodeURIComponent(shopId)}`,
+      return adminFetch<AdminInventoryDirectory>(
+        `/api/admin/inventory?shopId=${encodeURIComponent(shopId)}&view=directory`,
+        { signal },
       );
     },
+  });
+
+  const intelligenceQuery = useQuery({
+    queryKey: shopId
+      ? [...inventoryQueryKey(shopId), 'intelligence', options.intelligence]
+      : ['admin', 'inventory', 'no-intelligence'],
+    enabled: Boolean(shopId) && Boolean(options.intelligence),
+    queryFn: async ({ signal }) => {
+      if (!shopId) throw new InventoryUiError('concrete_shop_required');
+      return adminFetch<AdminInventoryIntelligence>(
+        `/api/admin/inventory?shopId=${encodeURIComponent(shopId)}&view=${options.intelligence ?? ''}`,
+        { signal },
+      );
+    },
+    staleTime: 30_000,
   });
 
   const stocktakePermission =
@@ -60,7 +88,7 @@ export function useInventory(shopId: string | undefined, inventoryItemId: string
     queryKey: shopId
       ? [...inventoryQueryKey(shopId), 'stocktake-eligibility']
       : ['admin', 'inventory', 'no-stocktake-eligibility'],
-    enabled: Boolean(shopId) && stocktakePermission,
+    enabled: Boolean(shopId) && stocktakePermission && options.stocktake !== false,
     queryFn: async () => {
       if (!shopId) throw new InventoryUiError('concrete_shop_required');
       return adminFetch<{ allowed: boolean; code: string }>(
@@ -75,7 +103,7 @@ export function useInventory(shopId: string | undefined, inventoryItemId: string
     queryKey: shopId
       ? [...inventoryQueryKey(shopId), 'stocktake-sessions']
       : ['admin', 'inventory', 'no-stocktake-sessions'],
-    enabled: Boolean(shopId) && stocktakePermission,
+    enabled: Boolean(shopId) && stocktakePermission && options.stocktake === true,
     queryFn: async () => {
       if (!shopId) throw new InventoryUiError('concrete_shop_required');
       return adminFetch<AdminStocktakeSessions>(
@@ -153,7 +181,10 @@ export function useInventory(shopId: string | undefined, inventoryItemId: string
     onSuccess: async () => {
       await invalidate();
       if (shopId)
-        await queryClient.invalidateQueries({ queryKey: ['admin', 'purchasing', shopId] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['admin', 'purchasing', shopId] }),
+          queryClient.invalidateQueries({ queryKey: ['admin', 'catalog', shopId] }),
+        ]);
     },
   });
 
@@ -215,6 +246,7 @@ export function useInventory(shopId: string | undefined, inventoryItemId: string
       }
       return { stocktakeId: result.stocktakeId, lines: result.lines };
     },
+    onSuccess: invalidate,
   });
 
   const saveStocktakeDraft = useMutation({
@@ -280,47 +312,9 @@ export function useInventory(shopId: string | undefined, inventoryItemId: string
     onSuccess: invalidate,
   });
 
-  const sendTransfer = useMutation({
-    mutationFn: async (input: {
-      destinationShopId: string;
-      lines: readonly { inventoryItemId: string; quantityMicros: number }[];
-    }) => {
-      return postRetained('transfer.send', input, (retainedCommandId) => ({
-        type: 'transfer.send',
-        shopId: shopId!,
-        commandId: retainedCommandId,
-        ...input,
-      }));
-    },
-    onSuccess: invalidate,
-  });
-
-  const receiveTransfer = useMutation({
-    mutationFn: async (transferId: string) => {
-      return postRetained('transfer.receive', transferId, (retainedCommandId) => ({
-        type: 'transfer.receive',
-        shopId: shopId!,
-        transferId,
-        commandId: retainedCommandId,
-      }));
-    },
-    onSuccess: invalidate,
-  });
-
-  const cancelTransfer = useMutation({
-    mutationFn: async (transferId: string) => {
-      return postRetained('transfer.cancel', transferId, (retainedCommandId) => ({
-        type: 'transfer.cancel',
-        shopId: shopId!,
-        transferId,
-        commandId: retainedCommandId,
-      }));
-    },
-    onSuccess: invalidate,
-  });
-
   return {
     workspaceQuery,
+    intelligenceQuery,
     itemHistoryQuery,
     stocktakeEligibilityQuery,
     stocktakeSessionsQuery,
@@ -332,8 +326,5 @@ export function useInventory(shopId: string | undefined, inventoryItemId: string
     cancelStocktakeDraft,
     postStocktake,
     updateReplenishment,
-    sendTransfer,
-    receiveTransfer,
-    cancelTransfer,
   };
 }

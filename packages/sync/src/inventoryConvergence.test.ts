@@ -106,3 +106,40 @@ describe('InventoryConvergenceService', () => {
     await expect(service.syncShop(SHOP_ID)).rejects.toThrow(/cursor did not advance/i);
   });
 });
+
+describe('canonical stock alert thresholds', () => {
+  it('retains the configured threshold and explicit null through the authenticated feed', async () => {
+    const item = {
+      id: '11000000-0000-4000-8000-000000000001',
+      shopId: SHOP_ID,
+      name: 'Sauce',
+      unitLabel: 'g',
+      trackingMode: 'RECIPE_TRACKED',
+      active: true,
+    };
+    const transport = new HttpInventoryFeedTransport({
+      endpoint: 'https://operations.example.test/api/operations-inventory',
+      fetcher: async () =>
+        new Response(
+          JSON.stringify({
+            shopId: SHOP_ID,
+            items: [
+              { ...item, lowStockThresholdMicros: 500_000_000 },
+              {
+                ...item,
+                id: '11000000-0000-4000-8000-000000000002',
+                lowStockThresholdMicros: null,
+              },
+            ],
+            movements: [],
+            costs: [],
+            nextCursor: null,
+            hasMore: false,
+          }),
+          { status: 200 },
+        ),
+    });
+    const page = await transport.pull(SHOP_ID, null);
+    expect(page.items.map((row) => row.lowStockThresholdMicros)).toEqual([500_000_000, null]);
+  });
+});

@@ -66,11 +66,11 @@ const item = {
 };
 
 describe('authorized Inventory item inspector', () => {
-  it('renders three functional semantic tabs and actual overview balances', () => {
+  it('renders two functional semantic tabs and actual overview balances', () => {
     const html = renderToStaticMarkup(<InventoryItemPage item={item} shopName="TUX North" />);
     expect(html).toContain('role="tablist"');
     expect(html).toContain('Stock &amp; movements');
-    expect(html).toContain('Settings');
+    expect(html).not.toContain('Settings');
     expect(html).toContain('aria-selected="true"');
     expect(html).toContain('TUX North');
     expect(html).toContain('5 L');
@@ -84,9 +84,9 @@ describe('authorized Inventory item inspector', () => {
     expect(movements).toContain('2026');
     expect(movements).toContain('Purchase receipt');
     expect(movements).toContain('Receipt');
-    const settings = renderToStaticMarkup(<InventoryItemPage item={item} initialTab="settings" />);
-    expect(settings).toContain('Base unit');
-    expect(settings).toContain('Recipe tracked');
-    expect(settings).toContain('2 L');
+    const overview = renderToStaticMarkup(<InventoryItemPage item={item} />);
+    expect(overview).toContain('Recipe tracked');
+    expect(overview).toContain('2 L');
+    expect(overview).toContain('Average cost per L');
   });
 });

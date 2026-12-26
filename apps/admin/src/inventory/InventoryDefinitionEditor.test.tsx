@@ -16,7 +16,8 @@ describe('inventory item management', () => {
     expect(html).toContain('Create inventory item');
     expect(html).toContain('Base unit');
     expect(html).toContain('Tracking mode');
-    expect(html).toContain('Low-stock threshold');
+    expect(html).toContain('Low-stock limit');
+    expect(html).toContain('at or below this quantity');
   });
   it('discloses archival lifecycle and purchase-unit conversions for existing items', () => {
     const html = renderToStaticMarkup(
@@ -50,6 +51,7 @@ describe('inventory item management', () => {
         onClose={vi.fn()}
       />,
     );
+    expect(html).toContain('Low-stock limit (g)');
     expect(html).toContain('Archive inventory item');
     expect(html).toContain('Purchase units');
     expect(html).toContain('Add purchase unit');

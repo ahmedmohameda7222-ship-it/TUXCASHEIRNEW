@@ -1021,6 +1021,7 @@ export function createOperationsBulkStockClient(): OperationsBulkStockClient {
   if (desktop !== undefined) return desktop.bulkStock;
   return {
     loadBoard: async () => (await browserRuntime()).bulkStock.loadBoard(),
+    loadStockAlerts: async () => (await browserRuntime()).bulkStock.loadStockAlerts(),
     finishOne: async (input) => (await browserRuntime()).bulkStock.finishOne(input),
     addStock: async (input) => (await browserRuntime()).bulkStock.addStock(input),
     undoMovement: async (input) => (await browserRuntime()).bulkStock.undoMovement(input),

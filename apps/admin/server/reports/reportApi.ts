@@ -267,6 +267,34 @@ export async function handleReportsRequest(
         return;
       }
       for (const id of selected) requirePermission(principal, 'reports.view', id);
+      if (query.get('view') === 'stock-alerts') {
+        for (const id of selected) requirePermission(principal, 'inventory.view', id);
+        const result = await client.rpc<Record<string, unknown>>(
+          'read_admin_stock_alert_counts_v1',
+          {
+            p_actor_employee_id: principal.employeeId,
+            p_shop_ids: selected,
+          },
+        );
+        if (result['ok'] !== true) {
+          rpcFailure(response, result);
+          return;
+        }
+        const count = (value: unknown) => {
+          if (
+            value === null ||
+            (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+          )
+            return value;
+          throw new Error('inventory_alert_count_contract_invalid');
+        };
+        sendJson(response, 200, {
+          ok: true,
+          lowStockCount: count(result['lowStockCount']),
+          outOfStockCount: count(result['outOfStockCount']),
+        });
+        return;
+      }
       if (query.get('view') === 'dashboard') {
         const dateToday = new Intl.DateTimeFormat('en-CA', {
           timeZone: 'Africa/Cairo',

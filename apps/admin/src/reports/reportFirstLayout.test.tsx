@@ -84,6 +84,12 @@ describe('R1 approved Report-First layout', () => {
     expect(markup.indexOf('Order source')).toBeGreaterThan(markup.indexOf('<details'));
   });
 
+  it('does not offer an order source filter for profit, where shared costs cannot be allocated by source', () => {
+    expect(renderPicker('profit')).not.toContain('Order source');
+    expect(renderPicker('expenses')).not.toContain('Order source');
+    expect(renderPicker('sales')).toContain('Order source');
+  });
+
   it('offers every authorized shop instead of limiting Owner to only the first shop', () => {
     const markup = renderToStaticMarkup(
       <ReportFilters
