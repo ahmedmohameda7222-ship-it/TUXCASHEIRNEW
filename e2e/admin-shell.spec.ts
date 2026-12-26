@@ -301,3 +301,26 @@ test('P01 keeps shop selection in memory and rejects revoked assignment on reloa
   await expect(page.locator('.shop-switcher select')).toHaveCount(0);
   await expect(page.getByText('TUX Zamalek')).toHaveCount(0);
 });
+
+test('owner can collapse the desktop rail, navigate via named icons and restore the preference', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockSession(page);
+  await page.goto('/');
+  const nav = page.locator('[data-admin-desktop-nav]');
+  const toggle = page.getByRole('button', { name: 'Collapse sidebar' });
+  await expect(toggle).toBeVisible();
+  const expandedWidth = (await nav.boundingBox())!.width;
+  await toggle.click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+  expect((await nav.boundingBox())!.width).toBeLessThan(expandedWidth / 2);
+  await expect(nav.getByRole('link', { name: 'Orders' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+  await nav.getByRole('link', { name: 'Orders' }).click();
+  await expect(page.getByRole('heading', { name: 'Orders', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+});

@@ -28,6 +28,18 @@ function submittedItems(value: unknown) {
       : [];
   });
 }
+function preferenceLabel(value: string): string {
+  const known: Record<string, string> = {
+    PICKUP: 'Take away',
+    DELIVERY: 'Delivery',
+    DINE_IN: 'Dine in',
+    CASH: 'Cash',
+    CARD: 'Card',
+    INSTAPAY: 'Instapay',
+    SPLIT: 'Split payment',
+  };
+  return known[value] ?? value;
+}
 function cairoTime(value: string): string {
   return new Intl.DateTimeFormat('en-EG', {
     dateStyle: 'medium',
@@ -66,29 +78,36 @@ export function OnlineRequestsPanel({
     : pages.flatMap((page) => page.rows).filter((request) => request.shopId === shopId);
 
   return (
-    <section className="admin-order-detail__card" aria-label="Online request history">
-      <h2>Online requests</h2>
-      <p>Follow website requests. The cashier accepts or rejects them in Operations.</p>
-      {date ? (
-        <p>
-          Calendar day (Africa/Cairo): {date}
-          {status !== 'REJECTED' ? ' · request submission date' : ' · rejection date'}
-        </p>
-      ) : null}
-      <label className="admin-field">
-        <span>Request status</span>
-        <select value={status} onChange={(event) => setStatus(event.target.value as OnlineStatus)}>
-          <option value="">All requests</option>
-          <option value="PENDING">Incoming / Pending</option>
-          <option value="PROCESSING">Claimed in Operations</option>
-          <option value="ACCEPTED">Accepted</option>
-          <option value="REJECTED">Rejected</option>
-        </select>
-      </label>
-      {requests.isLoading ? <LoadingState title="Loading online requests" /> : null}
+    <section className="admin-online-orders" aria-label="Online order history">
+      <header className="admin-online-orders__header">
+        <div>
+          <h2>Website orders</h2>
+          <p>Follow website orders. The cashier accepts or rejects them in Operations.</p>
+          {date ? (
+            <p>
+              Calendar day (Africa/Cairo): {date}
+              {status !== 'REJECTED' ? ' · request submission date' : ' · rejection date'}
+            </p>
+          ) : null}
+        </div>
+        <label className="admin-field">
+          <span>Request status</span>
+          <select
+            value={status}
+            onChange={(event) => setStatus(event.target.value as OnlineStatus)}
+          >
+            <option value="">All requests</option>
+            <option value="PENDING">Incoming / Pending</option>
+            <option value="PROCESSING">Claimed in Operations</option>
+            <option value="ACCEPTED">Accepted</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
+        </label>
+      </header>
+      {requests.isLoading ? <LoadingState title="Loading online orders" /> : null}
       {requests.isError ? (
         <ErrorState
-          title="Online requests could not be loaded"
+          title="Online orders could not be loaded"
           action={
             <button
               className="admin-secondary-button"
@@ -103,30 +122,36 @@ export function OnlineRequestsPanel({
       {mismatchedShop ? <p role="alert">Request shop mismatch. Results withheld.</p> : null}
       {!requests.isLoading && !requests.isError && pages.length > 0 && rows.length === 0 ? (
         <EmptyState
-          title="No matching online requests"
+          title="No matching online orders"
           description="No online request history matches the selected shop, status and date."
         />
       ) : null}
       {!mismatchedShop ? (
         <ol className="admin-order-detail__list">
           {rows.map((request) => (
-            <li className="admin-order-detail__card" key={request.id}>
+            <li className="admin-order-detail__card admin-online-order-row" key={request.id}>
               <div className="admin-online-card-heading">
-                <strong>{request.customerName}</strong>
-                <span className="admin-order-row__status">
+                <div>
+                  <strong>{request.customerName}</strong>
+                  {request.normalizedPhone ? <small>{request.normalizedPhone}</small> : null}
+                </div>
+                <span className="admin-order-row__status" data-status={request.status}>
                   {requestStatusLabels[request.status]}
                 </span>
               </div>
-              {request.normalizedPhone ? <p>{request.normalizedPhone}</p> : null}
-              <p>
-                {request.fulfillmentPreference} · requested payment: {request.paymentPreference}
-              </p>
-              <p>Submitted: {cairoTime(request.createdAt)}</p>
+              <div className="admin-online-order-meta">
+                <p>
+                  {preferenceLabel(request.fulfillmentPreference)} ·{' '}
+                  {preferenceLabel(request.paymentPreference)} requested
+                </p>
+                <p>{cairoTime(request.createdAt)}</p>
+              </div>
               {request.resolvedAt ? <p>Resolved: {cairoTime(request.resolvedAt)}</p> : null}
               {request.rejectionReason ? <p>Rejection reason: {request.rejectionReason}</p> : null}
-              <strong>
-                {formatEgp(request.itemsSubtotalMinor)} <small>Item subtotal</small>
-              </strong>
+              <div className="admin-online-order-amount">
+                <small>Item subtotal</small>
+                <strong>{formatEgp(request.itemsSubtotalMinor)}</strong>
+              </div>
               {submittedItems(request.trustedItems).length ? (
                 <details>
                   <summary>Submitted items</summary>

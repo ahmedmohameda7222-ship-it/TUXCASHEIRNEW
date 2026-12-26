@@ -7,6 +7,9 @@ export type AdminSummaryMetric = {
   value: ReactNode | null;
   hint?: string;
   tone?: 'default' | 'warning' | 'critical';
+  onSelect?: (() => void) | undefined;
+  selected?: boolean;
+  disabled?: boolean;
 };
 
 /**
@@ -33,8 +36,24 @@ export function AdminMetricStrip({
               : 'admin-metric-strip__tile'
           }
           key={metric.id}
+          data-interactive={metric.onSelect ? 'true' : undefined}
+          data-selected={metric.selected ? 'true' : undefined}
         >
-          <dt>{metric.label}</dt>
+          <dt>
+            {metric.onSelect ? (
+              <button
+                className="admin-metric-strip__action"
+                type="button"
+                onClick={metric.onSelect}
+                aria-pressed={metric.selected ?? false}
+                disabled={metric.disabled}
+              >
+                {metric.label}
+              </button>
+            ) : (
+              metric.label
+            )}
+          </dt>
           <dd>{metric.value === null ? 'Unavailable' : metric.value}</dd>
           {metric.hint ? <small>{metric.hint}</small> : null}
         </div>

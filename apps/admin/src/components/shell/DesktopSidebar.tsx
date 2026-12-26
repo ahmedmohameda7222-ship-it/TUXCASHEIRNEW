@@ -22,6 +22,7 @@ import { Link, useLocation } from 'wouter';
 import type { AdminSessionPrincipal } from '@tux/admin-contracts';
 import { ADMIN_NAV_GROUPS, ADMIN_ROUTES, routeIsPermitted } from '../../app/routes';
 import { BrandLogo } from '../ui/BrandLogo';
+import { SidebarToggleIcon } from '../ui/SidebarToggleIcon';
 
 const ICONS: Record<string, LucideIcon> = {
   '/': Home,
@@ -50,9 +51,16 @@ function routeIsActive(currentPath: string, href: string): boolean {
 type DesktopSidebarProps = {
   principal: AdminSessionPrincipal;
   currentPath?: string;
+  collapsed?: boolean;
+  onToggle?(): void;
 };
 
-function DesktopSidebarView({ principal, currentPath }: Required<DesktopSidebarProps>) {
+function DesktopSidebarView({
+  principal,
+  currentPath,
+  collapsed = false,
+  onToggle,
+}: DesktopSidebarProps & { currentPath: string }) {
   const routes = ADMIN_ROUTES.filter(
     (route) => route.path !== '/more' && routeIsPermitted(principal, route.path),
   );
@@ -61,6 +69,18 @@ function DesktopSidebarView({ principal, currentPath }: Required<DesktopSidebarP
       <div className="admin-sidebar__identity" aria-label="TUX Admin">
         <BrandLogo size={40} />
         <span className="admin-sidebar__brand">TUX Admin</span>
+        {onToggle ? (
+          <button
+            className="admin-icon-button admin-sidebar__toggle"
+            type="button"
+            onClick={onToggle}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            <SidebarToggleIcon />
+          </button>
+        ) : null}
       </div>
       <nav className="admin-sidebar__nav" aria-label="Admin sections">
         {ADMIN_NAV_GROUPS.map((group) => {
@@ -84,6 +104,7 @@ function DesktopSidebarView({ principal, currentPath }: Required<DesktopSidebarP
                     className={active ? 'admin-sidebar__link is-active' : 'admin-sidebar__link'}
                     href={route.path}
                     aria-label={route.label}
+                    title={collapsed ? route.label : undefined}
                     aria-current={active ? 'page' : undefined}
                     key={route.path}
                   >
@@ -100,15 +121,15 @@ function DesktopSidebarView({ principal, currentPath }: Required<DesktopSidebarP
   );
 }
 
-function RoutedDesktopSidebar({ principal }: Pick<DesktopSidebarProps, 'principal'>) {
+function RoutedDesktopSidebar(props: Omit<DesktopSidebarProps, 'currentPath'>) {
   const [currentPath] = useLocation();
-  return <DesktopSidebarView principal={principal} currentPath={currentPath} />;
+  return <DesktopSidebarView {...props} currentPath={currentPath} />;
 }
 
-export function DesktopSidebar({ principal, currentPath }: DesktopSidebarProps) {
+export function DesktopSidebar({ currentPath, ...props }: DesktopSidebarProps) {
   return currentPath === undefined ? (
-    <RoutedDesktopSidebar principal={principal} />
+    <RoutedDesktopSidebar {...props} />
   ) : (
-    <DesktopSidebarView principal={principal} currentPath={currentPath} />
+    <DesktopSidebarView {...props} currentPath={currentPath} />
   );
 }

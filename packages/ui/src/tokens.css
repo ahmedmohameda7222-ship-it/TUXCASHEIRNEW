@@ -17,8 +17,10 @@
   --tux-accent-soft: #eaf4ef;
   --tux-accent-hover-soft: #f3f8f5;
   --tux-positive: #2b7a55;
+  --tux-positive-text: #1d6845;
   --tux-positive-soft: color-mix(in srgb, var(--tux-positive) 12%, var(--tux-surface-panel));
   --tux-warning: #a86400;
+  --tux-warning-text: #854c06;
   --tux-destructive: #b42318;
   --tux-focus-ring: var(--tux-accent);
   --tux-action-foreground: #ffffff;
@@ -92,8 +94,10 @@
       var(--tux-accent-hover)
     );
     --tux-positive: #63b78e;
+    --tux-positive-text: #83d0a6;
     --tux-positive-soft: color-mix(in srgb, var(--tux-positive) 14%, var(--tux-surface-panel));
     --tux-warning: #e3a23a;
+    --tux-warning-text: #f4bf72;
     --tux-destructive: #f06b61;
     --tux-focus-ring: var(--tux-accent);
     --tux-action-foreground: #07110c;
@@ -122,8 +126,10 @@
   --tux-accent-soft: #eaf4ef;
   --tux-accent-hover-soft: #f3f8f5;
   --tux-positive: #2b7a55;
+  --tux-positive-text: #1d6845;
   --tux-positive-soft: color-mix(in srgb, var(--tux-positive) 12%, var(--tux-surface-panel));
   --tux-warning: #a86400;
+  --tux-warning-text: #854c06;
   --tux-destructive: #b42318;
   --tux-focus-ring: var(--tux-accent);
   --tux-action-foreground: #ffffff;
@@ -151,8 +157,10 @@
   --tux-accent-soft: #173429;
   --tux-accent-hover-soft: color-mix(in srgb, var(--tux-accent-soft) 78%, var(--tux-accent-hover));
   --tux-positive: #63b78e;
+  --tux-positive-text: #83d0a6;
   --tux-positive-soft: color-mix(in srgb, var(--tux-positive) 14%, var(--tux-surface-panel));
   --tux-warning: #e3a23a;
+  --tux-warning-text: #f4bf72;
   --tux-destructive: #f06b61;
   --tux-focus-ring: var(--tux-accent);
   --tux-action-foreground: #07110c;
