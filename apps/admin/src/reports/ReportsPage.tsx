@@ -9,7 +9,7 @@ import { useAdminSession } from '../auth/useAdminSession';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { TargetsPanel } from '../dashboard/TargetsPanel';
 import { OwnerSummaryCard } from '../dashboard/OwnerSummaryCard';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { activeShopIds, useShopScope } from '../shops/ShopScopeProvider';
 
 import { REPORT_LABELS, ReportFilters } from './ReportFilters';
 import { ReportExportActions } from './ReportExportActions';
@@ -29,12 +29,13 @@ import './reports.css';
 export function ReportsPage() {
   const session = useAdminSession();
   const { scope, principal } = useShopScope();
-  const shopId = scope.kind === 'shop' ? scope.shopId : principal.shopIds[0];
+  const activeIds = activeShopIds(principal);
+  const shopId = scope.kind === 'shop' ? scope.shopId : activeIds[0];
   const [filters, setFilters] = useState<ReportFilterState>(() => ({
     area: 'sales',
     ...reportDatePreset(cairoReportToday(), 7),
     source: null,
-    shopIds: scope.kind === 'all-shops' ? principal.shopIds : shopId ? [shopId] : [],
+    shopIds: scope.kind === 'all-shops' ? activeIds : shopId ? [shopId] : [],
     comparePrevious: false,
     comparisonRange: 'previous',
     context: {},
@@ -50,7 +51,7 @@ export function ReportsPage() {
   const scopedFilters = scopeReportFilters(
     filters,
     scope.kind === 'shop' ? { kind: 'shop', shopId: scope.shopId } : { kind: 'all-shops' },
-    principal.shopIds,
+    activeIds,
     scopeChanged,
     principal.role === 'OWNER',
   );
@@ -88,9 +89,7 @@ export function ReportsPage() {
     const source = view.filters['source'];
     const rawShopIds = view.filters['shopIds'];
     const savedShops = Array.isArray(rawShopIds)
-      ? rawShopIds.filter(
-          (id): id is string => typeof id === 'string' && principal.shopIds.includes(id),
-        )
+      ? rawShopIds.filter((id): id is string => typeof id === 'string' && activeIds.includes(id))
       : [shopId!];
     const area = view.reportArea;
     if (!(area in REPORT_LABELS)) return;
@@ -157,8 +156,8 @@ export function ReportsPage() {
       <ReportFilters
         value={scopedFilters}
         onChange={setFilters}
-        canCompareShops={principal.role === 'OWNER'}
-        allShopIds={principal.shopIds}
+        canCompareShops={principal.role === 'OWNER' && activeIds.length > 1}
+        allShopIds={activeIds}
         shopNames={Object.fromEntries(
           (principal.shopSummaries ?? []).map((shop) => [shop.id, shop.name]),
         )}

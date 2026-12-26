@@ -112,3 +112,32 @@ test('allows All Shops only for an OWNER with mapped shops', async ({ page }) =>
   await shop.selectOption('shop-a');
   await expect(shop).toHaveValue('shop-a');
 });
+
+test('archived owner branches remain historically authorized but are excluded from normal shop switching', async ({
+  page,
+}) => {
+  await page.route('**/api/admin/session', (route) =>
+    route.fulfill({
+      json: {
+        ...ownerSession,
+        principal: {
+          ...ownerSession.principal,
+          shopIds: ['archived-a', 'maadi', 'archived-b'],
+          shopSummaries: [
+            { id: 'archived-a', name: 'Old branch A', active: false, temporaryClosed: false },
+            { id: 'maadi', name: 'TUX Maadi', active: true, temporaryClosed: false },
+            { id: 'archived-b', name: 'Old branch B', active: false, temporaryClosed: true },
+            { id: 'foreign', name: 'Foreign branch', active: true, temporaryClosed: false },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/');
+  const shop = page.getByLabel('Shop');
+  await expect(shop).toHaveValue('maadi');
+  await expect(shop.locator('option')).toHaveCount(1);
+  await expect(shop.locator('option')).toHaveText('TUX Maadi');
+  await expect(page.getByText('Old branch A')).toHaveCount(0);
+  await expect(page.getByText('All Shops', { exact: true })).toHaveCount(0);
+});

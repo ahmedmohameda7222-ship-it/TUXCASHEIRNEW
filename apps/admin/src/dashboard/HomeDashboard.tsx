@@ -6,7 +6,7 @@ import { PageScaffold } from '../components/layout/PageScaffold';
 import { formatEgp } from '../finance/money';
 import { adminFetch } from '../lib/adminApi';
 import { useReports, type ReportFilters } from '../reports/useReports';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { activeShopIds, useShopScope } from '../shops/ShopScopeProvider';
 
 import { OwnerSummaryCard } from './OwnerSummaryCard';
 import { TargetsPanel } from './TargetsPanel';
@@ -57,7 +57,8 @@ function MetricCard({
 
 export function HomeDashboard() {
   const { principal, scope } = useShopScope();
-  const shopId = scope.kind === 'shop' ? scope.shopId : principal.shopIds[0];
+  const activeIds = activeShopIds(principal);
+  const shopId = scope.kind === 'shop' ? scope.shopId : activeIds[0];
   const isAllShops = scope.kind === 'all-shops';
   const permissions = principal.permissions;
   const canReport = permissions.includes('reports.view');
@@ -69,7 +70,7 @@ export function HomeDashboard() {
   const canOrders = permissions.includes('orders.view');
   const ownerView = principal.role === 'OWNER' || principal.role === 'ADMIN';
   const canShowAll = ownerView;
-  const scopeIds = isAllShops && canShowAll ? principal.shopIds : shopId ? [shopId] : [];
+  const scopeIds = isAllShops && canShowAll ? activeIds : shopId ? [shopId] : [];
   const selectedShop = principal.shopSummaries?.find(
     (shop) => shop.id === shopId && principal.shopIds.includes(shop.id),
   );
