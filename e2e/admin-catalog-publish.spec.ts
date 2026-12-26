@@ -384,7 +384,7 @@ async function publishingFixture(page: Page) {
           shopIds: [shop, otherShop],
           shopSummaries: [
             { id: shop, name: 'Maadi', active: true, temporaryClosed: false },
-            { id: otherShop, name: 'Zamalek', active: true, temporaryClosed: false },
+            { id: otherShop, name: 'Zamalek', active: false, temporaryClosed: false },
           ],
         },
       }),
@@ -567,7 +567,7 @@ test('selected draft disappearing never falls back to publishing a different dra
   expect(fixture.publishes).toEqual([]);
 });
 
-test('selection and shop switch clear confirmation without obsolete requester PIN', async ({
+test('draft selection clears confirmation without obsolete requester PIN or shop switcher', async ({
   page,
 }) => {
   await publishingFixture(page);
@@ -577,11 +577,7 @@ test('selection and shop switch clear confirmation without obsolete requester PI
   await page.getByLabel('Changes to review').selectOption(secondDraft);
   await expect(consent(page)).not.toBeChecked();
   await expect(pin).toHaveCount(0);
-  await consent(page).check();
-  await page.locator('.shop-switcher select').selectOption(otherShop);
-  await expect(page.getByText('No saved changes to review')).toBeVisible();
-  await page.locator('.shop-switcher select').selectOption(shop);
-  await expect(pin).toHaveCount(0);
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
   await expect(consent(page)).not.toBeChecked();
 });
 

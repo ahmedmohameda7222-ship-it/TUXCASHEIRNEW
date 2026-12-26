@@ -16,7 +16,7 @@ import {
   InlineError,
   LoadingState,
 } from '../components/feedback/AdminStates';
-import { activeShopIds, useShopScope } from '../shops/ShopScopeProvider';
+import { useShopScope } from '../shops/ShopScopeProvider';
 import { adminFetch } from '../lib/adminApi';
 import { formatEgp } from '../finance/money';
 import { ReportExportActions } from './ReportExportActions';
@@ -130,7 +130,7 @@ export function ReportPeriodPicker({
 export function ReportsPage() {
   const session = useAdminSession();
   const { scope, principal } = useShopScope();
-  const shopId = scope.kind === 'shop' ? scope.shopId : activeShopIds(principal)[0];
+  const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
   const disabledAreas = areas.filter((a) =>
     a === 'products'
       ? !principal.permissions.includes('catalog.view')

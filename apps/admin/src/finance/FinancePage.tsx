@@ -132,7 +132,7 @@ export function FinancePage() {
     >
       <FinanceSectionNav active="accounts" />
       {!shopId ? (
-        <EmptyState title="Choose a shop" />
+        <EmptyState title="Restaurant unavailable" />
       ) : (
         <ResponsiveMasterDetail
           {...panel}

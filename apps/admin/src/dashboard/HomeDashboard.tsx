@@ -188,8 +188,8 @@ export function HomeDashboard() {
           <div className="tux-home-layout">
             {!shopId ? (
               <EmptyState
-                title="Select a shop"
-                description="Choose a restaurant to view its current operating day."
+                title="Restaurant unavailable"
+                description="Your restaurant configuration is unavailable."
               />
             ) : !canReport ? (
               <EmptyState title="Home data is not available for this role" />

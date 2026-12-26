@@ -121,8 +121,7 @@ export function CustomersPage() {
     selected ? selected.displayName?.trim() || 'Unnamed customer' : null,
     (id) => navigate(id ? detailPath('/customers', id) : '/customers', { replace: !id }),
   );
-  if (!shopId)
-    return <PageScaffold title="Customers" description="Select a shop to view customers." />;
+  if (!shopId) return <PageScaffold title="Customers" description="Restaurant unavailable." />;
   return (
     <PageScaffold title="Customers">
       <ResponsiveMasterDetail

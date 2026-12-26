@@ -6,6 +6,7 @@ export type AuthoritativeWorkerAuthenticationResult =
   | { readonly status: 'AUTHENTICATED'; readonly worker: Worker }
   | { readonly status: 'REJECTED'; readonly message: string }
   | { readonly status: 'THROTTLED'; readonly message: string }
+  | { readonly status: 'DEVICE_SESSION_MISSING'; readonly message: string }
   | { readonly status: 'DEVICE_SESSION_INVALID'; readonly message: string }
   | { readonly status: 'INVALID_REQUEST'; readonly message: string }
   | { readonly status: 'INVALID_RESPONSE'; readonly message: string }
@@ -90,6 +91,7 @@ export class OperationsWorkerAuthenticationService {
           message: remote.message,
           cause: remote.cause,
         });
+      case 'DEVICE_SESSION_MISSING':
       case 'DEVICE_SESSION_INVALID':
       case 'INVALID_REQUEST':
       case 'INVALID_RESPONSE':

@@ -1,62 +1,61 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VercelBrowserRemoteGateway } from './browserRemote';
-import { existsSync, readFileSync } from 'node:fs';
-
-const A = '10000000-0000-4000-8000-000000000001';
-const B = '10000000-0000-4000-8000-000000000002';
+import { readFileSync } from 'node:fs';
 const gate = readFileSync(new URL('./BrowserBootstrapGate.tsx', import.meta.url), 'utf8');
-const retiredAdminDevices = new URL(
-  '../../../admin/src/operations/DevicesPage.tsx',
-  import.meta.url,
-);
-
 afterEach(() => vi.unstubAllGlobals());
-
-describe('first-browser branch and PIN entry', () => {
-  it('renders a branch-name dropdown before the PIN without worker-facing shop IDs', () => {
-    expect(gate).toContain('<label htmlFor="bootstrap-branch">Branch</label>');
-    expect(gate).toContain('<select');
-    expect(gate.indexOf('id="bootstrap-branch"')).toBeLessThan(
-      gate.indexOf('id="bootstrap-worker-pin"'),
-    );
-    expect(gate).toContain('{shop.name}');
-    expect(gate).not.toContain('Shop ID (from TUX Admin)');
-    expect(gate).not.toContain('Paste the Shop ID');
-    expect(existsSync(retiredAdminDevices)).toBe(false);
-    const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
-    expect(app).toContain('if (window.tuxDesktop === undefined) {');
-    expect(app).toContain('Return to branch selection and sign in again.');
-    expect(app).toContain('onClick={() => window.location.reload()}');
+describe('PIN-only Operations login', () => {
+  it('renders worker PIN without public branch directory or selected branch', () => {
+    expect(gate).toContain('id="bootstrap-worker-pin"');
+    expect(gate).not.toContain('bootstrap-branch');
+    expect(gate).not.toContain('/api/operations-shops');
+    expect(gate).toContain('client.submitPin(pin)');
+  });
+  it('migrates the Maadi device identity instead of an unrelated pre-existing browser identity', async () => {
+    const maadi = '10000000-0000-4000-8000-000000000001';
+    const old = '20000000-0000-4000-8000-000000000001';
+    const stored = new Map([
+      ['tux.operations.device-id', old],
+      ['tux.operations.device-id.c5579c9a-b2f2-5aa2-b1ed-a3a9b2492b46', maadi],
+    ]);
+    vi.stubGlobal('window', {
+      location: { hostname: 'ops.example', origin: 'https://ops.example' },
+      localStorage: {
+        getItem: (k: string) => stored.get(k) ?? null,
+        setItem: (k: string, v: string) => stored.set(k, v),
+      },
+    });
+    const fetch = vi.fn(async (_: string, init: RequestInit) => {
+      expect(JSON.parse(String(init.body)).deviceId).toBe(maadi);
+      return new Response(JSON.stringify({ error: 'invalid_pin' }), { status: 401 });
+    });
+    vi.stubGlobal('fetch', fetch);
+    await expect(new VercelBrowserRemoteGateway().bootstrap('1234')).rejects.toThrow('Invalid PIN');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(stored.get('tux.operations.device-id')).toBe(maadi);
   });
 
-  it('uses a stable distinct device per branch on the same browser', async () => {
+  it('uses stable browser identity without selected shop in first-PIN request', async () => {
     const stored = new Map<string, string>();
     vi.stubGlobal('window', {
       location: { hostname: 'ops.example', origin: 'https://ops.example' },
       localStorage: {
-        getItem(key: string) {
-          return stored.get(key) ?? null;
-        },
-        setItem(key: string, value: string) {
-          stored.set(key, value);
-        },
+        getItem: (k: string) => stored.get(k) ?? null,
+        setItem: (k: string, v: string) => stored.set(k, v),
       },
     });
     const requests: Array<Record<string, string>> = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (_: string, init: RequestInit) => {
-        requests.push(JSON.parse(String(init.body)) as Record<string, string>);
+        requests.push(JSON.parse(String(init.body)));
         return new Response(JSON.stringify({ error: 'invalid_pin' }), { status: 401 });
       }),
     );
     const gateway = new VercelBrowserRemoteGateway();
-    await expect(gateway.bootstrap('1234', A)).rejects.toThrow();
-    await expect(gateway.bootstrap('1234', B)).rejects.toThrow();
-    await expect(gateway.bootstrap('1234', A)).rejects.toThrow();
-    expect(requests.map((r) => r.shopId)).toEqual([A, B, A]);
-    expect(requests[0]?.deviceId).toBe(requests[2]?.deviceId);
-    expect(requests[0]?.deviceId).not.toBe(requests[1]?.deviceId);
-    expect(stored.size).toBe(2);
+    await expect(gateway.bootstrap('1234')).rejects.toThrow('Invalid PIN');
+    await expect(gateway.bootstrap('1234')).rejects.toThrow('Invalid PIN');
+    expect(requests[0]?.deviceId).toBe(requests[1]?.deviceId);
+    expect(requests.every((r) => !('shopId' in r))).toBe(true);
+    expect(stored.size).toBe(1);
   });
 });

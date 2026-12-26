@@ -24,7 +24,7 @@ const session = {
     shopIds: [SHOP_A, SHOP_B],
     shopSummaries: [
       { id: SHOP_A, name: 'TUX Integration Shop A', active: true, temporaryClosed: false },
-      { id: SHOP_B, name: 'TUX Integration Shop B', active: true, temporaryClosed: true },
+      { id: SHOP_B, name: 'TUX Integration Shop B', active: false, temporaryClosed: true },
     ],
   },
   csrfToken: 'i'.repeat(64),
@@ -248,19 +248,14 @@ test('keeps the canonical Menu order consistent through Operations and scoped Ad
   await expect(page.getByRole('heading', { name: 'Conversations' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Turn on' })).toHaveCount(0);
 
-  const shopSwitcher = page.locator('.shop-switcher select');
-  await shopSwitcher.selectOption(SHOP_B);
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
   await page.getByRole('link', { name: 'Orders' }).click();
-  await expect(page.getByText('#8042', { exact: true })).toHaveCount(0);
-  await expect(page.getByText(/No orders/i)).toBeVisible();
-
+  await expect(page.getByText('#8042', { exact: true })).toBeVisible();
   expect(requests.requestedOrderShops).toContain(SHOP_A);
-  expect(requests.requestedOrderShops).toContain(SHOP_B);
+  expect(requests.requestedOrderShops).not.toContain(SHOP_B);
   expect(requests.requestedAlertShops).toHaveLength(0);
   expect(requests.requestedWhatsAppShops).toContain(SHOP_A);
-  expect(requests.requestedWhatsAppShops.every((shopId) => [SHOP_A, SHOP_B].includes(shopId))).toBe(
-    true,
-  );
+  expect(requests.requestedWhatsAppShops.every((shopId) => shopId === SHOP_A)).toBe(true);
 });
 
 test('does not request retired device monitoring data', async ({ page }) => {

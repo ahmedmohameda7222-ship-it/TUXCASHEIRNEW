@@ -151,6 +151,7 @@ describe('OperationsWorkerAuthenticationService', () => {
   });
 
   it.each([
+    'DEVICE_SESSION_MISSING',
     'DEVICE_SESSION_INVALID',
     'INVALID_REQUEST',
     'INVALID_RESPONSE',

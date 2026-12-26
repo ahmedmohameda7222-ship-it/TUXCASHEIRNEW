@@ -100,7 +100,7 @@ export function CatalogPage() {
     return (
       <PageScaffold title="Catalog">
         <div className="admin-callout">
-          <strong>Select a shop</strong>
+          <strong>Restaurant unavailable</strong>
           <span>Open a shop to edit its catalog.</span>
         </div>
       </PageScaffold>

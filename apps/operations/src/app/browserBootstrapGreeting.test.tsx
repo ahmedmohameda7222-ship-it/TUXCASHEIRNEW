@@ -47,8 +47,8 @@ describe('fresh browser bootstrap greeting handoff', () => {
   });
 
   it('requires BrowserBootstrapGate to preserve the ACTIVE authentication transition for App', () => {
-    expect(gateSource).toContain('setFreshAuthenticatedSession(result.value)');
-    expect(gateSource).toContain('<App initialAuthenticatedSession={freshAuthenticatedSession} />');
+    expect(gateSource).toContain('setFreshSession(result.value)');
+    expect(gateSource).toContain('<App initialAuthenticatedSession={freshSession} />');
   });
 
   it('keeps recovered ACTIVE state direct while normal PIN and worker-switch transitions keep Greeting', () => {

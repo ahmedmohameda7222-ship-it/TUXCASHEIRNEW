@@ -211,7 +211,7 @@ export function FinanceReconciliationPage() {
     <PageScaffold title="Finance" className="tux-finance-page">
       <FinanceSectionNav active="reconciliation" />
       {!shopId ? (
-        <EmptyState title="Choose a shop" />
+        <EmptyState title="Restaurant unavailable" />
       ) : (
         <ResponsiveMasterDetail
           className="admin-finance-master-detail"

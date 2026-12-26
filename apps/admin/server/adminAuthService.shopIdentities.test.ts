@@ -5,7 +5,7 @@ import type { AdminSupabaseClient } from './supabaseAdmin';
 
 const token = 'a'.repeat(64);
 
-function sessionClient(role: 'OWNER' | 'MANAGER', failNames = false) {
+function sessionClient(role: 'OWNER' | 'MANAGER', failNames = false, conflict = false) {
   const calls: Array<{ table: string; query: string }> = [];
   const client = {
     async select(table: string, query: URLSearchParams) {
@@ -38,7 +38,9 @@ function sessionClient(role: 'OWNER' | 'MANAGER', failNames = false) {
         ];
       }
       if (table === 'business_shops') {
-        return [{ shop_id: 'shop-a' }, { shop_id: 'shop-b' }];
+        expect(query.get('shops.active')).toBe('eq.true');
+        expect(query.get('shops.lifecycle_state')).toBe('eq.ACTIVE');
+        return conflict ? [{ shop_id: 'shop-a' }, { shop_id: 'shop-b' }] : [{ shop_id: 'shop-a' }];
       }
       if (table === 'employee_shop_assignments') {
         return [{ shop_id: 'shop-b' }, { shop_id: 'shop-a' }];
@@ -65,13 +67,17 @@ describe('authorized shop identity projection', () => {
     const result = await loadAdminSession(token, client, undefined, true);
     expect(result.principal.shopSummaries).toEqual([
       { id: 'shop-a', name: 'TUX Maadi', active: true, temporaryClosed: false },
-      { id: 'shop-b', name: 'TUX Zamalek', active: false, temporaryClosed: true },
     ]);
-    expect(result.principal.shopIds).toEqual(['shop-a', 'shop-b']);
+    expect(result.principal.shopIds).toEqual(['shop-a']);
     expect(calls.filter((call) => call.table === 'shops')).toHaveLength(1);
-    expect(calls.find((call) => call.table === 'shops')?.query).toContain(
-      'id=in.%28shop-a%2Cshop-b%29',
-    );
+    expect(calls.find((call) => call.table === 'shops')?.query).toContain('id=in.%28shop-a%29');
+  });
+
+  it('fails closed on conflicting active restaurant records', async () => {
+    const { client } = sessionClient('OWNER', false, true);
+    const result = await loadAdminSession(token, client, undefined, true);
+    expect(result.principal.shopIds).toEqual([]);
+    expect(result.principal.shopSummaries).toEqual([]);
   });
 
   it('rejects manager sessions before reading scope or permission grants', async () => {
@@ -86,7 +92,7 @@ describe('authorized shop identity projection', () => {
   it('does not query shops for ordinary authorized API session checks', async () => {
     const { client, calls } = sessionClient('OWNER');
     const result = await loadAdminSession(token, client);
-    expect(result.principal.shopIds).toEqual(['shop-a', 'shop-b']);
+    expect(result.principal.shopIds).toEqual(['shop-a']);
     expect(result.principal.displayName).toBe('Owner');
     expect(calls.some((call) => call.table === 'shops')).toBe(false);
   });
@@ -94,7 +100,7 @@ describe('authorized shop identity projection', () => {
   it('keeps authentication usable when the optional shop-label query fails', async () => {
     const { client } = sessionClient('OWNER', true);
     const result = await loadAdminSession(token, client, undefined, true);
-    expect(result.principal.shopIds).toEqual(['shop-a', 'shop-b']);
+    expect(result.principal.shopIds).toEqual(['shop-a']);
     expect(result.principal.displayName).toBe('Owner');
     expect(result.principal.shopSummaries).toEqual([]);
   });

@@ -38,7 +38,6 @@ import {
   type OperationsOrdersBoardClient,
   type OperationsOrdersClient,
 } from './sessionClient';
-import { presentCompletedSessionExit } from './sessionExitPresentation';
 import { connectDesktopSyncStatus } from './syncStatus';
 import { UserIcon } from './icons';
 import { SyncStatusIndicator } from './SyncStatusIndicator';
@@ -992,12 +991,7 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
   }
 
   function presentSessionExit(session: OperationsSessionState): void {
-    presentCompletedSessionExit({
-      browser: window.tuxDesktop === undefined,
-      session,
-      returnToBranchPicker: () => window.location.reload(),
-      showInAppSession: (nextSession) => setScreen({ kind: 'SESSION', session: nextSession }),
-    });
+    setScreen({ kind: 'SESSION', session });
   }
 
   async function refreshAfterEndDay(): Promise<void> {
@@ -1033,7 +1027,7 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
             <h1 id="browser-sign-in-retry-title">TUX Operations</h1>
             <p className="entry-state">Sign-in unavailable</p>
             <p className="configuration-note" role="alert">
-              Your session could not be loaded. Return to branch selection and sign in again.
+              Your session could not be loaded. Sign in again.
             </p>
             <button
               className="primary-action"

@@ -32,7 +32,7 @@ const ownerSession = {
     shopIds: [shopId, otherShopId],
     shopSummaries: [
       { id: shopId, name: 'TUX Maadi', active: true, temporaryClosed: false },
-      { id: otherShopId, name: 'TUX QA Shop B', active: true, temporaryClosed: true },
+      { id: otherShopId, name: 'TUX QA Shop B', active: false, temporaryClosed: true },
     ],
   },
   csrfToken,
@@ -1107,12 +1107,7 @@ for (const viewport of premiumVisualViewports(ADMIN_CORE_VIEWPORTS)) {
     await page.setViewportSize(viewport);
     await mockInventory(page);
     await page.goto('/inventory');
-    await expect(page.locator('.shop-switcher select option[value="' + shopId + '"]')).toHaveText(
-      'TUX Maadi',
-    );
-    await expect(
-      page.locator('.shop-switcher select option[value="' + otherShopId + '"]'),
-    ).toContainText('TUX QA Shop B');
+    await expect(page.locator('.shop-switcher select')).toHaveCount(0);
 
     const list = page.getByRole('region', { name: 'Inventory items' });
     await list.getByRole('button', { name: /Beef/ }).click();

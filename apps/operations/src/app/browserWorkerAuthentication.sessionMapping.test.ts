@@ -25,7 +25,6 @@ afterEach(() => {
 describe('browser worker-auth semantic mapping', () => {
   it.each([
     [401, { error: 'device_session_invalid' }],
-    [401, { error: 'device_authentication_required' }],
     [403, { error: 'device_not_authorized' }],
   ] as const)(
     'maps HTTP %s device/session rejection without fencing the worker PIN',
@@ -35,6 +34,16 @@ describe('browser worker-auth semantic mapping', () => {
       expect(result.status).toBe('DEVICE_SESSION_INVALID');
     },
   );
+
+  it('distinguishes a missing cookie from a rejected device so PIN bootstrap can recover only missing sessions', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(json(401, { error: 'device_authentication_required' })),
+    );
+    expect((await new VercelBrowserRemoteGateway().authenticateWorker('1234')).status).toBe(
+      'DEVICE_SESSION_MISSING',
+    );
+  });
 
   it('maps device-session refresh transport outage to offline-eligible unavailability', async () => {
     vi.stubGlobal(

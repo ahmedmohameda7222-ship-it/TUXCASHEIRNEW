@@ -262,19 +262,15 @@ test('dark phone and browser zoom preserve compact layout', async ({ page }) => 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('multi-shop scope cannot display the wrong restaurant and mobile More remains reachable', async ({
+test('conflicting active restaurants fail closed instead of displaying the wrong restaurant', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const reads = await mockHome(page, 'OWNER', snapshot, true);
   await page.goto('/');
-  await expect(page.getByRole('region', { name: 'Sales today' })).toBeVisible();
-  await page.locator('.shop-switcher select').selectOption(otherShop);
-  await expect.poll(() => reads.length).toBe(2);
-  await expect(page.getByText('EGP 1,230.00')).toBeVisible();
-  await expect(page.getByText('EGP 1,550.00')).toHaveCount(0);
-  await page.locator('[data-admin-mobile-nav]').getByRole('link', { name: 'More' }).click();
-  await expect(page.getByRole('heading', { name: 'More' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Restaurant unavailable' })).toBeVisible();
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
+  expect(reads).toEqual([]);
 });
 test('slow load is stable and real empty stock thresholds are not called all clear', async ({
   page,

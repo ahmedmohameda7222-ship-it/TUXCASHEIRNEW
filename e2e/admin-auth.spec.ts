@@ -95,7 +95,7 @@ test('requires PIN login and preserves staff shop isolation', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Not available' })).toBeVisible();
 });
 
-test('allows All Shops only for an OWNER with mapped shops', async ({ page }) => {
+test('fails closed when two active restaurants are returned', async ({ page }) => {
   await page.route('**/api/admin/session', async (route) => {
     await route.fulfill({
       status: 200,
@@ -105,12 +105,8 @@ test('allows All Shops only for an OWNER with mapped shops', async ({ page }) =>
   });
 
   await page.goto('/');
-  const shop = page.getByLabel('Shop');
-  await expect(shop).toBeVisible();
-  await expect(shop.locator('option')).toHaveCount(3);
-  await expect(shop.locator('option').first()).toHaveText('All Shops');
-  await shop.selectOption('shop-a');
-  await expect(shop).toHaveValue('shop-a');
+  await expect(page.getByRole('heading', { name: 'Restaurant unavailable' })).toBeVisible();
+  await expect(page.getByLabel('Shop')).toHaveCount(0);
 });
 
 test('archived owner branches remain historically authorized but are excluded from normal shop switching', async ({

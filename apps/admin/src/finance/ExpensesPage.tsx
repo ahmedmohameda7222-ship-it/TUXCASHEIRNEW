@@ -103,7 +103,7 @@ export function ExpensesPage() {
     >
       <FinanceSectionNav active="expenses" />
       {!shopId ? (
-        <EmptyState title="Choose a shop" />
+        <EmptyState title="Restaurant unavailable" />
       ) : (
         <section className="tux-finance-flow">
           <div className="tux-finance-list-heading">

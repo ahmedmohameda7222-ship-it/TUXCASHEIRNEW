@@ -3,10 +3,10 @@ import fs from 'node:fs';
 const config = JSON.parse(fs.readFileSync('apps/operations/vercel.json', 'utf8'));
 
 const expectedRewrites = [
+  { source: '/api/operations-purchases', destination: '/api/operations-inventory?route=purchases' },
   { source: '/api/device-bootstrap', destination: '/api/device?route=device-bootstrap' },
   { source: '/api/device-enroll', destination: '/api/device?route=device-enroll' },
   { source: '/api/device-session', destination: '/api/device?route=device-session' },
-  { source: '/api/operations-shops', destination: '/api/device?route=operations-shops' },
   { source: '/api/worker-auth', destination: '/api/worker?route=worker-auth' },
   { source: '/api/worker-menu-layout', destination: '/api/worker?route=worker-menu-layout' },
   {

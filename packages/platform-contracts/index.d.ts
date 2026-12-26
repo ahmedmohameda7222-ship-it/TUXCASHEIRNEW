@@ -171,7 +171,8 @@ export type TuxWhatsAppApi = Pick<
   | 'linkOrder'
   | 'saveDraft'
   | 'getDraft'
-> & Partial<Pick<OperationsWhatsAppService, 'markRead'>>;
+> &
+  Partial<Pick<OperationsWhatsAppService, 'markRead'>>;
 
 export type TuxPurchasesApi = Pick<OperationsPurchasesService, 'loadWorkspace' | 'recordPurchase'>;
 

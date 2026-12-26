@@ -74,7 +74,7 @@ export type AdminSessionPrincipal = {
   shopSummaries?: AdminShopIdentitySummary[];
 };
 
-export type ShopScope = { kind: 'shop'; shopId: string } | { kind: 'all-shops' };
+export type ShopScope = { kind: 'shop'; shopId: string } | { kind: 'unavailable' };
 
 export type AdminLoginRequest = { pin: string };
 

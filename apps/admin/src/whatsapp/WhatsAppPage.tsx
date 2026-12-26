@@ -106,7 +106,7 @@ export function WhatsAppPage() {
           canManage={canManage}
         />
       ) : (
-        <EmptyState title="Select a shop" description="Choose a shop to see its WhatsApp inbox." />
+        <EmptyState title="Restaurant unavailable" />
       )}
     </PageScaffold>
   );

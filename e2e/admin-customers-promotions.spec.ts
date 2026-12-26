@@ -84,7 +84,7 @@ async function mock(
           shopSummaries: opts.twoShops
             ? [
                 ...session.principal.shopSummaries,
-                { id: otherShopId, name: 'Other shop', active: true, temporaryClosed: false },
+                { id: otherShopId, name: 'Other shop', active: false, temporaryClosed: false },
               ]
             : session.principal.shopSummaries,
         },
@@ -195,7 +195,7 @@ test('legacy CRM settings link returns to customer directory without CRM request
   await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toBeVisible();
   expect(calls).toEqual(['directory']);
 });
-test('search is debounced and shop change clears stale records', async ({ page }) => {
+test('search is debounced and inactive restaurant records remain excluded', async ({ page }) => {
   await mock(page, { twoShops: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/customers');
@@ -205,9 +205,8 @@ test('search is debounced and shop change clears stale records', async ({ page }
   await expect(page.getByText('Nour Hassan')).toBeVisible();
   await page.getByRole('searchbox', { name: 'Search customers' }).clear();
   await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toBeVisible();
-  await page.locator('.shop-switcher select').selectOption(otherShopId);
-  await expect(page.getByText('Other shop customer')).toBeVisible();
-  await expect(page.locator('.admin-customers-directory').getByText('Mona Saleh')).toHaveCount(0);
+  await expect(page.locator('.shop-switcher select')).toHaveCount(0);
+  await expect(page.getByText('Other shop customer')).toHaveCount(0);
 });
 test('restricted customer reader cannot merge or drill into protected order history', async ({
   page,

@@ -1,5 +1,5 @@
 import type { AdminSessionPrincipal } from '@tux/admin-contracts';
-import { useState, type PropsWithChildren, type ReactNode } from 'react';
+import { useState, type PropsWithChildren } from 'react';
 
 import { AdminDockContext } from '../layout/AdminDockContext';
 import { AdminTopBar } from './AdminTopBar';
@@ -19,12 +19,10 @@ export function primaryDestinationsFor(
 
 export function AdminShell({
   principal,
-  shopControl,
   onLogout,
   children,
 }: PropsWithChildren<{
   principal: AdminSessionPrincipal;
-  shopControl?: ReactNode;
   onLogout(): void;
 }>) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -56,7 +54,7 @@ export function AdminShell({
           onToggle={toggleSidebar}
         />
         <div className="admin-shell__workspace">
-          <AdminTopBar principal={principal} shopControl={shopControl} onLogout={onLogout} />
+          <AdminTopBar principal={principal} onLogout={onLogout} />
           <div className="admin-shell__body">
             <main id="main-content" tabIndex={-1} className="admin-shell__content">
               {children}

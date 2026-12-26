@@ -82,14 +82,19 @@ async function resolvePrincipal(
   if (employee.role !== 'OWNER') throw new AdminAuthError('session_required', 401);
   const rows = await client.select<Array<{ shop_id: string }>>(
     'business_shops',
-    query({ select: 'shop_id', business_id: `eq.${employee.business_id}` }),
+    query({
+      select: 'shop_id,shops!inner(active)',
+      business_id: `eq.${employee.business_id}`,
+      'shops.active': 'eq.true',
+      'shops.lifecycle_state': 'eq.ACTIVE',
+    }),
   );
   const shopIds = new Set(rows.map((row) => row.shop_id));
 
   // These labels are strictly display metadata, not a new authorization scope.
   // Filter the service-role read to IDs that the principal is already entitled
   // to select, and never return an unassigned shop even if the store drifts.
-  const authorizedIds = [...shopIds];
+  const authorizedIds = shopIds.size === 1 ? [...shopIds] : [];
   let shopSummaries: NonNullable<AdminSessionPrincipal['shopSummaries']> = [];
   if (includeShopSummaries && authorizedIds.length > 0) {
     try {
@@ -130,7 +135,7 @@ async function resolvePrincipal(
       });
     } catch {
       // A transient identity read must not invalidate an otherwise valid
-      // authenticated session. The switcher displays "Name unavailable".
+      // authenticated session. The sole authoritative restaurant ID remains available.
       shopSummaries = [];
     }
   }

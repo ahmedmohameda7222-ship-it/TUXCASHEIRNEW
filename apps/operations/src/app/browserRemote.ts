@@ -142,22 +142,26 @@ function isLoopbackHost(): boolean {
   return window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 }
 
-function browserDeviceId(shopId?: string): string {
-  // A browser can sign into different branches, but one device ID must never
-  // be rebound to a different shop. Isolate device identity by selected shop.
-  const key = shopId ? `${DEVICE_ID_STORAGE_KEY}.${shopId.toLowerCase()}` : DEVICE_ID_STORAGE_KEY;
+function browserDeviceId(): string {
+  // Reuse the canonical browser identity. Preserve the old Maadi-specific key
+  // once when upgrading from the retired branch-picker workflow.
+  const legacyMaadiKey = `${DEVICE_ID_STORAGE_KEY}.c5579c9a-b2f2-5aa2-b1ed-a3a9b2492b46`;
   try {
-    const stored = window.localStorage.getItem(key)?.trim() ?? '';
+    const legacy = window.localStorage.getItem(legacyMaadiKey)?.trim() ?? '';
+    if (UUID_PATTERN.test(legacy)) {
+      window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, legacy);
+      return legacy;
+    }
+    const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY)?.trim() ?? '';
     if (UUID_PATTERN.test(stored)) return stored;
   } catch {
-    // Device identity can still be persisted by the HttpOnly server session cookie.
+    /* HttpOnly server session remains authoritative. */
   }
-
   const created = crypto.randomUUID();
   try {
-    window.localStorage.setItem(key, created);
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
   } catch {
-    // The server session remains authoritative when browser storage is unavailable.
+    /* optional browser cache */
   }
   return created;
 }
@@ -300,11 +304,8 @@ export class VercelBrowserRemoteGateway
     return { day, openWorkerCount: count, localDayStatus: rawLocalStatus };
   }
 
-  async bootstrap(pin: string, shopId?: string): Promise<BrowserBootstrapResult> {
+  async bootstrap(pin: string): Promise<BrowserBootstrapResult> {
     if (isLoopbackHost()) throw new Error('Remote worker sign-in is unavailable on localhost.');
-    if (shopId !== undefined && !UUID_PATTERN.test(shopId.trim())) {
-      throw new Error('Enter a valid Shop ID provided by your manager.');
-    }
     const response = await fetch('/api/device-bootstrap', {
       method: 'POST',
       credentials: 'same-origin',
@@ -315,8 +316,7 @@ export class VercelBrowserRemoteGateway
       },
       body: JSON.stringify({
         pin: requiredString(pin, 'Worker PIN'),
-        ...(shopId === undefined ? {} : { shopId: shopId.trim() }),
-        deviceId: browserDeviceId(shopId),
+        deviceId: browserDeviceId(),
         deviceLabel: 'TUX Operations Web',
       }),
     });
@@ -401,11 +401,15 @@ export class VercelBrowserRemoteGateway
     if (response.status === 401 && remoteError === 'invalid_pin') {
       return { status: 'REJECTED', message: 'Invalid PIN.' };
     }
+    if (response.status === 401 && remoteError === 'device_authentication_required') {
+      return {
+        status: 'DEVICE_SESSION_MISSING',
+        message: 'Sign in again to restore the device session.',
+      };
+    }
     if (
       (response.status === 401 &&
-        (remoteError === 'device_session_invalid' ||
-          remoteError === 'device_authentication_required' ||
-          remoteError === 'invalid_access_token')) ||
+        (remoteError === 'device_session_invalid' || remoteError === 'invalid_access_token')) ||
       (response.status === 403 && remoteError === 'device_not_authorized')
     ) {
       return {

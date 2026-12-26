@@ -163,9 +163,7 @@ export function DeliveryPage() {
         ) : undefined
       }
     >
-      {!shopId ? (
-        <EmptyState title="Select a shop" description="Select a shop to view its delivery areas." />
-      ) : null}
+      {!shopId ? <EmptyState title="Restaurant unavailable" /> : null}
       {workspaceQuery.isLoading ? <LoadingState title="Loading delivery zones" /> : null}
       {workspaceQuery.isError && !workspace ? (
         <ErrorState

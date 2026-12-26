@@ -212,8 +212,8 @@ export function OrdersPage() {
         description="Orders require a single authorized shop."
       >
         <EmptyState
-          title="Select a shop to view orders"
-          description="Use the Shop selector above to choose an authorized shop. All Shops is not an order-history scope."
+          title="Restaurant unavailable"
+          description="Your restaurant configuration is unavailable."
         />
       </PageScaffold>
     );

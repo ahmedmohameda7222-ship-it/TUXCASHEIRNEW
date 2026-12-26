@@ -1,15 +1,13 @@
 import { LogOut, UserRound } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AdminSessionPrincipal } from '@tux/admin-contracts';
 import { BrandLogo } from '../ui/BrandLogo';
 import { MyProfileDialog } from '../../auth/MyProfileDialog';
 
 export function AdminTopBar({
-  shopControl,
   onLogout,
   principal,
 }: {
-  shopControl?: ReactNode;
   onLogout(): void;
   principal: AdminSessionPrincipal;
 }) {
@@ -44,7 +42,6 @@ export function AdminTopBar({
         </strong>
       </div>
       <div className="admin-topbar__spacer" />
-      {shopControl}
       <div className="admin-user-control" ref={root}>
         <button
           ref={toggle}
