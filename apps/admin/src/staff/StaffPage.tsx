@@ -62,8 +62,7 @@ export function StaffPage() {
   const [name, setName] = useState(''),
     [phone, setPhone] = useState(''),
     [pin, setPin] = useState(''),
-    [confirmPin, setConfirmPin] = useState(''),
-    [actorPin, setActorPin] = useState('');
+    [confirmPin, setConfirmPin] = useState('');
   const [payType, setPayType] = useState<'HOURLY' | 'PER_SHIFT'>('HOURLY'),
     [rate, setRate] = useState(''),
     [payDay, setPayDay] = useState('');
@@ -94,15 +93,11 @@ export function StaffPage() {
   async function verified(draft: StaffApiCommandDraft) {
     return assertApplied(await staff.command.mutateAsync(draft));
   }
-  async function verifiedSensitive(draft: StaffApiCommandDraft, ownerPin: string) {
-    return assertApplied(await staff.sensitiveCommand.mutateAsync({ draft, pin: ownerPin }));
-  }
   function clearCreate() {
     setName('');
     setPhone('');
     setPin('');
     setConfirmPin('');
-    setActorPin('');
     setRate('');
     setPayDay('');
     setPayType('HOURLY');
@@ -148,8 +143,7 @@ export function StaffPage() {
     day = Number(payDay);
   const valid =
     name.trim().length > 0 &&
-    (completed.pin.current ||
-      (STAFF_PIN_PATTERN.test(pin) && pin === confirmPin && STAFF_PIN_PATTERN.test(actorPin))) &&
+    (completed.pin.current || (STAFF_PIN_PATTERN.test(pin) && pin === confirmPin)) &&
     (completed.pay.current ||
       (rateMinor !== null && rateMinor > 0 && /^\d{1,2}$/.test(payDay) && day >= 1 && day <= 31));
   async function create() {
@@ -158,8 +152,6 @@ export function StaffPage() {
     setBusy(true);
     setError(null);
     try {
-      // Reauthenticate before creating a record so a mistyped owner PIN cannot leave a partial employee.
-      if (!completed.pin.current) await session.reauthenticate(actorPin);
       let id = pendingId;
       if (!id) {
         const result = await verified({
@@ -193,16 +185,13 @@ export function StaffPage() {
         completed.pay.current = true;
       }
       if (!completed.pin.current) {
-        await verifiedSensitive(
-          {
-            type: 'employee.pin',
-            employeeId: id,
-            shopId,
-            newPin: pin,
-            commandId: completed.pinId.current,
-          },
-          actorPin,
-        );
+        await verified({
+          type: 'employee.pin',
+          employeeId: id,
+          shopId,
+          newPin: pin,
+          commandId: completed.pinId.current,
+        });
         completed.pin.current = true;
       }
       setPendingId(null);
@@ -366,7 +355,7 @@ export function StaffPage() {
                       canPay={canPay}
                       financeAccounts={staff.workspaceQuery.data?.financeAccounts ?? []}
                       onVerifiedCommand={verified}
-                      onSensitiveCommand={verifiedSensitive}
+                      onSensitiveCommand={verified}
                     />
                   ) : (
                     <EmptyState title="Employee unavailable" />
@@ -391,7 +380,6 @@ export function StaffPage() {
             setCreateOpen(false);
             setPin('');
             setConfirmPin('');
-            setActorPin('');
             if (!pendingId) clearCreate();
           }
         }}
@@ -496,22 +484,7 @@ export function StaffPage() {
               </label>
             </>
           ) : null}
-          {!completed.pin.current ? (
-            <label className="admin-field">
-              <span>Your Admin PIN</span>
-              <input
-                type="password"
-                inputMode="numeric"
-                autoComplete="current-password"
-                maxLength={12}
-                value={actorPin}
-                onChange={(e) => setActorPin(e.target.value.replace(/\D/g, ''))}
-                placeholder="Confirm your PIN"
-                disabled={busy}
-                required
-              />
-            </label>
-          ) : null}
+
           {error ? <p role="alert">{error}</p> : null}
           <div className="admin-dialog__actions">
             <button
@@ -522,7 +495,6 @@ export function StaffPage() {
                 setCreateOpen(false);
                 setPin('');
                 setConfirmPin('');
-                setActorPin('');
               }}
             >
               Cancel

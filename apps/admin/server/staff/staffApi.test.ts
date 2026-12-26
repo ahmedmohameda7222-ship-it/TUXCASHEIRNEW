@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  staffPinSchema,
-  staffCompensationCommandSchema,
-  requiresRecentStaffReauth,
-} from './staffApi';
+import { staffPinSchema, staffCompensationCommandSchema } from './staffApi';
 
 describe('Workforce Staff API PIN validation', () => {
   it('accepts the canonical numeric PIN format', () => {
@@ -55,9 +51,5 @@ describe('Staff monthly payday and payment command', () => {
     expect(
       staffCompensationCommandSchema.safeParse({ ...base, compensationType: 'DAY' }).success,
     ).toBe(false);
-  });
-  it('requires owner self-reauth for actual payment, not a compensation estimate setting', () => {
-    expect(requiresRecentStaffReauth('payment.record')).toBe(true);
-    expect(requiresRecentStaffReauth('compensation.set')).toBe(false);
   });
 });

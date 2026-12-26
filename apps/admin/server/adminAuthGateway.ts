@@ -25,7 +25,7 @@ import {
   deriveAdminRateKey,
 } from './loginRateLimit.js';
 import { AdminReauthError, reauthenticateAdminSession } from './reauth.js';
-import { hashPin, pinLookupHash, verifyPin } from './pin.js';
+import { hashPin, pinLookupHash } from './pin.js';
 import {
   ADMIN_SESSION_TTL_SECONDS,
   adminSessionCookie,
@@ -152,13 +152,8 @@ async function handleOwnPinChange(request: AdminRequest, response: AdminResponse
   if (!requireSameOrigin(request, response)) return;
   try {
     const body = await readJsonObject(request);
-    const currentPin = typeof body['currentPin'] === 'string' ? body['currentPin'] : '';
     const newPin = typeof body['newPin'] === 'string' ? body['newPin'] : '';
-    if (
-      Object.keys(body).some((key) => key !== 'currentPin' && key !== 'newPin') ||
-      !PIN_PATTERN.test(currentPin) ||
-      !PIN_PATTERN.test(newPin)
-    ) {
+    if (Object.keys(body).some((key) => key !== 'newPin') || !PIN_PATTERN.test(newPin)) {
       sendJson(response, 400, { error: 'invalid_pin_change_request' });
       return;
     }
@@ -170,17 +165,13 @@ async function handleOwnPinChange(request: AdminRequest, response: AdminResponse
     const rateKey = await deriveAdminRateKey(clientFingerprint(request), env.rateLimitSecret);
     const limiter = createAdminPinRateLimitRpc(client);
     await claimAdminPinAttempt(rateKey, limiter);
-    if (!(await verifyPin(currentPin, currentHash))) throw new AdminAuthError('invalid_pin', 401);
-    if (currentPin === newPin) {
-      sendJson(response, 400, { error: 'pin_unchanged' });
-      return;
-    }
     const [lookupHash, verifier] = await Promise.all([
       pinLookupHash(newPin, env.pinLookupSecret),
       hashPin(newPin),
     ]);
-    // The RPC rechecks the live session, OWNER role, credential generation and
-    // exact current verifier under lock, then updates credential and revokes
+    // The live Owner session is the authentication proof. The RPC rechecks
+    // the session, OWNER role, credential generation and exact loaded verifier
+    // under lock, then updates credential and revokes
     // sessions together. No raw PIN is stored or sent to the database.
     const result = await client.rpc<{ ok: boolean; code?: string }>('change_own_owner_pin_v1', {
       p_actor_employee_id: context.employee.id,

@@ -84,5 +84,5 @@ export type AdminSessionResponse = {
 };
 
 /** Change only the authenticated owner's own PIN; success requires a new login. */
-export type AdminOwnPinChangeRequest = { currentPin: string; newPin: string };
+export type AdminOwnPinChangeRequest = { newPin: string };
 export type AdminOwnPinChangeResponse = { ok: true; reauthenticationRequired: true };

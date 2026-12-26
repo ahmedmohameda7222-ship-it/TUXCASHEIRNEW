@@ -109,18 +109,5 @@ export function useStaff(shopId: string | undefined, employeeId: string | null) 
       await queryClient.invalidateQueries({ queryKey: ['admin', 'staff', shopId] });
     },
   });
-  const sensitiveCommand = useMutation({
-    mutationFn: async ({ draft, pin }: { draft: StaffApiCommandDraft; pin: string }) => {
-      await adminFetch<{ ok: true; reauthenticatedAt: string }>(
-        '/api/admin/reauth',
-        { method: 'POST', body: JSON.stringify({ pin }) },
-        csrfToken(session),
-      );
-      return postCommand(draft);
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin', 'staff', shopId] });
-    },
-  });
-  return { workspaceQuery, detailQuery, command, sensitiveCommand };
+  return { workspaceQuery, detailQuery, command };
 }

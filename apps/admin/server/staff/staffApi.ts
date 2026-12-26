@@ -22,7 +22,6 @@ import {
   type AdminRequest,
   type AdminResponse,
 } from '../http.js';
-import { AdminRecentReauthError, requireRecentReauth } from '../reauth.js';
 import { readAdminSessionToken } from '../session.js';
 import { createOwnerProfile, loadOwnerProfiles, removeOwnerProfile } from './ownerProfiles.js';
 import { prepareEmployeePinChange } from './employeePin.js';
@@ -56,20 +55,6 @@ export const staffCompensationCommandSchema = z
     commandId: commandIdSchema,
   })
   .strict();
-
-export function requiresRecentStaffReauth(type: string): boolean {
-  return [
-    'owner.create',
-    'owner.remove',
-    'employee.pin',
-    'employee.role',
-    'employee.permission',
-    'employee.suspend',
-    'employee.reactivate',
-    'employee.reactivate-worker',
-    'payment.record',
-  ].includes(type);
-}
 
 const commandSchema = z.discriminatedUnion('type', [
   z
@@ -146,14 +131,12 @@ const commandSchema = z.discriminatedUnion('type', [
       employeeId: uuidSchema,
       shopId: uuidSchema,
       newPin: staffPinSchema,
-      requesterPin: staffPinSchema.optional(),
       commandId: commandIdSchema,
     })
     .strict(),
   z
     .object({
       type: z.literal('employee.role'),
-      requesterPin: staffPinSchema.optional(),
       employeeId: uuidSchema,
       shopId: uuidSchema,
       role: roleSchema,
@@ -164,7 +147,6 @@ const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('employee.permission'),
-      requesterPin: staffPinSchema.optional(),
       employeeId: uuidSchema,
       shopId: uuidSchema,
       permissionKey: permissionSchema,
@@ -176,7 +158,6 @@ const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('employee.suspend'),
-      requesterPin: staffPinSchema.optional(),
       employeeId: uuidSchema,
       shopId: uuidSchema,
       expectedVersion: z.number().int().positive(),
@@ -281,7 +262,6 @@ const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('payment.record'),
-      requesterPin: staffPinSchema.optional(),
       employeeId: uuidSchema,
       shopId: uuidSchema,
       payPeriodStart: isoDateSchema,
@@ -344,10 +324,6 @@ function failureStatus(result: StaffCommandResult): number {
 
 function handleFailure(response: AdminResponse, error: unknown): void {
   if (error instanceof AdminAuthError) {
-    sendJson(response, error.status, { error: error.code });
-    return;
-  }
-  if (error instanceof AdminRecentReauthError) {
     sendJson(response, error.status, { error: error.code });
     return;
   }
@@ -424,9 +400,8 @@ export async function handleStaffRequest(
     const command = commandSchema.parse(await readJsonObject(request));
     const context = await loadContext(request, client, true);
 
-    if (requiresRecentStaffReauth(command.type)) {
-      requireRecentReauth(context.session, 300);
-    }
+    // A valid active Owner session and CSRF authenticate Staff commands; the
+    // command-specific permission, scope and version constraints still apply.
 
     let result: StaffCommandResult;
     switch (command.type) {

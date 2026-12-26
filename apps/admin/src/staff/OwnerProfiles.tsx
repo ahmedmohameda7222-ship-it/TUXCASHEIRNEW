@@ -11,7 +11,7 @@ const readableErrors: Record<string, string> = {
     'This PIN is already used by another active Admin account. Choose a different PIN.',
   last_owner_required: 'At least one owner with a working Admin login must remain.',
   stale_employee: 'This profile changed. Close this dialog and refresh the owner list.',
-  invalid_pin: 'Your Admin PIN could not be verified.',
+  invalid_pin: 'Choose a different valid PIN.',
   owner_access_forbidden: 'Only an existing owner can manage owner logins.',
   owner_self_removal_forbidden: 'Ask another owner to remove your access.',
 };
@@ -62,7 +62,6 @@ export function OwnerProfiles({
   const [displayName, setDisplayName] = useState('');
   const [newPin, setNewPin] = useState('');
   const [repeatPin, setRepeatPin] = useState('');
-  const [actorPin, setActorPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const commandId = useRef('');
@@ -73,7 +72,6 @@ export function OwnerProfiles({
     mutationFn: async () => {
       if (session.state.status !== 'authenticated' || !dialog) throw new Error('session_required');
       const intentId = commandId.current;
-      await session.reauthenticate(actorPin);
       const draft =
         dialog === 'add'
           ? {
@@ -130,7 +128,6 @@ export function OwnerProfiles({
     setDisplayName('');
     setNewPin('');
     setRepeatPin('');
-    setActorPin('');
     setError(null);
   }
   function openDialog(mode: 'add' | OwnerProfile) {
@@ -144,10 +141,9 @@ export function OwnerProfiles({
     setError(null);
   }
   const valid =
-    PIN_PATTERN.test(actorPin) &&
-    (dialog === 'add'
+    dialog === 'add'
       ? displayName.trim().length > 0 && PIN_PATTERN.test(newPin) && newPin === repeatPin
-      : dialog !== null && mayRemoveOwner(owners, principal.employeeId, dialog));
+      : dialog !== null && mayRemoveOwner(owners, principal.employeeId, dialog);
   if (principal.role !== 'OWNER') return null;
   return (
     <section className="admin-owner-profiles" aria-label="Owner logins">
@@ -246,7 +242,6 @@ export function OwnerProfiles({
             e.preventDefault();
             if (
               ownPinBusy ||
-              !PIN_PATTERN.test(actorPin) ||
               !PIN_PATTERN.test(newPin) ||
               newPin !== repeatPin ||
               session.state.status !== 'authenticated'
@@ -257,7 +252,7 @@ export function OwnerProfiles({
             try {
               await adminFetch<{ ok: true }>(
                 '/api/admin/session',
-                { method: 'POST', body: JSON.stringify({ currentPin: actorPin, newPin }) },
+                { method: 'POST', body: JSON.stringify({ newPin }) },
                 session.state.session.csrfToken,
               );
               clearDialog();
@@ -274,19 +269,6 @@ export function OwnerProfiles({
             }
           }}
         >
-          <label className="admin-field">
-            <span>Current PIN</span>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="current-password"
-              maxLength={12}
-              value={actorPin}
-              onChange={(e) => setActorPin(e.target.value.replace(/\D/g, ''))}
-              required
-              disabled={ownPinBusy}
-            />
-          </label>
           <label className="admin-field">
             <span>New PIN</span>
             <input
@@ -329,13 +311,7 @@ export function OwnerProfiles({
             <button
               type="submit"
               className="admin-primary-button"
-              disabled={
-                ownPinBusy ||
-                !PIN_PATTERN.test(actorPin) ||
-                !PIN_PATTERN.test(newPin) ||
-                repeatPin !== newPin ||
-                newPin === actorPin
-              }
+              disabled={ownPinBusy || !PIN_PATTERN.test(newPin) || repeatPin !== newPin}
             >
               {ownPinBusy ? 'Saving…' : 'Change PIN'}
             </button>
@@ -417,18 +393,7 @@ export function OwnerProfiles({
               ) : null}
             </>
           ) : null}
-          <label className="admin-field">
-            <span>Your Admin PIN</span>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="current-password"
-              disabled={mutation.isPending}
-              value={actorPin}
-              onChange={(event) => setActorPin(event.target.value.replace(/\D/g, '').slice(0, 12))}
-              required
-            />
-          </label>
+
           {error ? <p role="alert">{error}</p> : null}
           <div className="admin-dialog__actions">
             <button

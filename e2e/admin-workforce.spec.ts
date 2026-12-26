@@ -261,7 +261,7 @@ async function fillAdd(page: Page) {
   await form.getByText('Per shift', { exact: true }).click();
   await form.getByLabel('Rate (EGP / shift)').fill('200');
   await form.getByLabel('Pay day of month').fill('25');
-  await form.getByLabel('Your Admin PIN').fill('836294');
+  await expect(form.getByLabel('Your Admin PIN')).toHaveCount(0);
   return form;
 }
 test('add employee is a single form, scoped to Maadi, composed with actual pay and PIN', async ({
@@ -301,18 +301,20 @@ test('partial setup retries pay and credential setup without creating a second e
   await expect.poll(() => f.commands.filter((c) => c.type === 'employee.pin').length).toBe(1);
   expect(f.commands.filter((c) => c.type === 'employee.create')).toHaveLength(1);
 });
-test('employee PIN reset reauthenticates and never edits an owner', async ({ page }) => {
+test('employee PIN reset needs only active owner session and never edits an owner', async ({
+  page,
+}) => {
   const f = await mock(page);
   await page.goto(`/staff/${employeeId}`);
   await page.getByRole('button', { name: 'Reset employee PIN' }).click();
   const form = page.getByRole('dialog');
   await form.getByLabel('New employee PIN').fill('928374');
   await form.getByLabel('Confirm PIN').fill('928374');
-  await form.getByLabel('Your Admin PIN').fill('836294');
+  await expect(form.getByLabel('Your Admin PIN')).toHaveCount(0);
   await form.getByRole('button', { name: 'Reset PIN' }).click();
   await expect.poll(() => f.commands.length).toBe(1);
   expect(f.commands[0]).toMatchObject({ type: 'employee.pin', employeeId });
-  expect(f.reauthCount()).toBe(1);
+  expect(f.reauthCount()).toBe(0);
 });
 test('Owners list visible, only own profile changes PIN, employees not repeated', async ({
   page,
@@ -328,11 +330,12 @@ test('Owners list visible, only own profile changes PIN, employees not repeated'
   await expect(page.getByRole('button', { name: 'Reset employee PIN' })).toHaveCount(0);
   await page.getByRole('button', { name: 'My profile' }).click();
   const d = page.getByRole('dialog', { name: 'My profile' });
-  await d.getByLabel('Current PIN').fill('837294');
+  await expect(d.getByLabel('Current PIN')).toHaveCount(0);
   await d.getByLabel('New PIN', { exact: true }).fill('927384');
   await d.getByLabel('Confirm new PIN').fill('927384');
   await d.getByRole('button', { name: 'Change PIN' }).click();
   await expect.poll(() => f.changes.length).toBe(1);
+  expect(f.changes[0]).toEqual({ newPin: '927384' });
   expect(f.commands).toHaveLength(0);
 });
 test('actual attendance and hourly payroll use recorded sessions; actual pay recorded once', async ({
@@ -353,7 +356,7 @@ test('actual attendance and hourly payroll use recorded sessions; actual pay rec
   await d.getByLabel('Paid amount (EGP)').fill('300');
   await d.getByLabel('Payment account').selectOption(accountId);
   await d.getByLabel('Payment date').fill('2026-12-25');
-  await d.getByLabel('Your Admin PIN').fill('836294');
+  await expect(d.getByLabel('Your Admin PIN')).toHaveCount(0);
   await d.getByRole('button', { name: 'Record payment' }).click();
   await expect.poll(() => f.commands.length).toBe(1);
   expect(f.commands[0]).toMatchObject({

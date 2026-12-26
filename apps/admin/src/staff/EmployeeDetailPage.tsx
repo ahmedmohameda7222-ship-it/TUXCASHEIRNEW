@@ -30,7 +30,7 @@ export function EmployeeDetailPage({
   canPay: boolean;
   financeAccounts: readonly StaffFinanceAccountChoice[];
   onVerifiedCommand(command: StaffApiCommandDraft): Promise<unknown>;
-  onSensitiveCommand(command: StaffApiCommandDraft, pin: string): Promise<unknown>;
+  onSensitiveCommand(command: StaffApiCommandDraft): Promise<unknown>;
 }) {
   const [name, setName] = useState(employee.displayName),
     [phone, setPhone] = useState(employee.phone ?? '');
@@ -39,7 +39,6 @@ export function EmployeeDetailPage({
     [profileError, setProfileError] = useState<string | null>(null),
     [profileSaved, setProfileSaved] = useState(false);
   const [mode, setMode] = useState<'pin' | 'status' | 'restore' | null>(null),
-    [actorPin, setActorPin] = useState(''),
     [pin, setPin] = useState(''),
     [repeatPin, setRepeatPin] = useState(''),
     [busy, setBusy] = useState(false),
@@ -52,7 +51,6 @@ export function EmployeeDetailPage({
   );
   function clear() {
     setMode(null);
-    setActorPin('');
     setPin('');
     setRepeatPin('');
     setError(null);
@@ -64,7 +62,6 @@ export function EmployeeDetailPage({
       !isEmployee ||
       !canManage ||
       lock.current ||
-      !PIN.test(actorPin) ||
       (mode === 'pin' && (!PIN.test(pin) || pin !== repeatPin))
     )
       return;
@@ -99,7 +96,7 @@ export function EmployeeDetailPage({
                 }
               : { type: 'invalid' };
       if (command.type === 'invalid') throw new Error('Refresh employee access and retry.');
-      await onSensitiveCommand(command, actorPin);
+      await onSensitiveCommand(command);
       clear();
     } catch (e) {
       setError(errorText(e));
@@ -364,19 +361,7 @@ export function EmployeeDetailPage({
               </label>
             </>
           ) : null}
-          <label className="admin-field">
-            <span>Your Admin PIN</span>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="current-password"
-              maxLength={12}
-              value={actorPin}
-              onChange={(e) => setActorPin(e.target.value.replace(/\D/g, ''))}
-              required
-              disabled={busy}
-            />
-          </label>
+
           {error ? <p role="alert">{error}</p> : null}
           <div className="admin-dialog__actions">
             <button
@@ -394,11 +379,7 @@ export function EmployeeDetailPage({
                   : 'admin-primary-button'
               }
               type="submit"
-              disabled={
-                busy ||
-                !PIN.test(actorPin) ||
-                (mode === 'pin' && (!PIN.test(pin) || pin !== repeatPin))
-              }
+              disabled={busy || (mode === 'pin' && (!PIN.test(pin) || pin !== repeatPin))}
             >
               {busy ? 'Saving…' : mode === 'pin' ? 'Reset PIN' : 'Confirm'}
             </button>

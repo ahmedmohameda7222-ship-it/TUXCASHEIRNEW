@@ -7,6 +7,7 @@ import {
   type AdminResponse,
 } from './adminAuthGateway';
 import { hashPin, verifyPin } from './pin';
+import { handleStaffRequest } from './staff/staffApi';
 import { deriveAdminCsrfToken, sha256Hex } from './session';
 
 const sessionToken = 'ab'.repeat(32);
@@ -21,6 +22,8 @@ type FetchState = {
   pinChangePayload?: Record<string, unknown>;
   pinChangeFailure?: string;
   role?: string;
+  shopId?: string;
+  targetRole?: string;
 };
 
 function request(pin: string): AdminRequest {
@@ -97,6 +100,18 @@ function installSupabaseFake(state: FetchState): void {
         ]);
       }
       if (url.pathname.endsWith('/rest/v1/business_employees') && method === 'GET') {
+        if (url.searchParams.has('pin_lookup_hash')) return Response.json([]);
+        if (url.searchParams.get('select') === 'id,business_id,active,role,credential_version') {
+          return Response.json([
+            {
+              id: url.searchParams.get('id')?.slice(3),
+              business_id: 'business-1',
+              active: true,
+              role: state.targetRole ?? 'STAFF',
+              credential_version: 1,
+            },
+          ]);
+        }
         return Response.json([
           {
             id: 'employee-1',
@@ -110,8 +125,17 @@ function installSupabaseFake(state: FetchState): void {
         ]);
       }
       if (url.pathname.endsWith('/rest/v1/business_shops') && method === 'GET') {
-        return Response.json([{ shop_id: 'shop-1' }]);
+        return Response.json([{ shop_id: state.shopId ?? 'shop-1' }]);
       }
+      if (url.pathname.endsWith('/rest/v1/employee_shop_assignments'))
+        return Response.json([{ shop_id: state.shopId }]);
+      if (url.pathname.endsWith('/rest/v1/workers')) return Response.json([]);
+      if (url.pathname.endsWith('/rest/v1/rpc/get_employee_worker_state_fingerprint_v1'))
+        return Response.json({ ok: true, fingerprint: 'a'.repeat(64) });
+      if (url.pathname.endsWith('/rest/v1/rpc/stage_employee_pin_change_v1'))
+        return Response.json({ ok: true, commandRef: 'test-ref', expectedCredentialVersion: 1 });
+      if (url.pathname.endsWith('/rest/v1/rpc/apply_employee_pin_change_v1'))
+        return Response.json({ ok: true, credentialVersion: 2 });
       if (url.pathname.endsWith('/rest/v1/rpc/claim_tux_admin_pin_attempt')) {
         return Response.json([
           {
@@ -122,6 +146,15 @@ function installSupabaseFake(state: FetchState): void {
       }
       if (url.pathname.endsWith('/rest/v1/rpc/clear_tux_admin_pin_attempts')) {
         return Response.json(null);
+      }
+      if (url.pathname.endsWith('/rest/v1/rpc/create_owner_profile_v1')) {
+        return Response.json({ ok: true, employeeId: 'owner-created' });
+      }
+      if (
+        url.pathname.endsWith('/rest/v1/rpc/remove_owner_profile_v1') ||
+        url.pathname.endsWith('/rest/v1/rpc/record_staff_payment_v1')
+      ) {
+        return Response.json({ ok: true });
       }
       if (url.pathname.endsWith('/rest/v1/rpc/change_own_owner_pin_v1')) {
         state.pinChangePayload = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -217,11 +250,11 @@ function changePinRequest(body: Record<string, unknown>, csrf = csrfToken): Admi
 }
 describe('owner PIN rotation HTTP boundary', () => {
   const newPin = '57390218'; // synthetic test-only credential
-  it('uses the trusted owner identity and current PIN, sends only derived secrets and clears the session', async () => {
+  it('uses the trusted owner session without repeating the login PIN, sends only derived secrets and clears the session', async () => {
     const state: FetchState = { rateAllowed: true, calls: [] };
     installSupabaseFake(state);
     const capture = responseCapture();
-    await handleAdminSession(changePinRequest({ currentPin: '482731', newPin }), capture.response);
+    await handleAdminSession(changePinRequest({ newPin }), capture.response);
     expect(capture.status()).toBe(200);
     expect(capture.body()).toEqual({ ok: true, reauthenticationRequired: true });
     expect(capture.header('set-cookie')).toContain('Max-Age=0');
@@ -237,17 +270,11 @@ describe('owner PIN rotation HTTP boundary', () => {
     expect(JSON.stringify(state.pinChangePayload)).not.toContain('"482731"');
   });
   for (const [name, body, csrf, role, expectedStatus] of [
-    ['wrong current PIN', { currentPin: '482732', newPin }, csrfToken, 'OWNER', 401],
-    ['bad CSRF', { currentPin: '482731', newPin }, 'bad', 'OWNER', 403],
-    ['non-owner', { currentPin: '482731', newPin }, csrfToken, 'STAFF', 401],
-    [
-      'foreign owner identifier',
-      { currentPin: '482731', newPin, employeeId: 'foreign' },
-      csrfToken,
-      'OWNER',
-      400,
-    ],
-    ['unchanged PIN', { currentPin: '482731', newPin: '482731' }, csrfToken, 'OWNER', 400],
+    ['unexpected current PIN', { currentPin: '482732', newPin }, csrfToken, 'OWNER', 400],
+    ['bad CSRF', { newPin }, 'bad', 'OWNER', 403],
+    ['non-owner', { newPin }, csrfToken, 'STAFF', 401],
+    ['foreign owner identifier', { newPin, employeeId: 'foreign' }, csrfToken, 'OWNER', 400],
+    ['invalid new PIN', { newPin: 'a123' }, csrfToken, 'OWNER', 400],
   ] as const) {
     it(`rejects ${name} without entering the credential mutation`, async () => {
       const state: FetchState = { rateAllowed: true, calls: [], role };
@@ -262,11 +289,25 @@ describe('owner PIN rotation HTTP boundary', () => {
     const state: FetchState = { rateAllowed: false, retryAfterSeconds: 90, calls: [] };
     installSupabaseFake(state);
     const capture = responseCapture();
-    await handleAdminSession(changePinRequest({ currentPin: '482731', newPin }), capture.response);
+    await handleAdminSession(changePinRequest({ newPin }), capture.response);
     expect(capture.status()).toBe(429);
     expect(capture.header('retry-after')).toBe('90');
     expect(state.pinChangePayload).toBeUndefined();
   });
+  for (const [code, status] of [
+    ['pin_already_in_use', 409],
+    ['pin_unchanged', 400],
+  ] as const) {
+    it(`returns ${code} without clearing the current session`, async () => {
+      const state: FetchState = { rateAllowed: true, calls: [], pinChangeFailure: code };
+      installSupabaseFake(state);
+      const capture = responseCapture();
+      await handleAdminSession(changePinRequest({ newPin }), capture.response);
+      expect(capture.status()).toBe(status);
+      expect(capture.body()).toEqual({ error: code });
+      expect(capture.header('set-cookie')).toBeUndefined();
+    });
+  }
   it('propagates stale generation without reporting success or clearing the session', async () => {
     const state: FetchState = {
       rateAllowed: true,
@@ -275,9 +316,125 @@ describe('owner PIN rotation HTTP boundary', () => {
     };
     installSupabaseFake(state);
     const capture = responseCapture();
-    await handleAdminSession(changePinRequest({ currentPin: '482731', newPin }), capture.response);
+    await handleAdminSession(changePinRequest({ newPin }), capture.response);
     expect(capture.status()).toBe(409);
     expect(capture.body()).toEqual({ error: 'stale_credential' });
     expect(capture.header('set-cookie')).toBeUndefined();
   });
+});
+
+// The production Staff BFF must rely on the same live owner session, not a second PIN dialog.
+describe('Staff owner session-only command boundary', () => {
+  const shopId = '22222222-2222-4222-8222-222222222222';
+  const command = {
+    type: 'owner.create',
+    shopId,
+    displayName: 'Test Owner',
+    newPin: '48273901',
+    commandId: '33333333-3333-4333-8333-333333333333',
+  };
+  it('creates an owner using a valid session with no reauthentication timestamp', async () => {
+    const state: FetchState = { rateAllowed: true, calls: [], shopId };
+    installSupabaseFake(state);
+    const capture = responseCapture();
+    await handleStaffRequest(changePinRequest(command), capture.response);
+    expect(capture.status()).toBe(200);
+    expect(state.calls.some((c) => c.path.endsWith('/rest/v1/rpc/create_owner_profile_v1'))).toBe(
+      true,
+    );
+  });
+  const employeeId = '55555555-5555-4555-8555-555555555555';
+  it('resets employee PIN without reentering owner login PIN', async () => {
+    const state: FetchState = { rateAllowed: true, calls: [], shopId };
+    installSupabaseFake(state);
+    const capture = responseCapture();
+    await handleStaffRequest(
+      changePinRequest({
+        type: 'employee.pin',
+        employeeId,
+        shopId,
+        newPin: '48273901',
+        commandId: command.commandId,
+      }),
+      capture.response,
+    );
+    expect(capture.status()).toBe(200);
+    expect(capture.body()).toMatchObject({ ok: true, credentialVersion: 2 });
+    expect(
+      state.calls.some((c) => c.path.endsWith('/rest/v1/rpc/apply_employee_pin_change_v1')),
+    ).toBe(true);
+  });
+  it('still rejects peer owner PIN reset before staging', async () => {
+    const state: FetchState = { rateAllowed: true, calls: [], shopId, targetRole: 'OWNER' };
+    installSupabaseFake(state);
+    const capture = responseCapture();
+    await handleStaffRequest(
+      changePinRequest({
+        type: 'employee.pin',
+        employeeId,
+        shopId,
+        newPin: '48273901',
+        commandId: command.commandId,
+      }),
+      capture.response,
+    );
+    expect(capture.status()).toBe(403);
+    expect(capture.body()).toEqual({ ok: false, code: 'owner_pin_change_forbidden' });
+    expect(
+      state.calls.some((c) => c.path.endsWith('/rest/v1/rpc/stage_employee_pin_change_v1')),
+    ).toBe(false);
+  });
+  for (const [body, rpc] of [
+    [
+      {
+        type: 'owner.remove',
+        shopId,
+        employeeId,
+        expectedVersion: 1,
+        commandId: command.commandId,
+      },
+      'remove_owner_profile_v1',
+    ],
+    [
+      {
+        type: 'payment.record',
+        shopId,
+        employeeId,
+        payPeriodStart: '2026-12-01',
+        payPeriodEnd: '2026-12-31',
+        expectedAmountMinor: 150000,
+        paidAmountMinor: 150000,
+        financeAccountId: '66666666-6666-4666-8666-666666666666',
+        paymentDate: '2026-12-26',
+        note: null,
+        reference: null,
+        commandId: command.commandId,
+      },
+      'record_staff_payment_v1',
+    ],
+  ] as const) {
+    it(`allows ${body.type} without reentering login PIN`, async () => {
+      const state: FetchState = { rateAllowed: true, calls: [], shopId };
+      installSupabaseFake(state);
+      const capture = responseCapture();
+      await handleStaffRequest(changePinRequest({ ...body }), capture.response);
+      expect(capture.status()).toBe(200);
+      expect(state.calls.some((c) => c.path.endsWith('/rest/v1/rpc/' + rpc))).toBe(true);
+    });
+  }
+  for (const [name, csrf, role, expectedStatus] of [
+    ['CSRF', 'bad', 'OWNER', 403],
+    ['non-owner', csrfToken, 'STAFF', 401],
+  ] as const) {
+    it(`rejects invalid ${name} without entering command`, async () => {
+      const state: FetchState = { rateAllowed: true, calls: [], shopId, role };
+      installSupabaseFake(state);
+      const capture = responseCapture();
+      await handleStaffRequest(changePinRequest(command, csrf), capture.response);
+      expect(capture.status()).toBe(expectedStatus);
+      expect(state.calls.some((c) => c.path.endsWith('/rest/v1/rpc/create_owner_profile_v1'))).toBe(
+        false,
+      );
+    });
+  }
 });

@@ -29,7 +29,7 @@ export function StaffPaymentPage({
   canPay: boolean;
   canManage: boolean;
   onVerifiedCommand(command: StaffApiCommandDraft): Promise<unknown>;
-  onSensitiveCommand(command: StaffApiCommandDraft, pin: string): Promise<unknown>;
+  onSensitiveCommand(command: StaffApiCommandDraft): Promise<unknown>;
 }) {
   const [month, setMonth] = useState(dateOf().slice(0, 7)),
     [payOpen, setPayOpen] = useState(false),
@@ -42,8 +42,7 @@ export function StaffPaymentPage({
   );
   const [account, setAccount] = useState(''),
     [paid, setPaid] = useState(''),
-    [paymentDate, setPaymentDate] = useState(dateOf()),
-    [actorPin, setActorPin] = useState('');
+    [paymentDate, setPaymentDate] = useState(dateOf());
   const comp = employee.compensation[0];
   const [type, setType] = useState<'HOURLY' | 'PER_SHIFT'>(
       comp?.compensationType === 'PER_SHIFT' ? 'PER_SHIFT' : 'HOURLY',
@@ -72,7 +71,6 @@ export function StaffPaymentPage({
     setPayOpen(false);
     setPaid('');
     setAccount('');
-    setActorPin('');
     setError(null);
   }
   return (
@@ -302,34 +300,23 @@ export function StaffPaymentPage({
           className="admin-staff-employee-form"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (
-              busy ||
-              paidMinor === null ||
-              paidMinor <= 0 ||
-              !account ||
-              !paymentDate ||
-              !/^\d{4,12}$/.test(actorPin)
-            )
-              return;
+            if (busy || paidMinor === null || paidMinor <= 0 || !account || !paymentDate) return;
             setBusy(true);
             setError(null);
             try {
-              await onSensitiveCommand(
-                {
-                  type: 'payment.record',
-                  employeeId: employee.id,
-                  shopId,
-                  payPeriodStart: estimate.periodStart,
-                  payPeriodEnd: estimate.periodEnd,
-                  expectedAmountMinor: estimate.estimatedAmountMinor ?? paidMinor,
-                  paidAmountMinor: paidMinor,
-                  financeAccountId: account,
-                  paymentDate,
-                  note: null,
-                  reference: null,
-                },
-                actorPin,
-              );
+              await onSensitiveCommand({
+                type: 'payment.record',
+                employeeId: employee.id,
+                shopId,
+                payPeriodStart: estimate.periodStart,
+                payPeriodEnd: estimate.periodEnd,
+                expectedAmountMinor: estimate.estimatedAmountMinor ?? paidMinor,
+                paidAmountMinor: paidMinor,
+                financeAccountId: account,
+                paymentDate,
+                note: null,
+                reference: null,
+              });
               clearPayment();
               setNotice('Payment recorded in Finance.');
             } catch (e) {
@@ -378,18 +365,7 @@ export function StaffPaymentPage({
               required
             />
           </label>
-          <label className="admin-field">
-            <span>Your Admin PIN</span>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="current-password"
-              maxLength={12}
-              value={actorPin}
-              onChange={(e) => setActorPin(e.target.value.replace(/\D/g, ''))}
-              required
-            />
-          </label>
+
           {error ? <p role="alert">{error}</p> : null}
           <div className="admin-dialog__actions">
             <button
@@ -403,14 +379,7 @@ export function StaffPaymentPage({
             <button
               className="admin-primary-button"
               type="submit"
-              disabled={
-                busy ||
-                paidMinor === null ||
-                paidMinor <= 0 ||
-                !account ||
-                !paymentDate ||
-                !/^\d{4,12}$/.test(actorPin)
-              }
+              disabled={busy || paidMinor === null || paidMinor <= 0 || !account || !paymentDate}
             >
               {busy ? 'Recording…' : 'Record payment'}
             </button>
