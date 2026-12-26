@@ -66,10 +66,14 @@ const item = {
 };
 
 describe('authorized Inventory item inspector', () => {
-  it('renders two functional semantic tabs and actual overview balances', () => {
-    const html = renderToStaticMarkup(<InventoryItemPage item={item} shopName="TUX North" />);
+  it('shows only overview and authorized purchase history, not stock movements', () => {
+    const html = renderToStaticMarkup(
+      <InventoryItemPage item={item} shopName="TUX North" purchaseHistoryShopId="shop" />,
+    );
     expect(html).toContain('role="tablist"');
-    expect(html).toContain('Stock &amp; movements');
+    expect(html).not.toContain('Stock &amp; movements');
+    expect(html).toContain('Purchase history');
+    expect(html.match(/role="tab"/g)).toHaveLength(2);
     expect(html).not.toContain('Settings');
     expect(html).toContain('aria-selected="true"');
     expect(html).toContain('TUX North');
@@ -77,14 +81,10 @@ describe('authorized Inventory item inspector', () => {
     expect(html).toContain('4 L');
     expect(html).toContain('Low-stock threshold');
   });
-  it('shows real dated movements and absolute definitions on direct tab', () => {
-    const movements = renderToStaticMarkup(
-      <InventoryItemPage item={item} initialTab="movements" />,
-    );
-    expect(movements).toContain('2026');
-    expect(movements).toContain('Purchase receipt');
-    expect(movements).toContain('Receipt');
+  it('keeps exact overview definitions without exposing purchase history to unauthorized viewers', () => {
     const overview = renderToStaticMarkup(<InventoryItemPage item={item} />);
+    expect(overview).not.toContain('Stock &amp; movements');
+    expect(overview).not.toContain('Purchase history');
     expect(overview).toContain('Recipe tracked');
     expect(overview).toContain('2 L');
     expect(overview).toContain('Average cost per L');

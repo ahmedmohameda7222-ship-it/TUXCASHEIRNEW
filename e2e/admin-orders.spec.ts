@@ -5,9 +5,14 @@ import {
   captureTargetedAcceptance,
   verifyTargetedVisualLayout,
 } from './premiumVisualEvidence';
-import type { AdminOrderDetail, AdminOrderSummary } from '@tux/admin-contracts';
+import type {
+  AdminOrderDetail,
+  AdminOrderSummary,
+  AdminSessionPrincipal,
+} from '@tux/admin-contracts';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { ADMIN_CORE_VIEWPORTS } from './adminViewports';
+import { queryOrdersKpis } from '../apps/admin/server/orders/orderKpiService';
 
 const shopId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const activeOrderId = '11111111-1111-4111-8111-111111111111';
@@ -15,10 +20,8 @@ const doneOrderId = '22222222-2222-4222-8222-222222222222';
 const paymentId = '33333333-3333-4333-8333-333333333333';
 const activeItemId = '44444444-4444-4444-8444-444444444444';
 const doneItemId = '55555555-5555-4555-8555-555555555555';
-const cancellationReasonId = '66666666-6666-4666-8666-666666666666';
 const refundReasonId = '77777777-7777-4777-8777-777777777777';
 const returnReasonId = '88888888-8888-4888-8888-888888888888';
-const inactiveCancellationReasonId = '99999999-9999-4999-8999-999999999999';
 const csrfToken = 'o'.repeat(64);
 
 const ownerSession = {
@@ -140,12 +143,12 @@ function summary(order: AdminOrderDetail): AdminOrderSummary {
 async function mockOrders(
   page: Page,
   options: {
-    staleCancellation?: boolean;
     emptyOrders?: boolean;
     paidActive?: boolean;
     dispatchedDelivery?: boolean;
     financeVisible?: boolean;
     paginate?: boolean;
+    archivedFinancialEvents?: boolean;
   } = {},
 ) {
   let active = detail({
@@ -166,6 +169,44 @@ async function mockOrders(
     phone: '+201000000002',
     itemId: doneItemId,
   });
+  if (options.archivedFinancialEvents)
+    done = {
+      ...done,
+      financialEvents: [
+        {
+          id: '10101010-1010-4010-8010-101010101010',
+          kind: 'REFUND',
+          state: 'POSTED',
+          amountMinor: 1250,
+          approvalRequestId: null,
+          reason: {
+            id: refundReasonId,
+            key: 'CUSTOMER_REFUND',
+            label: 'Customer requested refund',
+            family: 'REFUND_RETURN',
+            configurationVersion: 3,
+          },
+          note: null,
+          createdAt: '2026-09-23T06:10:00.000Z',
+        },
+        {
+          id: '12121212-1212-4121-8121-121212121212',
+          kind: 'RETURN',
+          state: 'POSTED',
+          amountMinor: 6250,
+          approvalRequestId: null,
+          reason: {
+            id: returnReasonId,
+            key: 'QUALITY_ISSUE',
+            label: 'Quality issue',
+            family: 'REFUND_RETURN',
+            configurationVersion: 5,
+          },
+          note: null,
+          createdAt: '2026-09-23T06:12:00.000Z',
+        },
+      ],
+    };
   if (options.paidActive) active = { ...active, payments: done.payments };
   if (options.dispatchedDelivery)
     active = {
@@ -207,17 +248,6 @@ async function mockOrders(
     });
   });
 
-  await page.route('**/api/admin/reauth', async (route) => {
-    expect(route.request().method()).toBe('POST');
-    expect(route.request().headers()['x-tux-admin-csrf']).toBe(csrfToken);
-    expect(route.request().postDataJSON()).toEqual({ pin: '1234' });
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, reauthenticatedAt: '2026-09-23T06:00:00.000Z' }),
-    });
-  });
-
   await page.route('**/api/admin/orders**', async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -226,69 +256,36 @@ async function mockOrders(
       expect(url.searchParams.get('shopId')).toBe(shopId);
       if (url.searchParams.get('view') === 'kpis') {
         kpiRequests.push(url);
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            shopId,
-            orderCount: options.emptyOrders ? 0 : 65,
-            activeOrderCount: options.emptyOrders ? 0 : 7,
-            netSalesMinor: options.financeVisible ? (options.emptyOrders ? 0 : 471550) : null,
-            averageOrderMinor: options.financeVisible && !options.emptyOrders ? 7918 : null,
-            denominatorPaidOrderCount: options.financeVisible
-              ? options.emptyOrders
-                ? 0
-                : 58
-              : null,
-          }),
-        });
-        return;
-      }
-      if (url.searchParams.get('view') === 'action-reasons') {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            reasons: [
-              {
-                id: cancellationReasonId,
-                scope: 'BUSINESS',
-                key: 'CUSTOMER_REQUEST',
-                family: 'CANCELLATION',
-                label: 'Customer request',
-                active: true,
-                version: 4,
-              },
-              {
-                id: inactiveCancellationReasonId,
-                scope: 'BUSINESS',
-                key: 'OLD_REASON',
-                family: 'CANCELLATION',
-                label: 'Inactive cancellation',
-                active: false,
-                version: 1,
-              },
-              {
-                id: refundReasonId,
-                scope: 'BUSINESS',
-                key: 'CUSTOMER_REFUND',
-                family: 'REFUND_RETURN',
-                label: 'Customer requested refund',
-                active: true,
-                version: 3,
-              },
-              {
-                id: returnReasonId,
-                scope: 'BUSINESS',
-                key: 'QUALITY_ISSUE',
-                family: 'REFUND_RETURN',
-                label: 'Quality issue',
-                active: true,
-                version: 5,
-              },
-            ],
-          }),
-        });
+        // Use the real server date validator in the browser fixture. A mock that
+        // returns KPIs unconditionally hid the 6-digit Cairo boundary bug.
+        try {
+          const result = await queryOrdersKpis(
+            { shopId, from: url.searchParams.get('from'), to: url.searchParams.get('to') },
+            {
+              ...ownerSession.principal,
+              permissions: ['orders.view', ...(options.financeVisible ? ['finance.view'] : [])],
+            } as AdminSessionPrincipal,
+            {
+              rpc: async <T>() =>
+                ({
+                  ok: true,
+                  shopId,
+                  orderCount: options.emptyOrders ? 0 : 65,
+                  activeOrderCount: options.emptyOrders ? 0 : 7,
+                  netSalesMinor: options.financeVisible ? (options.emptyOrders ? 0 : 471550) : null,
+                  averageOrderMinor: options.financeVisible && !options.emptyOrders ? 7918 : null,
+                  denominatorPaidOrderCount: options.financeVisible
+                    ? options.emptyOrders
+                      ? 0
+                      : 58
+                    : null,
+                }) as T,
+            },
+          );
+          await route.fulfill({ json: result });
+        } catch {
+          await route.fulfill({ status: 400, json: { error: 'invalid_orders_kpi_range' } });
+        }
         return;
       }
 
@@ -338,188 +335,8 @@ async function mockOrders(
       return;
     }
 
-    expect(request.method()).toBe('POST');
-    expect(request.headers()['x-tux-admin-csrf']).toBe(csrfToken);
-    const command = request.postDataJSON() as Record<string, unknown>;
-    commands.push(command);
-
-    if (command.type === 'order.cancel') {
-      if (command.reasonCodeId !== cancellationReasonId) {
-        await route.fulfill({
-          status: 400,
-          contentType: 'application/json',
-          body: JSON.stringify({ error: 'invalid_reason_code' }),
-        });
-        return;
-      }
-      if (options.staleCancellation) {
-        await route.fulfill({
-          status: 409,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            error: 'stale_operational_revision',
-            canonicalStatus: 'DONE',
-            canonicalOperationalRevision: 5,
-          }),
-        });
-        return;
-      }
-      const nextRevision = active.operationalRevision + 1;
-      active = {
-        ...active,
-        status: 'CANCELLED',
-        operationalRevision: nextRevision,
-        statusHistory: [
-          ...active.statusHistory,
-          {
-            id: 'efefefef-efef-4fef-8fef-efefefefefef',
-            eventType: 'CANCELLED',
-            operationalRevision: nextRevision,
-            fromStatus: 'ACTIVE',
-            toStatus: 'CANCELLED',
-            workerName: null,
-            adminEmployeeId: ownerSession.principal.employeeId,
-            reason: {
-              id: cancellationReasonId,
-              key: 'CUSTOMER_REQUEST',
-              label: 'Customer request',
-              family: 'CANCELLATION',
-              configurationVersion: 4,
-            },
-            note: String(command.note ?? ''),
-            createdAt: '2026-09-23T06:05:00.000Z',
-          },
-        ],
-      };
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          orderId: active.id,
-          status: 'CANCELLED',
-          operationalRevision: nextRevision,
-          lifecycleCursor: 44,
-          replayed: false,
-        }),
-      });
-      return;
-    }
-
-    if (command.type === 'order.refund') {
-      if (command.reasonCodeId !== refundReasonId && command.reasonCodeId !== returnReasonId) {
-        await route.fulfill({
-          status: 400,
-          contentType: 'application/json',
-          body: JSON.stringify({ error: 'invalid_reason_code' }),
-        });
-        return;
-      }
-      const reason =
-        command.reasonCodeId === returnReasonId
-          ? { id: returnReasonId, key: 'QUALITY_ISSUE', label: 'Quality issue', version: 5 }
-          : {
-              id: refundReasonId,
-              key: 'CUSTOMER_REFUND',
-              label: 'Customer requested refund',
-              version: 3,
-            };
-      done = {
-        ...done,
-        financialEvents: [
-          ...done.financialEvents,
-          {
-            id: '10101010-1010-4010-8010-101010101010',
-            kind: 'REFUND',
-            state: 'PENDING_APPROVAL',
-            amountMinor: Number(command.amountMinor),
-            approvalRequestId: '11111111-aaaa-4111-8111-111111111111',
-            reason: {
-              id: reason.id,
-              key: reason.key,
-              label: reason.label,
-              family: 'REFUND_RETURN',
-              configurationVersion: reason.version,
-            },
-            note: typeof command.note === 'string' ? command.note : null,
-            createdAt: '2026-09-23T06:10:00.000Z',
-          },
-        ],
-      };
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          orderId: done.id,
-          refundId: '10101010-1010-4010-8010-101010101010',
-          state: 'PENDING_APPROVAL',
-          approvalRequestId: '11111111-aaaa-4111-8111-111111111111',
-          replayed: false,
-        }),
-      });
-      return;
-    }
-
-    if (command.type === 'order.return') {
-      if (command.reasonCodeId !== refundReasonId && command.reasonCodeId !== returnReasonId) {
-        await route.fulfill({
-          status: 400,
-          contentType: 'application/json',
-          body: JSON.stringify({ error: 'invalid_reason_code' }),
-        });
-        return;
-      }
-      const reason =
-        command.reasonCodeId === returnReasonId
-          ? { id: returnReasonId, key: 'QUALITY_ISSUE', label: 'Quality issue', version: 5 }
-          : {
-              id: refundReasonId,
-              key: 'CUSTOMER_REFUND',
-              label: 'Customer requested refund',
-              version: 3,
-            };
-      done = {
-        ...done,
-        financialEvents: [
-          ...done.financialEvents,
-          {
-            id: '12121212-1212-4121-8121-121212121212',
-            kind: 'RETURN',
-            state: 'POSTED',
-            amountMinor: 12500,
-            approvalRequestId: null,
-            reason: {
-              id: reason.id,
-              key: reason.key,
-              label: reason.label,
-              family: 'REFUND_RETURN',
-              configurationVersion: reason.version,
-            },
-            note: typeof command.note === 'string' ? command.note : null,
-            createdAt: '2026-09-23T06:12:00.000Z',
-          },
-        ],
-      };
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          ok: true,
-          orderId: done.id,
-          returnId: '12121212-1212-4121-8121-121212121212',
-          state: 'POSTED',
-          replayed: false,
-        }),
-      });
-      return;
-    }
-
-    await route.fulfill({
-      status: 400,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'unsupported_order_command' }),
-    });
+    commands.push(request.postDataJSON() as Record<string, unknown>);
+    await route.fulfill({ status: 405, json: { error: 'read_only_test_fixture' } });
   });
 
   return {
@@ -535,30 +352,23 @@ async function mockOrders(
   };
 }
 
-async function openOrderActions(page: Page) {
-  const panel = page.locator('.admin-order-detail__actions');
-  await expect(panel).toBeVisible();
-  if ((await panel.getAttribute('open')) === null) await panel.locator('summary').click();
+async function expectReadOnlyOrder(page: Page) {
+  await expect(page.locator('.admin-order-detail__actions')).toHaveCount(0);
+  for (const name of ['Cancel order', 'Refund payment', 'Return items', 'Print order summary']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  }
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 
-test('orders search filters real Admin list and exposes status-contextual actions', async ({
-  page,
-}) => {
+test('orders search filters real Admin list and keeps order detail read-only', async ({ page }) => {
   const fixture = await mockOrders(page);
   await page.goto('/orders');
 
   await expect(page.getByRole('heading', { name: 'Orders' })).toBeVisible();
   await page.getByRole('button', { name: /Open order #101/ }).click();
-  await openOrderActions(page);
-  await expect(page.getByRole('button', { name: 'Cancel order' })).toBeVisible();
-
+  await expectReadOnlyOrder(page);
   await page.getByRole('button', { name: /Open order #102/ }).click();
-  await openOrderActions(page);
-  await expect(page.getByRole('button', { name: 'Refund payment' })).toBeVisible();
-  await openOrderActions(page);
-  await expect(page.getByRole('button', { name: 'Return items' })).toBeVisible();
-  await openOrderActions(page);
-  await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
+  await expectReadOnlyOrder(page);
 
   // The approved Orders view keeps search immediately available; filters remain a disclosure.
   await expect(page.getByRole('searchbox', { name: 'Search', exact: true })).toBeVisible();
@@ -582,117 +392,42 @@ test('orders search filters real Admin list and exposes status-contextual action
   await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
 });
 
-test('paid ACTIVE order blocks Admin cancellation while keeping immutable payments visible', async ({
+test('paid active orders preserve recorded payments without exposing a command', async ({
   page,
 }) => {
   const fixture = await mockOrders(page, { paidActive: true });
   await page.goto('/orders');
   await page.getByRole('button', { name: /Open order #101/ }).click();
-  await openOrderActions(page);
-  await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
-  await expect(
-    page.getByRole('status', { name: 'Paid active order cancellation restriction' }),
-  ).toBeVisible();
+  await expectReadOnlyOrder(page);
+  await expect(page.getByRole('region', { name: 'Payments' }).getByRole('listitem')).toContainText(
+    'Cash',
+  );
+  await expect(page.getByRole('region', { name: 'Payments' }).getByRole('listitem')).toContainText(
+    'Recorded',
+  );
   expect(fixture.commands).toHaveLength(0);
 });
 
-for (const viewport of premiumVisualViewports([{ name: 'desktop', width: 1440, height: 900 }])) {
-  test(
-    'ACTIVE cancellation uses a valid central reason at ' + viewport.width + 'px',
-    async ({ page }) => {
-      await page.setViewportSize(viewport);
-      const fixture = await mockOrders(page);
-      await page.goto('/orders');
-      await page.getByRole('button', { name: /Open order #101/ }).click();
-
-      await openOrderActions(page);
-      await page.getByRole('button', { name: 'Cancel order' }).click();
-      const reason = page.getByLabel('Cancellation reason');
-      await expect(reason.locator('option')).toHaveCount(1);
-      await expect(reason.locator(`option[value="${cancellationReasonId}"]`)).toHaveText(
-        'Customer request',
-      );
-      await expect(reason.locator(`option[value="${refundReasonId}"]`)).toHaveCount(0);
-      await expect(reason.locator(`option[value="${inactiveCancellationReasonId}"]`)).toHaveCount(
-        0,
-      );
-
-      await page.getByLabel('Note').fill('Customer called the shop');
-      await capturePremiumScreenshot(page, 'order-cancel');
-      await page.getByLabel('Admin PIN').fill('1234');
-      await page.getByRole('button', { name: 'Confirm cancellation' }).click();
-
-      await expect.poll(() => fixture.commands.length).toBe(1);
-      expect(fixture.commands[0]).toMatchObject({
-        type: 'order.cancel',
-        shopId,
-        orderId: activeOrderId,
-        expectedOperationalRevision: 4,
-        reasonCodeId: cancellationReasonId,
-        note: 'Customer called the shop',
-      });
-
-      const detail = page.getByLabel('Order detail');
-      await expect(detail.getByText(/Cancelled · In-store/).last()).toBeVisible();
-      await expect(detail.getByText(/Customer request/).filter({ visible: true })).toBeVisible();
-    },
-  );
-}
-
-test('stale operational revision conflict is surfaced without pretending cancellation succeeded', async ({
+test('Completed orders preserve historical refund and returned items without mutation controls on desktop and mobile', async ({
   page,
 }) => {
-  await mockOrders(page, { staleCancellation: true });
-  await page.goto('/orders');
-  await page.getByRole('button', { name: /Open order #101/ }).click();
-
-  await openOrderActions(page);
-  await page.getByRole('button', { name: 'Cancel order' }).click();
-  await page.getByLabel('Admin PIN').fill('1234');
-  await page.getByRole('button', { name: 'Confirm cancellation' }).click();
-
-  await expect(page.getByRole('alert')).toContainText(/stale operational revision/i);
-  await expect(
-    page
-      .getByLabel('Order detail')
-      .getByText(/Active · In-store/)
-      .last(),
-  ).toBeVisible();
-});
-
-test('DONE refund and return preserve reason snapshots and pending approval state in detail', async ({
-  page,
-}) => {
-  const fixture = await mockOrders(page);
-  await page.goto('/orders');
-  await page.getByRole('button', { name: /Open order #102/ }).click();
-
-  await openOrderActions(page);
-  await page.getByRole('button', { name: 'Refund payment' }).click();
-  await page.getByLabel('Reason').selectOption(refundReasonId);
-  await page.getByLabel('Admin PIN').fill('1234');
-  await expect(page.getByLabel('Refund amount (EGP)')).toHaveValue('');
-  await expect(page.getByRole('button', { name: 'Submit refund' })).toBeDisabled();
-  await page.getByLabel('Refund amount (EGP)').pressSequentially('125');
-  await page.getByRole('button', { name: 'Submit refund' }).click();
-
-  await expect.poll(() => fixture.done.financialEvents.length).toBe(1);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  const detail = page.getByLabel('Order detail');
-  await expect(detail.getByText('Refund', { exact: true })).toBeVisible();
-  await expect(detail.getByText(/Pending Approval · Customer requested refund/)).toBeVisible();
-
-  await openOrderActions(page);
-  await page.getByRole('button', { name: 'Return items' }).click();
-  await page.getByLabel('Reason').selectOption(returnReasonId);
-  await page.getByLabel('Admin PIN').fill('1234');
-  await page.getByLabel('Return quantity for TUX Burger').fill('1');
-  await page.getByRole('button', { name: 'Return selected items' }).click();
-
-  await expect.poll(() => fixture.done.financialEvents.length).toBe(2);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(detail.getByText('Return', { exact: true })).toBeVisible();
-  await expect(detail.getByText(/Posted · Quality issue/)).toBeVisible();
+  const fixture = await mockOrders(page, { archivedFinancialEvents: true });
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/orders');
+    await page.getByRole('button', { name: /Open order #102/ }).click();
+    await expectReadOnlyOrder(page);
+    const detail = page.getByLabel('Order detail');
+    await expect(detail.getByText('Refund', { exact: true })).toBeVisible();
+    await expect(detail.getByText(/Posted · Customer requested refund/)).toBeVisible();
+    await expect(detail.getByText('Return', { exact: true })).toBeVisible();
+    await expect(detail.getByText(/Posted · Quality issue/)).toBeVisible();
+    await capturePremiumScreenshot(page, 'order-read-only');
+  }
+  expect(fixture.commands).toHaveLength(0);
 });
 
 const otherShopId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -877,12 +612,7 @@ test('TUX-006 restricted Manager cannot operate on another shop or a foreign dir
   await expect(page.getByRole('button', { name: /Open order #902/ })).toBeVisible();
   await page.getByRole('button', { name: /Open order #902/ }).click();
   await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toBeVisible();
-  await openOrderActions(page);
-  await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
-  await openOrderActions(page);
-  await expect(page.getByRole('button', { name: 'Refund payment' })).toHaveCount(0);
-  await openOrderActions(page);
-  await expect(page.getByRole('button', { name: 'Return items' })).toHaveCount(0);
+  await expectReadOnlyOrder(page);
   expect(
     requests.details.some(
       (url) =>
@@ -1171,41 +901,6 @@ test('O1 reversed Cairo range never submits an invalid list or money-aggregation
   await expect(page.getByRole('link', { name: /Export up to/ })).toHaveCount(0);
 });
 
-test('O4 immutable print action keeps its explanatory text readable without overlap', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockOrders(page);
-  await page.goto('/orders');
-  await page.getByRole('button', { name: /Open order #101/ }).click();
-  const print = page.locator('.admin-order-detail__print-action');
-  await openOrderActions(page);
-  await expect(print.getByRole('button', { name: 'Print order summary' })).toBeVisible();
-  await expect(
-    print.getByText('not a new numbered fiscal receipt', { exact: false }),
-  ).toBeVisible();
-  const layout = await print.evaluate((element) => {
-    const style = getComputedStyle(element);
-    const gap = Number.parseFloat(style.gap) || 0;
-    const buttonRect = element.querySelector('button')?.getBoundingClientRect();
-    const explanationRect = element.querySelector('small')?.getBoundingClientRect();
-    return {
-      display: style.display,
-      gap,
-      buttonRight: buttonRect?.right ?? 0,
-      buttonBottom: buttonRect?.bottom ?? 0,
-      explanationLeft: explanationRect?.left ?? 0,
-      explanationTop: explanationRect?.top ?? 0,
-    };
-  });
-  expect(['flex', 'grid']).toContain(layout.display);
-  expect(layout.gap).toBeGreaterThanOrEqual(8);
-  expect(
-    layout.explanationTop >= layout.buttonBottom ||
-      layout.explanationLeft - layout.buttonRight >= 8,
-  ).toBe(true);
-});
-
 test('O3 inspector archives are hidden from daily review but print preserves immutable facts', async ({
   page,
 }) => {
@@ -1230,65 +925,6 @@ test('O3 inspector archives are hidden from daily review but print preserves imm
   await expect(detail.getByText('Allocated payments', { exact: true })).toBeHidden();
 });
 
-test('O11 mobile Escape restores cancellation focus and clears unsent PIN', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const fixture = await mockOrders(page);
-  await page.goto('/orders');
-  await page.getByRole('button', { name: /Open order #101/ }).click();
-
-  await openOrderActions(page);
-  const cancelAction = page.getByRole('button', { name: 'Cancel order' });
-  await cancelAction.click();
-  const dialog = page.getByRole('dialog', { name: 'Cancel order' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel('Admin PIN').fill('1234');
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await expect(cancelAction).toBeFocused();
-  expect(fixture.commands).toHaveLength(0);
-
-  await cancelAction.click();
-  await expect(
-    page.getByRole('dialog', { name: 'Cancel order' }).getByLabel('Admin PIN'),
-  ).toHaveValue('');
-});
-
-test('O10 successful Admin cancellation sends PIN only to reauthentication and leaves no stored PIN', async ({
-  page,
-}) => {
-  const unexpectedConsoleLeaks: string[] = [];
-  page.on('console', (entry) => {
-    if (entry.text().includes('1234')) unexpectedConsoleLeaks.push(entry.type());
-  });
-  const fixture = await mockOrders(page);
-  await page.goto('/orders');
-  await page.getByRole('button', { name: /Open order #101/ }).click();
-  await openOrderActions(page);
-  await page.getByRole('button', { name: 'Cancel order' }).click();
-
-  const dialog = page.getByRole('dialog', { name: 'Cancel order' });
-  await dialog.getByLabel('Admin PIN').fill('1234');
-  await dialog.getByRole('button', { name: 'Confirm cancellation' }).click();
-  await expect.poll(() => fixture.commands.length).toBe(1);
-  await expect(dialog).toHaveCount(0);
-
-  const command = fixture.commands[0];
-  expect(command).toMatchObject({
-    type: 'order.cancel',
-    shopId,
-    orderId: activeOrderId,
-    reasonCodeId: cancellationReasonId,
-  });
-  expect(command).not.toHaveProperty('pin');
-  expect(JSON.stringify(command)).not.toContain('"1234"');
-  const browserState = await page.evaluate(() => ({
-    local: Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)]),
-    session: Object.keys(sessionStorage).map((key) => [key, sessionStorage.getItem(key)]),
-  }));
-  expect(JSON.stringify(browserState)).not.toContain('"1234"');
-  expect(unexpectedConsoleLeaks).toEqual([]);
-});
-
 test('owner Orders starts on Cairo today, has only three metrics and a compact contextual inspector', async ({
   page,
 }) => {
@@ -1308,11 +944,7 @@ test('owner Orders starts on Cairo today, has only three metrics and a compact c
   await expect(page.locator('.admin-orders-list__columns')).toContainText('Payment');
   await page.getByRole('button', { name: /Open order #102/ }).click();
   await expect(page.getByRole('navigation', { name: 'Order detail sections' })).toHaveCount(0);
-  await expect(page.getByText('Actions', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Refund payment' })).toBeHidden();
-  await page.getByText('Actions', { exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Refund payment' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Return items' })).toBeVisible();
+  await expectReadOnlyOrder(page);
   expect(fixture.commands).toHaveLength(0);
 });
 

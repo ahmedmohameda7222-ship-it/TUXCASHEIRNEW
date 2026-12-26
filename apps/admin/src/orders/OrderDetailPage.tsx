@@ -22,27 +22,7 @@ function quantity(micros: number, unitLabel = 'units'): string {
   )} ${unitLabel}`;
 }
 
-export function OrderDetailPage({
-  order,
-  canCancel,
-  canRefund,
-  cancelling,
-  refunding,
-  returning,
-  onCancel,
-  onRefund,
-  onReturn,
-}: {
-  order: AdminOrderDetail;
-  canCancel: boolean;
-  canRefund: boolean;
-  cancelling: boolean;
-  refunding: boolean;
-  returning: boolean;
-  onCancel(): void;
-  onRefund(): void;
-  onReturn(): void;
-}) {
+export function OrderDetailPage({ order }: { order: AdminOrderDetail }) {
   const articleRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -76,7 +56,6 @@ export function OrderDetailPage({
     (sum, payment) => sum + payment.allocatedMinor,
     0,
   );
-  const hasRecordedPayment = recordedPaymentMinor > 0;
   const postedRefundMinor = order.financialEvents
     .filter((event) => event.kind === 'REFUND' && event.state === 'POSTED')
     .reduce((sum, event) => sum + event.amountMinor, 0);
@@ -111,10 +90,6 @@ export function OrderDetailPage({
       timeStyle: 'short',
       timeZone: 'Africa/Cairo',
     }).format(new Date(value));
-  const canCancelActive =
-    order.status === 'ACTIVE' && canCancel && !order.delivery?.dispatchedAt && !hasRecordedPayment;
-  const canRefundOrReturn =
-    ['DONE', 'RETURNED'].includes(order.status) && canRefund && !deliveryUncollected;
 
   return (
     <article
@@ -177,49 +152,6 @@ export function OrderDetailPage({
             ) : null}
           </dl>
         </div>
-        <details className="admin-order-detail__actions">
-          <summary>Actions</summary>
-          <div className="admin-order-detail__print-action">
-            <button className="admin-secondary-button" type="button" onClick={() => window.print()}>
-              Print order summary
-            </button>
-            <small>
-              This prints the immutable Admin order summary, not a new numbered fiscal receipt.
-            </small>
-          </div>
-          <div>
-            {canCancelActive ? (
-              <button
-                className="admin-destructive-button"
-                type="button"
-                disabled={cancelling}
-                onClick={onCancel}
-              >
-                {cancelling ? 'Cancelling…' : 'Cancel order'}
-              </button>
-            ) : null}
-            {canRefundOrReturn ? (
-              <>
-                <button
-                  className="admin-secondary-button"
-                  type="button"
-                  disabled={refunding || returning}
-                  onClick={onRefund}
-                >
-                  {refunding ? 'Refunding…' : 'Refund payment'}
-                </button>
-                <button
-                  className="admin-destructive-button"
-                  type="button"
-                  disabled={refunding || returning}
-                  onClick={onReturn}
-                >
-                  {returning ? 'Returning…' : 'Return items'}
-                </button>
-              </>
-            ) : null}
-          </div>
-        </details>
       </header>
 
       <div className="admin-order-detail__grid">
@@ -689,25 +621,6 @@ export function OrderDetailPage({
           </section>
         ) : null}
       </section>
-
-      {order.status === 'ACTIVE' && hasRecordedPayment && !awaitingDeliverySettlement ? (
-        <section
-          className="admin-order-detail__card"
-          role="status"
-          aria-label="Paid active order cancellation restriction"
-        >
-          <h3>Paid active order</h3>
-          <p>
-            Recorded payments: {money(recordedPaymentMinor)}. Admin cancellation is blocked until an
-            authorized financial settlement policy is available.
-          </p>
-          <p>
-            Keep the order active or complete the existing Operations lifecycle and use the
-            authorized refund workflow when eligible. Nonrefundable payment methods require an
-            explicit finance resolution. A ledger adjustment does not confirm an external refund.
-          </p>
-        </section>
-      ) : null}
     </article>
   );
 }

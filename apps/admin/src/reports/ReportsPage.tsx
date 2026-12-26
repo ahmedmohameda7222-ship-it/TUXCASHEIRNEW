@@ -66,7 +66,7 @@ export function ReportsPage() {
     scope.kind === 'shop' &&
     principal.permissions.includes('inventory.view') &&
     principal.permissions.includes('finance.view');
-  const variance = useInventory(shopId, null, {
+  const variance = useInventory(shopId, {
     directory: false,
     stocktake: false,
     intelligence:

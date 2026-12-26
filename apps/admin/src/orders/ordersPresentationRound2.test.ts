@@ -18,14 +18,16 @@ describe('orders Round 2 presentation', () => {
     expect(detail).not.toContain('reservedDeltaMicros}');
   });
 
-  it('offers refund and return as separate focused modes', () => {
+  it('has a read-only inspector and no dead action mutation wiring', () => {
     const page = read('OrdersPage.tsx');
-    const sheet = read('RefundReturnPage.tsx');
-
-    expect(page).toContain("type ActionMode = 'cancel' | 'refund' | 'return' | null");
-    expect(page).not.toContain("'refund-return'");
-    expect(sheet).toContain("mode: 'refund' | 'return'");
-    expect(sheet).not.toContain('title="Refund or return"');
+    const detail = read('OrderDetailPage.tsx');
+    const hook = read('useOrders.ts');
+    expect(page).not.toContain('RefundReturnPage');
+    expect(page).not.toContain('CancelOrderSheet');
+    expect(detail).not.toContain('admin-order-detail__actions');
+    expect(hook).not.toContain('useMutation');
+    expect(detail).toContain('financialEvents');
+    expect(detail).toContain('inventoryMovements');
   });
 
   it('uses the approved directly reachable date, status and source filters', () => {

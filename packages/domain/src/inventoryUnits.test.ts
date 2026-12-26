@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  INVENTORY_BASE_UNIT_OPTIONS,
   inventoryUnitOptions,
   convertInventoryMicros,
   inventoryUnitFactor,
@@ -32,6 +33,32 @@ describe('one restaurant inventory quantity authority', () => {
       inventoryUnitOptions('piece', carton(500_000_000)).find((x) => x.label === 'carton')
         ?.baseMicrosPerUnit,
     ).toBe(500_000_000);
+  });
+  it('has practical restaurant units without inventing conversion factors for packages', () => {
+    for (const unit of [
+      'dozen',
+      'half dozen',
+      'bag',
+      'can',
+      'sheet',
+      'roll',
+      'box',
+      'carton',
+      'sachet',
+      'portion',
+      'slice',
+      'patty',
+    ])
+      expect(INVENTORY_BASE_UNIT_OPTIONS).toContain(unit);
+    expect(inventoryUnitFactor('can', 'can')).toBe(1_000_000);
+    expect(inventoryUnitFactor('ml', 'can')).toBeNull();
+    const unit = inventoryUnitOptions('ml', [
+      { purchaseUnitLabel: 'can', baseMicrosPerPurchaseUnit: 330_000_000, active: true },
+    ]).find((option) => option.label === 'can')!;
+    expect(convertInventoryMicros(2_000_000, unit.baseMicrosPerUnit)).toBe(660_000_000);
+    expect(convertInventoryMicros(1_000_000, inventoryUnitFactor('piece', 'half dozen')!)).toBe(
+      6_000_000,
+    );
   });
   it('rejects different dimensions, ton, unsafe and fractional micro quantities; preserves existing unknown base labels', () => {
     expect(inventoryUnitFactor('kg', 'ml')).toBeNull();

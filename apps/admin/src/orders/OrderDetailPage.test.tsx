@@ -1,6 +1,6 @@
 import type { AdminOrderDetail } from '@tux/admin-contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { OrderDetailPage } from './OrderDetailPage';
 
@@ -96,19 +96,7 @@ const fixture: AdminOrderDetail = {
 };
 
 function render(order: AdminOrderDetail): string {
-  return renderToStaticMarkup(
-    <OrderDetailPage
-      order={order}
-      canCancel
-      canRefund
-      cancelling={false}
-      refunding={false}
-      returning={false}
-      onCancel={vi.fn()}
-      onRefund={vi.fn()}
-      onReturn={vi.fn()}
-    />,
-  ).replace(/[\u00a0\u202f]/g, ' ');
+  return renderToStaticMarkup(<OrderDetailPage order={order} />).replace(/[\u00a0\u202f]/g, ' ');
 }
 
 describe('OrderDetailPage', () => {
@@ -129,7 +117,7 @@ describe('OrderDetailPage', () => {
   it('keeps one inspector without navigation duplication and retains audit facts', () => {
     const html = render({ ...fixture, status: 'DONE' });
     expect(html).not.toContain('aria-label="Order detail sections"');
-    expect(html).toContain('<summary>Actions</summary>');
+    expect(html).not.toContain('<summary>Actions</summary>');
     expect(html).toContain('id="order-detail-items"');
     expect(html).toContain('id="order-detail-history"');
     expect(html).toContain('Inventory effect');
@@ -245,19 +233,14 @@ describe('OrderDetailPage', () => {
     expect(html).toContain('Line total before discounts');
   });
 
-  it('only offers cancellation for unpaid active orders and refund/return for completed orders', () => {
-    expect(render({ ...fixture, status: 'ACTIVE', payments: [] })).toContain('Cancel order');
-    expect(render({ ...fixture, status: 'ACTIVE' })).not.toContain('Cancel order</button>');
-    const done = render({ ...fixture, status: 'DONE' });
-    expect(done).toContain('Refund payment');
-    expect(done).toContain('Return items');
-    expect(done).not.toContain('Cancel order');
-  });
-
-  it('does not expose refund or return actions for cancelled orders', () => {
-    const cancelled = render({ ...fixture, status: 'CANCELLED' });
-    expect(cancelled).not.toContain('Refund payment');
-    expect(cancelled).not.toContain('Return items');
+  it('never offers cancellation, refund or return for any order status', () => {
+    for (const status of ['ACTIVE', 'DONE', 'CANCELLED', 'RETURNED'] as const) {
+      const html = render({ ...fixture, status });
+      expect(html).not.toContain('<summary>Actions</summary>');
+      expect(html).not.toContain('Cancel order</button>');
+      expect(html).not.toContain('Refund payment</button>');
+      expect(html).not.toContain('Return items</button>');
+    }
   });
 
   it('renders approval-pending refund and return reason snapshots without rewriting history', () => {

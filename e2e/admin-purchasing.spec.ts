@@ -113,6 +113,7 @@ async function mockDirect(
   } = {},
 ) {
   const commands: Command[] = [];
+  const inventoryEntries = [...inventoryItems];
   let suppliers = [supplier];
   let purchases = [
     purchase(p1, 'PUR-100', '2026-12-26T10:00:00Z', 33000, 10000),
@@ -158,7 +159,7 @@ async function mockDirect(
       json: {
         shopId,
         suppliers: suppliers.filter((s) => s.active),
-        inventoryItems,
+        inventoryItems: inventoryEntries,
         purchases: all.slice(offset, offset + n),
         nextOffset: offset + n < all.length ? offset + n : null,
         truncated: offset + n < all.length,
@@ -193,7 +194,7 @@ async function mockDirect(
           unitCostMinor: number;
         }>
       ).map((l, i) => {
-        const item = inventoryItems.find((x) => x.id === l.inventoryItemId)!;
+        const item = inventoryEntries.find((x) => x.id === l.inventoryItemId)!;
         const factor = item.purchaseUnits.find(
           (u) => u.label === l.purchaseUnitLabel,
         )!.baseMicrosPerPurchaseUnit;
@@ -343,7 +344,7 @@ async function mockDirect(
     results.set(key, result);
     await r.fulfill({ json: result });
   });
-  return { commands };
+  return { commands, inventoryEntries };
 }
 async function openPurchase(page: Page, ref = 'PUR-100') {
   await page.goto('/purchasing');
@@ -365,6 +366,65 @@ async function fillPurchase(page: Page) {
   await form.getByRole('button', { name: 'Cash from till' }).click();
   return form;
 }
+
+test('new inventory item from a purchase returns directly to the purchase with its canonical unit, without packaging', async ({
+  page,
+}) => {
+  const { commands, inventoryEntries } = await mockDirect(page);
+  const createdId = '77777777-1111-4111-8111-777777777777';
+  const inventoryCommands: Command[] = [];
+  await page.route('**/api/admin/inventory**', async (route) => {
+    if (route.request().method() === 'POST') {
+      const command = route.request().postDataJSON() as Command;
+      expect(command.type).toBe('item.create');
+      inventoryCommands.push(command);
+      inventoryEntries.push({
+        id: createdId,
+        name: 'Paper sheets',
+        unitLabel: 'sheet',
+        purchaseUnits: [{ label: 'sheet', baseMicrosPerPurchaseUnit: 1000000 }],
+      });
+      await route.fulfill({ json: { ok: true, entityId: createdId, version: 1 } });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        shopId,
+        reasonCodes: [],
+        items: inventoryEntries.map((item) => ({
+          id: item.id,
+          name: item.name,
+          unitLabel: item.unitLabel,
+          trackingMode: 'BULK_MANUAL',
+          active: true,
+          onHandMicros: 0,
+          reservedMicros: 0,
+          availableMicros: 0,
+          weightedUnitCostMinor: 0,
+          definitionVersion: 1,
+          lowStockThresholdMicros: null,
+          conversions: [],
+        })),
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/purchasing');
+  await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
+  await page.getByRole('button', { name: 'New inventory item' }).click();
+  const editor = page.getByRole('region', { name: 'Add inventory item' });
+  await editor.getByLabel('Item name').fill('Paper sheets');
+  await editor.getByLabel('Inventory unit', { exact: true }).selectOption('sheet');
+  await editor.getByRole('button', { name: 'Create inventory item' }).click();
+  const form = page.getByRole('region', { name: 'Record purchase' });
+  await expect(form.getByLabel('Inventory item 1')).toHaveValue(createdId);
+  await expect(form.getByLabel('Unit 1', { exact: true })).toHaveValue('sheet');
+  await expect(form.getByLabel('Quantity 1')).toHaveValue('');
+  await expect(form.getByLabel('Unit price 1')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Add packaging' })).toHaveCount(0);
+  expect(inventoryCommands).toHaveLength(1);
+  expect(commands).toHaveLength(0);
+});
 
 test('direct purchase posts multi-line exact units once, no PO steps', async ({ page }, info) => {
   const fixture = await mockDirect(page);

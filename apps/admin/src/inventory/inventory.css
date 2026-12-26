@@ -16,8 +16,7 @@
 }
 
 .admin-inventory-list__header,
-.admin-inventory-workflow__header,
-.admin-inventory-history__header {
+.admin-inventory-workflow__header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -32,7 +31,6 @@
 .admin-inventory-list__header span,
 .admin-inventory-muted,
 .admin-inventory-item__header > div > span,
-.admin-inventory-history__header span,
 .admin-inventory-row small {
   color: var(--tux-text-secondary);
 }
@@ -108,7 +106,7 @@
   min-width: 0;
 }
 /* Keep the record's primary form action reachable without squeezing the fields.
-   The sticky footer is bounded by the item form; packaging has its own action. */
+   The sticky footer is bounded by the item form. */
 .admin-inventory-item-save {
   display: grid;
 }
@@ -120,51 +118,8 @@
   background: var(--tux-surface-panel);
   padding-block: 0.65rem;
 }
-.admin-inventory-packaging {
-  border-top: 1px solid var(--tux-border-subtle);
-  padding-top: 1rem;
-}
-.admin-inventory-packaging h3 {
-  font-weight: 650;
-  margin: 0 0 0.25rem;
-}
-.admin-inventory-packaging p {
-  margin: 0;
-}
-.admin-inventory-unit-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  background: var(--tux-surface-subtle);
-  border-radius: var(--tux-radius-control);
-}
-.admin-inventory-unit-row > div {
-  min-width: 0;
-  display: grid;
-  overflow-wrap: anywhere;
-  gap: 0.25rem;
-}
-.admin-inventory-unit-row small {
-  color: var(--tux-text-secondary);
-}
-.admin-inventory-package-form {
-  padding: 0.85rem;
-  border: 1px solid var(--tux-border-subtle);
-  border-radius: var(--tux-radius-lg);
-}
-.admin-inventory-definition-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-.admin-inventory-definition-actions > button {
-  flex: 1 1 7rem;
-}
 .admin-inventory-item__header h2,
-.admin-inventory-workflow__header h2,
-.admin-inventory-history h3 {
+.admin-inventory-workflow__header h2 {
   margin: 0;
 }
 
@@ -203,19 +158,12 @@
   font-weight: 800;
 }
 
-.admin-inventory-history {
-  display: grid;
-  gap: 0.7rem;
-}
-
-.admin-inventory-history__list,
 .admin-inventory-stocktake-list,
 .admin-stocktake-history-list {
   display: grid;
   gap: 0.5rem;
 }
 
-.admin-inventory-history__row,
 .admin-stocktake-history-row {
   display: flex;
   align-items: center;
@@ -225,15 +173,9 @@
   padding-top: 0.65rem;
 }
 
-.admin-inventory-history__row > div,
 .admin-stocktake-history-row > div {
   display: grid;
   gap: 0.2rem;
-}
-
-.admin-inventory-history__row span,
-.admin-inventory-history__row small {
-  color: var(--tux-text-secondary);
 }
 
 .admin-stocktake-progress {

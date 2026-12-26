@@ -1,4 +1,3 @@
-import type { AdminInventoryMovement } from '@tux/admin-contracts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { DirectItemPurchaseHistory } from '../purchasing/DirectItemPurchaseHistory';
 import '../purchasing/directPurchasing.css';
@@ -14,7 +13,6 @@ export type InventoryItemPageItem = {
   availableMicros: number;
   weightedUnitCostMinor: number;
   lowStockThresholdMicros?: number | null;
-  history?: readonly AdminInventoryMovement[];
 };
 
 export function formatInventoryMicros(micros: number): string {
@@ -31,24 +29,7 @@ export function formatInventoryQuantity(micros: number, unitLabel: string): stri
   return `${formatInventoryMicros(micros)} ${unitLabel}`;
 }
 
-function movementLabel(value: string): string {
-  return value
-    .replaceAll('_', ' ')
-    .toLowerCase()
-    .replace(/^./, (letter) => letter.toUpperCase());
-}
-
-function movementDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Date unavailable';
-  return date.toLocaleString('en-GB', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: 'Africa/Cairo',
-  });
-}
-
-type InspectorTab = 'overview' | 'movements' | 'purchases';
+type InspectorTab = 'overview' | 'purchases';
 
 export function InventoryItemPage({
   item,
@@ -63,12 +44,13 @@ export function InventoryItemPage({
   purchaseHistoryShopId?: string | undefined;
   initialTab?: InspectorTab;
 }) {
-  const [tab, setTab] = useState<InspectorTab>(initialTab);
-  useEffect(() => setTab(initialTab), [item.id, initialTab]);
+  const availableInitialTab =
+    initialTab === 'purchases' && purchaseHistoryShopId ? 'purchases' : 'overview';
+  const [tab, setTab] = useState<InspectorTab>(availableInitialTab);
+  useEffect(() => setTab(availableInitialTab), [item.id, availableInitialTab]);
 
   const tabs: readonly { key: InspectorTab; label: string }[] = [
     { key: 'overview', label: 'Overview' },
-    { key: 'movements', label: 'Stock & movements' },
     ...(purchaseHistoryShopId ? [{ key: 'purchases' as const, label: 'Purchase history' }] : []),
   ];
 
@@ -178,45 +160,6 @@ export function InventoryItemPage({
           className="admin-inventory-inspector-panel"
         >
           <DirectItemPurchaseHistory shopId={purchaseHistoryShopId} itemId={item.id} />
-        </section>
-      ) : null}
-      {tab === 'movements' ? (
-        <section
-          role="tabpanel"
-          id="inventory-panel-movements"
-          aria-labelledby="inventory-tab-movements"
-          className="admin-inventory-history"
-        >
-          <div className="admin-inventory-history__header">
-            <h3>Stock & movements</h3>
-            <span>Recent recorded movements</span>
-          </div>
-          {(item.history ?? []).length === 0 ? (
-            <p className="admin-inventory-muted">No movements recorded for this item yet.</p>
-          ) : (
-            <div className="admin-inventory-history__list">
-              {(item.history ?? []).map((movement) => (
-                <article key={movement.id} className="admin-inventory-history__row">
-                  <div>
-                    <strong>{movementLabel(movement.movementType)}</strong>
-                    {movement.reasonLabel ? <span>{movement.reasonLabel}</span> : null}
-                    <small>{movementDate(movement.createdAt)}</small>
-                  </div>
-                  <div>
-                    <span>
-                      {formatInventoryQuantity(movement.quantityDeltaMicros, item.unitLabel)}
-                    </span>
-                    {movement.reservedDeltaMicros !== 0 ? (
-                      <small>
-                        Reserved{' '}
-                        {formatInventoryQuantity(movement.reservedDeltaMicros, item.unitLabel)}
-                      </small>
-                    ) : null}
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
         </section>
       ) : null}
     </section>

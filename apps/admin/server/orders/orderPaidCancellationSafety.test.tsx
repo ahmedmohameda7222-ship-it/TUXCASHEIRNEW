@@ -1,6 +1,6 @@
 import type { AdminOrderDetail } from '@tux/admin-contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { classifyPaidOrderCancellationDatabaseError } from '../../api/admin/orders';
 import { OrderDetailPage } from '../../src/orders/OrderDetailPage';
 
@@ -38,31 +38,21 @@ function order(paid: boolean): AdminOrderDetail {
 }
 
 function render(paid: boolean) {
-  return renderToStaticMarkup(
-    <OrderDetailPage
-      order={order(paid)}
-      canCancel
-      canRefund
-      cancelling={false}
-      refunding={false}
-      returning={false}
-      onCancel={vi.fn()}
-      onRefund={vi.fn()}
-      onReturn={vi.fn()}
-    />,
-  );
+  return renderToStaticMarkup(<OrderDetailPage order={order(paid)} />);
 }
 
 describe('paid ACTIVE cancellation financial safety', () => {
   it('does not offer unsafe Admin cancellation when a payment is allocated', () => {
     const html = render(true);
     expect(html).not.toContain('Cancel order</button>');
-    expect(html).toContain('Paid active order');
-    expect(html).toContain('refund');
+    expect(html).toContain('Cash');
+    expect(html).toContain('Recorded');
+    expect(html).not.toContain('Refund payment</button>');
   });
 
-  it('allows existing unpaid cancellation path', () => {
-    expect(render(false)).toContain('Cancel order</button>');
+  it('also leaves unpaid cancellation to Operations, not the read-only Admin history', () => {
+    expect(render(false)).not.toContain('Cancel order</button>');
+    expect(render(false)).toContain('No payment records');
   });
 
   it('maps authoritative paid cancellation refusal to a stable conflict', () => {

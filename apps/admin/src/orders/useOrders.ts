@@ -1,21 +1,14 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type {
-  AdminOrderCancellationResult,
   AdminOrderDetail,
-  AdminOrderFinancialMutationResult,
   AdminOrderSearchInput,
   AdminOrderSearchResult,
   AdminOrderKpisResult,
   AdminOrderSource,
   AdminOrderStatus,
-  AdminReasonCodeConfiguration,
 } from '@tux/admin-contracts';
 
-import { useAdminSession } from '../auth/useAdminSession';
 import { adminFetch } from '../lib/adminApi';
-import { shouldReleaseOrdersCommandIdAfterFailure } from './orderCommandRetryPolicy';
-import { createRetainedCommandIds, isPendingApprovalResult } from '../lib/retainedCommandIds';
 
 // Cross-app changes must reach an open Admin order workspace without user refresh.
 const ORDER_REFRESH_INTERVAL_MS = 20_000;
@@ -70,29 +63,12 @@ function detailKey(shopId: string, orderId: string) {
   return ['admin', 'orders', shopId, 'detail', orderId] as const;
 }
 
-function reasonsKey(shopId: string) {
-  return ['admin', 'orders', shopId, 'action-reasons'] as const;
-}
-
-function csrfToken(session: ReturnType<typeof useAdminSession>): string {
-  if (session.state.status !== 'authenticated') throw new OrdersUiError('session_required');
-  return session.state.session.csrfToken;
-}
-
 export function useOrders(
   shopId: string | undefined,
   selectedOrderId: string | null,
   filters: OrderSearchFilters,
   searchEnabled = true,
 ) {
-  const session = useAdminSession();
-  const queryClient = useQueryClient();
-  const commandNamespace =
-    session.state.status === 'authenticated'
-      ? `${session.state.session.principal.businessId}:${session.state.session.principal.employeeId}`
-      : 'unauthenticated';
-  const commandIds = useMemo(() => createRetainedCommandIds(commandNamespace), [commandNamespace]);
-
   const searchQuery = useInfiniteQuery({
     queryKey: shopId ? listKey(shopId, filters) : ['admin', 'orders', 'no-shop'],
     enabled: Boolean(shopId) && searchEnabled,
@@ -147,119 +123,5 @@ export function useOrders(
     },
   });
 
-  const actionReasonsQuery = useQuery({
-    queryKey: shopId ? reasonsKey(shopId) : ['admin', 'orders', 'no-action-reasons'],
-    enabled: Boolean(shopId && selectedOrderId),
-    queryFn: async () => {
-      if (!shopId) throw new OrdersUiError('concrete_shop_required');
-      return adminFetch<{ reasons: AdminReasonCodeConfiguration[] }>(
-        `/api/admin/orders?shopId=${encodeURIComponent(shopId)}&view=action-reasons`,
-      );
-    },
-  });
-
-  async function invalidateOrderState(orderId: string): Promise<void> {
-    if (!shopId) return;
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['admin', 'orders', shopId] }),
-      queryClient.invalidateQueries({ queryKey: detailKey(shopId, orderId) }),
-    ]);
-  }
-
-  async function postRetained<T>(
-    scope: string,
-    intent: unknown,
-    pin: string,
-    command: (commandId: string) => Record<string, unknown>,
-  ): Promise<T> {
-    if (!shopId) throw new OrdersUiError('concrete_shop_required');
-    const token = csrfToken(session);
-    await session.reauthenticate(pin);
-    const retainedIntent = { shopId, intent };
-    const commandId = commandIds.forIntent(scope, retainedIntent);
-    try {
-      const result = await adminFetch<T>(
-        '/api/admin/orders',
-        { method: 'POST', body: JSON.stringify(command(commandId)) },
-        token,
-      );
-      if (!isPendingApprovalResult(result)) {
-        commandIds.complete(scope, retainedIntent);
-      }
-      return result;
-    } catch (error) {
-      if (shouldReleaseOrdersCommandIdAfterFailure(error)) {
-        commandIds.complete(scope, retainedIntent);
-      }
-      throw error;
-    }
-  }
-
-  const cancelOrder = useMutation({
-    mutationFn: async (input: {
-      orderId: string;
-      expectedOperationalRevision: number;
-      reasonCodeId: string;
-      note: string | null;
-      pin: string;
-    }) => {
-      const { pin, ...intent } = input;
-      return postRetained<AdminOrderCancellationResult>(
-        'order.cancel',
-        intent,
-        pin,
-        (commandId) => ({ type: 'order.cancel', shopId, ...intent, commandId }),
-      );
-    },
-    onSettled: (_result, _error, input) => invalidateOrderState(input.orderId),
-  });
-
-  const refundOrder = useMutation({
-    mutationFn: async (input: {
-      orderId: string;
-      paymentId: string;
-      amountMinor: number;
-      reasonCodeId: string;
-      note: string | null;
-      pin: string;
-    }) => {
-      const { pin, ...intent } = input;
-      return postRetained<AdminOrderFinancialMutationResult>(
-        'order.refund',
-        intent,
-        pin,
-        (commandId) => ({ type: 'order.refund', shopId, ...intent, commandId }),
-      );
-    },
-    onSettled: (_result, _error, input) => invalidateOrderState(input.orderId),
-  });
-
-  const returnOrderItems = useMutation({
-    mutationFn: async (input: {
-      orderId: string;
-      items: readonly { orderItemId: string; quantity: number }[];
-      reasonCodeId: string;
-      note: string | null;
-      pin: string;
-    }) => {
-      const { pin, ...intent } = input;
-      return postRetained<AdminOrderFinancialMutationResult>(
-        'order.return',
-        intent,
-        pin,
-        (commandId) => ({ type: 'order.return', shopId, ...intent, commandId }),
-      );
-    },
-    onSettled: (_result, _error, input) => invalidateOrderState(input.orderId),
-  });
-
-  return {
-    searchQuery,
-    kpiQuery,
-    detailQuery,
-    actionReasonsQuery,
-    cancelOrder,
-    refundOrder,
-    returnOrderItems,
-  };
+  return { searchQuery, kpiQuery, detailQuery };
 }

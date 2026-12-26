@@ -15,6 +15,82 @@ export type AdminDialogProps = {
   onOpenChange(open: boolean): void;
 };
 
+// A native top-layer modal makes background controls inert, but iOS can still
+// scroll the document behind it when the keyboard or scroll boundary moves.
+// Share the lock across dialogs so nested confirmation sheets cannot unlock it.
+let scrollLockDepth = 0;
+let restoreDocumentScroll: (() => void) | null = null;
+
+function lockDocumentScroll(): () => void {
+  if (scrollLockDepth++ === 0) {
+    const root = document.documentElement;
+    const body = document.body;
+    const x = window.scrollX;
+    const y = window.scrollY;
+    const width = root.clientWidth;
+    const locks: [HTMLElement, Record<string, string>][] = [
+      [root, { overflow: 'hidden', 'overscroll-behavior': 'none' }],
+      [
+        body,
+        {
+          overflow: 'hidden',
+          position: 'fixed',
+          top: `${-y}px`,
+          left: `${-x}px`,
+          width: `${width}px`,
+          'overscroll-behavior': 'none',
+        },
+      ],
+    ];
+    const previous = locks.flatMap(([node, properties]) =>
+      Object.entries(properties).map(([name, value]) => {
+        const old = node.style.getPropertyValue(name);
+        const priority = node.style.getPropertyPriority(name);
+        node.style.setProperty(name, value);
+        return { node, name, old, priority };
+      }),
+    );
+    restoreDocumentScroll = () => {
+      for (const { node, name, old, priority } of previous) {
+        if (old) node.style.setProperty(name, old, priority);
+        else node.style.removeProperty(name);
+      }
+      window.scrollTo({ left: x, top: y, behavior: 'instant' });
+    };
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--scrollLockDepth === 0) {
+      restoreDocumentScroll?.();
+      restoreDocumentScroll = null;
+    }
+  };
+}
+
+function bindVisualViewport(dialog: HTMLDialogElement): () => void {
+  const viewport = window.visualViewport;
+  if (!viewport) return () => {};
+  const update = () => {
+    dialog.style.setProperty('--admin-dialog-viewport-height', `${viewport.height}px`);
+    dialog.style.setProperty('--admin-dialog-viewport-top', `${Math.max(0, viewport.offsetTop)}px`);
+    dialog.style.setProperty(
+      '--admin-dialog-viewport-bottom',
+      `${Math.max(0, window.innerHeight - viewport.offsetTop - viewport.height)}px`,
+    );
+  };
+  update();
+  viewport.addEventListener('resize', update);
+  viewport.addEventListener('scroll', update);
+  return () => {
+    viewport.removeEventListener('resize', update);
+    viewport.removeEventListener('scroll', update);
+    for (const key of ['height', 'top', 'bottom'])
+      dialog.style.removeProperty(`--admin-dialog-viewport-${key}`);
+  };
+}
+
 export function AdminDialog({
   open,
   title,
@@ -28,6 +104,7 @@ export function AdminDialog({
   onOpenChange,
 }: AdminDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const descriptionId = useId();
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -43,21 +120,19 @@ export function AdminDialog({
 
     restoreFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlock = lockDocumentScroll();
+    const unbindViewport = bindVisualViewport(dialog);
     if (!dialog.open) dialog.showModal();
 
-    const focusTarget =
-      initialFocusRef?.current ??
-      dialog.querySelector<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-    focusTarget?.focus();
+    // Do not open the software keyboard on entry to a form. Focus the heading
+    // unless the caller deliberately chooses a suitable focus target.
+    (initialFocusRef?.current ?? headingRef.current)?.focus({ preventScroll: true });
 
     return () => {
-      document.body.style.overflow = previousOverflow;
       if (dialog.open) dialog.close();
-      restoreFocusRef.current?.focus();
+      unbindViewport();
+      unlock();
+      restoreFocusRef.current?.focus({ preventScroll: true });
     };
   }, [initialFocusRef, open]);
 
@@ -79,7 +154,9 @@ export function AdminDialog({
     >
       <div className="admin-dialog__surface">
         <header className="admin-dialog__header">
-          <h2 id={titleId}>{title}</h2>
+          <h2 ref={headingRef} id={titleId} tabIndex={-1}>
+            {title}
+          </h2>
           {description ? <p id={descriptionId}>{description}</p> : null}
         </header>
         {children ? <div className="admin-dialog__body">{children}</div> : null}
