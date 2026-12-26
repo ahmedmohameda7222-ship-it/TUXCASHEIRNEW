@@ -1,0 +1,80 @@
+/* Opt-in full-height, nonmodal inspection surface. Legacy inline consumers keep their established layout until audited. */
+.admin-master-detail[data-anchored-panel='true'] {
+  display: block;
+}
+.admin-master-detail[data-anchored-panel='true'][data-detail-active='false']
+  .admin-master-detail__detail {
+  display: none;
+}
+.admin-detail-panel__toolbar {
+  display: none;
+}
+@media (min-width: 1101px) {
+  .admin-master-detail[data-anchored-panel='true'] .admin-master-detail__detail {
+    position: fixed;
+    z-index: calc(var(--tux-z-header) + 2);
+    inset-block: 74px 12px;
+    inset-inline-end: 12px;
+    inline-size: min(420px, 36vw);
+    max-height: none;
+    overflow: auto;
+    border-radius: 16px;
+    box-shadow: var(--tux-shadow-md);
+  }
+  .admin-master-detail[data-anchored-panel='true'][data-panel-expanded='true']
+    .admin-master-detail__detail {
+    inline-size: min(860px, calc(100vw - 106px));
+  }
+  .admin-detail-panel__toolbar {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--tux-surface-panel);
+    border-bottom: 1px solid var(--tux-border-subtle);
+  }
+  .admin-detail-panel__toolbar strong {
+    margin-inline-end: auto;
+    font-size: 14px;
+  }
+  .admin-detail-panel__toolbar button {
+    inline-size: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+@media (max-width: 1100px) {
+  .admin-master-detail[data-anchored-panel='true'][data-detail-active='true']
+    .admin-master-detail__list {
+    display: none;
+  }
+  .admin-master-detail[data-anchored-panel='true'][data-detail-active='true']
+    .admin-master-detail__detail {
+    display: block;
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .admin-master-detail[data-anchored-panel='true'] .admin-master-detail__back {
+    display: inline-flex;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .admin-master-detail[data-anchored-panel='true'][data-detail-active='true']
+    .admin-master-detail__detail {
+    animation: admin-detail-panel-enter 160ms ease-out;
+  }
+  @keyframes admin-detail-panel-enter {
+    from {
+      opacity: 0;
+      transform: translateX(10px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}

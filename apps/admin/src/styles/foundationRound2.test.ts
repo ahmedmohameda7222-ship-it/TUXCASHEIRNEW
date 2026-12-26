@@ -36,8 +36,10 @@ describe('Admin Round 2 shared visual contract', () => {
     expect(styles).toMatch(
       /@media \(min-width: 768px\)[\s\S]*?grid-template-columns:\s*(?:clamp\([^;]+\)|(?:2\d\d)px) minmax\(0, 1fr\)/,
     );
-    expect(styles).not.toMatch(
-      /@media \(min-width: 768px\)[\s\S]*?\.admin-sidebar__link span\s*\{\s*display:\s*none;/,
+    // Expanded is the default, with labels; explicit owner collapse is the only icon-only mode.
+    expect(styles).toMatch(/\.admin-sidebar__link span\s*\{\s*display:\s*inline;/);
+    expect(styles).toMatch(
+      /data-sidebar-collapsed='true'\][\s\S]*?\.admin-sidebar__link span\s*\{\s*display:\s*none;/,
     );
   });
 

@@ -1,5 +1,5 @@
 import type { AdminSessionPrincipal } from '@tux/admin-contracts';
-import type { PropsWithChildren, ReactNode } from 'react';
+import { useState, type PropsWithChildren, type ReactNode } from 'react';
 
 import { AdminTopBar } from './AdminTopBar';
 import { DesktopSidebar } from './DesktopSidebar';
@@ -26,12 +26,28 @@ export function AdminShell({
   shopControl?: ReactNode;
   onLogout(): void;
 }>) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('tux-admin-sidebar-collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  function toggleSidebar() {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try {
+      localStorage.setItem('tux-admin-sidebar-collapsed', String(next));
+    } catch {
+      /* preference is optional */
+    }
+  }
   return (
-    <div className="admin-shell">
+    <div className="admin-shell" data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}>
       <a href="#main-content" className="admin-skip-link">
         Skip to main content
       </a>
-      <DesktopSidebar principal={principal} />
+      <DesktopSidebar principal={principal} collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
       <div className="admin-shell__workspace">
         <AdminTopBar principal={principal} shopControl={shopControl} onLogout={onLogout} />
         <main id="main-content" tabIndex={-1} className="admin-shell__content">

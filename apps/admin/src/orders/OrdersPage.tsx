@@ -1,6 +1,7 @@
 import type { AdminOrderSource, AdminOrderStatus } from '@tux/admin-contracts';
 import { cairoCalendarDayRange, cairoDayAt } from '../../shared/cairoCalendarDay';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ListFilter, Search } from 'lucide-react';
 import { useLocation, useSearch } from 'wouter';
 
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
@@ -70,6 +71,30 @@ export function OrdersPage() {
       : { from: null, to: null, error: 'Date range unavailable' };
   }, [period, today, yesterday, fromInput, toInput]);
   const [action, setAction] = useState<ActionMode>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [revenueOpen, setRevenueOpen] = useState(false);
+  const lastOrderButton = useRef<HTMLButtonElement | null>(null);
+  const searchInput = useRef<HTMLInputElement | null>(null);
+  const returnScroll = useRef<number | null>(null);
+  const detailActive = Boolean(selectedId || revenueOpen);
+  const previousDetailActive = useRef(detailActive);
+  useEffect(() => {
+    if (!detailActive && previousDetailActive.current) {
+      if (returnScroll.current !== null)
+        window.scrollTo({ top: returnScroll.current, behavior: 'instant' });
+      if (lastOrderButton.current?.isConnected)
+        lastOrderButton.current.focus({ preventScroll: true });
+      else searchInput.current?.focus({ preventScroll: true });
+      lastOrderButton.current = null;
+      returnScroll.current = null;
+    }
+    previousDetailActive.current = detailActive;
+  }, [detailActive]);
+  function closePanel() {
+    setRevenueOpen(false);
+    setAction(null);
+    if (selectedId) navigate('/orders');
+  }
   // The route is not shop-qualified. Clear a previous shop's selection and open
   // action when the authorized scope changes, but preserve initial deep links.
   const previousShopId = useRef(shopId);
@@ -77,6 +102,7 @@ export function OrdersPage() {
     if (previousShopId.current === shopId) return;
     previousShopId.current = shopId;
     setAction(null);
+    setRevenueOpen(false);
     setPeriod('today');
     if (selectedId) navigate('/orders');
   }, [shopId, selectedId, navigate]);
@@ -120,6 +146,19 @@ export function OrdersPage() {
     : ordersApi.kpiQuery.isError
       ? 'Verified shop totals unavailable; retry using refresh'
       : 'Full shop, selected date/time range';
+  const periodLabel =
+    period === 'today'
+      ? 'Today'
+      : period === 'yesterday'
+        ? 'Yesterday'
+        : period === 'all'
+          ? 'All dates'
+          : 'Custom range';
+  const metricScope =
+    ordersApi.kpiQuery.isError || ordersApi.kpiQuery.isLoading
+      ? kpiHint
+      : 'Full shop · ' + periodLabel;
+  const canViewFinance = principal.permissions.includes('finance.view');
   const rows = useMemo(
     () =>
       timeRange.error === null
@@ -163,6 +202,23 @@ export function OrdersPage() {
   return (
     <PageScaffold
       title="Orders"
+      className={detailActive ? 'admin-orders-page admin-orders-page--detail' : 'admin-orders-page'}
+      primaryAction={
+        !onlineView ? (
+          <label className="admin-field">
+            <span>Date range</span>
+            <select
+              value={period}
+              onChange={(event) => setPeriod(event.currentTarget.value as typeof period)}
+            >
+              <option value="today">Today</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="custom">Custom date</option>
+              <option value="all">All dates</option>
+            </select>
+          </label>
+        ) : undefined
+      }
       description={`Search order history for ${shopName} and complete authorized order actions.`}
     >
       <nav aria-label="Orders workspace views" className="admin-orders-context-bar">
@@ -170,17 +226,23 @@ export function OrdersPage() {
           type="button"
           className="admin-secondary-button"
           aria-current={!onlineView ? 'page' : undefined}
-          onClick={() => navigate('/orders')}
+          onClick={() => {
+            setRevenueOpen(false);
+            navigate('/orders');
+          }}
         >
-          Orders
+          Order history
         </button>
         <button
           type="button"
           className="admin-secondary-button"
           aria-current={onlineView ? 'page' : undefined}
-          onClick={() => navigate('/orders?view=online-requests')}
+          onClick={() => {
+            setRevenueOpen(false);
+            navigate('/orders?view=online-requests');
+          }}
         >
-          Online requests
+          Online orders
         </button>
       </nav>
       {onlineView ? (
@@ -193,7 +255,7 @@ export function OrdersPage() {
       ) : (
         <div
           className={
-            selectedId ? 'admin-orders-canonical-view has-detail' : 'admin-orders-canonical-view'
+            detailActive ? 'admin-orders-canonical-view has-detail' : 'admin-orders-canonical-view'
           }
         >
           <AdminMetricStrip
@@ -201,56 +263,80 @@ export function OrdersPage() {
             className="admin-orders-metrics"
             metrics={[
               {
-                id: 'total',
-                label: 'Total Orders',
-                value: verifiedKpis?.orderCount ?? null,
-                hint: ordersApi.kpiQuery.isError ? kpiHint : '',
-              },
-              {
                 id: 'revenue',
-                label: 'Total Revenue',
+                label: 'Net Revenue',
                 value:
                   principal.permissions.includes('finance.view') &&
                   verifiedKpis?.netSalesMinor != null
                     ? formatEgp(verifiedKpis.netSalesMinor)
                     : null,
-                hint: principal.permissions.includes('finance.view')
-                  ? ordersApi.kpiQuery.isError
-                    ? kpiHint
-                    : ''
-                  : 'Requires finance access',
+                hint: canViewFinance ? metricScope : 'Requires finance access',
+                onSelect: canViewFinance
+                  ? () => {
+                      lastOrderButton.current =
+                        document.activeElement instanceof HTMLButtonElement
+                          ? document.activeElement
+                          : null;
+                      returnScroll.current = window.scrollY;
+                      if (selectedId) navigate('/orders');
+                      setAction(null);
+                      setRevenueOpen(true);
+                    }
+                  : undefined,
+                selected: revenueOpen,
+                disabled: !verifiedKpis || verifiedKpis.netSalesMinor == null,
+              },
+              {
+                id: 'total',
+                label: 'Total Orders',
+                value: verifiedKpis?.orderCount ?? null,
+                hint: metricScope,
+                onSelect: () => {
+                  closePanel();
+                  setQuery('');
+                  setSource('');
+                  setStatus('');
+                },
+                selected: !query.trim() && !source && !status && !revenueOpen,
               },
               {
                 id: 'active',
                 label: 'Active Orders',
                 value: verifiedKpis?.activeOrderCount ?? null,
-                hint: ordersApi.kpiQuery.isError ? kpiHint : '',
+                hint: metricScope,
+                onSelect: () => {
+                  closePanel();
+                  setQuery('');
+                  setSource('');
+                  setStatus('ACTIVE');
+                  setFiltersOpen(true);
+                },
+                selected: !query.trim() && !source && status === 'ACTIVE' && !revenueOpen,
               },
             ]}
           />
-          <div className="admin-orders-toolbar">
+          <div className="admin-orders-toolbar" data-filters-open={filtersOpen ? 'true' : 'false'}>
             <label className="admin-field admin-orders-search-persistent">
-              <span>Search</span>
+              <span className="admin-visually-hidden">Search</span>
+              <Search size={18} aria-hidden="true" />
               <input
+                ref={searchInput}
                 type="search"
                 value={query}
-                placeholder="Order number, customer or phone"
+                placeholder="Search orders"
                 onChange={(event) => setQuery(event.currentTarget.value)}
               />
             </label>
-            <label className="admin-field">
-              <span>Date range</span>
-              <select
-                value={period}
-                onChange={(event) => setPeriod(event.currentTarget.value as typeof period)}
-              >
-                <option value="today">Today</option>
-                <option value="yesterday">Yesterday</option>
-                <option value="custom">Custom date</option>
-                <option value="all">All dates</option>
-              </select>
-            </label>
-            <label className="admin-field">
+            <button
+              type="button"
+              className="admin-secondary-button admin-orders-filter-toggle"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen(!filtersOpen)}
+            >
+              <ListFilter size={18} aria-hidden="true" /> Filters
+              {status || source ? ` (${Number(Boolean(status)) + Number(Boolean(source))})` : ''}
+            </button>
+            <label className="admin-field admin-orders-extra-filter">
               <span>Status</span>
               <select
                 value={status}
@@ -263,7 +349,7 @@ export function OrdersPage() {
                 <option value="RETURNED">Returned</option>
               </select>
             </label>
-            <label className="admin-field">
+            <label className="admin-field admin-orders-extra-filter">
               <span>Source</span>
               <select
                 value={source}
@@ -308,7 +394,9 @@ export function OrdersPage() {
             className="admin-orders-master-detail"
             listLabel="Orders"
             detailLabel="Order detail"
-            detailActive={selectedId !== null}
+            detailActive={detailActive}
+            anchoredPanel
+            onClosePanel={closePanel}
             backHref="/orders"
             list={
               <div className="admin-orders-list">
@@ -351,59 +439,86 @@ export function OrdersPage() {
                     }
                   />
                 ) : null}
-                <div className="admin-orders-list__columns" aria-hidden="true">
-                  <span>Order</span>
-                  <span>Customer</span>
-                  <span>Type</span>
-                  <span>Payment</span>
-                  <span>Amount</span>
-                  <span>Status</span>
-                  <span>Date &amp; time</span>
-                </div>
-                {rows.map((row) => (
-                  <button
-                    className={
-                      row.id === selectedId ? 'admin-order-row is-selected' : 'admin-order-row'
-                    }
-                    aria-current={row.id === selectedId ? 'true' : undefined}
-                    key={row.id}
-                    type="button"
-                    onClick={() => {
-                      navigate(detailPath('/orders', row.id));
-                      setAction(null);
-                    }}
-                  >
-                    <span className="admin-order-row__number">
-                      <strong>{row.displayOrderLabel ?? `#${row.displayOrderNo}`}</strong>
-                    </span>
-                    <span className="admin-order-row__customer">
-                      <strong>{row.customerName ?? 'Walk-in'}</strong>
-                      {row.normalizedPhone ? <small>{row.normalizedPhone}</small> : null}
-                    </span>
-                    <span className="admin-order-row__type">
-                      {row.orderTypeLabel}
-                      <small className="admin-order-row__source">
-                        {orderSourceLabel(row.source)}
-                      </small>
-                    </span>
-                    <span className="admin-order-row__payment">
-                      {row.paymentMethodLabels === undefined
-                        ? 'Not available'
-                        : row.paymentMethodLabels.length
-                          ? row.paymentMethodLabels.join(' + ')
-                          : 'Not paid'}
-                    </span>
-                    <b className="admin-order-row__amount">{formatEgp(row.totalMinor)}</b>
-                    <span className="admin-order-row__status">{orderStatusLabel(row.status)}</span>
-                    <time className="admin-order-row__time" dateTime={row.createdAt}>
-                      {new Intl.DateTimeFormat('en-EG', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                        timeZone: 'Africa/Cairo',
-                      }).format(new Date(row.createdAt))}
-                    </time>
-                  </button>
-                ))}
+                <table className="admin-orders-table" role="table" aria-label="Order history">
+                  <thead role="rowgroup">
+                    <tr role="row" className="admin-orders-list__columns">
+                      <th scope="col">Order</th>
+                      <th scope="col">Customer</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Payment</th>
+                      <th scope="col">Amount</th>
+                      <th scope="col">Status</th>
+                      <th scope="col" aria-sort="descending">
+                        Date &amp; time
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody role="rowgroup">
+                    {rows.map((row) => (
+                      <tr
+                        className={
+                          row.id === selectedId ? 'admin-order-row is-selected' : 'admin-order-row'
+                        }
+                        key={row.id}
+                        onClick={(event) => {
+                          if ((event.target as HTMLElement).closest('button')) return;
+                          event.currentTarget.querySelector<HTMLButtonElement>('button')?.click();
+                        }}
+                      >
+                        <td className="admin-order-row__number">
+                          <button
+                            type="button"
+                            aria-label={`Open order ${row.displayOrderLabel ?? `#${row.displayOrderNo}`}, ${row.customerName ?? 'Walk-in'}`}
+                            aria-current={row.id === selectedId ? 'true' : undefined}
+                            onClick={(event) => {
+                              lastOrderButton.current = event.currentTarget;
+                              returnScroll.current = window.scrollY;
+                              setRevenueOpen(false);
+                              navigate(detailPath('/orders', row.id));
+                              setAction(null);
+                              if (window.innerWidth <= 1100)
+                                window.scrollTo({ top: 0, behavior: 'instant' });
+                            }}
+                          >
+                            <strong>{row.displayOrderLabel ?? `#${row.displayOrderNo}`}</strong>
+                          </button>
+                        </td>
+                        <td className="admin-order-row__customer">
+                          <strong>{row.customerName ?? 'Walk-in'}</strong>
+                          {row.normalizedPhone ? <small>{row.normalizedPhone}</small> : null}
+                        </td>
+                        <td className="admin-order-row__type">
+                          {row.orderTypeLabel}
+                          <small className="admin-order-row__source">
+                            {orderSourceLabel(row.source)}
+                          </small>
+                        </td>
+                        <td className="admin-order-row__payment">
+                          {row.paymentMethodLabels === undefined
+                            ? 'Not available'
+                            : row.paymentMethodLabels.length
+                              ? row.paymentMethodLabels.join(' + ')
+                              : 'Not paid'}
+                        </td>
+                        <td className="admin-order-row__amount">{formatEgp(row.totalMinor)}</td>
+                        <td>
+                          <span className="admin-order-row__status" data-status={row.status}>
+                            {orderStatusLabel(row.status)}
+                          </span>
+                        </td>
+                        <td className="admin-order-row__time">
+                          <time dateTime={row.createdAt}>
+                            {new Intl.DateTimeFormat('en-EG', {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                              timeZone: 'Africa/Cairo',
+                            }).format(new Date(row.createdAt))}
+                          </time>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
                 {ordersApi.searchQuery.hasNextPage ? (
                   <button
                     className="admin-secondary-button"
@@ -417,7 +532,44 @@ export function OrdersPage() {
               </div>
             }
             detail={
-              ordersApi.detailQuery.isLoading ? (
+              revenueOpen && canViewFinance ? (
+                <section className="admin-order-detail admin-orders-revenue">
+                  <header className="admin-order-detail__summary">
+                    <div>
+                      <h2>Net revenue details</h2>
+                      <p>
+                        {shopName} · {periodLabel}
+                      </p>
+                    </div>
+                    <strong className="admin-order-detail__total">
+                      {verifiedKpis?.netSalesMinor == null
+                        ? 'Unavailable'
+                        : formatEgp(verifiedKpis.netSalesMinor)}
+                    </strong>
+                  </header>
+                  <section className="admin-order-detail__card">
+                    <h3>Selected period</h3>
+                    <dl className="admin-order-detail__facts">
+                      <div>
+                        <dt>Paid orders</dt>
+                        <dd>{verifiedKpis?.denominatorPaidOrderCount ?? 'Unavailable'}</dd>
+                      </div>
+                      <div>
+                        <dt>Net revenue</dt>
+                        <dd>
+                          {verifiedKpis?.netSalesMinor == null
+                            ? 'Unavailable'
+                            : formatEgp(verifiedKpis.netSalesMinor)}
+                        </dd>
+                      </div>
+                    </dl>
+                    <p>
+                      Full authorized shop total for the selected date and time range, not the
+                      filtered list.
+                    </p>
+                  </section>
+                </section>
+              ) : ordersApi.detailQuery.isLoading ? (
                 <LoadingState title="Loading order detail" />
               ) : ordersApi.detailQuery.isError ? (
                 <ErrorState

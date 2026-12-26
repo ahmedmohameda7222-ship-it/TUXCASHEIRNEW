@@ -56,3 +56,43 @@
     padding: 0.75rem;
   }
 }
+
+/* Actionable metrics opt in; static metrics elsewhere keep the established surface. */
+.admin-metric-strip__tile[data-interactive='true'] {
+  position: relative;
+}
+.admin-metric-strip__tile[data-interactive='true']:has(button:not(:disabled)):hover {
+  border-color: var(--tux-accent);
+}
+.admin-metric-strip__tile[data-selected='true'] {
+  background: var(--tux-accent-soft);
+  border-color: var(--tux-accent);
+}
+.admin-metric-strip__action {
+  display: block;
+  min-height: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  line-height: inherit;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.admin-metric-strip__action::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--tux-radius-lg);
+}
+.admin-metric-strip__action:focus-visible {
+  outline: none;
+}
+.admin-metric-strip__action:focus-visible::after {
+  outline: 3px solid var(--tux-focus-ring);
+  outline-offset: 3px;
+}
+.admin-metric-strip__action:disabled {
+  cursor: default;
+}

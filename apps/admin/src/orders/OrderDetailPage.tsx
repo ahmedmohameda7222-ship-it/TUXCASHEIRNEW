@@ -111,7 +111,8 @@ export function OrderDetailPage({
             Order {order.displayOrderLabel ?? `#${order.displayOrderNo}`}
           </h2>
           <p>
-            {friendly(order.status)} · {order.source === 'POS' ? 'In-store' : 'Online'}
+            {order.status === 'DONE' ? 'Completed' : friendly(order.status)} ·{' '}
+            {order.source === 'POS' ? 'In-store' : 'Online'}
             {order.fulfillment?.orderTypeLabel ? ` · ${order.fulfillment.orderTypeLabel}` : ''}
           </p>
           <time dateTime={order.createdAt}>

@@ -1029,9 +1029,9 @@ test('approved Orders 1536×1024 reference composition remains fully navigable',
   await expect(
     page.getByText('Search order history for TUX Maadi', { exact: false }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Online requests' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Online orders' })).toBeVisible();
   const kpis = page.getByLabel('Orders key metrics');
-  for (const exactLabel of ['Total Orders', 'Total Revenue', 'Active Orders']) {
+  for (const exactLabel of ['Total Orders', 'Net Revenue', 'Active Orders']) {
     await expect(kpis.getByText(exactLabel, { exact: true })).toBeVisible();
   }
   await page.getByRole('button', { name: /#101/ }).click();
@@ -1042,12 +1042,15 @@ test('approved Orders 1536×1024 reference composition remains fully navigable',
   expect(kpiBox).not.toBeNull();
   expect(inspectorBox).not.toBeNull();
   expect(kpiBox!.x + kpiBox!.width).toBeLessThanOrEqual(inspectorBox!.x);
-  expect(Math.abs(kpiBox!.y - inspectorBox!.y)).toBeLessThanOrEqual(20);
+  expect(inspectorBox!.y).toBeLessThan(110);
+  expect(inspectorBox!.height).toBeGreaterThan(800);
   const revenueHeight = await page
-    .locator('dl[aria-label="Orders key metrics"] dd')
-    .nth(1)
+    .locator('dl[aria-label="Orders key metrics"] .admin-metric-strip__tile')
+    .filter({ hasText: 'Net Revenue' })
+    .locator('dd')
     .evaluate((element) => element.getBoundingClientRect().height);
-  expect(revenueHeight).toBeLessThanOrEqual(28);
+  expect(revenueHeight).toBeGreaterThanOrEqual(24);
+  expect(revenueHeight).toBeLessThanOrEqual(68);
   const completedStatus = page.locator('.admin-order-row__status').filter({ hasText: 'Completed' });
   const statusHeight = await completedStatus.evaluate(
     (element) => element.getBoundingClientRect().height,
@@ -1329,9 +1332,10 @@ test('website requests are read-only and accepted requests link back to the sing
     });
   });
   await page.goto('/orders');
-  await page.getByRole('button', { name: 'Online requests' }).click();
+  await page.getByRole('button', { name: 'Online orders' }).click();
   await expect(page.getByLabel('Request status')).toHaveValue('PENDING');
   await expect(page.getByText('Online customer', { exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/orders-owner-online.png', animations: 'disabled' });
   await page.getByText('Submitted items', { exact: true }).click();
   await expect(page.getByText('2 × TUX Burger', { exact: true })).toBeVisible();
   await expect(
@@ -1342,3 +1346,139 @@ test('website requests are read-only and accepted requests link back to the sing
   await expect(page.getByRole('heading', { name: 'Order #102' })).toBeVisible();
   expect(fixture.commands).toHaveLength(0);
 });
+
+test('adaptive order panel is anchored, expands and closes with original filter and focus', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await page.getByRole('button', { name: /#102/ }).click();
+  const panel = page.getByRole('complementary', { name: 'Order detail' });
+  await expect(panel).toBeVisible();
+  const compact = (await panel.boundingBox())!;
+  expect(compact.y).toBeLessThan(110);
+  expect(compact.height).toBeGreaterThan(700);
+  await page.getByRole('button', { name: 'Expand order detail' }).click();
+  expect((await panel.boundingBox())!.width).toBeGreaterThan(compact.width);
+  await page.getByRole('button', { name: 'Close order detail' }).click();
+  await expect(panel).toBeHidden();
+  await expect(page.getByRole('button', { name: /#102/ })).toBeFocused();
+});
+
+test('metrics are real scope-aware actions and only finance-authorized revenue details are opened', async ({
+  page,
+}) => {
+  const mock = await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await page.getByRole('button', { name: 'Active Orders' }).click();
+  await expect(page.getByRole('combobox', { name: 'Status' })).toHaveValue('ACTIVE');
+  await expect
+    .poll(() => mock.searches.some((url) => url.searchParams.toString().includes('ACTIVE')))
+    .toBe(true);
+  await page.getByRole('button', { name: 'Total Orders' }).click();
+  await expect(page.getByRole('combobox', { name: 'Status' })).toHaveValue('');
+  await page.getByRole('button', { name: 'Net Revenue' }).click();
+  await expect(page.getByRole('heading', { name: 'Net revenue details' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close order detail' }).click();
+  await expect(page.getByRole('button', { name: 'Net Revenue' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Online orders' })).toBeVisible();
+});
+
+test('mobile selected order shows dedicated detail without preceding metrics or filters', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await page.getByRole('button', { name: /#102/ }).click();
+  await expect(page.getByLabel('Orders key metrics')).toBeHidden();
+  await expect(page.getByRole('combobox', { name: 'Date range' })).toBeHidden();
+  await expect(page.getByRole('link', { name: /back to orders/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Order #102' })).toBeInViewport();
+  await page.getByRole('link', { name: /back to orders/i }).click();
+  await expect(page.getByLabel('Orders key metrics')).toBeVisible();
+});
+
+test('owner visual acceptance: adaptive wide workspace and real mobile summary', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await expect(page.getByRole('button', { name: 'Net Revenue' })).toBeVisible();
+  expect((await page.locator('main#main-content').boundingBox())!.width).toBeGreaterThan(1500);
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: 'test-results/orders-owner-desktop-collapsed.png' });
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  await page.screenshot({ path: 'test-results/orders-owner-desktop.png' });
+  await page.getByRole('button', { name: /#102/ }).click();
+  await page.screenshot({ path: 'test-results/orders-owner-panel.png', animations: 'disabled' });
+  await page.getByRole('button', { name: 'Close order detail' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement)?.blur();
+    window.scrollTo(0, 0);
+  });
+  await expect(page.getByLabel('Orders key metrics')).toBeVisible();
+  expect(
+    await page
+      .locator('.admin-order-row')
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().top),
+  ).toBeLessThan(510);
+  await page.screenshot({ path: 'test-results/orders-owner-phone.png' });
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Status' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Status' }).selectOption('ACTIVE');
+  await page.getByRole('button', { name: 'Filters (1)' }).click();
+  await expect(page.getByRole('combobox', { name: 'Status' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Filters (1)' })).toBeVisible();
+  await page.getByRole('button', { name: 'Total Orders' }).click();
+  await page.getByRole('button', { name: /#102/ }).click();
+  await page.screenshot({
+    path: 'test-results/orders-owner-phone-detail.png',
+    animations: 'disabled',
+  });
+  await expect(page.getByRole('heading', { name: 'Order #102' })).toBeInViewport();
+  await page.getByRole('link', { name: /back to orders/i }).click();
+  await page.setViewportSize({ width: 320, height: 720 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test('status label contrast against actual badge surface in ' + theme, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.addInitScript((theme) => {
+      document.documentElement.dataset.theme = theme;
+    }, theme);
+    await mockOrders(page, { financeVisible: true });
+    await page.goto('/orders');
+    await expect(page.locator('.admin-order-row__status').first()).toBeVisible();
+    const ratios = await page.locator('.admin-order-row__status').evaluateAll((nodes) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext('2d')!;
+      const luminance = (color: string) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        const channels = Array.from(ctx.getImageData(0, 0, 1, 1).data)
+          .slice(0, 3)
+          .map((v) => v / 255)
+          .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+        return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
+      };
+      return nodes.map((node) => {
+        const style = getComputedStyle(node);
+        const a = luminance(style.color),
+          b = luminance(style.backgroundColor);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      });
+    });
+    for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+}

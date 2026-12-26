@@ -5,16 +5,21 @@ export function PageScaffold({
   title,
   description,
   primaryAction,
+  className,
   children,
 }: {
   eyebrow?: string;
   title: string;
   description?: string;
   primaryAction?: ReactNode;
+  className?: string;
   children?: ReactNode;
 }) {
   return (
-    <section className="admin-page" aria-labelledby="admin-page-title">
+    <section
+      className={['admin-page', className].filter(Boolean).join(' ')}
+      aria-labelledby="admin-page-title"
+    >
       <header className="admin-page__header">
         <div>
           {eyebrow ? <p className="admin-page__eyebrow">{eyebrow}</p> : null}
