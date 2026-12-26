@@ -1,1 +1,1 @@
-export { cairoCalendarDayRange } from '@tux/admin-contracts';
+export { cairoCalendarDayRange } from '../../shared/cairoCalendarDay.js';
