@@ -28,10 +28,12 @@ describe('orders Round 2 presentation', () => {
     expect(sheet).not.toContain('title="Refund or return"');
   });
 
-  it('uses a compact mobile filter disclosure and friendly list labels', () => {
+  it('uses the approved directly reachable date, status and source filters', () => {
     const page = read('OrdersPage.tsx');
 
-    expect(page).toMatch(/<details\s+className="admin-orders-filters"/);
+    expect(page).not.toContain('className="admin-orders-filters"');
+    for (const label of ['Date range', 'Status', 'Source'])
+      expect(page).toContain('<span>' + label + '</span>');
     expect(page).toContain('orderStatusLabel');
     expect(page).toContain('orderSourceLabel');
   });

@@ -128,26 +128,12 @@ describe('OrderDetailPage', () => {
     expect(html).toContain('Business day: Not available');
   });
 
-  it('provides six accessible inspector landmarks without concealing financial or inventory chronology', () => {
+  it('keeps one inspector without navigation duplication and retains audit facts', () => {
     const html = render({ ...fixture, status: 'DONE' });
-    const navigation = html.match(
-      /<nav[^>]*aria-label="Order detail sections"[^>]*>(.*?)<\/nav>/s,
-    )?.[1];
-    expect(navigation).toBeDefined();
-    const anchors = [
-      ['Overview', '#order-detail-overview'],
-      ['Items', '#order-detail-items'],
-      ['Payments', '#order-detail-payments'],
-      ['Customer', '#order-detail-customer'],
-      ['Fulfillment', '#order-detail-fulfillment'],
-      ['History', '#order-detail-history'],
-    ] as const;
-    for (const [label, href] of anchors) {
-      expect(navigation).toContain(`href="${href}"`);
-      expect(navigation).toContain(`>${label}</a>`);
-      expect(html).toContain(`id="${href.slice(1)}"`);
-    }
-    expect(html).toContain('Financial corrections');
+    expect(html).not.toContain('aria-label="Order detail sections"');
+    expect(html).toContain('<summary>Actions</summary>');
+    expect(html).toContain('id="order-detail-items"');
+    expect(html).toContain('id="order-detail-history"');
     expect(html).toContain('Inventory effect');
     expect(html).toContain('Administrative history');
     expect(html).not.toContain('New order</button>');
@@ -234,7 +220,7 @@ describe('OrderDetailPage', () => {
       ],
     });
     expect(html).toContain('Base unit');
-    expect(html).toContain('Modifier extras');
+    expect(html).toContain('Unit incl. extras');
     expect(html).toContain('EGP 120.00');
     expect(html).toContain('EGP 240.00');
     expect(html).toContain('Line total before discounts');

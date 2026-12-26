@@ -5,9 +5,29 @@ import { Link } from 'wouter';
 
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { adminFetch } from '../lib/adminApi';
+import { formatEgp } from '../finance/money';
 
 type OnlineStatus = AdminOnlineOrderRequest['status'] | '';
 
+const requestStatusLabels: Record<AdminOnlineOrderRequest['status'], string> = {
+  PENDING: 'Pending',
+  PROCESSING: 'Being processed',
+  ACCEPTED: 'Accepted',
+  REJECTED: 'Rejected',
+};
+function submittedItems(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (!item || typeof item !== 'object') return [];
+    const row = item as Record<string, unknown>;
+    return typeof row['productName'] === 'string' &&
+      typeof row['quantity'] === 'number' &&
+      Number.isSafeInteger(row['quantity']) &&
+      row['quantity'] > 0
+      ? [{ name: row['productName'], quantity: row['quantity'] }]
+      : [];
+  });
+}
 function cairoTime(value: string): string {
   return new Intl.DateTimeFormat('en-EG', {
     dateStyle: 'medium',
@@ -48,10 +68,7 @@ export function OnlineRequestsPanel({
   return (
     <section className="admin-order-detail__card" aria-label="Online request history">
       <h2>Online requests</h2>
-      <p>
-        Read-only history. Operations remains responsible for claiming, accepting and rejecting
-        requests. A rejected request has no canonical order.
-      </p>
+      <p>Follow website requests. The cashier accepts or rejects them in Operations.</p>
       {date ? (
         <p>
           Calendar day (Africa/Cairo): {date}
@@ -94,35 +111,42 @@ export function OnlineRequestsPanel({
         <ol className="admin-order-detail__list">
           {rows.map((request) => (
             <li className="admin-order-detail__card" key={request.id}>
-              <strong>
-                {request.customerName} · {request.status}
-              </strong>
-              <p>
-                Request: <code>{request.id}</code>
-              </p>
-              {request.normalizedPhone ? <p>Phone: {request.normalizedPhone}</p> : null}
+              <div className="admin-online-card-heading">
+                <strong>{request.customerName}</strong>
+                <span className="admin-order-row__status">
+                  {requestStatusLabels[request.status]}
+                </span>
+              </div>
+              {request.normalizedPhone ? <p>{request.normalizedPhone}</p> : null}
               <p>
                 {request.fulfillmentPreference} · requested payment: {request.paymentPreference}
               </p>
               <p>Submitted: {cairoTime(request.createdAt)}</p>
               {request.resolvedAt ? <p>Resolved: {cairoTime(request.resolvedAt)}</p> : null}
               {request.rejectionReason ? <p>Rejection reason: {request.rejectionReason}</p> : null}
-              <details>
-                <summary>Submitted items</summary>
-                <pre>{JSON.stringify(request.trustedItems, null, 2)}</pre>
-              </details>
-              <p>Requested item subtotal: {(request.itemsSubtotalMinor / 100).toFixed(2)} EGP</p>
+              <strong>
+                {formatEgp(request.itemsSubtotalMinor)} <small>Item subtotal</small>
+              </strong>
+              {submittedItems(request.trustedItems).length ? (
+                <details>
+                  <summary>Submitted items</summary>
+                  <ul>
+                    {submittedItems(request.trustedItems).map((item, i) => (
+                      <li key={i}>
+                        {item.quantity} × {item.name}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
               {request.acceptedOrderId ? (
-                <Link href={`/orders/${request.acceptedOrderId}`}>Open canonical order</Link>
+                <Link
+                  className="admin-secondary-button"
+                  href={`/orders/${request.acceptedOrderId}`}
+                >
+                  Open order
+                </Link>
               ) : null}
-              {request.sourceFingerprint ? (
-                <p>
-                  Source fingerprint: <code>{request.sourceFingerprint}</code>
-                </p>
-              ) : null}
-              <p>
-                Catalog revision: <code>{request.catalogRevision}</code>
-              </p>
             </li>
           ))}
         </ol>

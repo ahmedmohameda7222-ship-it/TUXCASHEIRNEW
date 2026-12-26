@@ -60,6 +60,8 @@ export type FinancePaymentMethod = {
 
 export type FinanceAccountActivity = {
   readonly id: string;
+  readonly fromAccountLabel?: string | null;
+  readonly toAccountLabel?: string | null;
   readonly label: string;
   readonly amountMinor: number;
   readonly occurredAt: string;

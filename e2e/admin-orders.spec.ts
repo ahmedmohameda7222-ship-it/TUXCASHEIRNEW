@@ -130,6 +130,7 @@ function summary(order: AdminOrderDetail): AdminOrderSummary {
     customerName: order.customer?.name ?? null,
     normalizedPhone: order.customer?.normalizedPhone ?? null,
     orderTypeLabel: order.fulfillment?.orderTypeLabel ?? 'Take away',
+    paymentMethodLabels: [...new Set(order.payments.map((payment) => payment.methodLabel))],
   };
 }
 
@@ -512,6 +513,12 @@ async function mockOrders(
   };
 }
 
+async function openOrderActions(page: Page) {
+  const panel = page.locator('.admin-order-detail__actions');
+  await expect(panel).toBeVisible();
+  if ((await panel.getAttribute('open')) === null) await panel.locator('summary').click();
+}
+
 test('orders search filters real Admin list and exposes status-contextual actions', async ({
   page,
 }) => {
@@ -520,16 +527,19 @@ test('orders search filters real Admin list and exposes status-contextual action
 
   await expect(page.getByRole('heading', { name: 'Orders' })).toBeVisible();
   await page.getByRole('button', { name: /#101/ }).click();
+  await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Cancel order' })).toBeVisible();
 
   await page.getByRole('button', { name: /#102/ }).click();
+  await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Refund payment' })).toBeVisible();
+  await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Return items' })).toBeVisible();
+  await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
 
   // The approved Orders view keeps search immediately available; filters remain a disclosure.
   await expect(page.getByRole('searchbox', { name: 'Search', exact: true })).toBeVisible();
-  await page.getByText('Search and filters', { exact: true }).click();
   await page.getByLabel('Search').fill('Mona');
   await page.getByRole('combobox', { name: 'Status' }).first().selectOption('DONE');
   await page.getByRole('combobox', { name: 'Source' }).first().selectOption('ONLINE');
@@ -554,6 +564,7 @@ test('paid ACTIVE order blocks Admin cancellation while keeping immutable paymen
   const fixture = await mockOrders(page, { paidActive: true });
   await page.goto('/orders');
   await page.getByRole('button', { name: /#101/ }).click();
+  await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
   await expect(
     page.getByRole('status', { name: 'Paid active order cancellation restriction' }),
@@ -570,6 +581,7 @@ for (const viewport of premiumVisualViewports([{ name: 'desktop', width: 1440, h
       await page.goto('/orders');
       await page.getByRole('button', { name: /#101/ }).click();
 
+      await openOrderActions(page);
       await page.getByRole('button', { name: 'Cancel order' }).click();
       const reason = page.getByLabel('Cancellation reason');
       await expect(reason.locator('option')).toHaveCount(1);
@@ -610,6 +622,7 @@ test('stale operational revision conflict is surfaced without pretending cancell
   await page.goto('/orders');
   await page.getByRole('button', { name: /#101/ }).click();
 
+  await openOrderActions(page);
   await page.getByRole('button', { name: 'Cancel order' }).click();
   await page.getByLabel('Admin PIN').fill('1234');
   await page.getByRole('button', { name: 'Confirm cancellation' }).click();
@@ -630,6 +643,7 @@ test('DONE refund and return preserve reason snapshots and pending approval stat
   await page.goto('/orders');
   await page.getByRole('button', { name: /#102/ }).click();
 
+  await openOrderActions(page);
   await page.getByRole('button', { name: 'Refund payment' }).click();
   await page.getByLabel('Reason').selectOption(refundReasonId);
   await page.getByLabel('Admin PIN').fill('1234');
@@ -641,6 +655,7 @@ test('DONE refund and return preserve reason snapshots and pending approval stat
   await expect(detail.getByText('Refund', { exact: true })).toBeVisible();
   await expect(detail.getByText(/Pending Approval · Customer requested refund/)).toBeVisible();
 
+  await openOrderActions(page);
   await page.getByRole('button', { name: 'Return items' }).click();
   await page.getByLabel('Reason').selectOption(returnReasonId);
   await page.getByLabel('Admin PIN').fill('1234');
@@ -769,15 +784,20 @@ test('TUX-006 Owner sees authorized shop, scoped data reload and no stale select
 }) => {
   const requests = await mockScopedOrderHistory(page);
   await page.goto(`/orders/${activeOrderId}`);
-  await expect(page.getByLabel('Current order shop')).toContainText('TUX Maadi');
+  await expect(
+    page.getByText('Search order history for TUX Maadi', { exact: false }),
+  ).toBeVisible();
   await expect(page.getByLabel('Order detail').getByText('Ahmed Maadi')).toBeVisible();
 
   await page.locator('.shop-switcher select').selectOption(otherShopId);
   await expect(page).toHaveURL(/\/orders$/);
-  await expect(page.getByLabel('Current order shop')).toContainText('TUX Zamalek');
+  await expect(
+    page.getByText('Search order history for TUX Zamalek', { exact: false }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: /#902/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /#101/ })).toHaveCount(0);
-  await expect(page.getByLabel('Order detail').getByText('Select an order')).toBeVisible();
+  await expect(page.locator('.admin-master-detail__detail')).toBeHidden();
+  await expect(page.getByText('Ahmed Maadi')).toHaveCount(0);
   await expect
     .poll(() => requests.searches.some((url) => url.searchParams.get('shopId') === otherShopId))
     .toBe(true);
@@ -797,18 +817,19 @@ test('TUX-006 empty shop history differs from empty search and filters can be re
   const requests = await mockScopedOrderHistory(page, { emptySecondShop: true });
   await page.goto('/orders');
   await expect(page.getByRole('button', { name: /#101/ })).toBeVisible();
-  await page.getByText('Search and filters', { exact: true }).click();
   await page.getByLabel('Search').fill('never-matches');
   await expect(page.getByText('No orders match these filters')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Clear order filters' })).toBeVisible();
-  await page.getByRole('button', { name: 'Clear order filters' }).click();
+  await expect(page.getByRole('button', { name: 'Clear filters' }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).first().click();
   await expect(page.getByRole('button', { name: /#101/ })).toBeVisible();
 
   await page.locator('.shop-switcher select').selectOption(otherShopId);
-  await expect(page.getByLabel('Current order shop')).toContainText('TUX Zamalek');
-  await expect(page.getByText('No orders in this shop yet')).toBeVisible();
+  await expect(
+    page.getByText('Search order history for TUX Zamalek', { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByText('No orders today')).toBeVisible();
   await expect(page.getByText(/New orders will appear here/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Clear order filters' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0);
   expect(requests.commands).toHaveLength(0);
 });
 
@@ -818,7 +839,9 @@ test('TUX-006 restricted Manager cannot operate on another shop or a foreign dir
   const requests = await mockScopedOrderHistory(page, { role: 'MANAGER' });
   // A fresh direct detail navigation is scoped to the manager's initial shop A.
   await page.goto(`/orders/${otherShopOrderId}`);
-  await expect(page.getByLabel('Current order shop')).toContainText('TUX Maadi');
+  await expect(
+    page.getByText('Search order history for TUX Maadi', { exact: false }),
+  ).toBeVisible();
   await expect(page.getByText('Order unavailable', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toHaveCount(0);
   await page.getByRole('button', { name: 'Back to shop orders' }).click();
@@ -827,8 +850,11 @@ test('TUX-006 restricted Manager cannot operate on another shop or a foreign dir
   await expect(page.getByRole('button', { name: /#902/ })).toBeVisible();
   await page.getByRole('button', { name: /#902/ }).click();
   await expect(page.getByLabel('Order detail').getByText('Mona Zamalek')).toBeVisible();
+  await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
+  await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Refund payment' })).toHaveCount(0);
+  await openOrderActions(page);
   await expect(page.getByRole('button', { name: 'Return items' })).toHaveCount(0);
   expect(
     requests.details.some(
@@ -871,7 +897,7 @@ if (process.env['P04_P07_CAPTURE'] === '1') {
       await page.setViewportSize(viewport);
       await mockOrders(page, { emptyOrders: true });
       await page.goto('/orders');
-      await expect(page.getByText('No orders in this shop yet')).toBeVisible();
+      await expect(page.getByText('No orders today')).toBeVisible();
       await expect(page.getByRole('button', { name: /#101/ })).toHaveCount(0);
       await capturePremiumScreenshot(page, 'orders-empty');
     });
@@ -906,7 +932,7 @@ test('approved desktop order directory exposes named data columns without fake s
   await page.goto('/orders');
   const header = page.locator('.admin-orders-list__columns');
   await expect(header).toBeVisible();
-  for (const label of ['Order', 'Customer', 'Type', 'Source', 'Amount', 'Status', 'Date & time']) {
+  for (const label of ['Order', 'Customer', 'Type', 'Payment', 'Amount', 'Status', 'Date & time']) {
     await expect(header).toContainText(label);
   }
   const first = page.locator('.admin-order-row').first();
@@ -927,7 +953,7 @@ test('O2 KPIs remain shop-wide when only two directory rows are loaded', async (
   await expect(strip).toContainText('65');
   await expect(strip).toContainText('7');
   await expect(strip).toContainText('EGP 4,715.50');
-  await expect(strip).toContainText('EGP 79.18');
+  await expect(strip).not.toContainText('EGP 79.18');
   expect(fixture.kpiRequests).toHaveLength(1);
   expect(fixture.kpiRequests[0]?.searchParams.get('cursor')).toBeNull();
 });
@@ -941,12 +967,12 @@ test('O2 financial KPI fields never reveal money to orders-only viewer', async (
   await expect(strip).toContainText('65');
 });
 
-test('O2 zero paid orders have null AOV rather than fabricated zero', async ({ page }) => {
+test('O2 zero paid orders do not show average value in Orders', async ({ page }) => {
   await mockOrders(page, { emptyOrders: true, financeVisible: true });
   await page.goto('/orders');
   const strip = page.locator('dl[aria-label="Orders key metrics"]');
-  await expect(strip).toContainText('No paid orders in selected period');
-  await expect(strip).toContainText('Unavailable');
+  await expect(strip).not.toContainText('Average Order Value');
+  await expect(strip).toContainText('EGP 0.00');
 });
 
 test('O1 nextCursor reveals additional server rows without changing the full-shop KPI', async ({
@@ -981,11 +1007,10 @@ for (const width of [1100, 720] as const) {
       await expect(page.locator('.admin-master-detail__list')).toBeHidden();
       await expect(page.getByRole('link', { name: /back to orders/i })).toBeVisible();
     }
-    const inspector = page.getByRole('navigation', { name: 'Order detail sections' });
-    await expect(inspector.getByRole('link')).toHaveCount(6);
-    await inspector.getByRole('link', { name: 'History' }).click();
-    await expect(page).toHaveURL(/#order-detail-history$/);
+    await expect(page.getByRole('navigation', { name: 'Order detail sections' })).toHaveCount(0);
     await expect(page.locator('#order-detail-history')).toBeVisible();
+    await page.locator('#order-detail-history').scrollIntoViewIfNeeded();
+    await expect(page.locator('#order-detail-history')).toBeInViewport();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
@@ -1001,19 +1026,16 @@ test('approved Orders 1536×1024 reference composition remains fully navigable',
   await page.goto('/orders');
   const stripPosition = await page.locator('dl[aria-label="Orders key metrics"]').boundingBox();
   expect(stripPosition?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(300);
-  await expect(page.getByLabel('Current order shop')).toContainText('TUX Maadi');
+  await expect(
+    page.getByText('Search order history for TUX Maadi', { exact: false }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Online requests' })).toBeVisible();
   const kpis = page.getByLabel('Orders key metrics');
-  for (const exactLabel of [
-    'Total Orders',
-    'Total Revenue',
-    'Average Order Value',
-    'Active Orders',
-  ]) {
+  for (const exactLabel of ['Total Orders', 'Total Revenue', 'Active Orders']) {
     await expect(kpis.getByText(exactLabel, { exact: true })).toBeVisible();
   }
   await page.getByRole('button', { name: /#101/ }).click();
-  await expect(page.getByRole('navigation', { name: 'Order detail sections' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Order detail sections' })).toHaveCount(0);
   await expect(page.locator('.admin-master-detail__list')).toBeVisible();
   const kpiBox = await page.locator('dl[aria-label="Orders key metrics"]').boundingBox();
   const inspectorBox = await page.locator('.admin-master-detail__detail').boundingBox();
@@ -1066,7 +1088,7 @@ test('O1 date filters transmit Cairo-converted UTC instants to both Orders and f
 }) => {
   const fixture = await mockOrders(page, { financeVisible: true });
   await page.goto('/orders');
-  await page.getByText('Search and filters', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Date range' }).selectOption('custom');
   const from = page.getByLabel('From date/time (Cairo)');
   const to = page.getByLabel('To date/time (Cairo)');
   await from.fill('2026-10-01T08:30');
@@ -1089,9 +1111,8 @@ test('O1 date filters transmit Cairo-converted UTC instants to both Orders and f
       ),
     )
     .toBe(true);
-  await page.getByRole('button', { name: 'Clear date filters' }).click();
-  await expect(from).toHaveValue('');
-  await expect(to).toHaveValue('');
+  await page.getByRole('button', { name: 'Clear filters' }).first().click();
+  await expect(page.getByRole('combobox', { name: 'Date range' })).toHaveValue('today');
   // Returning to a cached, unfiltered query need not issue an unnecessary
   // second network request; validate the visible canonical result instead.
   await expect(page.getByRole('button', { name: /#101/ })).toBeVisible();
@@ -1104,7 +1125,7 @@ test('O1 reversed Cairo range never submits an invalid list or money-aggregation
   const fixture = await mockOrders(page, { financeVisible: true });
   await page.goto('/orders');
   await expect(page.locator('dl[aria-label="Orders key metrics"]')).toContainText('65');
-  await page.getByText('Search and filters', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Date range' }).selectOption('custom');
   await page.getByLabel('To date/time (Cairo)').fill('2026-10-01T08:30');
   await page.getByLabel('From date/time (Cairo)').fill('2026-10-02T10:30');
   await expect(page.getByRole('alert')).toContainText(
@@ -1126,6 +1147,7 @@ test('O4 immutable print action keeps its explanatory text readable without over
   await page.goto('/orders');
   await page.getByRole('button', { name: /#101/ }).click();
   const print = page.locator('.admin-order-detail__print-action');
+  await openOrderActions(page);
   await expect(print.getByRole('button', { name: 'Print order summary' })).toBeVisible();
   await expect(
     print.getByText('not a new numbered fiscal receipt', { exact: false }),
@@ -1190,6 +1212,7 @@ test('O11 mobile Escape restores cancellation focus and clears unsent PIN', asyn
   await page.goto('/orders');
   await page.getByRole('button', { name: /#101/ }).click();
 
+  await openOrderActions(page);
   const cancelAction = page.getByRole('button', { name: 'Cancel order' });
   await cancelAction.click();
   const dialog = page.getByRole('dialog', { name: 'Cancel order' });
@@ -1216,6 +1239,7 @@ test('O10 successful Admin cancellation sends PIN only to reauthentication and l
   const fixture = await mockOrders(page);
   await page.goto('/orders');
   await page.getByRole('button', { name: /#101/ }).click();
+  await openOrderActions(page);
   await page.getByRole('button', { name: 'Cancel order' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Cancel order' });
@@ -1239,4 +1263,82 @@ test('O10 successful Admin cancellation sends PIN only to reauthentication and l
   }));
   expect(JSON.stringify(browserState)).not.toContain('"1234"');
   expect(unexpectedConsoleLeaks).toEqual([]);
+});
+
+test('owner Orders starts on Cairo today, has only three metrics and a compact contextual inspector', async ({
+  page,
+}) => {
+  const fixture = await mockOrders(page, { financeVisible: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/orders');
+  await expect(page.getByRole('combobox', { name: 'Date range' })).toHaveValue('today');
+  await expect
+    .poll(() =>
+      fixture.searches.some((url) => url.searchParams.has('from') && url.searchParams.has('to')),
+    )
+    .toBe(true);
+  await expect(page.getByLabel('Orders key metrics').locator('dt')).toHaveCount(3);
+  await expect(page.getByText('Average Order Value', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Canonical orders', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Export up to/ })).toHaveCount(0);
+  await expect(page.locator('.admin-orders-list__columns')).toContainText('Payment');
+  await page.getByRole('button', { name: /#102/ }).click();
+  await expect(page.getByRole('navigation', { name: 'Order detail sections' })).toHaveCount(0);
+  await expect(page.getByText('Actions', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Refund payment' })).toBeHidden();
+  await page.getByText('Actions', { exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Refund payment' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Return items' })).toBeVisible();
+  expect(fixture.commands).toHaveLength(0);
+});
+
+test('website requests are read-only and accepted requests link back to the single real order', async ({
+  page,
+}) => {
+  const fixture = await mockOrders(page);
+  await page.route('**/api/admin/orders**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('view') !== 'online-requests') return route.fallback();
+    const accepted = params.get('status') === 'ACCEPTED';
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        shopId,
+        nextCursor: null,
+        rows: [
+          {
+            id: 'secret-internal-request-id',
+            shopId,
+            status: accepted ? 'ACCEPTED' : 'PENDING',
+            customerName: 'Online customer',
+            normalizedPhone: '01000000000',
+            fulfillmentPreference: 'PICKUP',
+            paymentPreference: 'CASH',
+            trustedItems: [{ productName: 'TUX Burger', quantity: 2, productId: 'technical-id' }],
+            itemsSubtotalMinor: 25000,
+            createdAt: '2026-10-01T10:00:00Z',
+            resolvedAt: null,
+            acceptedOrderId: accepted ? doneOrderId : null,
+            rejectionReason: null,
+            sourceFingerprint: 'internal-fingerprint',
+            catalogRevision: 'internal-revision',
+          },
+        ],
+      }),
+    });
+  });
+  await page.goto('/orders');
+  await page.getByRole('button', { name: 'Online requests' }).click();
+  await expect(page.getByLabel('Request status')).toHaveValue('PENDING');
+  await expect(page.getByText('Online customer', { exact: true })).toBeVisible();
+  await page.getByText('Submitted items', { exact: true }).click();
+  await expect(page.getByText('2 × TUX Burger', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/secret-internal-request-id|internal-fingerprint|technical-id/),
+  ).toHaveCount(0);
+  await page.getByLabel('Request status').selectOption('ACCEPTED');
+  await page.getByRole('link', { name: 'Open order', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Order #102' })).toBeVisible();
+  expect(fixture.commands).toHaveLength(0);
 });

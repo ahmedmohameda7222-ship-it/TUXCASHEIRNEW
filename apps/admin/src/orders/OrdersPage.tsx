@@ -1,6 +1,11 @@
-import type { AdminOrderSource, AdminOrderStatus } from '@tux/admin-contracts';
+import {
+  cairoCalendarDayRange,
+  cairoDayAt,
+  type AdminOrderSource,
+  type AdminOrderStatus,
+} from '@tux/admin-contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'wouter';
+import { useLocation, useSearch } from 'wouter';
 
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
@@ -13,7 +18,7 @@ import { CancelOrderSheet } from './CancelOrderSheet';
 import { OrderDetailPage } from './OrderDetailPage';
 import { OnlineRequestsPanel } from './OnlineRequestsPanel';
 import { RefundReturnPage } from './RefundReturnPage';
-import { buildOrderSearchUrl, useOrders, type OrderSearchFilters } from './useOrders';
+import { useOrders, type OrderSearchFilters } from './useOrders';
 import { toOrderTimeRange } from './orderDateRange';
 import './orders.css';
 
@@ -40,11 +45,8 @@ export function OrdersPage() {
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
   const [location, navigate] = useLocation();
   const selectedId = detailIdFromPath(location, '/orders');
-  const deepLink =
-    typeof window !== 'undefined'
-      ? new URLSearchParams(window.location.search)
-      : new URLSearchParams();
-  const [onlineView, setOnlineView] = useState(deepLink.get('view') === 'online-requests');
+  const deepLink = new URLSearchParams(useSearch());
+  const onlineView = !selectedId && deepLink.get('view') === 'online-requests';
   const onlineDate = deepLink.get('date') ?? '';
   const initialOnlineStatus =
     deepLink.get('status') === 'PENDING' ||
@@ -56,10 +58,21 @@ export function OrdersPage() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<AdminOrderStatus | ''>('');
   const [source, setSource] = useState<AdminOrderSource | ''>('');
-  const [businessDayId, setBusinessDayId] = useState('');
+  const [period, setPeriod] = useState<'today' | 'yesterday' | 'custom' | 'all'>('today');
   const [fromInput, setFromInput] = useState('');
   const [toInput, setToInput] = useState('');
-  const timeRange = useMemo(() => toOrderTimeRange(fromInput, toInput), [fromInput, toInput]);
+  const today = cairoDayAt(Date.now());
+  const yesterday = new Date(Date.parse(today + 'T00:00:00Z') - 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const timeRange = useMemo(() => {
+    if (period === 'custom') return toOrderTimeRange(fromInput, toInput);
+    if (period === 'all') return { from: null, to: null, error: null };
+    const range = cairoCalendarDayRange(period === 'today' ? today : yesterday);
+    return range
+      ? { ...range, error: null }
+      : { from: null, to: null, error: 'Date range unavailable' };
+  }, [period, today, yesterday, fromInput, toInput]);
   const [action, setAction] = useState<ActionMode>(null);
   // The route is not shop-qualified. Clear a previous shop's selection and open
   // action when the authorized scope changes, but preserve initial deep links.
@@ -68,7 +81,7 @@ export function OrdersPage() {
     if (previousShopId.current === shopId) return;
     previousShopId.current = shopId;
     setAction(null);
-    setBusinessDayId('');
+    setPeriod('today');
     if (selectedId) navigate('/orders');
   }, [shopId, selectedId, navigate]);
 
@@ -77,14 +90,12 @@ export function OrdersPage() {
       ? principal.shopSummaries?.find((shop) => shop.id === shopId)
       : undefined;
   const shopName = authorizedShop?.name?.trim() || (shopId ? `Shop ${shopId}` : '');
-  const hasActiveFilters = Boolean(
-    query.trim() || status || source || businessDayId || fromInput || toInput,
-  );
+  const hasActiveFilters = Boolean(query.trim() || status || source || period !== 'today');
   const clearFilters = () => {
     setQuery('');
     setStatus('');
     setSource('');
-    setBusinessDayId('');
+    setPeriod('today');
     setFromInput('');
     setToInput('');
   };
@@ -94,14 +105,19 @@ export function OrdersPage() {
       query,
       statuses: status ? [status] : [],
       source: source || null,
-      businessDayId: businessDayId || null,
+      businessDayId: null,
       from: timeRange.from,
       to: timeRange.to,
       limit: 50,
     }),
-    [query, source, status, businessDayId, timeRange.from, timeRange.to],
+    [query, source, status, timeRange.from, timeRange.to],
   );
-  const ordersApi = useOrders(shopId, selectedId, filters, timeRange.error === null);
+  const ordersApi = useOrders(
+    shopId,
+    onlineView ? null : selectedId,
+    filters,
+    !onlineView && timeRange.error === null,
+  );
   const verifiedKpis = ordersApi.kpiQuery.data?.shopId === shopId ? ordersApi.kpiQuery.data : null;
   const kpiHint = ordersApi.kpiQuery.isLoading
     ? 'Loading verified shop total'
@@ -143,8 +159,6 @@ export function OrdersPage() {
   );
   const canCancel = principal.permissions.includes('orders.cancel');
   const canRefund = principal.permissions.includes('orders.refund');
-  const canExport =
-    principal.permissions.includes('orders.view') && principal.permissions.includes('reports.view');
   const actionError =
     readableError(ordersApi.cancelOrder.error) ??
     readableError(ordersApi.refundOrder.error) ??
@@ -155,47 +169,46 @@ export function OrdersPage() {
       title="Orders"
       description={`Search order history for ${shopName} and complete authorized order actions.`}
     >
-      <div className="admin-orders-context-bar">
-        <div className="admin-orders-shop-context" aria-label="Current order shop">
-          <span>Current shop</span>
-          <strong>{shopName}</strong>
-          <span>Only orders belonging to this authorized shop are shown.</span>
-        </div>
-        <nav aria-label="Orders workspace views" className="admin-orders-shop-context">
-          <button
-            type="button"
-            className="admin-secondary-button"
-            aria-current={!onlineView ? 'page' : undefined}
-            onClick={() => setOnlineView(false)}
-          >
-            Canonical orders
-          </button>
-          <button
-            type="button"
-            className="admin-secondary-button"
-            aria-current={onlineView ? 'page' : undefined}
-            onClick={() => setOnlineView(true)}
-          >
-            Online requests
-          </button>
-        </nav>
-      </div>
+      <nav aria-label="Orders workspace views" className="admin-orders-context-bar">
+        <button
+          type="button"
+          className="admin-secondary-button"
+          aria-current={!onlineView ? 'page' : undefined}
+          onClick={() => navigate('/orders')}
+        >
+          Orders
+        </button>
+        <button
+          type="button"
+          className="admin-secondary-button"
+          aria-current={onlineView ? 'page' : undefined}
+          onClick={() => navigate('/orders?view=online-requests')}
+        >
+          Online requests
+        </button>
+      </nav>
       {onlineView ? (
         <OnlineRequestsPanel
+          key={`${shopId}:${initialOnlineStatus}:${onlineDate}`}
           shopId={shopId}
-          initialStatus={initialOnlineStatus}
+          initialStatus={initialOnlineStatus || 'PENDING'}
           date={/^\d{4}-\d{2}-\d{2}$/.test(onlineDate) ? onlineDate : ''}
         />
       ) : (
-        <div className="admin-orders-canonical-view">
+        <div
+          className={
+            selectedId ? 'admin-orders-canonical-view has-detail' : 'admin-orders-canonical-view'
+          }
+        >
           <AdminMetricStrip
             label="Orders key metrics"
+            className="admin-orders-metrics"
             metrics={[
               {
                 id: 'total',
                 label: 'Total Orders',
                 value: verifiedKpis?.orderCount ?? null,
-                hint: kpiHint,
+                hint: ordersApi.kpiQuery.isError ? kpiHint : '',
               },
               {
                 id: 'revenue',
@@ -206,28 +219,16 @@ export function OrdersPage() {
                     ? formatEgp(verifiedKpis.netSalesMinor)
                     : null,
                 hint: principal.permissions.includes('finance.view')
-                  ? kpiHint
-                  : 'Requires finance access',
-              },
-              {
-                id: 'average',
-                label: 'Average Order Value',
-                value:
-                  principal.permissions.includes('finance.view') &&
-                  verifiedKpis?.averageOrderMinor != null
-                    ? formatEgp(verifiedKpis.averageOrderMinor)
-                    : null,
-                hint: principal.permissions.includes('finance.view')
-                  ? verifiedKpis?.denominatorPaidOrderCount === 0
-                    ? 'No paid orders in selected period'
-                    : kpiHint
+                  ? ordersApi.kpiQuery.isError
+                    ? kpiHint
+                    : ''
                   : 'Requires finance access',
               },
               {
                 id: 'active',
                 label: 'Active Orders',
                 value: verifiedKpis?.activeOrderCount ?? null,
-                hint: kpiHint,
+                hint: ordersApi.kpiQuery.isError ? kpiHint : '',
               },
             ]}
           />
@@ -237,51 +238,48 @@ export function OrdersPage() {
               <input
                 type="search"
                 value={query}
-                placeholder="Order number, customer, phone or operator"
+                placeholder="Order number, customer or phone"
                 onChange={(event) => setQuery(event.currentTarget.value)}
               />
             </label>
-            <details
-              className="admin-orders-filters"
-              open={Boolean(status || source || businessDayId || fromInput || toInput)}
-            >
-              <summary>Search and filters</summary>
-              <section className="admin-order-task-section is-compact" aria-label="Order filters">
-                <label className="admin-field">
-                  <span>Status</span>
-                  <select
-                    value={status}
-                    onChange={(event) => setStatus(event.target.value as AdminOrderStatus | '')}
-                  >
-                    <option value="">All statuses</option>
-                    <option value="ACTIVE">Active</option>
-                    <option value="DONE">Done</option>
-                    <option value="CANCELLED">Cancelled</option>
-                    <option value="RETURNED">Returned</option>
-                  </select>
-                </label>
-                <label className="admin-field">
-                  <span>Operational Business Day</span>
-                  <select
-                    value={businessDayId}
-                    onChange={(event) => setBusinessDayId(event.target.value)}
-                  >
-                    <option value="">All business days</option>
-                    {(ordersApi.businessDaysQuery.data?.days ?? []).map((day) => (
-                      <option key={day.id} value={day.id}>
-                        {new Intl.DateTimeFormat('en-EG', {
-                          dateStyle: 'medium',
-                          timeStyle: 'short',
-                          timeZone: 'Africa/Cairo',
-                        }).format(new Date(day.startedAt))}{' '}
-                        · {day.status} · {day.id.slice(0, 8)}
-                      </option>
-                    ))}
-                  </select>
-                  {ordersApi.businessDaysQuery.isError ? (
-                    <small>Business Days are unavailable; refresh to retry.</small>
-                  ) : null}
-                </label>
+            <label className="admin-field">
+              <span>Date range</span>
+              <select
+                value={period}
+                onChange={(event) => setPeriod(event.currentTarget.value as typeof period)}
+              >
+                <option value="today">Today</option>
+                <option value="yesterday">Yesterday</option>
+                <option value="custom">Custom date</option>
+                <option value="all">All dates</option>
+              </select>
+            </label>
+            <label className="admin-field">
+              <span>Status</span>
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.currentTarget.value as AdminOrderStatus | '')}
+              >
+                <option value="">All statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="DONE">Completed</option>
+                <option value="CANCELLED">Cancelled</option>
+                <option value="RETURNED">Returned</option>
+              </select>
+            </label>
+            <label className="admin-field">
+              <span>Source</span>
+              <select
+                value={source}
+                onChange={(event) => setSource(event.currentTarget.value as AdminOrderSource | '')}
+              >
+                <option value="">All sources</option>
+                <option value="POS">In-store</option>
+                <option value="ONLINE">Online</option>
+              </select>
+            </label>
+            {period === 'custom' ? (
+              <div className="admin-orders-custom-date">
                 <label className="admin-field">
                   <span>From date/time (Cairo)</span>
                   <input
@@ -299,42 +297,14 @@ export function OrdersPage() {
                     onChange={(event) => setToInput(event.currentTarget.value)}
                   />
                 </label>
-                {fromInput || toInput ? (
-                  <button
-                    className="admin-secondary-button"
-                    type="button"
-                    onClick={() => {
-                      setFromInput('');
-                      setToInput('');
-                    }}
-                  >
-                    Clear date filters
-                  </button>
-                ) : null}
-                <label className="admin-field">
-                  <span>Source</span>
-                  <select
-                    value={source}
-                    onChange={(event) => setSource(event.target.value as AdminOrderSource | '')}
-                  >
-                    <option value="">All sources</option>
-                    <option value="POS">POS</option>
-                    <option value="ONLINE">Online</option>
-                  </select>
-                </label>
-              </section>
-            </details>
+              </div>
+            ) : null}
+            {hasActiveFilters ? (
+              <button className="admin-secondary-button" type="button" onClick={clearFilters}>
+                Clear filters
+              </button>
+            ) : null}
           </div>
-
-          {canExport && !timeRange.error ? (
-            <a
-              className="admin-secondary-button"
-              href={`${buildOrderSearchUrl({ shopId, ...filters })}&view=export`}
-              download="tux-orders.csv"
-            >
-              Export up to 1,000 filtered orders (CSV)
-            </a>
-          ) : null}
           {timeRange.error ? <p role="alert">{timeRange.error}</p> : null}
           {actionError ? <p role="alert">{actionError}</p> : null}
 
@@ -366,15 +336,11 @@ export function OrdersPage() {
                 !ordersApi.searchQuery.isError &&
                 !timeRange.error ? (
                   <EmptyState
-                    title={
-                      hasActiveFilters
-                        ? 'No orders match these filters'
-                        : 'No orders in this shop yet'
-                    }
+                    title={hasActiveFilters ? 'No orders match these filters' : 'No orders today'}
                     description={
                       hasActiveFilters
                         ? `No results in ${shopName}. Clear the filters to return to its complete order history.`
-                        : `No order history exists for ${shopName} yet. New orders will appear here. To review another shop, use the Shop selector above.`
+                        : `New orders will appear here. Choose another date to review order history.`
                     }
                     action={
                       hasActiveFilters ? (
@@ -393,7 +359,7 @@ export function OrdersPage() {
                   <span>Order</span>
                   <span>Customer</span>
                   <span>Type</span>
-                  <span>Source</span>
+                  <span>Payment</span>
                   <span>Amount</span>
                   <span>Status</span>
                   <span>Date &amp; time</span>
@@ -418,8 +384,19 @@ export function OrdersPage() {
                       <strong>{row.customerName ?? 'Walk-in'}</strong>
                       {row.normalizedPhone ? <small>{row.normalizedPhone}</small> : null}
                     </span>
-                    <span className="admin-order-row__type">{row.orderTypeLabel}</span>
-                    <span className="admin-order-row__source">{orderSourceLabel(row.source)}</span>
+                    <span className="admin-order-row__type">
+                      {row.orderTypeLabel}
+                      <small className="admin-order-row__source">
+                        {orderSourceLabel(row.source)}
+                      </small>
+                    </span>
+                    <span className="admin-order-row__payment">
+                      {row.paymentMethodLabels === undefined
+                        ? 'Not available'
+                        : row.paymentMethodLabels.length
+                          ? row.paymentMethodLabels.join(' + ')
+                          : 'Not paid'}
+                    </span>
                     <b className="admin-order-row__amount">{formatEgp(row.totalMinor)}</b>
                     <span className="admin-order-row__status">{orderStatusLabel(row.status)}</span>
                     <time className="admin-order-row__time" dateTime={row.createdAt}>
@@ -463,6 +440,7 @@ export function OrdersPage() {
               ) : detail ? (
                 <>
                   <OrderDetailPage
+                    key={detail.id}
                     order={detail}
                     canCancel={canCancel}
                     canRefund={canRefund}
@@ -535,7 +513,7 @@ export function OrdersPage() {
             emptyDetail={
               <EmptyState
                 title="Select an order"
-                description="Review payment, customer, delivery, inventory status and order history."
+                description="Review items, payment and order history."
               />
             }
           />

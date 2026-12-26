@@ -3,7 +3,6 @@ import { useMemo } from 'react';
 import type {
   AdminOrderCancellationResult,
   AdminOrderDetail,
-  AdminOrderBusinessDaysResult,
   AdminOrderFinancialMutationResult,
   AdminOrderSearchInput,
   AdminOrderSearchResult,
@@ -133,19 +132,6 @@ export function useOrders(
     },
   });
 
-  const businessDaysQuery = useQuery({
-    queryKey: shopId
-      ? ['admin', 'orders', shopId, 'business-days']
-      : ['admin', 'orders', 'no-business-days'],
-    enabled: Boolean(shopId),
-    queryFn: () => {
-      if (!shopId) throw new OrdersUiError('concrete_shop_required');
-      return adminFetch<AdminOrderBusinessDaysResult>(
-        `/api/admin/orders?shopId=${encodeURIComponent(shopId)}&view=business-days`,
-      );
-    },
-  });
-
   const detailQuery = useQuery({
     queryKey:
       shopId && selectedOrderId
@@ -163,7 +149,7 @@ export function useOrders(
 
   const actionReasonsQuery = useQuery({
     queryKey: shopId ? reasonsKey(shopId) : ['admin', 'orders', 'no-action-reasons'],
-    enabled: Boolean(shopId),
+    enabled: Boolean(shopId && selectedOrderId),
     queryFn: async () => {
       if (!shopId) throw new OrdersUiError('concrete_shop_required');
       return adminFetch<{ reasons: AdminReasonCodeConfiguration[] }>(
@@ -270,7 +256,6 @@ export function useOrders(
   return {
     searchQuery,
     kpiQuery,
-    businessDaysQuery,
     detailQuery,
     actionReasonsQuery,
     cancelOrder,

@@ -115,6 +115,10 @@ describe('Operations sync to Admin order visibility', () => {
     const select = vi.fn(async (table: string) => {
       if (table === 'business_shops') return [{ shop_id: SHOP_ID }];
       if (table === 'orders') return [orderMutation!.row];
+      if (table === 'payments')
+        return plan.mutations
+          .filter((entry) => entry.table === 'payments')
+          .map((entry) => entry.row);
       throw new Error(`unexpected_table:${table}`);
     });
     const store = createOrderStore({ select } as unknown as AdminSupabaseClient);
@@ -136,6 +140,7 @@ describe('Operations sync to Admin order visibility', () => {
         displayOrderLabel: '#73',
         totalMinor: 12_500,
         orderTypeLabel: 'Takeaway',
+        paymentMethodLabels: ['Cash'],
       }),
     ]);
     expect(select).toHaveBeenNthCalledWith(2, 'orders', expect.any(URLSearchParams));

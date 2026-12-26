@@ -81,6 +81,7 @@ async function mockFinance(
     pendingWithdrawal?: boolean;
     pendingCashier?: boolean;
     physicalCount?: boolean;
+    pendingMoney?: boolean;
   } = {},
 ) {
   const postedCommands: Array<Record<string, unknown>> = [];
@@ -126,6 +127,15 @@ async function mockFinance(
     expect(url.searchParams.get('shopId')).toBe(shopId);
     let data: unknown = {
       ...workspace,
+      ...(options.pendingMoney
+        ? {
+            moneyPosition: {
+              ...workspace.moneyPosition,
+              totalTrackedMoneyMinor: 445000,
+              pendingSettlementMinor: 73000,
+            },
+          }
+        : {}),
       profitSummary: { ...workspace.profitSummary, businessDayId, businessDayStatus: dayStatus },
     };
     if (view === 'days') {
@@ -243,12 +253,12 @@ async function mockFinance(
   return postedCommands;
 }
 
-test('Bank & Cash keeps tracked money distinct from profit and posts a transfer command', async ({
+test('Money overview keeps tracked money distinct from profit and posts a transfer command', async ({
   page,
 }) => {
   const commands = await mockFinance(page);
   await page.goto('/finance');
-  await expect(page.getByRole('heading', { name: 'Bank & Cash' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Money overview' })).toBeVisible();
   await expect(page.getByText('Total tracked money')).toBeVisible();
   await expect(page.getByText('Estimated Operating Profit')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Money movement' })).toBeVisible();
@@ -450,7 +460,7 @@ test('Money shows business performance before separately tracked account balance
   await mockFinance(page);
   await page.goto('/finance');
   const performance = page.getByRole('region', { name: 'Business Today' });
-  const money = page.getByRole('region', { name: 'Total tracked money' });
+  const money = page.getByRole('region', { name: 'Where your money is' });
   await expect(performance).toContainText('Net sales');
   await expect(performance).toContainText('Estimated Operating Profit');
   await expect(money).toContainText('Pending settlement');
@@ -458,6 +468,47 @@ test('Money shows business performance before separately tracked account balance
   expect((await performance.boundingBox())!.y).toBeLessThan((await money.boundingBox())!.y);
 });
 
+test('Money overview separates available balances from pending and shows costs', async ({
+  page,
+}) => {
+  await mockFinance(page, 'OPEN', { pendingMoney: true });
+  await page.goto('/finance');
+  await expect(page.getByRole('heading', { name: 'Money overview' })).toBeVisible();
+  const performance = page.getByRole('region', { name: 'Business Today' });
+  await expect(performance.getByText('Total costs')).toBeVisible();
+  await expect(performance.getByText('EGP 1,340.00', { exact: true })).toBeVisible();
+  const money = page.getByRole('region', { name: 'Where your money is' });
+  await expect(money.getByText('EGP 3,720.00', { exact: true })).toBeVisible();
+  await expect(money.getByText('EGP 730.00', { exact: true })).toBeVisible();
+  await expect(page.getByText('Awaiting Operations count')).toBeVisible();
+  await page.getByRole('link', { name: 'Review counts' }).click();
+  await expect(page.getByRole('heading', { name: 'Reconciliation', exact: true })).toBeVisible();
+});
+
+for (const width of [390, 1440]) {
+  test(`reconciliation approved summary, counted table and attention at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const commands = await mockFinance(page, 'CLOSED', { physicalCount: true });
+    await page.goto('/finance/reconciliation');
+    const close = page.getByRole('region', { name: 'Operations physical close' });
+    await expect(close.getByText('Expected cash', { exact: true })).toBeVisible();
+    await expect(close.getByText('Counted cash', { exact: true })).toBeVisible();
+    await expect(
+      close.getByRole('table', { name: 'Counted vs expected' }).getByRole('row'),
+    ).toHaveCount(3);
+    await expect(close.getByRole('heading', { name: 'What needs attention' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: test.info().outputPath(`reconciliation-${width}.png`),
+      fullPage: true,
+    });
+    expect(commands).toHaveLength(0);
+  });
+}
 for (const paid of [true, false]) {
   test(`expense distinguishes ${paid ? 'paid now' : 'not paid yet'} before posting`, async ({
     page,
@@ -592,7 +643,7 @@ if (process.env['P04_P07_TARGETED_CAPTURE'] === '1') {
           await mockFinance(page);
           await verifyTargetedVisualLayout(page, {
             route: '/finance',
-            heading: 'Bank & Cash',
+            heading: 'Money overview',
             theme,
             entry,
           });

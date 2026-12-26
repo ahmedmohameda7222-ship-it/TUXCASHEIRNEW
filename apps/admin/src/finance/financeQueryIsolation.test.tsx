@@ -36,7 +36,11 @@ vi.mock('../lib/adminApi', () => ({
   AdminApiError: class extends Error {},
   adminFetch: (path: string) => {
     mock.requests.push(path);
-    return Promise.resolve({ summaries: [] });
+    return Promise.resolve(
+      path.includes('view=account-history')
+        ? { accountId: 'account-one', movements: [] }
+        : { summaries: [] },
+    );
   },
 }));
 

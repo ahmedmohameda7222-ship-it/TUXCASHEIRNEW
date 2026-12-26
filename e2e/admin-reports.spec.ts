@@ -494,3 +494,42 @@ test('R4 reversed report dates disable PDF export before any request', async ({ 
   await expect(page.getByRole('button', { name: 'Download report PDF' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'All 22 reports (1 PDF)' })).toBeDisabled();
 });
+
+test('owner can review trusted order average and export orders from Reports, not Orders', async ({
+  page,
+}) => {
+  await mockReports(page);
+  await page.route('**/api/admin/session', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...session,
+        principal: {
+          ...session.principal,
+          permissions: ['reports.view', 'settings.manage', 'orders.view', 'finance.view'],
+        },
+      }),
+    }),
+  );
+  await page.route('**/api/admin/orders**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        shopId,
+        orderCount: 2,
+        activeOrderCount: 0,
+        netSalesMinor: 24000,
+        averageOrderMinor: 12000,
+        denominatorPaidOrderCount: 2,
+      }),
+    }),
+  );
+  await page.goto('/reports');
+  await page.getByText('Order figures and CSV export', { exact: true }).click();
+  await expect(page.getByText('EGP 120.00', { exact: true })).toBeVisible();
+  const csv = page.getByRole('link', { name: 'Download orders CSV' });
+  await expect(csv).toHaveAttribute('href', /view=export/);
+  await expect(csv).toHaveAttribute('href', /shopId=/);
+});

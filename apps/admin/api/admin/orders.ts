@@ -526,6 +526,34 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
       const rows = await client.select<OrderRow[]>('orders', query);
       const visible = rows.slice(0, limit);
       const next = rows.length > limit ? (visible.at(-1) ?? null) : null;
+      const paymentLabels = new Map<string, Set<string>>();
+      const visibleIds = new Set(
+        visible.filter((row) => row.shop_id === input.shopId).map((row) => row.id),
+      );
+      if (visibleIds.size) {
+        const payments = await client.select<
+          Array<{ order_id: string; shop_id: string; payment_method_label_snapshot: string }>
+        >(
+          'payments',
+          new URLSearchParams({
+            select: 'order_id,shop_id,payment_method_label_snapshot',
+            shop_id: `eq.${input.shopId}`,
+            order_id: `in.(${[...visibleIds].join(',')})`,
+            order: 'order_id.asc,part_index.asc',
+          }),
+        );
+        for (const payment of payments) {
+          if (
+            payment.shop_id !== input.shopId ||
+            !visibleIds.has(payment.order_id) ||
+            !payment.payment_method_label_snapshot?.trim()
+          )
+            continue;
+          const labels = paymentLabels.get(payment.order_id) ?? new Set<string>();
+          labels.add(payment.payment_method_label_snapshot);
+          paymentLabels.set(payment.order_id, labels);
+        }
+      }
       return {
         shopId: input.shopId,
         rows: visible.map((row) => ({
@@ -547,6 +575,7 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
           customerName: row.customer_name_snapshot,
           normalizedPhone: row.normalized_phone_snapshot,
           orderTypeLabel: row.order_type_label_snapshot,
+          paymentMethodLabels: [...(paymentLabels.get(row.id) ?? [])],
         })),
         nextCursor: next ? encodeCursor(next) : null,
       };

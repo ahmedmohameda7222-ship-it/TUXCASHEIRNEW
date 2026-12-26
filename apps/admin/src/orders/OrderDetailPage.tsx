@@ -126,46 +126,49 @@ export function OrderDetailPage({
         <strong className="admin-order-detail__total">{money(order.totalMinor)}</strong>
       </header>
 
-      <nav className="admin-order-detail__nav" aria-label="Order detail sections">
-        <a href="#order-detail-overview">Overview</a>
-        <a href="#order-detail-items">Items</a>
-        <a href="#order-detail-payments">Payments</a>
-        <a href="#order-detail-customer">Customer</a>
-        <a href="#order-detail-fulfillment">Fulfillment</a>
-        <a href="#order-detail-history">History</a>
-      </nav>
-
-      <dl
-        id="order-detail-overview"
-        className="admin-order-detail__facts"
-        aria-label="Order overview facts"
-      >
-        <div>
-          <dt>Total amount</dt>
-          <dd>{money(order.totalMinor)}</dd>
+      <details className="admin-order-detail__card admin-order-detail__actions">
+        <summary>Actions</summary>
+        <div className="admin-order-detail__print-action">
+          <button className="admin-secondary-button" type="button" onClick={() => window.print()}>
+            Print order summary
+          </button>
+          <small>
+            This prints the immutable Admin order summary, not a new numbered fiscal receipt.
+          </small>
         </div>
         <div>
-          <dt>Items</dt>
-          <dd>{order.items.reduce((total, item) => total + item.quantity, 0)}</dd>
+          {canCancelActive ? (
+            <button
+              className="admin-destructive-button"
+              type="button"
+              disabled={cancelling}
+              onClick={onCancel}
+            >
+              {cancelling ? 'Cancelling…' : 'Cancel order'}
+            </button>
+          ) : null}
+          {canRefundOrReturn ? (
+            <>
+              <button
+                className="admin-secondary-button"
+                type="button"
+                disabled={refunding || returning}
+                onClick={onRefund}
+              >
+                {refunding ? 'Refunding…' : 'Refund payment'}
+              </button>
+              <button
+                className="admin-destructive-button"
+                type="button"
+                disabled={refunding || returning}
+                onClick={onReturn}
+              >
+                {returning ? 'Returning…' : 'Return items'}
+              </button>
+            </>
+          ) : null}
         </div>
-        <div>
-          <dt>Source</dt>
-          <dd>{order.source === 'POS' ? 'In-store' : 'Online'}</dd>
-        </div>
-        <div>
-          <dt>Type</dt>
-          <dd>{order.fulfillment?.orderTypeLabel ?? 'Not recorded'}</dd>
-        </div>
-      </dl>
-
-      <div className="admin-order-detail__print-action">
-        <button className="admin-secondary-button" type="button" onClick={() => window.print()}>
-          Print order summary
-        </button>
-        <small>
-          This prints the immutable Admin order summary, not a new numbered fiscal receipt.
-        </small>
-      </div>
+      </details>
 
       <div className="admin-order-detail__grid">
         <section
@@ -197,7 +200,9 @@ export function OrderDetailPage({
               {order.fulfillment.deliveryZoneLabel ? (
                 <p>{order.fulfillment.deliveryZoneLabel}</p>
               ) : null}
-              <p>Delivery fee {money(order.fulfillment.finalDeliveryFeeMinor)}</p>
+              {order.fulfillment.behavior === 'DELIVERY' ? (
+                <p>Delivery fee {money(order.fulfillment.finalDeliveryFeeMinor)}</p>
+              ) : null}
             </>
           ) : (
             <p>No fulfillment details</p>
@@ -236,9 +241,9 @@ export function OrderDetailPage({
                       {beverage.label} · included in combo snapshot
                     </small>
                   ))}
-                  <small>Modifier extras per unit · {money(modifierUnitMinor)}</small>
-                  <small>Effective unit · {money(effectiveUnitMinor)}</small>
-                  <small>Quantity · {item.quantity}</small>
+                  {modifierUnitMinor !== 0 ? (
+                    <small>Unit incl. extras · {money(effectiveUnitMinor)}</small>
+                  ) : null}
                 </div>
                 <span>
                   <strong>{money(effectiveUnitMinor * item.quantity)}</strong>
@@ -250,6 +255,47 @@ export function OrderDetailPage({
         </div>
       </section>
 
+      <section className="admin-order-detail__card admin-order-totals" aria-label="Order totals">
+        <h3>Order totals</h3>
+        <dl className="admin-order-detail__facts">
+          <div>
+            <dt>Subtotal</dt>
+            <dd>
+              {order.itemsSubtotalMinor === undefined
+                ? 'Not available'
+                : money(order.itemsSubtotalMinor)}
+            </dd>
+          </div>
+          <div>
+            <dt>Discount</dt>
+            <dd>
+              {order.discountMinor === undefined ? 'Not available' : money(order.discountMinor)}
+            </dd>
+          </div>
+          {order.fulfillment?.behavior === 'DELIVERY' ? (
+            <div>
+              <dt>Delivery fee</dt>
+              <dd>{money(order.fulfillment.finalDeliveryFeeMinor)}</dd>
+            </div>
+          ) : null}
+          {(order.taxMinor ?? 0) > 0 ? (
+            <div>
+              <dt>Tax</dt>
+              <dd>{money(order.taxMinor!)}</dd>
+            </div>
+          ) : null}
+          {(order.serviceChargeMinor ?? 0) > 0 ? (
+            <div>
+              <dt>Service charge</dt>
+              <dd>{money(order.serviceChargeMinor!)}</dd>
+            </div>
+          ) : null}
+          <div>
+            <dt>Total</dt>
+            <dd>{money(order.totalMinor)}</dd>
+          </div>
+        </dl>
+      </section>
       <details
         className="admin-order-detail__card admin-order-detail__disclosure"
         aria-label="Order financial breakdown"
@@ -372,93 +418,94 @@ export function OrderDetailPage({
         )}
       </section>
 
-      <section className="admin-order-detail__card" aria-labelledby="admin-order-financial-title">
-        <h3 id="admin-order-financial-title">Financial corrections</h3>
-        {order.financialEvents.length === 0 ? (
-          <p>No refunds or returns</p>
-        ) : (
-          <ol className="admin-order-detail__list">
-            {order.financialEvents.map((event) => (
-              <li className="admin-order-detail__row" key={event.id}>
-                <span>
-                  <strong>{event.kind === 'REFUND' ? 'Refund' : 'Return'}</strong>
-                  <small>
-                    {friendly(event.state)} · {event.reason.label}
-                  </small>
-                  {event.note ? <small>{event.note}</small> : null}
-                  {event.kind === 'RETURN' && event.returnItems?.length ? (
-                    <ul>
-                      {event.returnItems.map((line) => (
-                        <li key={line.orderItemId}>
-                          <small>
-                            Returned {line.quantity} × {line.productName}
-                          </small>
-                          <small>Return valuation: {money(line.valuationMinor)}</small>
-                          <small>Order-item reference: {line.orderItemId}</small>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  <small>
-                    Requested:{' '}
-                    {new Intl.DateTimeFormat('en-EG', {
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                      timeZone: 'Africa/Cairo',
-                    }).format(new Date(event.createdAt))}
-                  </small>
-                  {event.requestedByEmployeeId ? (
-                    <small>Requester: {event.requestedByEmployeeId}</small>
-                  ) : null}
-                  {event.approvedByEmployeeId ? (
-                    <small>Approver: {event.approvedByEmployeeId}</small>
-                  ) : null}
-                  {event.decidedAt ? (
+      {order.financialEvents.length > 0 ? (
+        <section className="admin-order-detail__card" aria-labelledby="admin-order-financial-title">
+          <h3 id="admin-order-financial-title">Financial corrections</h3>
+          {order.financialEvents.length === 0 ? (
+            <p>No refunds or returns</p>
+          ) : (
+            <ol className="admin-order-detail__list">
+              {order.financialEvents.map((event) => (
+                <li className="admin-order-detail__row" key={event.id}>
+                  <span>
+                    <strong>{event.kind === 'REFUND' ? 'Refund' : 'Return'}</strong>
                     <small>
-                      Decision:{' '}
+                      {friendly(event.state)} · {event.reason.label}
+                    </small>
+                    {event.note ? <small>{event.note}</small> : null}
+                    {event.kind === 'RETURN' && event.returnItems?.length ? (
+                      <ul>
+                        {event.returnItems.map((line) => (
+                          <li key={line.orderItemId}>
+                            <small>
+                              Returned {line.quantity} × {line.productName}
+                            </small>
+                            <small>Return valuation: {money(line.valuationMinor)}</small>
+                            <small>Order-item reference: {line.orderItemId}</small>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    <small>
+                      Requested:{' '}
                       {new Intl.DateTimeFormat('en-EG', {
                         dateStyle: 'medium',
                         timeStyle: 'short',
                         timeZone: 'Africa/Cairo',
-                      }).format(new Date(event.decidedAt))}
+                      }).format(new Date(event.createdAt))}
                     </small>
-                  ) : null}
-                  {event.executedAt ? (
+                    {event.requestedByEmployeeId ? (
+                      <small>Requester: {event.requestedByEmployeeId}</small>
+                    ) : null}
+                    {event.approvedByEmployeeId ? (
+                      <small>Approver: {event.approvedByEmployeeId}</small>
+                    ) : null}
+                    {event.decidedAt ? (
+                      <small>
+                        Decision:{' '}
+                        {new Intl.DateTimeFormat('en-EG', {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                          timeZone: 'Africa/Cairo',
+                        }).format(new Date(event.decidedAt))}
+                      </small>
+                    ) : null}
+                    {event.executedAt ? (
+                      <small>
+                        Execution:{' '}
+                        {new Intl.DateTimeFormat('en-EG', {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                          timeZone: 'Africa/Cairo',
+                        }).format(new Date(event.executedAt))}
+                      </small>
+                    ) : null}
+                    {event.decisionReason ? (
+                      <small>Decision reason: {event.decisionReason}</small>
+                    ) : null}
+                    {event.approvalRequestId ? (
+                      <>
+                        <small>Approval reference: {event.approvalRequestId}</small>
+                        {canReviewApprovals ? (
+                          <a href={`/approvals/${event.approvalRequestId}`}>Review approval</a>
+                        ) : null}
+                      </>
+                    ) : null}
                     <small>
-                      Execution:{' '}
-                      {new Intl.DateTimeFormat('en-EG', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                        timeZone: 'Africa/Cairo',
-                      }).format(new Date(event.executedAt))}
+                      {event.kind === 'RETURN'
+                        ? 'Return valuation; no payment refund implied'
+                        : 'Refund record; external payout not confirmed'}
                     </small>
-                  ) : null}
-                  {event.decisionReason ? (
-                    <small>Decision reason: {event.decisionReason}</small>
-                  ) : null}
-                  {event.approvalRequestId ? (
-                    <>
-                      <small>Approval reference: {event.approvalRequestId}</small>
-                      {canReviewApprovals ? (
-                        <a href={`/approvals/${event.approvalRequestId}`}>Review approval</a>
-                      ) : null}
-                    </>
-                  ) : null}
-                  <small>
-                    {event.kind === 'RETURN'
-                      ? 'Return valuation; no payment refund implied'
-                      : 'Refund record; external payout not confirmed'}
-                  </small>
-                </span>
-                <strong>{money(event.amountMinor)}</strong>
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
-
-      <section className="admin-order-detail__card" aria-labelledby="admin-order-inventory-title">
-        <h3 id="admin-order-inventory-title">Inventory effect</h3>
+                  </span>
+                  <strong>{money(event.amountMinor)}</strong>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      ) : null}
+      <details className="admin-order-detail__card admin-order-detail__disclosure">
+        <summary>Inventory effect</summary>
         {order.inventoryMovements.length === 0 ? (
           <p>No inventory movements</p>
         ) : (
@@ -477,7 +524,7 @@ export function OrderDetailPage({
             ))}
           </ul>
         )}
-      </section>
+      </details>
 
       <details className="admin-order-detail__card admin-order-detail__disclosure">
         <summary>Full order identity and references</summary>
@@ -583,45 +630,6 @@ export function OrderDetailPage({
             authorized refund workflow when eligible. Nonrefundable payment methods require an
             explicit finance resolution. A ledger adjustment does not confirm an external refund.
           </p>
-        </section>
-      ) : null}
-
-      {canCancelActive || canRefundOrReturn ? (
-        <section
-          className="admin-order-detail__card admin-order-detail__actions"
-          aria-labelledby="admin-order-actions-title"
-        >
-          <h3 id="admin-order-actions-title">Sensitive actions</h3>
-          {canCancelActive ? (
-            <button
-              className="admin-destructive-button"
-              type="button"
-              disabled={cancelling}
-              onClick={onCancel}
-            >
-              {cancelling ? 'Cancelling…' : 'Cancel order'}
-            </button>
-          ) : null}
-          {canRefundOrReturn ? (
-            <>
-              <button
-                className="admin-secondary-button"
-                type="button"
-                disabled={refunding || returning}
-                onClick={onRefund}
-              >
-                {refunding ? 'Refunding…' : 'Refund payment'}
-              </button>
-              <button
-                className="admin-destructive-button"
-                type="button"
-                disabled={refunding || returning}
-                onClick={onReturn}
-              >
-                {returning ? 'Returning…' : 'Return items'}
-              </button>
-            </>
-          ) : null}
         </section>
       ) : null}
     </article>

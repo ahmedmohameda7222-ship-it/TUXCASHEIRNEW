@@ -63,7 +63,11 @@ export function useFinance(
     queryFn: () =>
       adminFetch<{ accountId: string; movements: FinanceAccountActivity[] }>(
         `/api/admin/finance?shopId=${encodeURIComponent(shopId!)}&view=account-history&accountId=${encodeURIComponent(accountId!)}${movementId ? `&movementId=${encodeURIComponent(movementId)}` : ''}`,
-      ).then((response) => response.movements),
+      ).then((response) => {
+        if (response.accountId !== accountId || !Array.isArray(response.movements))
+          throw new Error('finance_account_history_scope_mismatch');
+        return response.movements;
+      }),
   });
 
   const command = useMutation({
