@@ -2,6 +2,7 @@ import type { AdminOrderDetail, AdminReasonCodeConfiguration } from '@tux/admin-
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
 import { AdminDialog } from '../components/overlay/AdminDialog';
+import { parseEgpMinor } from '../finance/money';
 
 export type RefundDraft = {
   paymentId: string;
@@ -87,9 +88,13 @@ export function RefundReturnPage({
     [order.payments],
   );
   const [paymentId, setPaymentId] = useState(refundablePayments[0]?.id ?? '');
-  const [amountMinor, setAmountMinor] = useState(
-    String(refundablePayments[0]?.remainingRefundableMinor ?? ''),
-  );
+  const [amount, setAmount] = useState('');
+  let amountMinor: number | null = null;
+  try {
+    amountMinor = parseEgpMinor(amount);
+  } catch {
+    /* empty or invalid stays unsaved */
+  }
   const [note, setNote] = useState('');
   const [pin, setPin] = useState('');
   const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
@@ -104,16 +109,10 @@ export function RefundReturnPage({
     if (!selected) {
       const next = refundablePayments[0];
       setPaymentId(next?.id ?? '');
-      setAmountMinor(String(next?.remainingRefundableMinor ?? ''));
+      setAmount('');
       return;
     }
-    const maximum = selected.remainingRefundableMinor ?? 0;
-    setAmountMinor((current) => {
-      const amount = Number(current);
-      return String(
-        Number.isSafeInteger(amount) && amount > 0 && amount <= maximum ? amount : maximum,
-      );
-    });
+    // Preserve the typed amount when the refundable balance changes; validation blocks excess.
   }, [refundablePayments, paymentId]);
 
   const returnSelection = useMemo(
@@ -133,12 +132,13 @@ export function RefundReturnPage({
 
   async function submitRefund(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsedAmount = Number(amountMinor);
+    const parsedAmount = amountMinor;
     const payment = refundablePayments.find((candidate) => candidate.id === paymentId);
     if (
       !payment ||
       !reasonCodeId ||
       !pin ||
+      parsedAmount === null ||
       !Number.isSafeInteger(parsedAmount) ||
       parsedAmount <= 0 ||
       parsedAmount > (payment.remainingRefundableMinor ?? 0)
@@ -223,10 +223,7 @@ export function RefundReturnPage({
               disabled={refunding || returning}
               onChange={(event) => {
                 setPaymentId(event.target.value);
-                const payment = refundablePayments.find(
-                  (candidate) => candidate.id === event.target.value,
-                );
-                if (payment) setAmountMinor(String(payment.remainingRefundableMinor));
+                setAmount('');
               }}
             >
               {refundablePayments.map((payment) => (
@@ -262,11 +259,11 @@ export function RefundReturnPage({
                   ?.remainingRefundableMinor ?? 0) / 100
               }
               step={0.01}
-              value={Number(amountMinor) / 100 || ''}
+              value={amount}
+              placeholder="0.00"
+              inputMode="decimal"
               disabled={refunding || returning || !paymentId}
-              onChange={(event) =>
-                setAmountMinor(String(Math.round(Number(event.target.value) * 100)))
-              }
+              onChange={(event) => setAmount(event.target.value)}
             />
           </label>
           <button
@@ -278,9 +275,10 @@ export function RefundReturnPage({
               !reasonCodeId ||
               !paymentId ||
               !pin ||
-              !Number.isSafeInteger(Number(amountMinor)) ||
-              Number(amountMinor) <= 0 ||
-              Number(amountMinor) >
+              amountMinor === null ||
+              !Number.isSafeInteger(amountMinor) ||
+              amountMinor <= 0 ||
+              amountMinor >
                 (refundablePayments.find((payment) => payment.id === paymentId)
                   ?.remainingRefundableMinor ?? 0)
             }
@@ -308,7 +306,8 @@ export function RefundReturnPage({
                 min={0}
                 max={item.remainingReturnableQuantity ?? 0}
                 step={1}
-                value={returnQuantities[item.id] ?? '0'}
+                value={returnQuantities[item.id] ?? ''}
+                placeholder="0"
                 disabled={refunding || returning || (item.remainingReturnableQuantity ?? 0) <= 0}
                 onChange={(event) =>
                   setReturnQuantities((current) => ({ ...current, [item.id]: event.target.value }))

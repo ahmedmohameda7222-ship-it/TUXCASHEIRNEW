@@ -44,6 +44,7 @@ function CountQuantityInput({
           aria-label={`Actual count for ${item.name}`}
           inputMode="decimal"
           value={value}
+          placeholder="Enter count"
           onChange={(event) => {
             const raw = event.currentTarget.value;
             const parsed = parseStocktakeMicros(raw);

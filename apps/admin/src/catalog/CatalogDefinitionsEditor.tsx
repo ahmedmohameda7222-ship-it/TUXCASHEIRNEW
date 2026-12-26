@@ -156,6 +156,7 @@ export function CatalogDefinitionsEditor({
               <span>Price (EGP)</span>
               <input
                 value={price}
+                placeholder="0.00"
                 inputMode="decimal"
                 onChange={(e) => setPrice(e.currentTarget.value)}
                 required

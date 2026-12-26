@@ -250,7 +250,12 @@ export function RecurringExpenses({
           </label>
           <label>
             Amount (EGP){' '}
-            <input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} />
+            <input
+              value={amount}
+              placeholder="0.00"
+              inputMode="decimal"
+              onChange={(e) => setAmount(e.target.value)}
+            />
           </label>
           <label>
             Cadence

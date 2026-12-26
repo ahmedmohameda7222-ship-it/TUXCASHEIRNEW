@@ -32,9 +32,9 @@ type CrmSection = 'customers' | 'settings';
 
 const EMPTY_PROGRAM_DRAFT = {
   enabled: true,
-  earnPointsPer100Minor: '1',
-  pointValueEgp: '0.10',
-  minimumRedemptionPoints: '50',
+  earnPointsPer100Minor: '',
+  pointValueEgp: '',
+  minimumRedemptionPoints: '',
   pointExpiryDays: '',
 };
 
@@ -500,6 +500,8 @@ export function CustomersPage() {
                         <input
                           inputMode="numeric"
                           value={programDraft.earnPointsPer100Minor}
+                          placeholder="e.g. 1"
+                          required
                           onChange={(event) =>
                             editProgramDraft((current) => ({
                               ...current,
@@ -513,6 +515,8 @@ export function CustomersPage() {
                         <input
                           inputMode="decimal"
                           value={programDraft.pointValueEgp}
+                          placeholder="e.g. 0.10"
+                          required
                           onChange={(event) =>
                             editProgramDraft((current) => ({
                               ...current,
@@ -527,6 +531,8 @@ export function CustomersPage() {
                         <input
                           inputMode="numeric"
                           value={programDraft.minimumRedemptionPoints}
+                          placeholder="e.g. 50"
+                          required
                           onChange={(event) =>
                             editProgramDraft((current) => ({
                               ...current,
@@ -543,6 +549,7 @@ export function CustomersPage() {
                         <input
                           inputMode="numeric"
                           value={programDraft.pointExpiryDays}
+                          placeholder="No expiry"
                           onChange={(event) =>
                             editProgramDraft((current) => ({
                               ...current,

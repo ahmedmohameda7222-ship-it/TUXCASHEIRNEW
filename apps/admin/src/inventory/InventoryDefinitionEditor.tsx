@@ -446,6 +446,7 @@ export function InventoryDefinitionEditor({
                   required
                   inputMode="decimal"
                   value={conversion.baseQuantity}
+                  placeholder="Quantity"
                   disabled={pending}
                   onChange={(event) => {
                     const baseQuantity = event.currentTarget.value;

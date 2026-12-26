@@ -38,7 +38,7 @@ export function SchedulePage({
 }) {
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
-  const [breakMinutes, setBreakMinutes] = useState('0');
+  const [breakMinutes, setBreakMinutes] = useState('');
   const [targetWeekStart, setTargetWeekStart] = useState('');
   const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
   const [shiftOpen, setShiftOpen] = useState(false);
@@ -105,7 +105,7 @@ export function SchedulePage({
               setEditingShiftId(null);
               setStartsAt('');
               setEndsAt('');
-              setBreakMinutes('0');
+              setBreakMinutes('');
               setShiftError(null);
               setShiftOpen(true);
             }}
@@ -144,6 +144,7 @@ export function SchedulePage({
               <input
                 inputMode="numeric"
                 value={breakMinutes}
+                placeholder="0 (no break)"
                 onChange={(event) => setBreakMinutes(event.target.value)}
               />
             </label>

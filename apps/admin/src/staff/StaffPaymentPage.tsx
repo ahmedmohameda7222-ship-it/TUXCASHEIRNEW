@@ -98,6 +98,7 @@ export function StaffPaymentPage({
             <input
               inputMode="decimal"
               value={expected}
+              placeholder="0.00"
               onChange={(event) => setExpected(event.target.value)}
             />
           </label>
@@ -106,6 +107,7 @@ export function StaffPaymentPage({
             <input
               inputMode="decimal"
               value={paid}
+              placeholder="0.00"
               onChange={(event) => setPaid(event.target.value)}
             />
           </label>

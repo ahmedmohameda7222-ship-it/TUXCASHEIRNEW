@@ -333,6 +333,7 @@ export function PurchasesWorkspace({
                     required
                     inputMode="decimal"
                     value={line.quantity}
+                    placeholder="Quantity"
                     onChange={(e) => edit(line.id, { quantity: e.target.value })}
                   />
                 </label>
@@ -343,6 +344,7 @@ export function PurchasesWorkspace({
                     required
                     inputMode="decimal"
                     value={line.price}
+                    placeholder="0.00"
                     onChange={(e) => edit(line.id, { price: e.target.value })}
                   />
                 </label>

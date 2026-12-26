@@ -319,6 +319,7 @@ export function DirectPurchaseDetail({
                 <input
                   inputMode="decimal"
                   value={amount}
+                  placeholder="0.00"
                   disabled={pending}
                   onChange={(event) => setAmount(event.currentTarget.value)}
                 />

@@ -30,14 +30,14 @@ export function ZoneEditor({
   // rebase unsaved edits onto a different server version.
   const [original] = useState(zone);
   const [name, setName] = useState(original?.name ?? '');
-  const [fee, setFee] = useState(formatZoneFee(original?.feeMinor ?? 0));
+  const [fee, setFee] = useState(original ? formatZoneFee(original.feeMinor) : '');
   const [active, setActive] = useState(original?.active ?? true);
   const [validation, setValidation] = useState(false);
   const draft = zonePayload(original, name, fee, active);
   function updateDirty(nextName: string, nextFee: string, nextActive: boolean) {
     onDirty(
       nextName !== (original?.name ?? '') ||
-        nextFee !== formatZoneFee(original?.feeMinor ?? 0) ||
+        nextFee !== (original ? formatZoneFee(original.feeMinor) : '') ||
         nextActive !== (original?.active ?? true),
     );
   }
@@ -74,6 +74,7 @@ export function ZoneEditor({
           <input
             inputMode="decimal"
             value={fee}
+            placeholder="0.00"
             onChange={(e) => {
               setFee(e.target.value);
               updateDirty(name, e.target.value, active);

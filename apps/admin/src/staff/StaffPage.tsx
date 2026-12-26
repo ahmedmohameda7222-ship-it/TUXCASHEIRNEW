@@ -80,7 +80,7 @@ function validateInitialShift(
   const endsAt = businessLocalDateTimeToIso(ends);
   const minutes = Number(breaks);
   if (
-    !/^\d+$/.test(breaks) ||
+    (breaks.trim() !== '' && !/^\d+$/.test(breaks)) ||
     !Number.isSafeInteger(minutes) ||
     Date.parse(endsAt) <= Date.parse(startsAt) ||
     minutes >= (Date.parse(endsAt) - Date.parse(startsAt)) / 60000
@@ -132,7 +132,7 @@ export function StaffPage() {
   const [newEmployeeEffectiveFrom, setNewEmployeeEffectiveFrom] = useState('');
   const [initialShiftStartsAt, setInitialShiftStartsAt] = useState('');
   const [initialShiftEndsAt, setInitialShiftEndsAt] = useState('');
-  const [initialShiftBreakMinutes, setInitialShiftBreakMinutes] = useState('0');
+  const [initialShiftBreakMinutes, setInitialShiftBreakMinutes] = useState('');
   const [initialShiftCreated, setInitialShiftCreated] = useState(false);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -410,7 +410,7 @@ export function StaffPage() {
       setNewEmployeeEffectiveFrom('');
       setInitialShiftStartsAt('');
       setInitialShiftEndsAt('');
-      setInitialShiftBreakMinutes('0');
+      setInitialShiftBreakMinutes('');
       setInitialShiftCreated(false);
       // Clear the incomplete-onboarding marker only after every trusted setup
       // command succeeds. Back navigation must not resurrect a completed draft.
@@ -497,7 +497,7 @@ export function StaffPage() {
                 setNewEmployeeEffectiveFrom('');
                 setInitialShiftStartsAt('');
                 setInitialShiftEndsAt('');
-                setInitialShiftBreakMinutes('0');
+                setInitialShiftBreakMinutes('');
                 setInitialShiftCreated(false);
                 setEmployeePinApplied(false);
                 setSetupAdminPin('');
@@ -522,7 +522,7 @@ export function StaffPage() {
               setAssignedShopIds([]);
               setInitialShiftStartsAt('');
               setInitialShiftEndsAt('');
-              setInitialShiftBreakMinutes('0');
+              setInitialShiftBreakMinutes('');
               setInitialShiftCreated(false);
               setOnboardingError(null);
               setCreateOpen(true);
@@ -847,6 +847,7 @@ export function StaffPage() {
                   <input
                     inputMode="decimal"
                     value={newEmployeeRate}
+                    placeholder="0.00"
                     disabled={Boolean(createdEmployeeId && compensationConfigured)}
                     onChange={(event) => setNewEmployeeRate(event.target.value)}
                   />
@@ -888,6 +889,7 @@ export function StaffPage() {
                       min="0"
                       step="1"
                       value={initialShiftBreakMinutes}
+                      placeholder="0"
                       disabled={Boolean(createdEmployeeId && initialShiftCreated)}
                       onChange={(event) => setInitialShiftBreakMinutes(event.currentTarget.value)}
                     />

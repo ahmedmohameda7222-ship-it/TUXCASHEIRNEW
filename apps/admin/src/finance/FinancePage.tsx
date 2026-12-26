@@ -242,7 +242,7 @@ export function FinancePage() {
   const [accountName, setAccountName] = useState('');
   const [accountType, setAccountType] = useState<FinanceAccountType>('CASH');
   const [accountScope, setAccountScope] = useState<'SHOP' | 'BUSINESS'>('SHOP');
-  const [openingEgp, setOpeningEgp] = useState('0.00');
+  const [openingEgp, setOpeningEgp] = useState('');
   const [methodId, setMethodId] = useState('');
   const [mappedAccountId, setMappedAccountId] = useState('unmapped');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -250,7 +250,7 @@ export function FinancePage() {
   function submitAccount() {
     if (!shopId) return;
     try {
-      const openingBalanceMinor = parseEgpMinor(openingEgp);
+      const openingBalanceMinor = parseEgpMinor(openingEgp.trim() || '0');
       if (!accountName.trim()) throw new Error('Account name is required.');
       setValidationError(null);
       finance.command.mutate(
@@ -266,7 +266,7 @@ export function FinancePage() {
           onSuccess: () => {
             setAccountFormOpen(false);
             setAccountName('');
-            setOpeningEgp('0.00');
+            setOpeningEgp('');
           },
         },
       );
@@ -553,6 +553,7 @@ export function FinancePage() {
             <input
               inputMode="decimal"
               value={openingEgp}
+              placeholder="0.00"
               onChange={(event) => setOpeningEgp(event.target.value)}
               aria-describedby="opening-balance-help"
             />

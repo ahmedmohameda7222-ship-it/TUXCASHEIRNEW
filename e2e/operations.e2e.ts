@@ -1212,7 +1212,8 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   let cart = currentOrderCart(page, testInfo);
 
   await cart.locator('.adjustment-disclosure').filter({ hasText: 'Discount' }).click();
-  await cart.getByRole('textbox', { name: 'Discount' }).fill('39');
+  await expect(cart.getByRole('textbox', { name: 'Discount' })).toHaveValue('');
+  await cart.getByRole('textbox', { name: 'Discount' }).pressSequentially('39');
   await cart.getByRole('textbox', { name: 'Discount' }).blur();
   await expect(cart.locator('.grand-total')).toContainText('121.00');
 
@@ -1239,7 +1240,8 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   cart = currentOrderCart(page, testInfo);
 
   await cart.getByRole('button', { name: 'Split payment' }).click();
-  await cart.getByLabel('Amount A').fill('320');
+  await expect(cart.getByLabel('Amount A')).toHaveValue('');
+  await cart.getByLabel('Amount A').pressSequentially('320');
   await cart.getByLabel('Amount A').blur();
   await expect(cart.locator('.split-remainder')).toContainText('80.00');
   await expect(cart.getByLabel('Cash received A')).toHaveCount(0);
@@ -2882,8 +2884,10 @@ test('Purchases records fully paid multi-line purchases and retries an uncertain
   await page.getByRole('button', { name: 'Purchases', exact: true }).click();
   await page.getByLabel('Item 1', { exact: true }).selectOption(itemOne);
   await page.getByLabel('Unit 1', { exact: true }).selectOption('kg');
-  await page.getByLabel('Quantity 1', { exact: true }).fill('2');
-  await page.getByLabel('Price per unit 1 (EGP)', { exact: true }).fill('50');
+  await expect(page.getByLabel('Quantity 1', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('Price per unit 1 (EGP)', { exact: true })).toHaveValue('');
+  await page.getByLabel('Quantity 1', { exact: true }).pressSequentially('2');
+  await page.getByLabel('Price per unit 1 (EGP)', { exact: true }).pressSequentially('50');
   await page.getByRole('button', { name: 'Add item' }).click();
   await page.getByLabel('Item 2', { exact: true }).selectOption(itemTwo);
   await page.getByLabel('Unit 2', { exact: true }).selectOption('dozen');

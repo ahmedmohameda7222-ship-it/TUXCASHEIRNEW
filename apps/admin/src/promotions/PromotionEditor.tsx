@@ -75,7 +75,7 @@ export function PromotionEditor({
   const [discount, setDiscount] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [freeProductId, setFreeProductId] = useState('');
-  const [minimumOrderEgp, setMinimumOrderEgp] = useState('0');
+  const [minimumOrderEgp, setMinimumOrderEgp] = useState('');
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
   const [channel, setChannel] = useState<AdminPromotionChannel>('BOTH');
@@ -101,7 +101,7 @@ export function PromotionEditor({
           : '',
     );
     setFreeProductId(promotion?.freeProductId ?? '');
-    setMinimumOrderEgp(formatMinor(promotion?.minimumOrderMinor ?? 0));
+    setMinimumOrderEgp(promotion ? formatMinor(promotion.minimumOrderMinor ?? 0) : '');
     setStartsAt(dateTimeInput(promotion?.startsAt));
     setEndsAt(dateTimeInput(promotion?.endsAt));
     setChannel(promotion?.channel ?? 'BOTH');
@@ -209,6 +209,7 @@ export function PromotionEditor({
               min="0"
               step={kind === 'PERCENT' ? '0.01' : '0.01'}
               value={discount}
+              placeholder="0.00"
               onChange={(event) => setDiscount(event.target.value)}
               required
             />
@@ -222,6 +223,7 @@ export function PromotionEditor({
             min="0"
             step="0.01"
             value={minimumOrderEgp}
+            placeholder="0.00 (no minimum)"
             onChange={(event) => setMinimumOrderEgp(event.target.value)}
           />
         </label>
@@ -328,6 +330,7 @@ export function PromotionEditor({
             min="1"
             step="1"
             value={totalUsageLimit}
+            placeholder="No limit"
             onChange={(event) => setTotalUsageLimit(event.target.value)}
           />
         </label>
@@ -338,6 +341,7 @@ export function PromotionEditor({
             min="1"
             step="1"
             value={perCustomerUsageLimit}
+            placeholder="No limit"
             onChange={(event) => setPerCustomerUsageLimit(event.target.value)}
           />
         </label>

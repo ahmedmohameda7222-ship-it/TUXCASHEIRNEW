@@ -42,7 +42,7 @@ export function SavedViews({
   const [showTarget, setShowTarget] = useState(false);
   const [name, setName] = useState('');
   const [targetMetric, setTargetMetric] = useState<ReportTargetRow['metric']>('NET_SALES');
-  const [targetAmount, setTargetAmount] = useState('0.00');
+  const [targetAmount, setTargetAmount] = useState('');
   const [targetStart, setTargetStart] = useState(filters.fromDate);
   const [targetEnd, setTargetEnd] = useState(filters.toDate);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -104,6 +104,7 @@ export function SavedViews({
       if (!validReportTargetPeriod(targetStart, targetEnd)) {
         throw new Error('Select a valid target From/To period in ascending order.');
       }
+      if (!targetAmount.trim()) throw new Error('Enter a target value.');
       const targetValue =
         targetMetric === 'NET_SALES' || targetMetric === 'WASTE'
           ? parseEgpMinor(targetAmount)
@@ -285,6 +286,7 @@ export function SavedViews({
             <input
               inputMode="decimal"
               value={targetAmount}
+              placeholder="Enter target"
               onChange={(e) => setTargetAmount(e.target.value)}
             />
           </label>

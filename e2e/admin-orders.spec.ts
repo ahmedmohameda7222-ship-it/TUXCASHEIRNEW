@@ -671,6 +671,9 @@ test('DONE refund and return preserve reason snapshots and pending approval stat
   await page.getByRole('button', { name: 'Refund payment' }).click();
   await page.getByLabel('Reason').selectOption(refundReasonId);
   await page.getByLabel('Admin PIN').fill('1234');
+  await expect(page.getByLabel('Refund amount (EGP)')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Submit refund' })).toBeDisabled();
+  await page.getByLabel('Refund amount (EGP)').pressSequentially('125');
   await page.getByRole('button', { name: 'Submit refund' }).click();
 
   await expect.poll(() => fixture.done.financialEvents.length).toBe(1);
