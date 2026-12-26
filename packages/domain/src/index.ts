@@ -79,7 +79,7 @@ export {
   type ManualExpenseRecord,
   type ManualExpenseValues,
 } from './expense.js';
-export { parseEntityId } from './ids.js';
+export { parseEntityId, parseStoredCatalogId } from './ids.js';
 export type * from './ids.js';
 export type { JsonPrimitive, JsonValue } from './json.js';
 export type * from './models.js';

@@ -94,3 +94,15 @@ describe('Staff profile', () => {
     expect(html).not.toContain('second-person');
   });
 });
+
+describe('Pending worker activation', () => {
+  it('does not show Ready for a saved PIN with no Operations worker', () => {
+    const html = render({ pinConfigured: true });
+    expect(html).toContain('Operations access not enabled.');
+    expect(html).toContain('Enable Operations access');
+    expect(html).not.toContain('>Ready<');
+    expect(render({ pinConfigured: true }, 'profile', false)).not.toContain(
+      'Enable Operations access',
+    );
+  });
+});

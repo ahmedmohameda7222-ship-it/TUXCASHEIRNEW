@@ -57,3 +57,14 @@ export function parseEntityId<Id extends EntityId>(value: string): Id {
 
   return value as unknown as Id;
 }
+
+/** Historical inventory and modifier keys were imported as opaque PostgreSQL UUIDs.
+ * These are existing data identities, not new authentication or command identifiers.
+ */
+const STORED_CATALOG_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function parseStoredCatalogId<Id extends ModifierId | InventoryItemId>(value: string): Id {
+  if (!STORED_CATALOG_ID_PATTERN.test(value) || value === '00000000-0000-0000-0000-000000000000') {
+    throw new DomainInvariantError(`Invalid stored catalog identifier: ${value}`);
+  }
+  return value as unknown as Id;
+}

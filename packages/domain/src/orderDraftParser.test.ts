@@ -108,3 +108,27 @@ describe('parseOrderDraft', () => {
     expect(() => parseOrderDraft({ shopId: validDraft.shopId })).toThrow(InvalidOrderDraftError);
   });
 });
+
+it('retains a historical modifier ID without relaxing shop or checkout identity validation', () => {
+  const modifierId = 'a0010000-0000-3000-1000-000000000001';
+  const draft = {
+    ...validDraft,
+    lines: [
+      { ...validDraft.lines[0], modifiers: [{ ...validDraft.lines[0].modifiers[0], modifierId }] },
+    ],
+  };
+  expect(parseOrderDraft(draft).lines[0]?.modifiers[0]?.modifierId).toBe(modifierId);
+  expect(() => parseOrderDraft({ ...draft, shopId: modifierId })).toThrow();
+  expect(() => parseOrderDraft({ ...draft, checkoutIntentKey: modifierId })).toThrow();
+  expect(() =>
+    parseOrderDraft({
+      ...draft,
+      lines: [
+        {
+          ...draft.lines[0],
+          modifiers: [{ ...draft.lines[0]!.modifiers[0], modifierId: 'invalid' }],
+        },
+      ],
+    }),
+  ).toThrow();
+});
