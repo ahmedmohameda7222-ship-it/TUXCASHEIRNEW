@@ -27,10 +27,6 @@
       "dest": "/api/admin/settings?__adminResource=payment-zone-rules"
     },
     {
-      "src": "/api/admin/approval-rules",
-      "dest": "/api/admin/approvals?__adminResource=approval-rules"
-    },
-    {
       "src": "/api/admin/customers",
       "dest": "/api/admin/orders?__adminResource=customers"
     },
@@ -51,20 +47,16 @@
       "dest": "/api/admin/orders?__adminResource=reports"
     },
     {
-      "src": "/api/admin/alerts",
-      "dest": "/api/admin/orders?__adminResource=alerts"
-    },
-    {
-      "src": "/api/admin/operations-health",
-      "dest": "/api/admin/orders?__adminResource=operations-health"
-    },
-    {
       "src": "/api/admin/whatsapp",
       "dest": "/api/admin/orders?__adminResource=whatsapp"
     },
     {
       "src": "/api/admin/catalog-image",
       "dest": "/api/admin/catalog?__adminResource=catalog-image"
+    },
+    {
+      "src": "/api/admin/(.*)",
+      "status": 404
     },
     {
       "src": "/(.*)",

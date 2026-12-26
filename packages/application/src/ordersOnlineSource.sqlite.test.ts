@@ -260,6 +260,35 @@ describe('OperationsOrdersService placement origin', () => {
     await closeFixture(test);
   });
 
+  it('rejects POS checkout based on an older menu version without committing or losing the draft', async () => {
+    const test = await fixture();
+    const requested = draft('c1234567-aaaa-4aaa-8aaa-123456789012');
+    try {
+      await test.database.transaction((tx) =>
+        tx.configuration.put(configuration('BOTH', undefined, 2)),
+      );
+      const stale = await test.service.placeOrder(requested, {
+        source: 'POS',
+        expectedConfigurationVersion: 1,
+      });
+      expect(stale).toMatchObject({
+        ok: false,
+        error: { code: 'CONFLICT_ERROR', currentConfigurationVersion: 2 },
+      });
+      const existing = await test.database.transaction((tx) =>
+        tx.orders.getByIdempotencyKey(SHOP_ID, requested.checkoutIntentKey),
+      );
+      expect(existing).toBeNull();
+      const verified = await test.service.placeOrder(requested, {
+        source: 'POS',
+        expectedConfigurationVersion: 2,
+      });
+      expect(verified.ok).toBe(true);
+    } finally {
+      await closeFixture(test);
+    }
+  });
+
   it('uses the worker-confirmed reserved remote identity only for explicit ONLINE placement', async () => {
     const test = await fixture();
     const result = await test.service.placeOrder(draft('dddddddd-dddd-4ddd-8ddd-dddddddddddd'), {

@@ -9,20 +9,20 @@ const operationsApiDir = 'apps/operations/api';
 const rootApiDir = 'api';
 const adminDeploymentDocPath = 'apps/admin/DEPLOYMENT.md';
 const operationsDeploymentDocPath = 'apps/operations/DEPLOYMENT.md';
-const adminExecutionLedgerPath = 'docs/superpowers/execution/2026-09-10-tux-admin-execution.md';
 
 const adminConfig = JSON.parse(fs.readFileSync(adminVercelPath, 'utf8'));
 const menuConfig = JSON.parse(fs.readFileSync(menuVercelPath, 'utf8'));
 const operationsConfig = JSON.parse(fs.readFileSync(operationsVercelPath, 'utf8'));
 const adminDeploymentDoc = fs.readFileSync(adminDeploymentDocPath, 'utf8');
 const operationsDeploymentDoc = fs.readFileSync(operationsDeploymentDocPath, 'utf8');
-const adminExecutionLedger = fs.readFileSync(adminExecutionLedgerPath, 'utf8');
 const permanentCiWorkflow = fs.readFileSync('.github/workflows/ci.yml', 'utf8');
 const apiTsconfig = JSON.parse(fs.readFileSync('tsconfig.api.json', 'utf8'));
 
 function assertEqual(actual, expected, message) {
   if (actual !== expected) {
-    throw new Error(`${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    throw new Error(
+      `${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+    );
   }
 }
 
@@ -156,7 +156,9 @@ function assertRuntimeWorkspaceImport(specifier, sourcePath) {
     const sourcePattern = `../../packages/${packageDirectory}/src/**`;
     const packagePattern = `../../packages/${packageDirectory}/{src,dist}/**`;
     if (!includes.includes(sourcePattern) && !includes.includes(packagePattern)) {
-      throw new Error(`Missing Admin Vercel runtime source packaging for ${packageName}: ${sourcePattern}`);
+      throw new Error(
+        `Missing Admin Vercel runtime source packaging for ${packageName}: ${sourcePattern}`,
+      );
     }
     if (packageName === '@tux/domain') {
       const distPattern = `../../packages/${packageDirectory}/dist/**`;
@@ -173,12 +175,16 @@ for (const directory of ['apps/admin/api', 'apps/admin/server']) {
     const filePath = path.join(directory, fileName);
     const runtimeSource = stripRuntimeTypes(fs.readFileSync(filePath, 'utf8'));
     // Type-only named imports become `import {} from ...`: these are inert.
-    for (const match of runtimeSource.matchAll(/\bimport\s+(?!\()(?:([^;]*?)\s+from\s+)?['"](@tux\/[^'"]+)['"]/gs)) {
+    for (const match of runtimeSource.matchAll(
+      /\bimport\s+(?!\()(?:([^;]*?)\s+from\s+)?['"](@tux\/[^'"]+)['"]/gs,
+    )) {
       const bindings = match[1]?.trim();
       if (bindings && /^\{\s*\}$/.test(bindings)) continue;
       assertRuntimeWorkspaceImport(match[2], filePath);
     }
-    for (const match of runtimeSource.matchAll(/\bexport\s+(\*|\{[^}]*\})\s+from\s+['"](@tux\/[^'"]+)['"]/g)) {
+    for (const match of runtimeSource.matchAll(
+      /\bexport\s+(\*|\{[^}]*\})\s+from\s+['"](@tux\/[^'"]+)['"]/g,
+    )) {
       if (/^\{\s*\}$/.test(match[1])) continue;
       assertRuntimeWorkspaceImport(match[2], filePath);
     }
@@ -232,8 +238,7 @@ const expectedOperations = {
       main: true,
     },
   },
-  ignoreCommand:
-    'if [ "$VERCEL_GIT_COMMIT_REF" = "main" ]; then exit 1; else exit 0; fi',
+  ignoreCommand: 'if [ "$VERCEL_GIT_COMMIT_REF" = "main" ]; then exit 1; else exit 0; fi',
 };
 assertJsonEqual(
   operationsConfig,
@@ -338,9 +343,7 @@ for (const [dispatcherFile, routedFiles] of Object.entries(consolidatedOperation
       );
     }
     if (!source.includes(`'${routeName}'`)) {
-      throw new Error(
-        `Operations dispatcher ${dispatcherFile} must route key ${routeName}`,
-      );
+      throw new Error(`Operations dispatcher ${dispatcherFile} must route key ${routeName}`);
     }
   }
 }
@@ -368,7 +371,7 @@ for (const requiredText of [
   'cd ../.. && npm ci',
   'cd ../.. && npm run build:admin',
   'Output Directory: `dist`',
-  'Final production acceptance is still Plan 10',
+  'Production acceptance requires reviewed migrations',
 ]) {
   if (!adminDeploymentDoc.includes(requiredText)) {
     throw new Error(`Admin deployment docs missing isolated-project statement: ${requiredText}`);
@@ -385,29 +388,10 @@ for (const requiredText of [
   'repository-root `/vercel.json` is absent',
 ]) {
   if (!operationsDeploymentDoc.includes(requiredText)) {
-    throw new Error(`Operations deployment docs missing completed-cutover statement: ${requiredText}`);
-  }
-}
-
-for (const requiredLedgerText of [
-  'Operations Vercel cutover was verified with production deployment `dpl_9M6i179C83S6Hzry2rumFm9Tqx68` in `READY` state',
-  'The legacy root `/vercel.json` is removed',
-  'Admin may now be created as a separate Vercel project rooted at `apps/admin`',
-  'Final production acceptance remains gated by Plan 10',
-]) {
-  if (!adminExecutionLedger.includes(requiredLedgerText)) {
     throw new Error(
-      `Admin execution ledger missing final deployment-policy reconciliation: ${requiredLedgerText}`,
+      `Operations deployment docs missing completed-cutover statement: ${requiredText}`,
     );
   }
-}
-
-if (
-  adminExecutionLedger.includes(
-    'Admin Vercel project must not be created until the existing Operations project is cut over',
-  )
-) {
-  throw new Error('Admin execution ledger still contains the obsolete Vercel migration gate');
 }
 
 // The retired Admin Foundation workflow must not be an executable dependency.

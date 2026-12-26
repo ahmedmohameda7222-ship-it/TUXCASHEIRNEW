@@ -47,7 +47,7 @@ Historical migration SQL remains immutable in meaning. Any new schema evolution 
 
 ## Migration-chain smoke gate
 
-`npm run test:migrations` requires `TUX_TEST_DATABASE_URL` and deliberately refuses non-loopback hosts. It resets only that local test database, creates the minimal `auth.users` compatibility table supplied by Supabase in production, applies every repository migration in filename order with `psql -v ON_ERROR_STOP=1`, then asserts critical tenant FKs, lifecycle constraints, Current Operator uniqueness, sync-receipt presence, and RLS enablement.
+`npm run test:migrations` requires `TEST_DATABASE_URL` and deliberately refuses non-loopback hosts. It resets only that local test database, creates the minimal `auth.users` compatibility table supplied by Supabase in production, applies every repository migration in filename order with `psql -v ON_ERROR_STOP=1`, then asserts critical tenant FKs, lifecycle constraints, Current Operator uniqueness, sync-receipt presence, and RLS enablement.
 
 GitHub Actions supplies a clean PostgreSQL service for this gate. This proves SQL compile/order/invariant integrity; it does **not** claim to emulate the complete Supabase Auth/runtime platform and it does **not** mutate Production.
 

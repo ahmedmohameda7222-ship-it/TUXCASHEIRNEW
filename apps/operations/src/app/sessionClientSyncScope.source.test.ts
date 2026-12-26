@@ -7,7 +7,7 @@ describe('Operations shop-scoped background sync lifecycle', () => {
   it('stops the old shop sync and configuration poll before starting a newly authenticated shop', () => {
     expect(source).toContain('activeSyncShopId !== shopId');
     expect(source).toContain('automaticSyncHandle?.stop()');
-    expect(source).toContain('window.clearInterval(configurationTimer)');
+    expect(source).toContain('stopConfigurationRefresh?.()');
     expect(source).toContain('activeSyncShopId = shopId;');
   });
 

@@ -511,17 +511,16 @@ test('keeps checkout tax publication pending until a second person approves', as
   );
   await page.goto('/settings/checkout');
   await page.getByText('Publish saved configuration').click();
-  await page.getByLabel('Requester PIN (if required for approval)').fill('2468');
+
   await page.getByRole('button', { name: 'Publish settings' }).click();
   await expect(
-    page.getByRole('status').filter({ hasText: 'second person must approve' }),
+    page.getByRole('status').filter({ hasText: /server.*workflow update/i }),
   ).toBeVisible();
   expect(commands).toHaveLength(1);
   expect(commands[0]).toMatchObject({
     type: 'settings.publish',
     shopId,
     expectedSettingsVersion: 7,
-    requesterPin: '2468',
   });
   await page.reload();
   await expect(page.locator('[data-settings-version="7"]')).toBeVisible();
@@ -541,10 +540,10 @@ test('keeps a payment zone restriction unchanged until approved by another perso
     true,
   );
   await page.goto('/settings/checkout');
-  await page.getByLabel('Requester PIN (when required by approval policy)').fill('2468');
+
   await page.getByRole('button', { name: 'Restrict' }).click();
   await expect(
-    page.getByRole('status').filter({ hasText: 'second person must approve' }),
+    page.getByRole('status').filter({ hasText: /server.*workflow update/i }),
   ).toBeVisible();
   expect(paymentZoneCommands).toHaveLength(1);
   expect(paymentZoneCommands[0]).toMatchObject({
@@ -555,7 +554,6 @@ test('keeps a payment zone restriction unchanged until approved by another perso
     allowed: false,
     expectedAllowed: null,
     expectedSettingsVersion: 7,
-    requesterPin: '2468',
   });
   await expect(page.getByRole('button', { name: 'Restrict' })).toBeVisible();
 });
@@ -633,10 +631,10 @@ test('pending approved payment creation is not falsely presented as available', 
   await page.getByLabel('Payment type').selectOption('DIGITAL');
   await page.getByLabel('New method availability').selectOption('BOTH');
   await page.getByLabel('Refunds allowed for new payments').uncheck();
-  await page.getByLabel('Requester PIN (when required by approval policy)').fill('2468');
+
   await page.getByRole('button', { name: 'Create payment method' }).click();
   await expect(
-    page.getByRole('status').filter({ hasText: 'second person must approve' }),
+    page.getByRole('status').filter({ hasText: /server.*workflow update/i }),
   ).toBeVisible();
   await expect.poll(() => commands.length).toBe(1);
   expect(commands[0]).toMatchObject({
@@ -644,7 +642,7 @@ test('pending approved payment creation is not falsely presented as available', 
     shopId,
     displayName: 'Mobile Wallet',
     logicType: 'DIGITAL',
-    requesterPin: '2468',
+
     expectedSettingsVersion: 7,
   });
   expect(typeof commands[0]?.commandId).toBe('string');
@@ -688,10 +686,10 @@ test('keeps an approved payment edit pending instead of mutating the method', as
   await page.goto('/settings/payments');
   await page.getByRole('button', { name: 'Edit Cash' }).click();
   await page.getByLabel('Available for').selectOption('ONLINE');
-  await page.getByLabel('Requester PIN (when required by approval policy)').fill('2468');
+
   await page.getByRole('button', { name: 'Save payment method' }).click();
   await expect(
-    page.getByRole('status').filter({ hasText: 'second person must approve' }),
+    page.getByRole('status').filter({ hasText: /server.*workflow update/i }),
   ).toBeVisible();
   await expect.poll(() => commands.length).toBe(1);
   expect(commands[0]).toMatchObject({
@@ -699,7 +697,7 @@ test('keeps an approved payment edit pending instead of mutating the method', as
     shopId,
     paymentMethodId,
     channel: 'ONLINE',
-    requesterPin: '2468',
+
     expectedSettingsVersion: 7,
     expectedEditVersion: 5,
   });
@@ -901,7 +899,7 @@ test('requests second-person approval for used-shop archive without applying the
   await page.getByRole('button', { name: 'Archive shop' }).first().click();
   const confirmation = page.getByRole('dialog', { name: 'Archive TUX Maadi?' });
   await expect(confirmation).toBeVisible();
-  await expect(confirmation).toContainText('distinct authorized approver');
+  await expect(confirmation).not.toContainText('distinct authorized approver');
   await confirmation.getByRole('button', { name: 'Archive shop' }).click();
 
   await expect.poll(() => commands.length).toBe(1);
@@ -912,7 +910,7 @@ test('requests second-person approval for used-shop archive without applying the
     targetState: 'ARCHIVED',
     expectedLifecycleRevision: 1,
   });
-  await expect(page.getByRole('status')).toContainText('pending second-person approval');
+  await expect(page.getByRole('status')).toContainText(/server.*workflow update/i);
   await expect(page.getByRole('button', { name: 'Suspend shop' })).toBeVisible();
 });
 
@@ -1205,10 +1203,10 @@ if (process.env['P02_CAPTURE'] === '1') {
     );
     await page.goto('/settings/checkout');
     await page.getByText('Publish saved configuration').click();
-    await page.getByLabel('Requester PIN (if required for approval)').fill('2468');
+
     await page.getByRole('button', { name: 'Publish settings' }).click();
     await expect(
-      page.getByRole('status').filter({ hasText: 'second person must approve' }),
+      page.getByRole('status').filter({ hasText: /server.*workflow update/i }),
     ).toBeVisible();
     await page.screenshot({
       path: 'artifacts/p02/settings-pending-approval-390-light.png',

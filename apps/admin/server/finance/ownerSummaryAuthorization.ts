@@ -2,7 +2,7 @@ import type { AdminPermission, AdminSessionPrincipal } from '@tux/admin-contract
 
 // Explicit allowlist: new stored summary keys cannot leak merely because a
 // principal has finance.view. Sales uses Reports authorization; operational
-// orders, Inventory, and Approvals each retain their own domain permissions.
+// orders and Inventory retain their own domain permissions. Retired workflow counts are excluded.
 const OWNER_SUMMARY_FIELDS: Readonly<Record<string, AdminPermission>> = {
   reportKind: 'finance.view',
   businessDayId: 'finance.view',
@@ -19,7 +19,6 @@ const OWNER_SUMMARY_FIELDS: Readonly<Record<string, AdminPermission>> = {
   wasteCostMinor: 'inventory.view',
   majorPostedRefundCount: 'orders.view',
   failedOnlineOrderCount: 'orders.view',
-  pendingApprovalCount: 'approvals.review',
 };
 const SUMMARY_STRING_FIELDS = new Set([
   'reportKind',

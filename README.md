@@ -1,61 +1,47 @@
-# TUX Operations V2
+# TUX
 
-Production-oriented TypeScript implementation of **TUX Operations** for local-first counter-service/POS use. The current repository state is Operations-only: Orders, Orders Board, Expenses, Bulk Stock, Business Day/operator flow, End Day/reconciliation, printing, local persistence, automatic outbox sync contracts, and secure Electron/browser runtimes are implemented. **TUX Admin remains a future separate application.**
+One TypeScript npm-workspaces repository for TUX's restaurant software. It contains three apps that share one canonical shop/catalog/order model:
 
-The authoritative repository is `ahmedmohameda7222-ship-it/TUXCASHEIRNEW`. The legacy `ahmedmohameda7222-ship-it/Tuxcashier` repository is read-only reference only.
+- **Admin** (`apps/admin`): owner management of Orders, Catalog, Inventory, Purchasing, Customers, Staff, Delivery, Finance, Reports, WhatsApp and Settings.
+- **Operations** (`apps/operations`): cashier POS, local-first orders, inventory and shift workflows. Desktop wraps the same renderer in `apps/operations-desktop` (Electron + SQLite); browser uses IndexedDB.
+- **Menu** (`apps/menu`): customer-facing menu and checkout, reading the published catalog and submitting orders through trusted endpoints.
 
-## Architecture
+Admin is separate from the cashier app. Owners act directly; dedicated Audit Log, Alerts, Devices / Operations monitoring, Approval Rules and Approvals workspaces are retired. Important stock/order warnings and immutable accounting/audit history remain. See [retirement decision](docs/adr/2026-12-26-retire-admin-monitoring-and-approval-workspaces.md).
 
-- `apps/operations` — shared React Operations renderer and browser fallback.
-- `apps/operations-desktop` — secure Electron main/preload runtime backed by local SQLite.
-- `packages/domain` — exact business/domain types, parsing and invariants.
-- `packages/application` — coordinated local-first business commands, draft recovery, End Day, inbound configuration boundary and printer configuration contract.
-- `packages/persistence` — SQLite and versioned IndexedDB adapters plus durable drafts/outbox.
-- `packages/sync` — automatic outbox delivery, deep runtime contracts, dependency/quarantine policy and monotonic remote materialization rules.
-- `packages/printing` — immutable receipt rendering.
-- `supabase/migrations` — unapplied PostgreSQL/Supabase-compatible schema migrations for the later backend connection phase.
-- `e2e` — permanent Playwright rendered Operations regression coverage using realistic development data.
+## Start locally
 
-No remote Supabase project is connected by this repository state. Repository migrations are smoke-tested only against ephemeral local PostgreSQL in CI.
-
-## Required validation
+Use Node.js 20.19+ (see `package.json` for the supported range) and npm:
 
 ```bash
 npm ci
-npm run format:check
-npm run lint
-npm run typecheck
-npm run test
-npm run build
-npm run test:migrations   # requires loopback TEST_DATABASE_URL + psql
-npm run test:e2e          # installs/runs against a local Chromium runtime
-npm run package:win       # unsigned Windows x64 NSIS package target
+npm run dev:admin
+npm run dev:menu
+npm run dev:operations
 ```
 
-GitHub Actions runs the complete quality/migration/rendered gate on `main` PRs and pushes and independently validates the unsigned Windows x64 package. See `docs/REPOSITORY_GOVERNANCE.md` for the required external branch-protection setting and `docs/TEST_STRATEGY.md` for evidence boundaries.
+The development-only provisioning tool is `npm run dev:provision`. It must never be used with production data.
 
-## Development provisioning
-
-A development-only local provisioning command creates a demo shop, securely hashed test workers, realistic menu/configuration data and local inventory through the same validated atomic configuration path intended for future backend provisioning:
+## Verification
 
 ```bash
-npm run dev:provision -- --database .tmp/tux-dev.sqlite3 --pin 2468 --secondary-pin 1357
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run test:e2e:admin
+npm run test:e2e:menu
+npm run test:e2e
+npm run test:migrations # local loopback PostgreSQL, TEST_DATABASE_URL and psql required
 ```
 
-The command refuses to run when `NODE_ENV=production`. Test PINs are hashed before persistence and are not production credentials.
+The Windows packaging command `npm run package:win` creates an unsigned x64 development installer. It does not imply production code signing.
 
-## Desktop packaging and printing
+## Source of truth
 
-`electron-builder.yml` defines the unsigned Windows x64 NSIS development/package target. Production code signing is deliberately not claimed without a release signing certificate. Receipt printing remains post-commit and non-destructive; printer configuration supports an optional selected device with explicit fallback-to-default behavior.
+- [Architecture](docs/ARCHITECTURE.md), [data model](docs/DATA_MODEL.md), [offline/sync](docs/OFFLINE_AND_SYNC.md).
+- [Operations product contract](docs/TUX_V2_Operations_Master_Approved_Plan.md); [catalog authority](docs/superpowers/specs/2026-09-07-tux-canonical-catalog-authority-design.md); [Admin UI decisions](docs/superpowers/specs/2026-12-26-tux-admin-adaptive-ui-design.md); [Admin UI engineering standard](docs/TUX_ADMIN_UI_ENGINEERING_STANDARD.md) (required before visual work).
+- [Migration policy](docs/MIGRATIONS.md) and [remote migration ledger](docs/deployment/SUPABASE_REMOTE_MIGRATION_LEDGER.md). Migrations are append-only and production changes require explicit authorization.
+- App-local deployment contracts: [Admin](apps/admin/DEPLOYMENT.md), [Menu](apps/menu/DEPLOYMENT.md), [Operations](apps/operations/DEPLOYMENT.md).
+- [Test strategy](docs/TEST_STRATEGY.md), [CI](docs/FAST_CI.md), [repository governance](docs/REPOSITORY_GOVERNANCE.md).
 
-## Product and deployment boundaries
-
-- No TUX Admin application or Admin tab exists in Operations.
-- No remote Supabase project, credentials or migrations are connected/applied.
-- No production secrets or plaintext production worker PINs belong in the repository.
-- The unresolved Delivery-after-End-Day product contradiction is documented without changing approved DONE/RETURNED/End Day semantics.
-- The approved graphic TUX logo asset is still an external product asset blocker if it has not been supplied.
-
-## Canonical specification
-
-`docs/TUX_V2_Operations_Master_Approved_Plan.md` is the binding Operations product contract. Stabilization decisions and current evidence are recorded in `docs/IMPLEMENTATION_LOG.md` and `docs/OPERATIONS_COMPLIANCE_MATRIX.md`.
+Historical completed execution plans, obsolete Menu assets and local-only patch scripts are available in Git at pre-cleanup commit `89b1b6117645115cecb9bf6a4a5e06796b46183e`, not active implementation instructions. Do not copy old fallback prices or retired Admin workflows back into the application.

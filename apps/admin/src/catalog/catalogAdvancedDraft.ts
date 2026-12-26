@@ -50,6 +50,7 @@ export type ProductAdvancedModel = {
     unitLabel: string;
     active: boolean;
     quantityMicros: number | null;
+    weightedUnitCostMinor?: number | null;
   }>;
 };
 
@@ -124,38 +125,6 @@ export function parseQuantityToMicros(value: string): number {
   const micros = whole * 1_000_000 + fraction;
   if (!Number.isSafeInteger(micros) || micros < 1) throw new Error('invalid_recipe_quantity');
   return micros;
-}
-
-function belongsToProduct(value: CatalogJsonValue, key: string, productId: string): boolean {
-  return isJsonObject(value) && value[key] === productId;
-}
-
-function jsonModifierLink(value: ProductModifierLinkDraft): CatalogJsonObject {
-  return {
-    shopId: value.shopId,
-    productId: value.productId,
-    modifierId: value.modifierId,
-    maxQuantity: value.maxQuantity,
-    sortOrder: value.sortOrder,
-  };
-}
-
-function jsonComboOption(value: ComboBeverageOptionDraft): CatalogJsonObject {
-  return {
-    shopId: value.shopId,
-    comboProductId: value.comboProductId,
-    beverageProductId: value.beverageProductId,
-    sortOrder: value.sortOrder,
-  };
-}
-
-function jsonRecipeLine(value: RecipeLineDraft): CatalogJsonObject {
-  return {
-    shopId: value.shopId,
-    productId: value.productId,
-    inventoryItemId: value.inventoryItemId,
-    quantityMicros: value.quantityMicros,
-  };
 }
 
 export function readProductAdvancedModel(
@@ -250,6 +219,9 @@ export function readProductAdvancedModel(
         unitLabel: stringField(item, 'unitLabel'),
         active,
         quantityMicros: line === undefined ? null : integerField(line, 'quantityMicros', 1),
+        ...(typeof item.weightedUnitCostMinor === 'number'
+          ? { weightedUnitCostMinor: item.weightedUnitCostMinor }
+          : {}),
       };
     })
     .filter((item) => item.active || item.quantityMicros !== null)
@@ -307,7 +279,12 @@ export function buildProductAdvancedDraft(
     const rawQuantity =
       input.recipeState[item.inventoryItemId] ??
       (item.quantityMicros === null ? '' : formatQuantityMicrosForInput(item.quantityMicros));
-    if (/^0(?:\.0{1,6})?$/.test(rawQuantity.trim()) || rawQuantity.trim() === '') return [];
+    if (rawQuantity.trim() === '') {
+      if (Object.hasOwn(input.recipeState, item.inventoryItemId))
+        throw new Error('invalid_recipe_quantity');
+      return [];
+    }
+    if (/^0(?:\.0{1,6})?$/.test(rawQuantity.trim())) return [];
     return [
       {
         shopId: input.shopId,
@@ -319,43 +296,4 @@ export function buildProductAdvancedDraft(
   });
 
   return { modifierLinks, comboBeverageOptions, recipeLines };
-}
-
-export function applyProductAdvancedDraft(
-  bundleJson: CatalogJsonObject,
-  productId: string,
-  draft: ProductAdvancedDraft,
-): { bundleJson: CatalogJsonObject; changedPaths: string[] } {
-  const snapshot = bundleJson.snapshot;
-  if (!isJsonObject(snapshot)) throw new Error('catalog_bundle_invalid');
-
-  const productModifierLinks = relationArray(snapshot, 'productModifierLinks');
-  const comboBeverageOptions = relationArray(snapshot, 'comboBeverageOptions');
-  const recipeLines = relationArray(snapshot, 'recipeLines');
-
-  return {
-    bundleJson: {
-      ...bundleJson,
-      snapshot: {
-        ...snapshot,
-        productModifierLinks: [
-          ...productModifierLinks.filter(
-            (value) => !belongsToProduct(value, 'productId', productId),
-          ),
-          ...draft.modifierLinks.map(jsonModifierLink),
-        ],
-        comboBeverageOptions: [
-          ...comboBeverageOptions.filter(
-            (value) => !belongsToProduct(value, 'comboProductId', productId),
-          ),
-          ...draft.comboBeverageOptions.map(jsonComboOption),
-        ],
-        recipeLines: [
-          ...recipeLines.filter((value) => !belongsToProduct(value, 'productId', productId)),
-          ...draft.recipeLines.map(jsonRecipeLine),
-        ],
-      },
-    },
-    changedPaths: ['productModifierLinks', 'comboBeverageOptions', 'recipeLines'],
-  };
 }

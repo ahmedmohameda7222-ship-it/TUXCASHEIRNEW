@@ -1,4 +1,8 @@
-import type { AdminSessionPrincipal, CatalogCommand } from '@tux/admin-contracts';
+import type {
+  AdminSessionPrincipal,
+  CatalogCommand,
+  CatalogDirectPublishResult,
+} from '@tux/admin-contracts';
 import { z } from 'zod';
 
 import {
@@ -104,90 +108,231 @@ export const catalogViewSchema = z.enum([
   'recurring-availability',
 ]);
 
-export const catalogCommandSchema = z.discriminatedUnion('type', [
+const minorSchema = z.number().int().min(0).max(2147483647);
+const positionSchema = z.number().int().min(0).max(2147483647);
+const definitionBase = z.object({
+  id: uuidSchema,
+  shopId: uuidSchema,
+  name: z.string().trim().min(1).max(160),
+  active: z.boolean(),
+  sortOrder: positionSchema,
+});
+const directProductSchema = definitionBase
+  .extend({
+    categoryId: uuidSchema,
+    slug: z.string().max(160).nullable(),
+    description: z.string().max(600).nullable(),
+    priceMinor: minorSchema,
+    imageKey: z.string().max(512).nullable(),
+    family: z.string().max(80).nullable(),
+    bestSeller: z.boolean(),
+    soldOut: z.boolean(),
+    isCombo: z.boolean(),
+  })
+  .strict();
+const relationBase = z.object({ shopId: uuidSchema, productId: uuidSchema });
+const directPatchSchema = z.discriminatedUnion('kind', [
   z
     .object({
-      type: z.literal('draft.create'),
-      shopId: uuidSchema,
-      expectedVersion: z.number().int().nonnegative(),
-      title: z.string().trim().min(1).max(120).optional(),
+      kind: z.literal('product'),
+      create: z.boolean(),
+      product: directProductSchema,
+      advanced: z
+        .object({
+          modifierLinks: z
+            .array(
+              relationBase
+                .extend({
+                  modifierId: uuidSchema,
+                  maxQuantity: z.number().int().min(1).max(2147483647).nullable(),
+                  sortOrder: positionSchema,
+                })
+                .strict(),
+            )
+            .max(200),
+          comboBeverageOptions: z
+            .array(
+              z
+                .object({
+                  shopId: uuidSchema,
+                  comboProductId: uuidSchema,
+                  beverageProductId: uuidSchema,
+                  sortOrder: positionSchema,
+                })
+                .strict(),
+            )
+            .max(200),
+          recipeLines: z
+            .array(
+              relationBase
+                .extend({
+                  inventoryItemId: uuidSchema,
+                  quantityMicros: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+                })
+                .strict(),
+            )
+            .max(200),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   z
     .object({
-      type: z.literal('draft.resume'),
-      draftId: uuidSchema,
-      shopId: uuidSchema,
-      expectedVersion: z.number().int().nonnegative(),
+      kind: z.literal('category'),
+      create: z.boolean(),
+      definition: definitionBase
+        .extend({
+          slug: z.string().max(160).nullable(),
+          description: z.string().max(600).nullable(),
+        })
+        .strict(),
     })
     .strict(),
   z
     .object({
-      type: z.literal('draft.save'),
-      draftId: uuidSchema,
-      shopId: uuidSchema,
-      expectedDraftRevision: z.number().int().positive(),
-      changes: z.array(bundleChangeSchema).length(1),
+      kind: z.literal('modifier'),
+      create: z.boolean(),
+      definition: definitionBase.extend({ priceMinor: minorSchema }).strict(),
     })
     .strict(),
   z
     .object({
-      type: z.literal('draft.publish'),
-      draftId: uuidSchema,
-      shopId: uuidSchema,
-      expectedDraftRevision: z.number().int().positive(),
-      expectedVersion: z.number().int().nonnegative(),
-      requesterPin: z.string().min(1).max(64).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('availability.set'),
-      shopId: uuidSchema,
-      productId: uuidSchema,
-      soldOut: z.boolean(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('availability.recurring.save'),
-      shopId: uuidSchema,
-      ruleId: uuidSchema.nullable(),
-      masterProductId: uuidSchema,
-      daysOfWeek: z.array(z.number().int().min(0).max(6)).min(1).max(7),
-      startLocal: localTimeSchema,
-      endLocal: localTimeSchema,
-      available: z.boolean(),
-      active: z.boolean(),
-      expectedVersion: z.number().int().positive().nullable(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('version.restore'),
-      shopId: uuidSchema,
-      sourcePublishVersion: z.number().int().positive(),
-      expectedVersion: z.number().int().nonnegative(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('draft.schedule'),
-      draftId: uuidSchema,
-      shopId: uuidSchema,
-      expectedDraftRevision: z.number().int().positive(),
-      expectedVersion: z.number().int().nonnegative(),
-      localScheduledAt: cairoLocalTimestampSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('schedule.cancel'),
-      shopId: uuidSchema,
-      scheduleId: uuidSchema,
+      kind: z.literal('reorder'),
+      collection: z.enum(['categories', 'modifiers', 'products']),
+      categoryId: uuidSchema.optional(),
+      orderedIds: z.array(uuidSchema).min(1).max(500),
     })
     .strict(),
 ]);
+const directCommand = z
+  .object({
+    type: z.literal('publish.direct'),
+    shopId: uuidSchema,
+    expectedVersion: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    commandId: uuidSchema,
+    patch: directPatchSchema,
+  })
+  .strict();
+
+export const catalogCommandSchema = z
+  .discriminatedUnion('type', [
+    directCommand,
+    z
+      .object({
+        type: z.literal('draft.create'),
+        shopId: uuidSchema,
+        expectedVersion: z.number().int().nonnegative(),
+        title: z.string().trim().min(1).max(120).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('draft.resume'),
+        draftId: uuidSchema,
+        shopId: uuidSchema,
+        expectedVersion: z.number().int().nonnegative(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('draft.save'),
+        draftId: uuidSchema,
+        shopId: uuidSchema,
+        expectedDraftRevision: z.number().int().positive(),
+        changes: z.array(bundleChangeSchema).length(1),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('draft.publish'),
+        draftId: uuidSchema,
+        shopId: uuidSchema,
+        expectedDraftRevision: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+        requesterPin: z.string().min(1).max(64).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('availability.set'),
+        shopId: uuidSchema,
+        productId: uuidSchema,
+        soldOut: z.boolean(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('availability.recurring.save'),
+        shopId: uuidSchema,
+        ruleId: uuidSchema.nullable(),
+        masterProductId: uuidSchema,
+        daysOfWeek: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+        startLocal: localTimeSchema,
+        endLocal: localTimeSchema,
+        available: z.boolean(),
+        active: z.boolean(),
+        expectedVersion: z.number().int().positive().nullable(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('version.restore'),
+        shopId: uuidSchema,
+        sourcePublishVersion: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('draft.schedule'),
+        draftId: uuidSchema,
+        shopId: uuidSchema,
+        expectedDraftRevision: z.number().int().positive(),
+        expectedVersion: z.number().int().nonnegative(),
+        localScheduledAt: cairoLocalTimestampSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('schedule.cancel'),
+        shopId: uuidSchema,
+        scheduleId: uuidSchema,
+      })
+      .strict(),
+  ])
+  .superRefine((command, ctx) => {
+    if (command.type !== 'publish.direct') return;
+    const { patch, shopId } = command;
+    const invalid = () =>
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid scoped catalog change' });
+    if (patch.kind === 'product') {
+      if (patch.product.shopId !== shopId) invalid();
+      const advanced = patch.advanced;
+      if (advanced) {
+        const unique = (values: string[]) => new Set(values).size === values.length;
+        const pid = patch.product.id;
+        if (
+          advanced.modifierLinks.some((x) => x.shopId !== shopId || x.productId !== pid) ||
+          !unique(advanced.modifierLinks.map((x) => x.modifierId)) ||
+          advanced.recipeLines.some((x) => x.shopId !== shopId || x.productId !== pid) ||
+          !unique(advanced.recipeLines.map((x) => x.inventoryItemId)) ||
+          advanced.comboBeverageOptions.some(
+            (x) => x.shopId !== shopId || x.comboProductId !== pid || x.beverageProductId === pid,
+          ) ||
+          !unique(advanced.comboBeverageOptions.map((x) => x.beverageProductId)) ||
+          (!patch.product.isCombo && advanced.comboBeverageOptions.length > 0)
+        )
+          invalid();
+      }
+    } else if (patch.kind === 'reorder') {
+      if (
+        new Set(patch.orderedIds).size !== patch.orderedIds.length ||
+        (patch.collection === 'products') !== Boolean(patch.categoryId)
+      )
+        invalid();
+    } else if (patch.definition.shopId !== shopId) invalid();
+  });
 
 function handleFailure(response: AdminResponse, error: unknown): void {
   if (error instanceof AdminAuthError) {
@@ -419,6 +564,26 @@ export default async function handler(
     const command = parsed.data as unknown as CatalogCommand;
 
     switch (command.type) {
+      case 'publish.direct': {
+        requirePermission(principal, 'catalog.edit', command.shopId);
+        requirePermission(principal, 'catalog.publish', command.shopId);
+        const result = await client.rpc<CatalogDirectPublishResult>(
+          'publish_admin_catalog_change_v1',
+          {
+            p_employee_id: principal.employeeId,
+            p_shop_id: command.shopId,
+            p_expected_version: command.expectedVersion,
+            p_command_id: command.commandId,
+            p_patch: command.patch,
+          },
+        );
+        if (result.ok !== true && result.ok !== false) {
+          sendJson(response, 502, { error: 'backend_contract_invalid' });
+          return;
+        }
+        sendJson(response, 200, { ...result });
+        return;
+      }
       case 'draft.create':
         sendJson(response, 200, { ...(await service.createCatalogDraft(command, principal)) });
         return;
@@ -433,7 +598,7 @@ export default async function handler(
         if (!token) throw new AdminAuthError('session_required', 401);
         const context = await loadAdminSession(token, client);
         sendJson(response, 200, {
-          ...(await executeCatalogPricePublish(client, context, command, request)),
+          ...(await executeCatalogPricePublish(client, context, command)),
         });
         return;
       }

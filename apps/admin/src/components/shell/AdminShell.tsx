@@ -49,7 +49,7 @@ export function AdminShell({
       </a>
       <DesktopSidebar principal={principal} collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
       <div className="admin-shell__workspace">
-        <AdminTopBar principal={principal} shopControl={shopControl} onLogout={onLogout} />
+        <AdminTopBar shopControl={shopControl} onLogout={onLogout} />
         <main id="main-content" tabIndex={-1} className="admin-shell__content">
           {children}
         </main>

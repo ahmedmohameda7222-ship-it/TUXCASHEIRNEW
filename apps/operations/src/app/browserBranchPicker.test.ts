@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VercelBrowserRemoteGateway } from './browserRemote';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const A = '10000000-0000-4000-8000-000000000001';
 const B = '10000000-0000-4000-8000-000000000002';
 const gate = readFileSync(new URL('./BrowserBootstrapGate.tsx', import.meta.url), 'utf8');
-const admin = readFileSync(
-  new URL('../../../admin/src/operations/DevicesPage.tsx', import.meta.url),
-  'utf8',
+const retiredAdminDevices = new URL(
+  '../../../admin/src/operations/DevicesPage.tsx',
+  import.meta.url,
 );
 
 afterEach(() => vi.unstubAllGlobals());
@@ -22,7 +22,7 @@ describe('first-browser branch and PIN entry', () => {
     expect(gate).toContain('{shop.name}');
     expect(gate).not.toContain('Shop ID (from TUX Admin)');
     expect(gate).not.toContain('Paste the Shop ID');
-    expect(admin).not.toContain('Shop ID for Operations browser setup');
+    expect(existsSync(retiredAdminDevices)).toBe(false);
     const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
     expect(app).toContain('if (window.tuxDesktop === undefined) {');
     expect(app).toContain('Return to branch selection and sign in again.');

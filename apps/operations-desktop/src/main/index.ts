@@ -84,6 +84,7 @@ const IPC_SESSION_SUBMIT_PIN = 'tux:session:submit-pin';
 const IPC_SESSION_SIGN_OUT = 'tux:session:sign-out';
 const IPC_SYNC_GET_STATUS = 'tux:sync:get-status';
 const IPC_SYNC_STATUS_CHANGED = 'tux:sync:status-changed';
+const IPC_CATALOG_VERSION_CHANGED = 'tux:catalog:version-changed';
 const IPC_ORDERS_LOAD_WORKSPACE = 'tux:orders:load-workspace';
 const IPC_ORDERS_START_FROM_PREFILL = 'tux:orders:start-from-prefill';
 const IPC_ORDERS_RESTORE_PARKED = 'tux:orders:restore-parked';
@@ -243,10 +244,25 @@ async function initializeOperationsServices(): Promise<void> {
         session: remoteSessionManager,
       }),
     );
+    let configurationInFlight = false;
     const synchronizeConfiguration = async () => {
+      if (configurationInFlight) return;
+      configurationInFlight = true;
       try {
         const remoteSession = await ensureDesktopSupabaseDeviceSession(remoteSessionManager);
         const result = await configurationService.sync(remoteSession.shopId);
+        if (
+          (result.status === 'APPLIED' || result.status === 'UP_TO_DATE') &&
+          result.version !== null
+        ) {
+          for (const window of BrowserWindow.getAllWindows()) {
+            if (!window.isDestroyed())
+              window.webContents.send(IPC_CATALOG_VERSION_CHANGED, {
+                shopId: remoteSession.shopId,
+                version: result.version,
+              });
+          }
+        }
         if (
           result.status === 'INVALID_REMOTE_CONFIGURATION' ||
           result.status === 'LOCAL_PERSISTENCE_ERROR'
@@ -258,10 +274,12 @@ async function initializeOperationsServices(): Promise<void> {
           'TUX remote configuration is unavailable; using the last known-good local snapshot.',
           cause,
         );
+      } finally {
+        configurationInFlight = false;
       }
     };
     await synchronizeConfiguration();
-    configurationSyncTimer = setInterval(() => void synchronizeConfiguration(), 5 * 60 * 1000);
+    configurationSyncTimer = setInterval(() => void synchronizeConfiguration(), 15_000);
   }
 
   const pinVerifier = new NodePbkdf2PinVerifier();
@@ -679,8 +697,27 @@ function registerIpcHandlers(window: BrowserWindow): void {
       );
     },
   );
-  ipcMain.handle(IPC_ORDERS_PLACE, async (event, draft: unknown) => {
+  ipcMain.handle(IPC_ORDERS_PLACE, async (event, draft: unknown, placement: unknown) => {
     assertTrustedIpcSender(event, window.webContents.id);
+    // Renderer may only initiate POS placement. Online acceptance has its own trusted owner.
+    if (placement !== undefined) {
+      assertObjectPayload(placement, 'Orders POS placement');
+      if (
+        Object.keys(placement).some(
+          (key) => key !== 'source' && key !== 'expectedConfigurationVersion',
+        ) ||
+        placement.source !== 'POS' ||
+        typeof placement.expectedConfigurationVersion !== 'number' ||
+        !Number.isSafeInteger(placement.expectedConfigurationVersion) ||
+        placement.expectedConfigurationVersion < 1
+      ) {
+        throw new TypeError('Invalid POS checkout configuration version.');
+      }
+      return currentOrdersService().placeOrder(parseOrderDraft(draft), {
+        source: 'POS',
+        expectedConfigurationVersion: placement.expectedConfigurationVersion,
+      });
+    }
     return currentOrdersService().placeOrder(parseOrderDraft(draft));
   });
   ipcMain.handle(IPC_ORDERS_REPRINT, async (event, orderId: unknown) => {

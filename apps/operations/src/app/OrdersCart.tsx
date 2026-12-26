@@ -174,6 +174,7 @@ export function OrdersCart({
   issues,
   busy,
   placing,
+  checkoutNotice,
   onMutate,
   onEditLine,
   onEditLineExtras,
@@ -188,6 +189,7 @@ export function OrdersCart({
   readonly issues: readonly OrderValidationIssue[];
   readonly busy: boolean;
   readonly placing: boolean;
+  readonly checkoutNotice?: string | null;
   readonly onMutate: (mutation: DraftMutation) => void;
   readonly onEditLine: (lineId: DraftLineId) => void;
   readonly onEditLineExtras: (lineId: DraftLineId) => void;
@@ -963,6 +965,11 @@ export function OrdersCart({
               addMoney(...preparedPayments.map((part) => part.changeMinor ?? ZERO_MONEY)),
             )}
           </p>
+        ) : null}
+        {checkoutNotice ? (
+          <div className="section-errors" role="alert">
+            <p>{checkoutNotice}</p>
+          </div>
         ) : null}
         <button
           type="button"

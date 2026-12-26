@@ -190,7 +190,7 @@ export function FinanceReconciliationFacts({ facts }: { facts: FinanceReconcilia
               )}
               <small>
                 Difference = actual minus expected. Negative means short; positive means over.
-                Financial adjustments and approvals remain separately audited.
+                Financial adjustments remain separately recorded.
               </small>
             </section>
           </div>

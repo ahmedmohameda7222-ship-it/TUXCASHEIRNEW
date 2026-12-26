@@ -28,23 +28,6 @@ async function mockAuth(page: Page) {
   await page.route('**/api/admin/session', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(owner) }),
   );
-  await page.route('**/api/admin/approval-rules', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        rules: [],
-        availableActions: [
-          {
-            actionType: 'ORDER_RETURN',
-            label: 'Order return',
-            requesterPermission: 'orders.refund',
-            thresholdKind: 'minimumQuantityImpact',
-          },
-        ],
-      }),
-    }),
-  );
 }
 
 // Reads actual browser computed styles after the route's lazy chunk has rendered.
@@ -88,7 +71,6 @@ async function computedStyles(page: Page) {
 }
 
 const coldRoutes = [
-  '/approvals/rules',
   '/staff',
   '/purchasing',
   '/finance/expenses',

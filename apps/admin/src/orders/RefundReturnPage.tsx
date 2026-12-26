@@ -241,8 +241,11 @@ export function RefundReturnPage({
             return selected ? (
               <p>
                 Original allocation: {money(selected.allocatedMinor)} · Posted refunds:{' '}
-                {money(selected.postedRefundMinor ?? 0)} · Pending approval:{' '}
-                {money(selected.pendingRefundMinor ?? 0)} · Available to refund:{' '}
+                {money(selected.postedRefundMinor ?? 0)}
+                {(selected.pendingRefundMinor ?? 0) > 0 ? (
+                  <> · Historical reserved: {money(selected.pendingRefundMinor ?? 0)}</>
+                ) : null}
+                {' · Available to refund: '}
                 {money(selected.remainingRefundableMinor ?? 0)}
               </p>
             ) : (

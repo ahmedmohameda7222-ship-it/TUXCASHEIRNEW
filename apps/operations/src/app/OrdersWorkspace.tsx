@@ -1,3 +1,4 @@
+import { canAdoptCatalogRevision } from './catalogRefreshGuard';
 import {
   DndContext,
   DragOverlay,
@@ -390,6 +391,7 @@ export function OrdersWorkspace({
   const [reprinting, setReprinting] = useState(false);
   const [printNotice, setPrintNotice] = useState<PrintNoticeState | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<MenuCategoryId | null>(null);
   const [selectedFamily, setSelectedFamily] = useState<string | null>(null);
@@ -675,15 +677,85 @@ export function OrdersWorkspace({
   }
 
   useEffect(() => {
-    const onMenuReady = (event: Event) => {
-      const detail = (event as CustomEvent<{ shopId: string }>).detail;
-      if (detail?.shopId === session.shopId && workspace === null) {
+    let cancelled = false;
+    let inFlight = false;
+    const onRevision = (detail: { shopId: string; version: number }) => {
+      if (detail.shopId !== session.shopId) return;
+      if (workspace === null) {
         setMenuRefreshGeneration((value) => value + 1);
+        return;
       }
+      const busy =
+        placing ||
+        reprinting ||
+        menuEditActive ||
+        customizer !== null ||
+        undo !== null ||
+        pendingSaveCountRef.current > 0 ||
+        prefillInFlight.current;
+      if (
+        inFlight ||
+        !canAdoptCatalogRevision({
+          shopId: session.shopId,
+          eventShopId: detail.shopId,
+          currentVersion: workspace.configuration.version,
+          incomingVersion: detail.version,
+          meaningfulDraft: hasMeaningfulOrderDraft(draftRef.current),
+          busy,
+        })
+      )
+        return;
+      const beforeDraft = draftRef.current;
+      inFlight = true;
+      // Do not blank the workspace or replace edits created during the fetch.
+      void client
+        .loadWorkspace(draftScopeId)
+        .then((result) => {
+          if (
+            cancelled ||
+            !result.ok ||
+            draftRef.current !== beforeDraft ||
+            pendingSaveCountRef.current > 0 ||
+            result.value.shopId !== session.shopId ||
+            result.value.configuration.version < detail.version ||
+            hasMeaningfulOrderDraft(draftRef.current)
+          )
+            return;
+          setCurrentWorkspace(result.value);
+          const categories = result.value.configuration.categories
+            .filter((c) => c.active)
+            .sort((a, b) => a.sortOrder - b.sortOrder);
+          setSelectedCategoryId((current) =>
+            categories.some((c) => c.id === current) ? current : (categories[0]?.id ?? null),
+          );
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    const onMenuReady = (event: Event) => {
+      const detail = (event as CustomEvent<{ shopId: string; version: number }>).detail;
+      if (detail) onRevision(detail);
     };
     window.addEventListener('tux:operations-menu-ready', onMenuReady);
-    return () => window.removeEventListener('tux:operations-menu-ready', onMenuReady);
-  }, [session.shopId, workspace]);
+    const stopDesktop = window.tuxDesktop?.orders?.subscribeCatalogVersion?.(onRevision);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('tux:operations-menu-ready', onMenuReady);
+      stopDesktop?.();
+    };
+  }, [
+    session.shopId,
+    workspace,
+    client,
+    draftScopeId,
+    placing,
+    reprinting,
+    menuEditActive,
+    customizer,
+    undo,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1462,6 +1534,7 @@ export function OrdersWorkspace({
       payment: { mode: 'NONE' },
     }));
     setClearConfirmOpen(false);
+    setCheckoutNotice(null);
     setShowValidation(false);
   }
 
@@ -1532,11 +1605,31 @@ export function OrdersWorkspace({
 
     setPlacing(true);
     setGlobalError(null);
-    const result = await client.placeOrder(current);
+    setCheckoutNotice(null);
+    const result = await client.placeOrder(current, {
+      source: 'POS',
+      expectedConfigurationVersion: configuration.version,
+    });
+    if (!result.ok && result.error.currentConfigurationVersion !== undefined) {
+      // The service rejected checkout before any write. Refresh the confirmed
+      // workspace only now, preserving the saved cart and requiring a new tap.
+      const reloaded = await client.loadWorkspace(draftScopeId);
+      if (
+        reloaded.ok &&
+        reloaded.value.shopId === session.shopId &&
+        reloaded.value.configuration.version >= result.error.currentConfigurationVersion &&
+        reloaded.value.draft.checkoutIntentKey === current.checkoutIntentKey &&
+        draftRef.current === current
+      ) {
+        setCurrentWorkspace(reloaded.value);
+      }
+    }
     setPlacing(false);
     if (!result.ok) {
       setShowValidation(true);
-      setGlobalError(result.error.message);
+      if (result.error.currentConfigurationVersion !== undefined)
+        setCheckoutNotice(result.error.message);
+      else setGlobalError(result.error.message);
       return;
     }
 
@@ -2157,6 +2250,7 @@ export function OrdersWorkspace({
           issues={visibleIssues}
           busy={saving}
           placing={placing}
+          checkoutNotice={checkoutNotice}
           onMutate={enqueueMutation}
           onEditLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
           onEditLineExtras={(lineId) =>
@@ -2194,6 +2288,7 @@ export function OrdersWorkspace({
             issues={visibleIssues}
             busy={saving}
             placing={placing}
+            checkoutNotice={checkoutNotice}
             onMutate={enqueueMutation}
             onEditLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
             onEditLineExtras={(lineId) =>

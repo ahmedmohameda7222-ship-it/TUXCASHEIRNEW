@@ -1,7 +1,5 @@
 import {
-  Bell,
   Boxes,
-  Building2,
   ClipboardList,
   ContactRound,
   FileBarChart2,
@@ -11,7 +9,6 @@ import {
   PackageSearch,
   ReceiptText,
   Settings,
-  ShieldCheck,
   ShoppingCart,
   Truck,
   UsersRound,
@@ -35,11 +32,8 @@ const ICONS: Record<string, LucideIcon> = {
   '/delivery': Truck,
   '/finance': Landmark,
   '/reports': FileBarChart2,
-  '/alerts': Bell,
-  '/devices': Building2,
   '/whatsapp': MessageCircleMore,
   '/settings': Settings,
-  '/audit': ShieldCheck,
 };
 
 function routeIsActive(currentPath: string, href: string): boolean {
@@ -67,9 +61,11 @@ function DesktopSidebarView({
   return (
     <aside className="admin-sidebar" data-admin-desktop-nav>
       <div className="admin-sidebar__identity" aria-label="TUX Admin">
-        <BrandLogo size={40} />
+        <BrandLogo size={48} />
         <span className="admin-sidebar__brand">TUX Admin</span>
-        {onToggle ? (
+      </div>
+      {onToggle ? (
+        <div className="admin-sidebar__toggle-row">
           <button
             className="admin-icon-button admin-sidebar__toggle"
             type="button"
@@ -80,8 +76,8 @@ function DesktopSidebarView({
           >
             <SidebarToggleIcon />
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       <nav className="admin-sidebar__nav" aria-label="Admin sections">
         {ADMIN_NAV_GROUPS.map((group) => {
           const entries = routes.filter((route) => group.paths.some((path) => path === route.path));

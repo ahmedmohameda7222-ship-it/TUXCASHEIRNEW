@@ -18,7 +18,6 @@ export function PaymentZoneRulesPanel({ workspace }: { workspace: AdminSettingsW
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
-  const [requesterPin, setRequesterPin] = useState('');
   const shopId = workspace.shop.id;
   const queryKey = ['admin', 'payment-zone-rules', shopId] as const;
   const rules = useQuery({
@@ -48,7 +47,6 @@ export function PaymentZoneRulesPanel({ workspace }: { workspace: AdminSettingsW
             shopId,
             ...input,
             expectedSettingsVersion: workspace.settingsVersion,
-            ...(requesterPin.trim() ? { requesterPin: requesterPin.trim() } : {}),
           }),
         },
         session.state.session.csrfToken,
@@ -58,11 +56,8 @@ export function PaymentZoneRulesPanel({ workspace }: { workspace: AdminSettingsW
     },
     onSuccess: async (result) => {
       setError(null);
-      setRequesterPin('');
       if (result.state === 'PENDING_APPROVAL') {
-        setApprovalNotice(
-          'Payment zone change requested. A second person must approve before the restriction changes.',
-        );
+        setApprovalNotice('Server workflow update required. No payment restriction was changed.');
       } else {
         setApprovalNotice(null);
         await queryClient.invalidateQueries({ queryKey });
@@ -81,17 +76,7 @@ export function PaymentZoneRulesPanel({ workspace }: { workspace: AdminSettingsW
         Restrict supported payment methods separately for each delivery zone. Changes apply to
         future orders only after Publish settings; historical payments are unaffected.
       </p>
-      <label className="admin-field">
-        <span>Requester PIN (when required by approval policy)</span>
-        <input
-          type="password"
-          autoComplete="off"
-          maxLength={64}
-          value={requesterPin}
-          disabled={update.isPending}
-          onChange={(event) => setRequesterPin(event.currentTarget.value)}
-        />
-      </label>
+
       {approvalNotice ? <p role="status">{approvalNotice}</p> : null}
       {rules.isLoading ? <p>Loading payment restrictions…</p> : null}
       {rules.isError ? <p role="alert">Unable to load payment restrictions.</p> : null}

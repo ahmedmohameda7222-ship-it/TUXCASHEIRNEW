@@ -147,7 +147,7 @@ test('recurring availability cannot create unattended rules while the runner is 
   const fixture = await mockRecurringAvailability(page);
   await page.goto('/catalog/products/publishing');
 
-  await expect(page.getByText('Automatic scheduling is unavailable')).toBeVisible();
+  await expect(page.getByText('No saved changes to review')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Recurring availability' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Save recurring rule' })).toHaveCount(0);
   expect(fixture.commands).toEqual([]);
@@ -159,20 +159,20 @@ test('saved recurring rules do not expose an unsafe deactivation or activation a
   const fixture = await mockRecurringAvailability(page);
   await page.goto('/catalog/products/publishing');
 
-  await expect(page.getByText('Automatic scheduling is unavailable')).toBeVisible();
+  await expect(page.getByText('No saved changes to review')).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Deactivate recurring rule for Classic Smash' }),
   ).toHaveCount(0);
   expect(fixture.commands).toEqual([]);
 });
 
-test('recurring scheduling warning remains usable on phone', async ({ page }) => {
+test('recovery remains usable on phone without recurring scheduling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const fixture = await mockRecurringAvailability(page);
   await page.goto('/catalog/products/publishing');
 
   await expect(page.getByRole('heading', { name: 'Review & publish' })).toBeVisible();
-  await expect(page.getByText('Automatic scheduling is unavailable')).toBeVisible();
+  await expect(page.getByText('No saved changes to review')).toBeVisible();
   await expect(page.getByLabel('Start time')).toHaveCount(0);
   await expect(page.getByLabel('End time')).toHaveCount(0);
   expect(fixture.commands).toEqual([]);

@@ -30,8 +30,7 @@ describe('Catalog image editor', () => {
           product={product}
           canEdit
           canPrice
-          onSaveDraft={vi.fn()}
-          onSetAvailability={vi.fn()}
+          onPublish={vi.fn()}
           onUploadImage={vi.fn()}
         />
       </Router>,
@@ -39,7 +38,7 @@ describe('Catalog image editor', () => {
     expect(markup).toContain('type="file"');
     expect(markup).toContain('image/png,image/jpeg,image/webp,image/avif');
     expect(markup).toContain('2 MB');
-    expect(markup).toContain('Upload image');
+    expect(markup).toContain('Add photo');
     expect(markup).not.toContain('managed outside this screen');
   });
 
@@ -50,31 +49,29 @@ describe('Catalog image editor', () => {
           product={{ ...product, imageKey: 'shop/existing.webp' }}
           canEdit
           canPrice
-          onSaveDraft={vi.fn()}
-          onSetAvailability={vi.fn()}
+          onPublish={vi.fn()}
           onUploadImage={vi.fn()}
         />
       </Router>,
     );
-    expect(markup).toContain('Remove image from draft');
-    expect(markup).toContain('Image assigned');
+    expect(markup).toContain('Remove photo');
+    expect(markup).toContain('Change photo');
   });
-  it('disables uploading an entirely unsaved product until its first draft save', () => {
+  it('allows a scoped new-product image before Publish', () => {
     const markup = renderToStaticMarkup(
       <Router ssrPath="/catalog/products">
         <ProductEditor
           product={product}
           canEdit
           canPrice
-          imageRequiresSaveFirst
-          onSaveDraft={vi.fn()}
-          onSetAvailability={vi.fn()}
+          isNew
+          onPublish={vi.fn()}
           onUploadImage={vi.fn()}
         />
       </Router>,
     );
-    expect(markup).toContain('Save this product draft first');
-    expect(markup).toMatch(/type="file"[^>]*disabled/);
-    expect(markup).toMatch(/disabled[^>]*>Upload image/);
+    expect(markup).toContain('Add photo');
+    expect(markup).not.toMatch(/type="file"[^>]*disabled/);
+    expect(markup).not.toContain('Save this product draft first');
   });
 });

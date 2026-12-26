@@ -46,22 +46,22 @@ The repository policy is:
 
 Use `**`, not `*`, so slash-named feature branches are also disabled.
 
-This project boundary only enables normal Admin deployment from `main`. **Final production acceptance is still Plan 10** and remains responsible for the reviewed reliability, migration, secret, environment, and smoke-test acceptance gates.
+This project boundary only enables normal Admin deployment from `main`. Production acceptance requires reviewed migrations, environment and secret configuration, reliability checks, and smoke-test evidence.
 
 ## Vercel Cron Jobs
 
 Vercel Cron Jobs are disabled for the Admin project. The Admin `vercel.json` intentionally has no `crons` property and `apps/admin/api/cron` has no deployed entrypoints.
 
-`CRON_SECRET` is not required for this deployment profile. Scheduler and approval-runner service modules may remain covered by tests, but they are not exposed as Vercel Functions and are not invoked on a schedule.
+`CRON_SECRET` is not required for this deployment profile. Existing scheduler recovery code is not exposed as a Vercel Cron function. The second-owner approval runner and its Admin pages are retired.
 
 ## Safe smoke procedure
 
-Before accepting Admin production in Plan 10:
+Before accepting an Admin production release:
 
-1. Apply the reviewed Admin migrations to the explicitly authorized production Supabase project using the Plan 10 migration procedure.
+1. Apply the reviewed Admin migrations to the explicitly authorized production Supabase project using the migration procedure in docs/MIGRATIONS.md. Before the approval-retirement migration, resolve any outstanding legacy requests with explicit business authorization; never execute or delete them silently.
 2. Configure the Admin project's server-only Supabase URL/service-role key.
 3. Confirm the deployed Admin project registers no Vercel Cron Jobs and exposes no `/api/cron/*` functions.
-4. Confirm the Admin deployment stays within the Hobby Serverless Function budget; the current contract deploys 9 TypeScript API entrypoints.
+4. Confirm the Admin deployment stays within the Hobby Serverless Function budget; the current contract must not exceed the established deployment budget.
 5. If scheduled execution is reintroduced in a later reviewed plan, reintroduce its endpoint authentication and scheduling contract explicitly rather than enabling it implicitly.
 
 Do not paste production secret values into tickets, chat, CI output, or test fixtures.

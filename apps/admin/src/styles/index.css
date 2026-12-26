@@ -1,6 +1,30 @@
 @import 'tailwindcss';
 @import '../../../../packages/ui/src/tokens.css';
 
+/* Admin-specific semantic contrast: the cashier and public Menu keep their approved palettes. */
+:root:not([data-theme='dark']),
+:root[data-theme='light'] {
+  --tux-text-secondary: #5d6862;
+  --tux-border-strong: #77847c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --tux-text-secondary: #aab4af;
+    --tux-border-strong: #6e7c74;
+  }
+}
+:root[data-theme='dark'] {
+  --tux-text-secondary: #aab4af;
+  --tux-border-strong: #6e7c74;
+}
+@media (prefers-contrast: more) {
+  :root:not([data-theme='dark']),
+  :root[data-theme='light'],
+  :root[data-theme='dark'] {
+    --tux-text-secondary: var(--tux-text-primary);
+  }
+}
+
 :root {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   font-synthesis: none;
@@ -69,8 +93,7 @@ select {
   box-shadow: var(--tux-shadow-md);
   backdrop-filter: blur(var(--tux-backdrop-blur));
 }
-.admin-entry__mark,
-.admin-sidebar__mark {
+.admin-entry__mark {
   display: grid;
   width: 44px;
   height: 44px;
@@ -151,7 +174,7 @@ select {
 
 .admin-shell {
   min-height: 100vh;
-  background: var(--tux-surface-panel);
+  background: var(--tux-surface-canvas);
 }
 .admin-sidebar {
   display: none;
@@ -169,29 +192,12 @@ select {
   align-items: center;
   gap: 10px;
   padding: env(safe-area-inset-top) 16px 0;
-  border-bottom: 1px solid var(--tux-border-subtle);
-  background: var(--tux-surface-panel);
-  backdrop-filter: blur(var(--tux-backdrop-blur));
+  background: var(--tux-surface-canvas);
 }
 .admin-topbar__mobile-brand {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.admin-topbar__mobile-brand .admin-sidebar__mark {
-  width: 36px;
-  height: 36px;
-  flex-basis: 36px;
-  border-radius: 11px;
-  font-size: 17px;
-}
-.admin-topbar__context {
-  display: none;
-  align-items: center;
-  gap: 6px;
-  color: var(--tux-text-secondary);
-  font-size: 12px;
-  font-weight: 700;
 }
 .admin-topbar__spacer {
   flex: 1;
@@ -242,7 +248,7 @@ select {
 .admin-shell__content {
   width: 100%;
   min-width: 0;
-  background: var(--tux-surface-canvas);
+  background: var(--tux-surface-panel);
   min-height: calc(100dvh - 64px);
   padding: 22px 16px calc(92px + env(safe-area-inset-bottom));
 }
@@ -254,6 +260,8 @@ select {
   right: 10px;
   bottom: max(8px, env(safe-area-inset-bottom));
   min-height: 64px;
+  padding: 4px;
+  gap: 3px;
   display: flex;
   align-items: stretch;
   justify-content: space-around;
@@ -266,6 +274,8 @@ select {
 .admin-mobile-tabs__item {
   flex: 1;
   min-width: 0;
+  min-height: var(--tux-touch-target);
+  border-radius: 15px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -278,6 +288,7 @@ select {
 .admin-mobile-tabs__item:hover,
 .admin-mobile-tabs__item:focus-visible {
   color: var(--tux-text-primary);
+  background: var(--tux-surface-subtle);
 }
 
 .admin-page {
@@ -328,16 +339,14 @@ select {
   color: var(--tux-text-secondary);
   font-size: 13px;
 }
-.admin-responsive-detail {
-  display: grid;
-  gap: 16px;
+@media (max-width: 767px) {
+  .admin-shell:has(.admin-orders-master-detail[data-detail-active='true']) .admin-mobile-tabs {
+    display: none;
+  }
+  .admin-shell:has(.admin-orders-master-detail[data-detail-active='true']) .admin-shell__content {
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  }
 }
-.admin-responsive-detail__panel {
-  border: 1px solid var(--tux-border-subtle);
-  border-radius: var(--tux-radius-lg);
-  background: var(--tux-surface-panel);
-}
-
 @media (min-width: 768px) {
   .admin-shell {
     display: grid;
@@ -350,12 +359,11 @@ select {
     height: 100vh;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--tux-border-subtle);
-    background: color-mix(in srgb, var(--tux-surface-panel) 92%, transparent);
+    background: var(--tux-surface-canvas);
     backdrop-filter: blur(var(--tux-backdrop-blur));
   }
   .admin-sidebar__identity {
-    min-height: 72px;
+    min-height: 60px;
     display: flex;
     align-items: center;
     justify-content: flex-start;
@@ -369,8 +377,12 @@ select {
     min-width: 0;
     white-space: nowrap;
   }
+  .admin-sidebar__toggle-row {
+    display: flex;
+    padding: 0 12px 2px;
+  }
   .admin-sidebar__toggle {
-    margin-inline-start: auto;
+    margin-inline-start: 0;
     width: 44px;
     justify-content: center;
     padding: 0;
@@ -383,14 +395,14 @@ select {
     justify-content: center;
     padding: 10px 0;
   }
-  .admin-shell[data-sidebar-collapsed='true'] .admin-sidebar__identity .admin-brand-logo,
   .admin-shell[data-sidebar-collapsed='true'] .admin-sidebar__brand,
   .admin-shell[data-sidebar-collapsed='true'] .admin-sidebar__group-title,
   .admin-shell[data-sidebar-collapsed='true'] .admin-sidebar__link span {
     display: none;
   }
-  .admin-shell[data-sidebar-collapsed='true'] .admin-sidebar__toggle {
-    margin-inline-start: 0;
+  .admin-shell[data-sidebar-collapsed='true'] .admin-sidebar__toggle-row {
+    justify-content: center;
+    padding-inline: 0;
   }
   .admin-shell[data-sidebar-collapsed='true'] .admin-sidebar__link {
     justify-content: center;
@@ -430,9 +442,6 @@ select {
   .admin-topbar__mobile-brand {
     display: none;
   }
-  .admin-topbar__context {
-    display: flex;
-  }
   .admin-topbar__logout span {
     display: inline;
   }
@@ -440,10 +449,9 @@ select {
     display: none;
   }
   .admin-shell__content {
-    width: calc(100% - 12px);
-    margin-inline-end: 12px;
-    border: 1px solid var(--tux-border-subtle);
-    border-radius: 18px 18px 0 0;
+    width: 100%;
+    border-start-start-radius: 12px;
+    border-end-start-radius: 12px;
     padding: 28px 26px 48px;
   }
   .admin-page__header {
@@ -454,9 +462,6 @@ select {
   .admin-more-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .admin-responsive-detail:has(.admin-responsive-detail__panel) {
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 38%);
-  }
 }
 
 @media (min-width: 1200px) {
@@ -466,7 +471,10 @@ select {
   .admin-sidebar__identity {
     justify-content: flex-start;
     gap: 12px;
-    padding: 14px 18px;
+    padding: 8px 18px;
+  }
+  .admin-sidebar__toggle-row {
+    padding-inline: 18px;
   }
   .admin-sidebar__nav {
     padding: 10px 12px 20px;

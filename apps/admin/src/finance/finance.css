@@ -278,8 +278,7 @@
 }
 .tux-finance-x-report,
 .tux-finance-day-history,
-.tux-finance-recurring,
-.tux-owner-summary {
+.tux-finance-recurring {
   display: grid;
   gap: 0.9rem;
   margin: 1rem 0;

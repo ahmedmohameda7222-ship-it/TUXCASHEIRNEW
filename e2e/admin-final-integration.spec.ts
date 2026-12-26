@@ -6,7 +6,6 @@ const SHOP_B = '22222222-2222-4222-8222-222222222222';
 const EMPLOYEE = '33333333-3333-4333-8333-333333333333';
 const ORDER = '44444444-4444-4444-8444-444444444444';
 const CONVERSATION = '55555555-5555-4555-8555-555555555555';
-const DEVICE = '66666666-6666-4666-8666-666666666666';
 const TEMPLATE = '77777777-7777-4777-8777-777777777777';
 
 const session = {
@@ -91,133 +90,8 @@ async function installSyntheticCrossAppFixture(page: Page) {
     });
   });
   await page.route('**/api/admin/alerts?*', (route) => {
-    const url = new URL(route.request().url());
-    const shopId = url.searchParams.get('shopId') ?? '';
-    requestedAlertShops.push(shopId);
-    return json(route, {
-      rows:
-        shopId === SHOP_A
-          ? [
-              {
-                id: 'alert_order_accepted_8042',
-                businessId: BUSINESS,
-                shopId: SHOP_A,
-                shopName: 'TUX Integration Shop A',
-                source: 'OPERATIONS',
-                severity: 'INFO',
-                title: 'Online order #8042 accepted',
-                description: 'Canonical order is active in Operations.',
-                observedAt: '2026-10-22T12:01:00.000Z',
-                entityId: ORDER,
-                href: `/orders/${ORDER}`,
-                state: 'ACTIVE',
-              },
-            ]
-          : [],
-      nextCursor: null,
-      asOf: '2026-10-22T12:05:00.000Z',
-      scopeLabel: shopId === SHOP_A ? 'TUX Integration Shop A' : 'TUX Integration Shop B',
-      unavailableSources: [],
-    });
-  });
-  await page.route('**/api/admin/operations-health*', (route) => {
-    const url = new URL(route.request().url());
-    const shopId = url.searchParams.get('shopId') ?? '';
-    const view = url.searchParams.get('view');
-    if (view === 'devices') {
-      return json(route, {
-        view,
-        asOf: '2026-10-22T12:05:00.000Z',
-        devices:
-          shopId === SHOP_A
-            ? [
-                {
-                  id: DEVICE,
-                  shopId: SHOP_A,
-                  label: 'Integration counter',
-                  revoked: false,
-                  lastSeenAt: '2026-10-22T12:04:00.000Z',
-                  observedAt: '2026-10-22T12:04:00.000Z',
-                  sessionState: 'ACTIVE',
-                  configVersion: '9',
-                  capabilities: {
-                    canRename: false,
-                    canRevoke: false,
-                    canMoveShop: false,
-                    canEnroll: false,
-                    canRefreshConfig: false,
-                    canTestPrint: false,
-                  },
-                },
-              ]
-            : [],
-      });
-    }
-    if (view === 'device') {
-      return json(route, {
-        view,
-        asOf: '2026-10-22T12:05:00.000Z',
-        device:
-          shopId === SHOP_A
-            ? {
-                id: DEVICE,
-                shopId: SHOP_A,
-                label: 'Integration counter',
-                revoked: false,
-                lastSeenAt: '2026-10-22T12:04:00.000Z',
-                observedAt: '2026-10-22T12:04:00.000Z',
-                sessionState: 'ACTIVE',
-                configVersion: '9',
-                capabilities: {
-                  canRename: false,
-                  canRevoke: false,
-                  canMoveShop: false,
-                  canEnroll: false,
-                  canRefreshConfig: false,
-                  canTestPrint: false,
-                },
-              }
-            : null,
-      });
-    }
-    return json(route, {
-      view: 'summary',
-      health: {
-        shopId,
-        shopName: shopId === SHOP_A ? 'TUX Integration Shop A' : 'TUX Integration Shop B',
-        asOf: '2026-10-22T12:05:00.000Z',
-        overall: shopId === SHOP_A ? 'STALE' : 'UNKNOWN',
-        components: [
-          {
-            key: 'DEVICES',
-            state: shopId === SHOP_A ? 'HEALTHY' : 'UNKNOWN',
-            observedAt: shopId === SHOP_A ? '2026-10-22T12:04:00.000Z' : null,
-            reason:
-              shopId === SHOP_A
-                ? 'A device heartbeat was observed within five minutes.'
-                : 'No device heartbeat has been observed for this shop.',
-            href: '/devices/list',
-          },
-          {
-            key: 'SYNC',
-            state: shopId === SHOP_A ? 'STALE' : 'UNKNOWN',
-            observedAt: shopId === SHOP_A ? '2026-10-22T11:30:00.000Z' : null,
-            reason:
-              shopId === SHOP_A
-                ? 'The latest canonical sync source is stale.'
-                : 'No server-side sync heartbeat source is configured.',
-            href: null,
-          },
-          {
-            key: 'PRINTERS',
-            state: 'NOT_CONFIGURED',
-            observedAt: null,
-            reason: 'Server-side printer telemetry is not configured.',
-            href: null,
-          },
-        ],
-      },
-    });
+    requestedAlertShops.push(new URL(route.request().url()).searchParams.get('shopId') ?? '');
+    return json(route, { error: 'resource_not_found' }, 404);
   });
   await page.route('**/api/admin/whatsapp*', (route) => {
     const url = new URL(route.request().url());
@@ -364,13 +238,6 @@ test('keeps the canonical Menu order consistent through Operations and scoped Ad
   await expect(page.getByText('#8042', { exact: true })).toBeVisible();
   await expect(page.getByText('Integration Customer')).toBeVisible();
 
-  await page.goto('/alerts');
-  await expect(page.getByText('Online order #8042 accepted')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open Operations' })).toHaveAttribute(
-    'href',
-    '/devices',
-  );
-
   await page.goto('/whatsapp/conversations/' + CONVERSATION);
   await expect(page.getByText('Automatic order #8042 accepted update')).toBeVisible();
   await expect(page.getByText('TUX Automatic')).toBeVisible();
@@ -379,29 +246,28 @@ test('keeps the canonical Menu order consistent through Operations and scoped Ad
   await page.goto('/whatsapp/automatic-messages');
   await expect(page.getByText('No canonical delivery event source is available.')).toBeVisible();
 
-  await page.goto('/devices');
-  await expect(page.getByText('The latest canonical sync source is stale.')).toBeVisible();
-  await expect(page.getByText('Server-side printer telemetry is not configured.')).toBeVisible();
-
   const shopSwitcher = page.locator('.shop-switcher select');
   await shopSwitcher.selectOption(SHOP_B);
-  await expect(
-    page.getByText('No device heartbeat has been observed for this shop.'),
-  ).toBeVisible();
   await page.getByRole('link', { name: 'Orders' }).click();
   await expect(page.getByText('#8042', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/No orders/i)).toBeVisible();
 
   expect(requests.requestedOrderShops).toContain(SHOP_A);
   expect(requests.requestedOrderShops).toContain(SHOP_B);
-  expect(requests.requestedAlertShops.every((shopId) => shopId === SHOP_A)).toBe(true);
-  expect(requests.requestedWhatsAppShops.every((shopId) => shopId === SHOP_A)).toBe(true);
+  expect(requests.requestedAlertShops).toHaveLength(0);
+  expect(requests.requestedWhatsAppShops).toContain(SHOP_A);
+  expect(requests.requestedWhatsAppShops.every((shopId) => [SHOP_A, SHOP_B].includes(shopId))).toBe(
+    true,
+  );
 });
 
-test('keeps device controls honest and unavailable without a safe transport', async ({ page }) => {
+test('does not request retired device monitoring data', async ({ page }) => {
   await installSyntheticCrossAppFixture(page);
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/api/admin/operations-health')) requests.push(request.url());
+  });
   await page.goto('/devices/list');
-  await page.getByRole('link', { name: 'Integration counter' }).click();
-  await expect(page.getByRole('button', { name: 'Revoke' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Test print' })).toBeDisabled();
+  await expect(page.getByRole('heading', { name: /not found|not available/i })).toBeVisible();
+  expect(requests).toHaveLength(0);
 });

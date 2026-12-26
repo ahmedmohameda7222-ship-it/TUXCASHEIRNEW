@@ -1,4 +1,4 @@
-import { ADMIN_PERMISSIONS, type AdminPermission, type EmployeeDetail } from '@tux/admin-contracts';
+import { type AdminPermission, type EmployeeDetail } from '@tux/admin-contracts';
 import { useMemo, useState } from 'react';
 import { useLocation, useSearch } from 'wouter';
 
@@ -8,6 +8,7 @@ import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminDialog } from '../components/overlay/AdminDialog';
+import { EDITABLE_ADMIN_PERMISSIONS } from './editableAdminPermissions';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { isPendingApprovalResult } from '../lib/retainedCommandIds';
 import { adminFetch } from '../lib/adminApi';
@@ -189,7 +190,7 @@ export function StaffPage() {
     setApprovalNotice(null);
     const result = await staff.sensitiveCommand.mutateAsync({ draft: command, pin });
     if (command.type !== 'payment.record' && isPendingApprovalResult(result)) {
-      setApprovalNotice('Pending second-person approval; the change has not been applied.');
+      setApprovalNotice('Server workflow update required; the change has not been applied.');
     }
     return result;
   };
@@ -285,12 +286,12 @@ export function StaffPage() {
           pin: setupAdminPin,
         });
         if (!pinResult.ok || isPendingApprovalResult(pinResult)) {
-          throw new Error('Employee PIN is pending approval; Operations access is not ready.');
+          throw new Error('Employee PIN was not applied; Operations access is not ready.');
         }
         setEmployeePinApplied(true);
       }
       // Verify every requested elevated access change against the server's authoritative
-      // employee version. Pending second-person approvals must not complete the creation flow.
+      // employee version. Non-applied commands must not complete the creation flow.
       const overrides = Object.entries(newEmployeePermissionOverrides).filter(
         (entry): entry is [AdminPermission, 'ALLOW' | 'DENY'] =>
           entry[1] === 'ALLOW' || entry[1] === 'DENY',
@@ -315,7 +316,7 @@ export function StaffPage() {
             pin: setupAdminPin,
           });
           if (!result.ok || isPendingApprovalResult(result)) {
-            throw new Error('Role change awaiting second-person approval');
+            throw new Error('Role change was not applied');
           }
           actual = await readAccess();
           if (actual.role !== newEmployeeRole) {
@@ -341,7 +342,7 @@ export function StaffPage() {
             pin: setupAdminPin,
           });
           if (!result.ok || isPendingApprovalResult(result)) {
-            throw new Error('Permission change awaiting second-person approval');
+            throw new Error('Permission change was not applied');
           }
           actual = await readAccess();
           const confirmed =
@@ -716,7 +717,7 @@ export function StaffPage() {
           open={createOpen}
           variant="sheet"
           title="Add employee"
-          description="Add the employee, assign shops and set their PIN. They can sign in on any browser after approval."
+          description="Add the employee, assign shops and set their PIN. They can sign in on any browser after setup."
           onOpenChange={(open) => {
             if (!onboardingBusy && !staff.command.isPending) setCreateOpen(open);
           }}
@@ -776,7 +777,7 @@ export function StaffPage() {
                 </label>
                 <p>
                   New employees start as Staff. Any selected elevated role is applied through a
-                  protected approval command during the same Save.
+                  protected command during the same Save.
                 </p>
               </>
             ) : null}
@@ -953,7 +954,7 @@ export function StaffPage() {
                     <details>
                       <summary>Customize module permissions</summary>
                       <div className="admin-staff-onboarding-permissions">
-                        {ADMIN_PERMISSIONS.map((permission) => {
+                        {EDITABLE_ADMIN_PERMISSIONS.map((permission) => {
                           const [module = 'Other', action = 'View'] = permission.split('.');
                           return (
                             <label className="admin-field" key={permission}>
@@ -985,9 +986,8 @@ export function StaffPage() {
                       </div>
                     </details>
                     <p>
-                      The Admin PIN authorizes requested role and module changes. Configured
-                      second-person approvals remain mandatory; Save does not claim completion
-                      before the effective access is confirmed.
+                      Your own Admin PIN confirms role and permission changes. Save completes when
+                      access is confirmed.
                     </p>
                   </fieldset>
                 ) : null}
@@ -1027,8 +1027,8 @@ export function StaffPage() {
                 </p>
                 <p>
                   Operations access will be ready in all selected shops after the employee PIN is
-                  verified and workers are provisioned. If approval or setup fails, save remains
-                  incomplete and the draft can be resumed without creating a second employee.
+                  verified and workers are provisioned. If setup fails, save remains incomplete and
+                  the draft can be resumed without creating a second employee.
                 </p>
                 <p>
                   Requested role: {newEmployeeRole}. Explicit module permissions:{' '}

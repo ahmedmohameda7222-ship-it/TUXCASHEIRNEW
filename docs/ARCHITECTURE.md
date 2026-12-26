@@ -1,10 +1,12 @@
-# TUX V2 Operations Architecture
+# TUX Monorepo Architecture
 
 ## Scope and package boundaries
 
-TUX V2 is an npm-workspaces TypeScript repository. The current product is **Operations only**. TUX Admin remains a future separate application; Operations exposes no Admin tab.
+TUX V2 is an npm-workspaces TypeScript repository. The current product has three separate application surfaces: Admin, customer Menu and cashier Operations. Operations exposes no Admin tab. Admin manages canonical catalog data, inventory and purchases; Menu and Operations consume published configurations. Orders use shared canonical identities and snapshots.
 
 ```text
+apps/admin                  React owner management + trusted BFF
+apps/menu                   React customer storefront
 apps/operations             React worker renderer
 apps/operations-desktop     Electron main/preload runtime
 packages/domain              domain types, invariants, deep runtime parsers

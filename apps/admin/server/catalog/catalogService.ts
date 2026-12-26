@@ -34,7 +34,11 @@ import type { AdminSupabaseClient } from '../supabaseAdmin.js';
 
 export class CatalogServiceError extends Error {
   constructor(
-    readonly code: 'invalid_change_set' | 'backend_contract_invalid' | 'invalid_scheduled_time',
+    readonly code:
+      | 'invalid_change_set'
+      | 'backend_contract_invalid'
+      | 'invalid_scheduled_time'
+      | 'catalog_changed_during_read',
   ) {
     super(code);
     this.name = 'CatalogServiceError';
@@ -59,7 +63,11 @@ export interface CatalogStore {
   loadWorkspace(shopId: string, businessId: string): Promise<CatalogWorkspace>;
   loadPublishing(shopId: string, businessId: string): Promise<CatalogPublishingWorkspace>;
   /** Safe read-only canonical inventory/recipe snapshot; never creates or resumes a draft. */
-  loadAdvanced?(shopId: string, businessId: string): Promise<CatalogJsonObject>;
+  loadAdvanced?(
+    shopId: string,
+    businessId: string,
+    includeCosts?: boolean,
+  ): Promise<CatalogJsonObject>;
   createDraft(input: {
     employeeId: string;
     shopId: string;
@@ -651,7 +659,11 @@ export function createCatalogService(store: CatalogStore) {
     ): Promise<CatalogJsonObject> {
       requirePermission(principal, 'catalog.view', shopId);
       if (!store.loadAdvanced) throw new CatalogServiceError('backend_contract_invalid');
-      return store.loadAdvanced(shopId, principal.businessId);
+      return store.loadAdvanced(
+        shopId,
+        principal.businessId,
+        principal.permissions.includes('inventory.view'),
+      );
     },
 
     async createCatalogDraft(
@@ -800,8 +812,8 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
     },
 
     async loadWorkspace(shopId, businessId) {
-      const [currentPublishVersion, categories, products, drafts] = await Promise.all([
-        loadCurrentPublishVersion(client, shopId),
+      const currentPublishVersion = await loadCurrentPublishVersion(client, shopId);
+      const [categories, products, drafts] = await Promise.all([
         client.select<CategoryRow[]>(
           'menu_categories',
           new URLSearchParams({
@@ -826,12 +838,16 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
               'id,shop_id,title,status,base_publish_version,draft_revision,published_version,updated_at',
             business_id: `eq.${businessId}`,
             shop_id: `eq.${shopId}`,
+            status: 'eq.DRAFT',
             order: 'updated_at.desc',
             limit: '50',
           }),
         ),
       ]);
 
+      if ((await loadCurrentPublishVersion(client, shopId)) !== currentPublishVersion) {
+        throw new CatalogServiceError('catalog_changed_during_read');
+      }
       return {
         shopId,
         currentPublishVersion,
@@ -841,8 +857,9 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
       };
     },
 
-    async loadAdvanced(shopId, businessId) {
-      const [published, inventory, recipes] = await Promise.all([
+    async loadAdvanced(shopId, businessId, includeCosts = false) {
+      const currentPublishVersion = await loadCurrentPublishVersion(client, shopId);
+      const [published, inventory, recipes, costs] = await Promise.all([
         client.select<PublishedBundleRow[]>(
           'catalog_publish_versions',
           new URLSearchParams({
@@ -885,11 +902,29 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
             shop_id: `eq.${shopId}`,
           }),
         ),
+        includeCosts
+          ? client.select<
+              Array<{ inventory_item_id: string; weighted_unit_cost_minor: number | string }>
+            >(
+              'inventory_cost_state',
+              new URLSearchParams({
+                select: 'inventory_item_id,weighted_unit_cost_minor',
+                shop_id: `eq.${shopId}`,
+              }),
+            )
+          : Promise.resolve([]),
       ]);
+      const costById = new Map(
+        costs.map((row) => [row.inventory_item_id, Number(row.weighted_unit_cost_minor)]),
+      );
+      if ((await loadCurrentPublishVersion(client, shopId)) !== currentPublishVersion) {
+        throw new CatalogServiceError('catalog_changed_during_read');
+      }
       const bundle = published[0]?.bundle_json;
       if (!isRecord(bundle) || !isRecord(bundle['snapshot'])) {
         // A never-published shop has no relationships yet; do not create a draft just to view.
         return {
+          currentPublishVersion,
           snapshot: {
             shopId,
             products: [],
@@ -910,11 +945,13 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
             unitLabel: row.unit_label,
             trackingMode: row.tracking_mode,
             active: row.active,
+            ...(includeCosts ? { weightedUnitCostMinor: costById.get(row.id) ?? null } : {}),
           })),
         };
       }
       return {
         ...bundle,
+        currentPublishVersion,
         snapshot: {
           ...bundle['snapshot'],
           recipeLines: recipes.map((row) => ({
@@ -931,6 +968,7 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
           unitLabel: row.unit_label,
           trackingMode: row.tracking_mode,
           active: row.active,
+          ...(includeCosts ? { weightedUnitCostMinor: costById.get(row.id) ?? null } : {}),
         })),
       };
     },

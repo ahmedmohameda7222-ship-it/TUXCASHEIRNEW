@@ -519,7 +519,6 @@ export function ShopsPage({
   busy?: boolean;
 }) {
   const shop = workspace.shop;
-  const [lifecyclePin, setLifecyclePin] = useState('');
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const [area, setArea] = useState<'identity' | 'hours' | 'operations' | 'lifecycle'>('identity');
   const [identity, setIdentity] = useState<IdentityForm>({
@@ -1009,8 +1008,8 @@ export function ShopsPage({
         <section className="admin-settings-lifecycle" aria-label="Shop danger zone">
           <h3>Danger zone</h3>
           <p className="admin-field__help">
-            Suspend, archive or delete only after reviewing the consequences for {shop.name}.
-            Approval policies remain enforced.
+            Suspend, archive or delete only after reviewing the consequences for {shop.name}. Shop
+            access checks remain enforced.
           </p>
           {canManageLifecycle &&
           shop.lifecycleState !== 'ARCHIVED' &&
@@ -1024,21 +1023,10 @@ export function ShopsPage({
               </p>
               {lifecycleApprovalPending ? (
                 <p role="status" className="admin-field__help">
-                  Lifecycle change is pending second-person approval. The shop has not changed
-                  state.
+                  The server requires its workflow update. The shop has not changed state.
                 </p>
               ) : null}
-              <label className="admin-field">
-                <span>Requester PIN (only when the approval rule requires reauthentication)</span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  maxLength={64}
-                  value={lifecyclePin}
-                  disabled={busy || lifecycleUpdating}
-                  onChange={(event) => setLifecyclePin(event.currentTarget.value)}
-                />
-              </label>
+
               <button
                 className="admin-secondary-button"
                 type="button"
@@ -1046,13 +1034,10 @@ export function ShopsPage({
                 onClick={() => {
                   if (shop.lifecycleState === 'ARCHIVED' || shop.lifecycleRevision === undefined)
                     return;
-                  const requesterPin = lifecyclePin.trim();
-                  setLifecyclePin('');
                   void onUpdateLifecycle({
                     expectedState: shop.lifecycleState,
                     targetState: shop.lifecycleState === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE',
                     expectedLifecycleRevision: shop.lifecycleRevision,
-                    ...(requesterPin === '' ? {} : { requesterPin }),
                   });
                 }}
               >
@@ -1069,7 +1054,7 @@ export function ShopsPage({
               <ConfirmationDialog
                 open={archiveConfirmOpen}
                 title={`Archive ${shop.name}?`}
-                description="This closes the shop to new operations and preserves its history. A configured approval rule requires a distinct authorized approver."
+                description="This closes the shop to new operations and preserves its history."
                 confirmLabel="Archive shop"
                 destructive
                 pending={lifecycleUpdating}
@@ -1077,13 +1062,10 @@ export function ShopsPage({
                 onConfirm={async () => {
                   if (shop.lifecycleState === 'ARCHIVED' || shop.lifecycleRevision === undefined)
                     return;
-                  const requesterPin = lifecyclePin.trim();
-                  setLifecyclePin('');
                   await onUpdateLifecycle({
                     expectedState: shop.lifecycleState,
                     targetState: 'ARCHIVED',
                     expectedLifecycleRevision: shop.lifecycleRevision,
-                    ...(requesterPin === '' ? {} : { requesterPin }),
                   });
                   setArchiveConfirmOpen(false);
                 }}
@@ -1095,9 +1077,7 @@ export function ShopsPage({
             <div className="admin-settings-danger-zone">
               <div>
                 <strong>Delete unused shop</strong>
-                <span>
-                  Used shops must be archived through the approval-aware lifecycle control above.
-                </span>
+                <span>Used shops must be archived through the lifecycle control above.</span>
               </div>
               <button
                 className="admin-secondary-button"

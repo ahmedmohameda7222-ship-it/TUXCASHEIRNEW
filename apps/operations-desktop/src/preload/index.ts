@@ -63,6 +63,7 @@ const IPC_WORKER_UI_PREFERENCES_CHANGED = 'tux:worker-ui-preferences:changed';
 const IPC_WORKER_UI_PREFERENCES_UPDATE_MENU_LAYOUT = 'tux:worker-ui-preferences:update-menu-layout';
 const IPC_WORKER_UI_PREFERENCES_UPDATE_ACCENT = 'tux:worker-ui-preferences:update-accent';
 const IPC_WORKER_UI_PREFERENCES_RESET_MENU_LAYOUT = 'tux:worker-ui-preferences:reset-menu-layout';
+const IPC_CATALOG_VERSION_CHANGED = 'tux:catalog:version-changed';
 const IPC_ORDERS_LOAD_WORKSPACE = 'tux:orders:load-workspace';
 const IPC_ORDERS_START_FROM_PREFILL = 'tux:orders:start-from-prefill';
 const IPC_ORDERS_RESTORE_PARKED = 'tux:orders:restore-parked';
@@ -198,6 +199,22 @@ const api: TuxDesktopApi = Object.freeze({
     },
   }),
   orders: Object.freeze({
+    subscribeCatalogVersion: (listener: (catalog: { shopId: string; version: number }) => void) => {
+      const handler = (_event: IpcRendererEvent, value: unknown) => {
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
+        const data = value as Record<string, unknown>;
+        if (
+          typeof data.shopId !== 'string' ||
+          typeof data.version !== 'number' ||
+          !Number.isSafeInteger(data.version) ||
+          data.version < 1
+        )
+          return;
+        listener({ shopId: data.shopId, version: data.version });
+      };
+      ipcRenderer.on(IPC_CATALOG_VERSION_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC_CATALOG_VERSION_CHANGED, handler);
+    },
     loadWorkspace: async (draftScopeId: string) =>
       assertOrdersWorkspaceResult(
         (await ipcRenderer.invoke(IPC_ORDERS_LOAD_WORKSPACE, draftScopeId)) as unknown,
@@ -234,8 +251,16 @@ const api: TuxDesktopApi = Object.freeze({
       assertCustomerLookupResult(
         (await ipcRenderer.invoke(IPC_ORDERS_FIND_CUSTOMER, shopId, normalizedPhone)) as unknown,
       ),
-    placeOrder: async (draft: OrderDraft) =>
-      assertOrderPlacementResult((await ipcRenderer.invoke(IPC_ORDERS_PLACE, draft)) as unknown),
+    placeOrder: async (
+      draft: OrderDraft,
+      placement?: Parameters<TuxDesktopApi['orders']['placeOrder']>[1],
+    ) => {
+      if (placement !== undefined && placement.source !== 'POS')
+        throw new TypeError('Desktop checkout only accepts POS.');
+      return assertOrderPlacementResult(
+        (await ipcRenderer.invoke(IPC_ORDERS_PLACE, draft, placement)) as unknown,
+      );
+    },
     reprintOrder: async (orderId: OrderId) =>
       assertReprintOrderResult((await ipcRenderer.invoke(IPC_ORDERS_REPRINT, orderId)) as unknown),
   }),

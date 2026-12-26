@@ -13,7 +13,6 @@ const summaryMetrics = [
   { field: 'lowStockCount', label: 'Low stock items', kind: 'count' },
   { field: 'majorPostedRefundCount', label: 'Significant posted refunds', kind: 'count' },
   { field: 'failedOnlineOrderCount', label: 'Failed online orders', kind: 'count' },
-  { field: 'pendingApprovalCount', label: 'Pending approvals', kind: 'count' },
 ] as const;
 
 export function OwnerSummaryCard({ shopId }: { shopId: string }) {

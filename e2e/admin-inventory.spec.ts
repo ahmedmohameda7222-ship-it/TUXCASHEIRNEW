@@ -869,7 +869,9 @@ test('I3 mobile adjustment pending approval does not post stock or change shown 
   await page.getByLabel('Adjustment reason').selectOption(adjustmentReasonId);
   await page.getByRole('button', { name: 'Post adjustment' }).click();
 
-  await expect(page.getByText(/Stock adjustment submitted for approval/)).toBeVisible();
+  await expect(
+    page.getByText(/Server workflow update required. No stock adjustment was posted/),
+  ).toBeVisible();
   await expect(page.getByLabel('Inventory item detail').getByText('3.2 kg')).toBeVisible();
   expect(commands).toHaveLength(1);
   expect(commands[0]).toMatchObject({

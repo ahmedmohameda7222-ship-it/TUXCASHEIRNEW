@@ -30,27 +30,23 @@ npm run test:e2e:menu
 
 The production build output is `apps/menu/dist/`.
 
-## Browser-visible legacy Supabase configuration
-
-Phase A uses only these Menu-specific Vite browser variables for the legacy Menu/Admin backend:
+## Browser-visible configuration
 
 ```dotenv
+VITE_TUX_SHOP_ID=
+VITE_CATALOG_PUBLIC_URL=
+VITE_ORDER_INTAKE_URL=
 VITE_SUPABASE_URL=
-VITE_SUPABASE_ANON_KEY=
 ```
 
-Both values are exposed to browser code by Vite. They must therefore contain only the public Supabase project URL and anonymous/public key.
+Set the authorized shop UUID and explicit public catalog/order-intake endpoint URLs. The optional public Supabase URL derives the function URLs when explicit URLs are omitted. No client-side Supabase database connection or anonymous key is required by Menu.
 
-Do **not** place a Supabase service-role key, private server secret, `TUX_SUPABASE_*` private credential, or any other privileged secret in the Menu application or its Vite environment.
-
-If the two `VITE_SUPABASE_*` values are omitted, the fallback catalog remains available, while legacy dynamic Supabase-backed Menu/Admin behavior is unavailable.
+Do not place private server secrets or service-role credentials in Vite environment variables. Without a configured, available published catalog the Menu displays the unavailable state; it never substitutes static product prices.
 
 ## WhatsApp ordering
 
-During Phase A, the WhatsApp order destination remains configured in `src/lib/constants.ts`. It is not a private server credential and is not moved into the Supabase environment variables by this phase.
+The contact number remains in `src/lib/constants.ts`; the canonical order is submitted first through order-intake before any WhatsApp continuation.
 
 ## Architecture boundary
 
-Root `supabase/migrations/` is the only executable database migration authority. The file under `apps/menu/legacy/supabase_setup.sql.reference` is historical reference material only and must never be executed or copied into canonical migrations.
-
-Canonical catalog/API ownership and standalone Admin extraction belong to later approved phases; Phase A does not perform those cutovers. The temporary `/admin` route remains inside Menu during Phase A; standalone `apps/admin` is mandatory Phase C work.
+Root `supabase/migrations/` is the only executable database migration authority. The removed legacy setup SQL is historical Git material only. Admin is a separate application; Menu has no Admin route or direct database mutation authority.

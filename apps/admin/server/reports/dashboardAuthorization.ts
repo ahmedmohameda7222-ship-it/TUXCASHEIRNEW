@@ -28,7 +28,6 @@ export function maskDashboardMetrics(
     outOfStockCount: can('inventory.view') ? data['outOfStockCount'] : null,
     staffOnShiftCount: can('staff.view') ? data['staffOnShiftCount'] : null,
     deliveryOpenCount: can('delivery.view') ? data['deliveryOpenCount'] : null,
-    pendingApprovalCount: can('approvals.review') ? data['pendingApprovalCount'] : null,
     topProducts: can('catalog.view') ? data['topProducts'] : [],
   };
 }

@@ -105,7 +105,7 @@ export function PublishReviewChanges({
       ) : null}
       <p className="admin-publish-card__copy">
         Relationship changes are summarized separately. No change takes effect until it passes the
-        authorized publish and approval workflow.
+        authorized publish workflow.
       </p>
     </section>
   );

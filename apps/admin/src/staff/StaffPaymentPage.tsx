@@ -129,7 +129,7 @@ export function StaffPaymentPage({
           </label>
           <p>
             Payment posting requires Admin PIN reauthentication. Any configured second-person
-            approval remains enforced by the server.
+            authorization remains enforced by the server.
           </p>
           {paymentError ? <p role="alert">{paymentError}</p> : null}
           {paymentNotice ? <p role="status">{paymentNotice}</p> : null}
@@ -169,7 +169,7 @@ export function StaffPaymentPage({
                 setActorPin('');
                 if (isPendingApprovalResult(result)) {
                   setPaymentNotice(
-                    'Pending second-person approval. Payment has not been recorded.',
+                    'Server workflow update required. Payment has not been recorded.',
                   );
                 } else {
                   setPaid('');

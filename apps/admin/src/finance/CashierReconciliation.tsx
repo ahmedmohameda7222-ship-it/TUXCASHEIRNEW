@@ -21,7 +21,6 @@ export function CashierReconciliation({
   const [workerId, setWorkerId] = useState('');
   const [actual, setActual] = useState('');
   const [reason, setReason] = useState('');
-  const [requesterPin, setRequesterPin] = useState('');
   const [approvalPending, setApprovalPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const workers = finance.cashierQuery.data?.workers ?? [];
@@ -41,7 +40,6 @@ export function CashierReconciliation({
       if (actualMinor < 0) throw new Error('Actual cash cannot be negative.');
       finance.command.mutate(
         {
-          ...(requesterPin.trim() ? { reauthPin: requesterPin.trim() } : {}),
           draft: {
             type: 'finance.cashier.reconcile',
             shopId,
@@ -53,7 +51,6 @@ export function CashierReconciliation({
         },
         {
           onSuccess: (result) => {
-            setRequesterPin('');
             if (result['state'] === 'PENDING_APPROVAL') {
               setApprovalPending(true);
               setError(null);
@@ -95,7 +92,7 @@ export function CashierReconciliation({
             {finance.command.isPending
               ? 'Submitting…'
               : approvalPending
-                ? 'Pending second-person approval'
+                ? 'Not recorded'
                 : 'Record count'}
           </button>
         </>
@@ -147,20 +144,9 @@ export function CashierReconciliation({
             onChange={(e) => setReason(e.target.value)}
           />
         </label>
-        <label>
-          Requester PIN (if approval requires reauthentication)
-          <input
-            type="password"
-            autoComplete="off"
-            maxLength={64}
-            value={requesterPin}
-            onChange={(event) => setRequesterPin(event.currentTarget.value)}
-          />
-        </label>
+
         {approvalPending ? (
-          <p role="status">
-            Cashier reconciliation pending second-person approval. No cash count has been posted.
-          </p>
+          <p role="status">Server workflow update required. No cash count has been posted.</p>
         ) : null}
         {error ? <InlineError>{error}</InlineError> : null}
         {finance.command.error ? (

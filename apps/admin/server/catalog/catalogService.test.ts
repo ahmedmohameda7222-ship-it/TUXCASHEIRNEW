@@ -143,7 +143,7 @@ describe('Admin catalog service', () => {
     const catalogStore = store({ loadAdvanced: vi.fn().mockResolvedValue(bundle) });
     const service = createCatalogService(catalogStore);
     await expect(service.loadCatalogAdvanced('shop-a', owner)).resolves.toEqual(bundle);
-    expect(catalogStore.loadAdvanced).toHaveBeenCalledWith('shop-a', 'business-1');
+    expect(catalogStore.loadAdvanced).toHaveBeenCalledWith('shop-a', 'business-1', false);
     expect(catalogStore.createDraft).not.toHaveBeenCalled();
     await expect(service.loadCatalogAdvanced('shop-b', owner)).rejects.toThrow(/shop_forbidden/);
     await expect(

@@ -12,7 +12,7 @@ describe('external application changes become visible in Admin', () => {
   });
 
   it('refreshes catalog and publish status without switching shops', () => {
-    expect(catalogSource).toContain('const CATALOG_REFRESH_INTERVAL_MS = 30_000;');
+    expect(catalogSource).toContain('const CATALOG_REFRESH_INTERVAL_MS = 15_000;');
     expect(catalogSource.match(/refetchInterval: CATALOG_REFRESH_INTERVAL_MS/g)?.length).toBe(2);
     expect(catalogSource).toContain('catalogQueryKey(shopId)');
     expect(catalogSource).toContain('catalogPublishingQueryKey(shopId)');

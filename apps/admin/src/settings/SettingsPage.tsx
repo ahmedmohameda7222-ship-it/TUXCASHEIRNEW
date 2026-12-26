@@ -301,17 +301,13 @@ export function SettingsWorkspaceView({
   publishing,
   ...sectionProps
 }: SettingsWorkspaceViewProps) {
-  const [publishPin, setPublishPin] = useState('');
   const [publishFeedback, setPublishFeedback] = useState<string | null>(null);
   async function publish() {
     setPublishFeedback(null);
     try {
-      const result = await onPublish(publishPin || undefined);
-      setPublishPin('');
+      const result = await onPublish();
       if (result && 'state' in result && result.state === 'PENDING_APPROVAL') {
-        setPublishFeedback(
-          'Checkout rate publication requested. A second person must approve before the settings are published.',
-        );
+        setPublishFeedback('Settings were not published. The server requires its workflow update.');
       } else {
         setPublishFeedback('Settings published.');
       }
@@ -331,19 +327,9 @@ export function SettingsWorkspaceView({
           <summary>Publish saved configuration</summary>
           <p className="admin-field__help">
             Saving a setting updates its draft, not what customers see. Publish after review;
-            approval-required changes do not become live until a second authorized person approves.
+            published settings become live for customers.
           </p>
-          <label className="admin-field">
-            <span>Requester PIN (if required for approval)</span>
-            <input
-              type="password"
-              autoComplete="off"
-              maxLength={64}
-              value={publishPin}
-              disabled={publishing}
-              onChange={(event) => setPublishPin(event.currentTarget.value)}
-            />
-          </label>
+
           <button
             className="admin-primary-button"
             type="button"
@@ -507,7 +493,7 @@ export function SettingsPage() {
       <ConfirmationDialog
         open={archiveConfirmOpen}
         title={`Delete unused shop ${workspace.shop.name}?`}
-        description="Only unused shops can be deleted here. To archive a used shop, use the approval-aware Archive shop control in Shop lifecycle."
+        description="Only unused shops can be deleted here. To archive a used shop, use the Archive shop control in Shop lifecycle."
         confirmLabel="Delete unused shop"
         destructive
         pending={settings.deleteOrArchiveShop.isPending}

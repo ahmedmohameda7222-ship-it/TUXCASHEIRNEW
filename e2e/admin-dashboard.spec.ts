@@ -87,7 +87,6 @@ async function mockHome(page: Page, role: 'OWNER' | 'MANAGER') {
             lowStockCount: 2,
             outOfStockCount: 1,
             failedOnlineOrderCount: 1,
-            pendingApprovalCount: 3,
             staffOnShiftCount: 4,
             deliveryOpenCount: 2,
             salesTrend: requestedTrend(from, to),
@@ -161,7 +160,6 @@ async function mockHome(page: Page, role: 'OWNER' | 'MANAGER') {
                   cashVarianceCount: 0,
                   lowStockCount: 2,
                   failedOnlineOrderCount: 1,
-                  pendingApprovalCount: 3,
                 },
               },
             ],
@@ -284,7 +282,6 @@ test('P01 zero-value daily report is not misrepresented as unavailable', async (
       lowStockCount: 0,
       outOfStockCount: 0,
       failedOnlineOrderCount: 0,
-      pendingApprovalCount: 0,
       staffOnShiftCount: null,
       deliveryOpenCount: null,
       salesTrend: [],
@@ -455,7 +452,6 @@ test('P01 rejects stale response dates instead of presenting them under the curr
         lowStockCount: 2,
         outOfStockCount: 1,
         failedOnlineOrderCount: 1,
-        pendingApprovalCount: 3,
         staffOnShiftCount: 4,
         deliveryOpenCount: 2,
         salesTrend: [{ date: '2026-10-02', netSalesMinor: 20000 }],
@@ -505,7 +501,16 @@ for (const role of ['OWNER', 'MANAGER'] as const) {
         }
         if (role === 'OWNER') {
           await expect(nav.getByText('Administration', { exact: true })).toBeVisible();
-          await expect(nav.getByRole('link', { name: 'Audit Log' })).toBeVisible();
+          await expect(nav.getByRole('link', { name: 'Settings' })).toBeVisible();
+          for (const label of [
+            'Audit Log',
+            'Alerts',
+            'Devices / Operations',
+            'Approvals',
+            'Approval Rules',
+          ]) {
+            await expect(nav.getByRole('link', { name: label, exact: true })).toHaveCount(0);
+          }
         } else {
           await expect(nav.getByRole('link', { name: 'Audit Log' })).toHaveCount(0);
           await expect(nav.getByRole('link', { name: 'Finance', exact: true })).toHaveCount(0);
@@ -515,6 +520,10 @@ for (const role of ['OWNER', 'MANAGER'] as const) {
         path: `test-results/p01-representative-${role.toLowerCase()}-${viewport.width}-light.png`,
         fullPage: true,
       });
+      if (role === 'OWNER' && viewport.width === 1440) {
+        await page.setViewportSize({ width: 1440, height: 1100 });
+        await page.screenshot({ path: 'test-results/retired-pages-owner-desktop.png' });
+      }
       if (viewport.width < 768) {
         const mobile = page.locator('[data-admin-mobile-nav]');
         await expect(mobile.getByRole('link', { name: 'More' })).toBeVisible();
@@ -524,6 +533,25 @@ for (const role of ['OWNER', 'MANAGER'] as const) {
         const whatsappLink = page.locator('main').getByRole('link', { name: 'WhatsApp' });
         if (role === 'OWNER') {
           await expect(whatsappLink).toBeVisible();
+          if (viewport.width === 390) {
+            for (const label of [
+              'Audit Log',
+              'Alerts',
+              'Devices / Operations',
+              'Approvals',
+              'Approval Rules',
+            ]) {
+              await expect(
+                page.locator('main').getByRole('link', { name: label, exact: true }),
+              ).toHaveCount(0);
+            }
+            await page.screenshot({ path: 'test-results/retired-pages-more-top.png' });
+            await page
+              .locator('main')
+              .getByRole('link', { name: 'Settings' })
+              .scrollIntoViewIfNeeded();
+            await page.screenshot({ path: 'test-results/retired-pages-more-bottom.png' });
+          }
         } else {
           await expect(whatsappLink).toHaveCount(0);
         }

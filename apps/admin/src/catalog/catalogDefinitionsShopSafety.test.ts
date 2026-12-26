@@ -9,11 +9,11 @@ describe('Catalog category and modifier scope safety', () => {
       resolve(import.meta.dirname, 'CatalogDefinitionsEditor.tsx'),
       'utf8',
     );
-    expect(editor).toContain('useUnsavedShopDraft(editor !== null)');
+    expect(editor).toContain('useUnsavedShopDraft(dirty)');
   });
 
   it('remounts the definitions editor on a concrete shop transition', () => {
     const page = readFileSync(resolve(import.meta.dirname, 'CatalogPage.tsx'), 'utf8');
-    expect(page).toContain('<CatalogDefinitionsEditor\n          key={shopId}');
+    expect(page).toContain('<CatalogWorkspace key={scope.shopId} shopId={scope.shopId}');
   });
 });

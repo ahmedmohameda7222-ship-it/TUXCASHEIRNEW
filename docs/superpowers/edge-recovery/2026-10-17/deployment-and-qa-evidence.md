@@ -1,3 +1,5 @@
+> Historical recovery evidence from October 2026; this is not the current rollout checklist. Original recovery bundles are preserved in Git at pre-cleanup commit `89b1b6117645115cecb9bf6a4a5e06796b46183e`.
+
 # TUX PR #119 — Post-Merge Edge Deployment and QA Evidence
 
 ## Edge parity deployment + controlled QA batch — 2026-10-17
@@ -14,7 +16,7 @@ Canonical project: `awpdcsayuwbsruwvaosg`. GitHub source baseline: merged PR #11
 | order-intake | 3 -> 4 | false | ACTIVE; 15/15 returned files exact; 20 files uploaded including dependencies |
 | device-bootstrap | remains 3 | false | DEPLOY BLOCKED by tool safety check; current deployed logic not replaced |
 
-Pre-deploy recovery copies of each of the seven originally drifted bundles are stored in the adjacent seven `.json` snapshots, with deployed files and previous `verify_jwt` settings.
+Pre-deploy recovery copies of each of the seven originally drifted bundles are available in the seven `.json` snapshots at the pre-cleanup commit, with deployed files and previous `verify_jwt` settings.
 An initial worker-auth attempt was rejected because it reused the old absolute import map path; retry with explicit `import_map_path=deno.json` succeeded. The device-bootstrap deployment was blocked by tool safety checks; source code was not published.
 
 Controlled QA dataset: same existing test business, new closed `TUX_QA_20261017_SHOP_B` (`a331d74d-97f8-4c0b-8d6c-9eb833ee0ace`). Created through trusted `create_admin_shop_v1` using existing active OWNER staff authority. Idempotent replay produced `idempotentReplay=true`; conflicting command payload returned `idempotency_conflict`. Original catalog baseline remained 49 products and 7 categories, QA shop initially has zero products/categories, and temporaryClosed/onlineOrdersPaused are true.

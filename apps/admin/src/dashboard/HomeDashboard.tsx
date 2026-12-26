@@ -22,7 +22,6 @@ type HomeMetrics = {
   lowStockCount: number | null;
   outOfStockCount: number | null;
   failedOnlineOrderCount: number;
-  pendingApprovalCount: number | null;
   staffOnShiftCount: number | null;
   deliveryOpenCount: number | null;
   salesTrend: readonly { date: string; netSalesMinor: number }[];
@@ -68,7 +67,6 @@ export function HomeDashboard() {
   const canStaff = permissions.includes('staff.view');
   const canDelivery = permissions.includes('delivery.view');
   const canCatalog = permissions.includes('catalog.view');
-  const canApprovals = permissions.includes('approvals.review');
   const canOrders = permissions.includes('orders.view');
   const ownerView = principal.role === 'OWNER' || principal.role === 'ADMIN';
   const canShowAll = ownerView;
@@ -130,9 +128,6 @@ export function HomeDashboard() {
         ? `/orders?view=online-requests&status=REJECTED&date=${encodeURIComponent(today)}`
         : null,
     },
-    ...(canApprovals
-      ? [{ label: 'Pending approvals', count: current?.pendingApprovalCount, href: '/approvals' }]
-      : []),
     ...(canInventory
       ? [
           { label: 'Out-of-stock items', count: current?.outOfStockCount, href: '/inventory' },
@@ -147,7 +142,6 @@ export function HomeDashboard() {
   const shortcuts = [
     { label: 'Review orders', href: '/orders', permitted: canOrders },
     { label: 'Inspect inventory', href: '/inventory', permitted: canInventory },
-    { label: 'Review approvals', href: '/approvals', permitted: canApprovals },
     { label: 'Open reports', href: '/reports', permitted: canReport },
     { label: 'Cash reconciliation', href: '/finance/end-day', permitted: canFinance },
     { label: 'Delivery status', href: '/delivery', permitted: canDelivery },

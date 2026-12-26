@@ -1,4 +1,4 @@
-import type { AdminApprovalActor, AdminPermission, StaffCommandResult } from '@tux/admin-contracts';
+import type { AdminPermission, StaffCommandResult } from '@tux/admin-contracts';
 import { z } from 'zod';
 
 import {
@@ -8,8 +8,6 @@ import {
   type AdminSessionContext,
 } from '../adminAuthService.js';
 import { isAdminPermission } from '../adminContractRuntime.js';
-import { verifyApprovalPinWithRateLimit } from '../approvals/approvalPinRateLimit.js';
-import { createSupabaseApprovalServiceDependencies } from '../approvals/approvalService.js';
 import {
   AdminAuthorizationError,
   requireBusinessWidePermission,
@@ -17,7 +15,6 @@ import {
 } from '../authorization.js';
 import { getAdminServerEnv } from '../env.js';
 import {
-  clientFingerprint,
   firstHeader,
   readJsonObject,
   requireSameOrigin,
@@ -26,18 +23,9 @@ import {
   type AdminResponse,
 } from '../http.js';
 import { AdminRecentReauthError, requireRecentReauth } from '../reauth.js';
-import { createAdminPinRateLimitRpc } from '../loginRateLimit.js';
 import { readAdminSessionToken } from '../session.js';
 import { prepareEmployeePinChange } from './employeePin.js';
 import { createSupabaseEmployeePinStore } from './employeePinStore.js';
-import {
-  EMPLOYEE_PERMISSION_CHANGE_APPROVAL_ACTION,
-  EMPLOYEE_PIN_CHANGE_APPROVAL_ACTION,
-  EMPLOYEE_ROLE_CHANGE_APPROVAL_ACTION,
-  EMPLOYEE_SUSPEND_APPROVAL_ACTION,
-  STAFF_PAYMENT_APPROVAL_ACTION,
-} from './staffApproval.js';
-import { executeOrRequestStaffApproval } from './staffApprovalRouting.js';
 import { createStaffService, createSupabaseStaffStore, StaffServiceError } from './staffService.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 
@@ -287,42 +275,6 @@ async function loadContext(
   return context;
 }
 
-function approvalActor(context: AdminSessionContext): AdminApprovalActor {
-  return {
-    employeeId: context.principal.employeeId,
-    businessId: context.principal.businessId,
-    role: context.principal.role,
-    permissions: context.principal.permissions,
-    shopIds: context.principal.shopIds,
-    sessionId: context.session.id,
-  };
-}
-
-function approvalDependencies(
-  request: AdminRequest,
-  client: AdminSupabaseClient,
-  context: AdminSessionContext,
-) {
-  const env = getAdminServerEnv();
-  const base = createSupabaseApprovalServiceDependencies(client);
-  const limiter = createAdminPinRateLimitRpc(client);
-  return {
-    ...base,
-    verifyEmployeePin(employeeId: string, pin: string) {
-      return verifyApprovalPinWithRateLimit(
-        {
-          employeeId,
-          sessionId: context.session.id,
-          pin,
-          fingerprint: clientFingerprint(request),
-          rateLimitSecret: env.rateLimitSecret,
-        },
-        { verifyEmployeePin: base.verifyEmployeePin, limiter },
-      );
-    },
-  };
-}
-
 function rpcStaffResult(value: Readonly<Record<string, unknown>>): StaffCommandResult {
   if (value['ok'] !== true) {
     return {
@@ -437,8 +389,6 @@ export async function handleStaffRequest(
       requireRecentReauth(context.session, 300);
     }
 
-    const actor = approvalActor(context);
-    const approvalDeps = approvalDependencies(request, client, context);
     let result: StaffCommandResult;
     switch (command.type) {
       case 'employee.create':
@@ -476,29 +426,11 @@ export async function handleStaffRequest(
           break;
         }
 
-        result = await executeOrRequestStaffApproval(
-          {
-            actionType: EMPLOYEE_PIN_CHANGE_APPROVAL_ACTION,
-            shopId: command.shopId,
-            commandId: command.commandId,
-            commandInput: {
-              employeeId: command.employeeId,
-              targetShopIds: prepared.targetShopIds,
-              expectedCredentialVersion: prepared.expectedCredentialVersion,
-              commandRef: prepared.commandRef,
-            },
-            ...(command.requesterPin === undefined ? {} : { requesterPin: command.requesterPin }),
-          },
-          actor,
-          client,
-          approvalDeps,
-          async () =>
-            rpcStaffResult(
-              await client.rpc<Record<string, unknown>>('apply_employee_pin_change_v1', {
-                p_actor_employee_id: context.principal.employeeId,
-                p_command_ref: prepared.commandRef,
-              }),
-            ),
+        result = await rpcStaffResult(
+          await client.rpc<Record<string, unknown>>('apply_employee_pin_change_v1', {
+            p_actor_employee_id: context.principal.employeeId,
+            p_command_ref: prepared.commandRef,
+          }),
         );
         break;
       }
@@ -511,24 +443,7 @@ export async function handleStaffRequest(
           role: command.role,
           commandId: command.commandId,
         };
-        result = await executeOrRequestStaffApproval(
-          {
-            actionType: EMPLOYEE_ROLE_CHANGE_APPROVAL_ACTION,
-            shopId: input.shopId,
-            commandId: input.commandId,
-            commandInput: {
-              employeeId: input.employeeId,
-              shopId: input.shopId,
-              expectedVersion: input.expectedVersion,
-              role: input.role,
-            },
-            ...(command.requesterPin === undefined ? {} : { requesterPin: command.requesterPin }),
-          },
-          actor,
-          client,
-          approvalDeps,
-          () => service.setEmployeeRole(input, context.principal),
-        );
+        result = await service.setEmployeeRole(input, context.principal);
         break;
       }
       case 'employee.permission': {
@@ -541,25 +456,7 @@ export async function handleStaffRequest(
           expectedVersion: command.expectedVersion,
           commandId: command.commandId,
         };
-        result = await executeOrRequestStaffApproval(
-          {
-            actionType: EMPLOYEE_PERMISSION_CHANGE_APPROVAL_ACTION,
-            shopId: input.shopId,
-            commandId: input.commandId,
-            commandInput: {
-              employeeId: input.employeeId,
-              shopId: input.shopId,
-              expectedVersion: input.expectedVersion,
-              permissionKey: input.permissionKey,
-              effect: input.effect,
-            },
-            ...(command.requesterPin === undefined ? {} : { requesterPin: command.requesterPin }),
-          },
-          actor,
-          client,
-          approvalDeps,
-          () => service.setEmployeePermission(input, context.principal),
-        );
+        result = await service.setEmployeePermission(input, context.principal);
         break;
       }
       case 'employee.suspend': {
@@ -570,23 +467,7 @@ export async function handleStaffRequest(
           expectedVersion: command.expectedVersion,
           commandId: command.commandId,
         };
-        result = await executeOrRequestStaffApproval(
-          {
-            actionType: EMPLOYEE_SUSPEND_APPROVAL_ACTION,
-            shopId: input.shopId,
-            commandId: input.commandId,
-            commandInput: {
-              employeeId: input.employeeId,
-              shopId: input.shopId,
-              expectedVersion: input.expectedVersion,
-            },
-            ...(command.requesterPin === undefined ? {} : { requesterPin: command.requesterPin }),
-          },
-          actor,
-          client,
-          approvalDeps,
-          () => service.suspendEmployee(input, context.principal),
-        );
+        result = await service.suspendEmployee(input, context.principal);
         break;
       }
       case 'employee.reactivate':
@@ -634,31 +515,7 @@ export async function handleStaffRequest(
           reference: command.reference,
           commandId: command.commandId,
         };
-        result = await executeOrRequestStaffApproval(
-          {
-            actionType: STAFF_PAYMENT_APPROVAL_ACTION,
-            shopId: input.shopId,
-            commandId: input.commandId,
-            amountMinor: input.paidAmountMinor,
-            commandInput: {
-              employeeId: input.employeeId,
-              shopId: input.shopId,
-              payPeriodStart: input.payPeriodStart,
-              payPeriodEnd: input.payPeriodEnd,
-              expectedAmountMinor: input.expectedAmountMinor,
-              paidAmountMinor: input.paidAmountMinor,
-              financeAccountId: input.financeAccountId,
-              paymentDate: input.paymentDate,
-              note: input.note,
-              reference: input.reference,
-            },
-            ...(command.requesterPin === undefined ? {} : { requesterPin: command.requesterPin }),
-          },
-          actor,
-          client,
-          approvalDeps,
-          () => service.recordPayment(input, context.principal),
-        );
+        result = await service.recordPayment(input, context.principal);
         break;
       }
     }

@@ -43,10 +43,10 @@ describe('Dashboard HTTP response authorization', () => {
       'outOfStockCount',
       'staffOnShiftCount',
       'deliveryOpenCount',
-      'pendingApprovalCount',
     ]) {
       expect(sanitized[key]).toBeNull();
     }
+    expect(sanitized).not.toHaveProperty('pendingApprovalCount');
     expect(sanitized['topProducts']).toEqual([]);
     expect(JSON.stringify(sanitized)).not.toContain('financeAccountBalances');
     expect(JSON.stringify(sanitized)).not.toContain('cashVarianceMinor');
@@ -68,6 +68,15 @@ describe('Dashboard HTTP response authorization', () => {
     expect(sanitized['lowStockCount']).toBe(5);
     expect(sanitized['estimatedOperatingProfitMinor']).toBeNull();
     expect(sanitized['deliveryOpenCount']).toBeNull();
+  });
+
+  it('never exposes retired approval counts even to an owner with a legacy grant', () => {
+    const owner = {
+      ...principal,
+      role: 'OWNER' as const,
+      permissions: ['reports.view', 'approvals.review'] as AdminSessionPrincipal['permissions'],
+    };
+    expect(maskDashboardMetrics(owner, response)).not.toHaveProperty('pendingApprovalCount');
   });
 
   it('allows finance profit only with finance.view and never returns unknown RPC fields', () => {

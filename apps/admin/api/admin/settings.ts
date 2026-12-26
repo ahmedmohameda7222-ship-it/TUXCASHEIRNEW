@@ -10,7 +10,7 @@ import {
   requireSessionCsrf,
 } from '../../server/adminAuthService.js';
 import { AdminAuthorizationError } from '../../server/authorization.js';
-import { executeShopLifecycleSettingsCommand } from '../../server/settings/shopLifecycleApprovalRoute.js';
+import { executeShopLifecycleSettingsCommand } from '../../server/settings/shopLifecycleRoute.js';
 import { getAdminServerEnv } from '../../server/env.js';
 import {
   firstHeader,
@@ -36,7 +36,7 @@ import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAd
 
 const POSTGRES_INTEGER_MAX = 2_147_483_647;
 import { executeSettingsPaymentMethodCreate } from '../../server/settings/settingsPaymentMethodCreateRoute.js';
-import { executeSettingsPaymentMethodCommand } from '../../server/settings/settingsPaymentMethodApprovalRoute.js';
+import { executeSettingsPaymentMethodCommand } from '../../server/settings/settingsPaymentMethodRoute.js';
 import { executeSettingsCheckoutRatePublish } from '../../server/settings/settingsCheckoutRatePublishRoute.js';
 
 const uuidSchema = z.string().uuid();
@@ -465,7 +465,7 @@ export default async function handler(
         if (!sessionToken) throw new AdminAuthError('session_required', 401);
         const context = await loadAdminSession(sessionToken, client);
         sendJson(response, 200, {
-          ...(await executeSettingsCheckoutRatePublish(client, context, command, request)),
+          ...(await executeSettingsCheckoutRatePublish(client, context, command)),
         });
         return;
       }
@@ -480,7 +480,7 @@ export default async function handler(
         if (!sessionToken) throw new AdminAuthError('session_required', 401);
         const context = await loadAdminSession(sessionToken, client);
         sendJson(response, 200, {
-          ...(await executeShopLifecycleSettingsCommand(client, context, command, request)),
+          ...(await executeShopLifecycleSettingsCommand(client, context, command)),
         });
         return;
       }
@@ -521,7 +521,7 @@ export default async function handler(
         if (!sessionToken) throw new AdminAuthError('session_required', 401);
         const context = await loadAdminSession(sessionToken, client);
         sendJson(response, 200, {
-          ...(await executeSettingsPaymentMethodCreate(client, context, command, request)),
+          ...(await executeSettingsPaymentMethodCreate(client, context, command)),
         });
         return;
       }
@@ -530,7 +530,7 @@ export default async function handler(
         if (!sessionToken) throw new AdminAuthError('session_required', 401);
         const context = await loadAdminSession(sessionToken, client);
         sendJson(response, 200, {
-          ...(await executeSettingsPaymentMethodCommand(client, context, command, request)),
+          ...(await executeSettingsPaymentMethodCommand(client, context, command)),
         });
         return;
       }
