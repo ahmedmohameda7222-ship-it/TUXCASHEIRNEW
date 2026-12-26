@@ -8,6 +8,14 @@ import { createRetainedCommandIds } from '../lib/retainedCommandIds';
 
 export type FinanceCommandDraft =
   | {
+      readonly type: 'finance.payment-method.create';
+      readonly shopId: string;
+      readonly displayName: string;
+      readonly logicType: 'CASH' | 'CARD' | 'DIGITAL' | 'OTHER';
+      readonly accountType: 'CASH' | 'BANK' | 'WALLET' | 'PENDING_SETTLEMENT';
+      readonly financeAccountId: string | null;
+    }
+  | {
       readonly type: 'finance.account.create';
       readonly shopId: string;
       readonly scope: 'SHOP' | 'BUSINESS';
@@ -53,6 +61,8 @@ export function useFinance(
   const workspaceQuery = useQuery({
     queryKey: ['admin', 'finance', shopId, 'workspace', namespace],
     enabled: session.state.status === 'authenticated' && Boolean(shopId),
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
     queryFn: () =>
       adminFetch<FinanceWorkspace>(`/api/admin/finance?shopId=${encodeURIComponent(shopId!)}`),
   });
@@ -60,6 +70,8 @@ export function useFinance(
   const historyQuery = useQuery({
     queryKey: ['admin', 'finance', shopId, 'history', accountId, movementId, namespace],
     enabled: session.state.status === 'authenticated' && Boolean(shopId && accountId),
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
     queryFn: () =>
       adminFetch<{ accountId: string; movements: FinanceAccountActivity[] }>(
         `/api/admin/finance?shopId=${encodeURIComponent(shopId!)}&view=account-history&accountId=${encodeURIComponent(accountId!)}${movementId ? `&movementId=${encodeURIComponent(movementId)}` : ''}`,
@@ -84,7 +96,12 @@ export function useFinance(
         commandIds.complete(scope, draft);
         return result;
       } catch (error) {
-        if (error instanceof AdminApiError && error.status < 500) {
+        if (
+          error instanceof AdminApiError &&
+          error.status < 500 &&
+          error.status !== 408 &&
+          error.status !== 429
+        ) {
           commandIds.complete(scope, draft);
         }
         throw error;

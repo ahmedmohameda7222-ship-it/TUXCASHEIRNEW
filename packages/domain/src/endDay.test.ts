@@ -165,6 +165,41 @@ describe('End Day domain rules', () => {
     ]);
   });
 
+  it('includes an active Card method when reconciliation is configured', () => {
+    const card = parseEntityId<PaymentMethodId>('42000000-0000-4000-8000-000000000003');
+    const config = configuration();
+    const withCard = {
+      ...config,
+      paymentMethods: [
+        ...config.paymentMethods,
+        {
+          id: card,
+          shopId: SHOP_ID,
+          displayName: 'Card',
+          logicType: 'CARD' as const,
+          requiresReconciliation: true,
+          active: true,
+          sortOrder: 1,
+        },
+      ],
+    };
+    expect(endDayReconciliationMethods(withCard).map((method) => method.id)).toEqual([
+      CASH_ID,
+      DIGITAL_ID,
+      card,
+    ]);
+    const withoutCount = {
+      ...withCard,
+      paymentMethods: withCard.paymentMethods.map((method) =>
+        method.id === card ? { ...method, requiresReconciliation: false } : method,
+      ),
+    };
+    expect(endDayReconciliationMethods(withoutCount).map((method) => method.id)).toEqual([
+      CASH_ID,
+      DIGITAL_ID,
+    ]);
+  });
+
   it('counts DONE orders only and subtracts Cash-paid Expenses from Expected Cash', () => {
     const projection = calculateEndDayFinancialProjection({
       configuration: configuration(),

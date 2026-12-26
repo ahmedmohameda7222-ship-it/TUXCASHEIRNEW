@@ -1,14 +1,7 @@
-import type {
-  FinanceAccountBalance,
-  FinanceAccountActivity,
-  MoneyPosition,
-  FinanceAccountType,
-  FinancePaymentMethod,
-  ProfitSummary,
-} from '@tux/admin-contracts';
+import type { FinanceAccountType } from '@tux/admin-contracts';
 import { useState } from 'react';
-import { Link, useLocation, useSearch } from 'wouter';
-
+import { useLocation, useSearch } from 'wouter';
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Landmark, Wallet } from 'lucide-react';
 import {
   EmptyState,
   ErrorState,
@@ -19,631 +12,503 @@ import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
-import { AdminDialog, ConfirmationDialog } from '../components/overlay/AdminDialog';
+import { AdminDialog } from '../components/overlay/AdminDialog';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { formatEgp, parseEgpMinor } from './money';
 import { useFinance } from './useFinance';
 import { MoneyMovementSheet } from './MoneyMovementSheet';
-import './finance.css';
+import { ProfitDistribution } from './ProfitDistribution';
 import { FinanceSectionNav } from './FinanceSectionNav';
+import './finance.css';
 
-const accountTypeLabels: Record<FinanceAccountType, string> = {
+const accountTypes: Record<FinanceAccountType, string> = {
   CASH: 'Cash',
   BANK: 'Bank',
   WALLET: 'Wallet',
   PENDING_SETTLEMENT: 'Pending settlement',
 };
 
-function readableError(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    return error.message.replaceAll('_', ' ').replaceAll('-', ' ');
-  }
-  return 'Unable to complete this action.';
-}
-
-function AccountDetail({
-  account,
-  canManage,
-  history,
-  loading,
-  error,
-  onRetry,
-  onDeactivate,
-  highlightedMovementId,
-}: {
-  account: FinanceAccountBalance;
-  canManage: boolean;
-  history: readonly FinanceAccountActivity[];
-  loading: boolean;
-  error: boolean;
-  onRetry(): void;
-  highlightedMovementId: string | null;
-  onDeactivate(): void;
-}) {
-  return (
-    <section className="tux-finance-detail" aria-label="Account details">
-      <div className="tux-finance-detail__heading">
-        <div>
-          <p className="tux-finance-muted">{accountTypeLabels[account.accountType]}</p>
-          <h2>{account.name}</h2>
-          <p className="tux-finance-muted">
-            {account.shopId ? 'Shop account' : 'Business account'} ·{' '}
-            {account.active ? 'Active' : 'Inactive'}
-          </p>
-        </div>
-        <strong>{formatEgp(account.balanceMinor)}</strong>
-      </div>
-      {canManage && account.active ? (
-        <button className="admin-secondary-button" type="button" onClick={onDeactivate}>
-          Deactivate account
-        </button>
-      ) : null}
-      <h3>Activity</h3>
-      {loading ? <LoadingState title="Loading account activity" /> : null}
-      {error ? (
-        <ErrorState
-          title="Account activity unavailable"
-          action={
-            <button type="button" className="admin-secondary-button" onClick={onRetry}>
-              Retry
-            </button>
-          }
-        />
-      ) : null}
-      {!loading && !error && history.length === 0 ? (
-        <EmptyState
-          title="No transactions yet"
-          description="Transactions will appear here once they are recorded."
-        />
-      ) : null}
-      <ol className="tux-finance-activity">
-        {history.map((movement) => (
-          <li
-            key={movement.id}
-            aria-current={movement.id === highlightedMovementId ? 'true' : undefined}
-            className={movement.id === highlightedMovementId ? 'is-selected' : undefined}
-          >
-            <div>
-              <strong>{movement.label}</strong>
-              {movement.fromAccountLabel !== undefined || movement.toAccountLabel !== undefined ? (
-                <small className="tux-finance-transfer-route">
-                  From {movement.fromAccountLabel ?? 'Account not available'} → To{' '}
-                  {movement.toAccountLabel ?? 'Account not available'}
-                </small>
-              ) : null}
-              <small>{new Date(movement.occurredAt).toLocaleString('en-EG')}</small>
-            </div>
-            <span>{formatEgp(movement.amountMinor)}</span>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-function FinancePosition({ position }: { position: MoneyPosition }) {
-  const available =
-    BigInt(position.cashMinor) + BigInt(position.bankMinor) + BigInt(position.walletMinor);
-  return (
-    <section className="tux-finance-position" aria-labelledby="finance-money-title">
-      <h2 id="finance-money-title">Where your money is</h2>
-      <dl className="tux-finance-overview-facts">
-        <div>
-          <dt>Available in cash, bank &amp; wallets</dt>
-          <dd className="tux-finance-position__total">{formatEgp(available)}</dd>
-          <small>Excludes funds still on their way.</small>
-        </div>
-        <div>
-          <dt>Pending settlement</dt>
-          <dd>{formatEgp(position.pendingSettlementMinor)}</dd>
-          <small>Pending, not spendable</small>
-        </div>
-        <div>
-          <dt>Total tracked money</dt>
-          <dd>{formatEgp(position.totalTrackedMoneyMinor)}</dd>
-          <small>Includes pending funds.</small>
-        </div>
-      </dl>
-      <dl className="tux-finance-position__breakdown tux-finance-account-breakdown">
-        {(
-          [
-            ['Cash', position.cashMinor],
-            ['Bank', position.bankMinor],
-            ['Wallet', position.walletMinor],
-          ] as const
-        ).map(([label, amount]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{formatEgp(amount)}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-function FinanceProfitSummary({ summary }: { summary: ProfitSummary | null }) {
-  return (
-    <section className="tux-finance-position" aria-labelledby="finance-profit-title">
-      <div className="tux-finance-overview-heading">
-        <div>
-          <h2 id="finance-profit-title">
-            {summary?.businessDayStatus === 'OPEN'
-              ? 'Business Today'
-              : summary?.businessDayStatus === 'CLOSED'
-                ? 'Latest closed business day'
-                : 'Business performance'}
-          </h2>
-          <p className="tux-finance-muted">Sales and costs, not your cash balance.</p>
-        </div>
-        <Link href="/finance/reconciliation" className="admin-secondary-button">
-          Review counts
-        </Link>
-      </div>
-      {summary ? (
-        <dl className="tux-finance-overview-facts tux-finance-performance-facts">
-          <div>
-            <dt>Net sales</dt>
-            <dd>{formatEgp(summary.netSalesMinor)}</dd>
-            <small>After refunds</small>
-          </div>
-          <div>
-            <dt>Total costs</dt>
-            <dd>{formatEgp(BigInt(summary.cogsMinor) + BigInt(summary.expensesMinor))}</dd>
-            <small>
-              COGS {formatEgp(summary.cogsMinor)} · Expenses {formatEgp(summary.expensesMinor)}
-            </small>
-          </div>
-          <div data-profit={summary.estimatedOperatingProfitMinor < 0 ? 'negative' : 'nonnegative'}>
-            <dt>Estimated Operating Profit</dt>
-            <dd>{formatEgp(summary.estimatedOperatingProfitMinor)}</dd>
-            <small>Sales minus recorded costs</small>
-          </div>
-        </dl>
-      ) : (
-        <p>
-          Estimated Operating Profit is not available until the supporting financial costs are
-          verified.
-        </p>
-      )}
-      <p className="tux-finance-muted">
-        Operating profit is not cash received and does not increase any tracked account balance.
-      </p>
-    </section>
-  );
-}
-
 export function FinancePage() {
   const { scope, principal } = useShopScope();
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
   const [location, navigate] = useLocation();
-  const search = useSearch();
-  const movementId = new URLSearchParams(search).get('movementId');
-  const selectedMovementId = movementId && /^[0-9a-f-]{36}$/i.test(movementId) ? movementId : null;
-  const selectedAccountId = detailIdFromPath(location, '/finance');
-  const finance = useFinance(shopId, selectedAccountId, selectedMovementId);
+  const movementId = new URLSearchParams(useSearch()).get('movementId');
+  const accountId = detailIdFromPath(location, '/finance');
+  const finance = useFinance(shopId, accountId, movementId);
   const workspace = finance.workspaceQuery.data;
   const accounts = workspace?.accounts ?? [];
-  const paymentMethods = workspace?.paymentMethods ?? [];
-  const selectedAccount = accounts.find((account) => account.id === selectedAccountId);
-  const accountPanel = useRecordPanelTabs(
-    shopId,
-    selectedAccountId,
-    selectedAccount?.name ?? null,
-    (id) => navigate(id ? detailPath('/finance', id) : '/finance'),
+  const account = accounts.find((a) => a.id === accountId);
+  const panel = useRecordPanelTabs(shopId, accountId, account?.name ?? null, (id) =>
+    navigate(id ? detailPath('/finance', id) : '/finance'),
   );
   const canManage = principal.permissions.includes('finance.manage_accounts');
   const canAdjust = principal.permissions.includes('finance.adjust');
-
-  const [accountFormOpen, setAccountFormOpen] = useState(false);
-  const [moneyMovementOpen, setMoneyMovementOpen] = useState(false);
-  const [mappingFormOpen, setMappingFormOpen] = useState(false);
-  const [deactivateAccount, setDeactivateAccount] = useState<FinanceAccountBalance | null>(null);
-  const [accountName, setAccountName] = useState('');
-  const [accountType, setAccountType] = useState<FinanceAccountType>('CASH');
-  const [accountScope, setAccountScope] = useState<'SHOP' | 'BUSINESS'>('SHOP');
-  const [openingEgp, setOpeningEgp] = useState('');
-  const [methodId, setMethodId] = useState('');
-  const [mappedAccountId, setMappedAccountId] = useState('unmapped');
-  const [validationError, setValidationError] = useState<string | null>(null);
-
-  function submitAccount() {
+  const [add, setAdd] = useState(false);
+  const [movement, setMovement] = useState(false);
+  const [distribution, setDistribution] = useState(false);
+  const canDistribute = canAdjust && principal.role === 'OWNER';
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<'account' | 'method'>('method');
+  const [accountType, setAccountType] = useState<FinanceAccountType>('BANK');
+  const [logicType, setLogicType] = useState<'CASH' | 'CARD' | 'DIGITAL' | 'OTHER'>('DIGITAL');
+  const [existing, setExisting] = useState('');
+  const [opening, setOpening] = useState('');
+  const [validation, setValidation] = useState<string | null>(null);
+  const [mappingId, setMappingId] = useState<string | null>(null);
+  const [mappingAccount, setMappingAccount] = useState('');
+  function openAdd() {
+    setValidation(null);
+    finance.command.reset();
+    setAdd(true);
+  }
+  function submit() {
     if (!shopId) return;
     try {
-      const openingBalanceMinor = parseEgpMinor(openingEgp.trim() || '0');
-      if (!accountName.trim()) throw new Error('Account name is required.');
-      setValidationError(null);
+      if (!name.trim()) throw new Error('Enter a name.');
+      setValidation(null);
       finance.command.mutate(
-        {
-          type: 'finance.account.create',
-          shopId,
-          name: accountName.trim(),
-          accountType,
-          scope: accountScope,
-          openingBalanceMinor,
-        },
+        kind === 'method'
+          ? {
+              type: 'finance.payment-method.create',
+              shopId,
+              displayName: name.trim(),
+              logicType,
+              accountType,
+              financeAccountId: existing || null,
+            }
+          : {
+              type: 'finance.account.create',
+              shopId,
+              name: name.trim(),
+              accountType,
+              scope: 'SHOP',
+              openingBalanceMinor: parseEgpMinor(opening || '0'),
+            },
         {
           onSuccess: () => {
-            setAccountFormOpen(false);
-            setAccountName('');
-            setOpeningEgp('');
+            setAdd(false);
+            setName('');
+            setExisting('');
+            setOpening('');
           },
         },
       );
     } catch (error) {
-      setValidationError(readableError(error));
+      setValidation(error instanceof Error ? error.message : 'Unable to add account.');
     }
   }
-
-  function submitMapping() {
-    if (!shopId) return;
-    const method = paymentMethods.find((value) => value.id === methodId);
-    if (!method) return;
-    finance.command.mutate(
-      {
-        type: 'finance.mapping.set',
-        shopId,
-        paymentMethodId: method.id,
-        financeAccountId: mappedAccountId === 'unmapped' ? null : mappedAccountId,
-        expectedVersion: method.mappingVersion,
-      },
-      { onSuccess: () => setMappingFormOpen(false) },
-    );
-  }
-
-  function openMethodMapping(method: FinancePaymentMethod) {
-    setMethodId(method.id);
-    setMappedAccountId(method.financeAccountId ?? 'unmapped');
-    setMappingFormOpen(true);
-  }
-
-  if (!shopId) {
-    return (
-      <PageScaffold
-        eyebrow="Finance"
-        title="Money overview"
-        description="Choose a shop to see its financial position and account setup."
-      />
-    );
-  }
-
-  const actionError = finance.command.error ? readableError(finance.command.error) : null;
-
+  const position = workspace?.moneyPosition;
+  const available = position
+    ? position.availableMinor !== undefined
+      ? BigInt(position.availableMinor)
+      : BigInt(position.cashMinor) + BigInt(position.bankMinor) + BigInt(position.walletMinor)
+    : null;
   return (
     <PageScaffold
-      eyebrow="Finance"
-      title="Money overview"
-      description="Your shop’s money, payments and daily finance, all in one place."
+      title="Finance"
+      className="tux-finance-page"
       primaryAction={
-        canManage || canAdjust ? (
+        shopId && (canManage || canAdjust) ? (
           <div className="tux-finance-toolbar">
             {canManage ? (
               <button
-                type="button"
                 className="admin-primary-button"
-                onClick={() => setAccountFormOpen(true)}
+                onClick={() => {
+                  setKind('account');
+                  openAdd();
+                }}
               >
                 Add account
               </button>
             ) : null}
             {canAdjust ? (
-              <button
-                type="button"
-                className="admin-secondary-button"
-                onClick={() => setMoneyMovementOpen(true)}
-              >
-                Money movement
+              <button className="admin-secondary-button" onClick={() => setMovement(true)}>
+                Move money
               </button>
             ) : null}
           </div>
         ) : undefined
       }
     >
-      <FinanceSectionNav
-        active="accounts"
-        canReconcile={principal.permissions.includes('finance.reconcile')}
-      />
-      {actionError ? <InlineError>{actionError}</InlineError> : null}
-      {finance.workspaceQuery.isLoading ? <LoadingState title="Loading finance" /> : null}
-      {finance.workspaceQuery.isError ? (
-        <ErrorState
-          title="Finance is unavailable"
-          action={
-            <button
-              type="button"
-              className="admin-secondary-button"
-              onClick={() => void finance.workspaceQuery.refetch()}
-            >
-              Retry
-            </button>
-          }
-        />
-      ) : null}
-      {workspace?.setupState === 'SETUP_REQUIRED' ? (
-        <EmptyState
-          title="Finance setup required"
-          description="Add your first real cash, bank or wallet account, then link your payment methods."
-          action={
-            canManage ? (
-              <button
-                type="button"
-                className="admin-primary-button"
-                onClick={() => setAccountFormOpen(true)}
-              >
-                Create account
-              </button>
-            ) : undefined
-          }
-        />
-      ) : null}
-      {workspace ? <FinanceProfitSummary summary={workspace.profitSummary} /> : null}
-      {workspace?.moneyPosition ? <FinancePosition position={workspace.moneyPosition} /> : null}
-      {workspace?.profitSummary?.businessDayStatus === 'OPEN' ? (
-        <section className="tux-finance-attention" aria-label="Operations count status">
-          <strong>Awaiting Operations count</strong>
-          <p>
-            The Business Day is open. Operations counts and closes it; Finance reviews the recorded
-            results.
-          </p>
-        </section>
-      ) : null}
-      {workspace && workspace.unmappedPaymentMethodCount > 0 ? (
-        <p className="tux-finance-attention" role="status">
-          {workspace.unmappedPaymentMethodCount} payment{' '}
-          {workspace.unmappedPaymentMethodCount === 1 ? 'method needs' : 'methods need'} an account
-          link. Existing payments are not assigned to an account automatically.
-        </p>
-      ) : null}
-      {workspace && accounts.length > 0 ? (
-        <section aria-label="Financial accounts">
-          <h2>Accounts</h2>
-          <ResponsiveMasterDetail
-            {...accountPanel}
-            listLabel="Accounts"
-            detailLabel="Account activity"
-            detailActive={selectedAccountId !== null}
-            backHref="/finance"
-            list={
-              <div className="tux-finance-account-list">
-                {accounts.map((account) => (
-                  <button
-                    type="button"
-                    key={account.id}
-                    className={
-                      selectedAccountId === account.id
-                        ? 'tux-finance-account-row is-selected'
-                        : 'tux-finance-account-row'
-                    }
-                    onClick={() => navigate(detailPath('/finance', account.id))}
-                  >
-                    <span>
-                      <strong>{account.name}</strong>
-                      <small>
-                        {accountTypeLabels[account.accountType]} ·{' '}
-                        {account.shopId ? 'Shop' : 'Business'}
-                        {account.active ? '' : ' · Inactive'}
-                      </small>
-                    </span>
-                    <span>{formatEgp(account.balanceMinor)}</span>
-                  </button>
-                ))}
-              </div>
-            }
-            detail={
-              selectedAccount ? (
-                <AccountDetail
-                  account={selectedAccount}
-                  canManage={canManage}
-                  history={finance.historyQuery.data ?? []}
-                  loading={finance.historyQuery.isLoading}
-                  error={finance.historyQuery.isError}
-                  onRetry={() => void finance.historyQuery.refetch()}
-                  highlightedMovementId={selectedMovementId}
-                  onDeactivate={() => setDeactivateAccount(selectedAccount)}
+      <FinanceSectionNav active="accounts" />
+      {!shopId ? (
+        <EmptyState title="Choose a shop" />
+      ) : (
+        <ResponsiveMasterDetail
+          {...panel}
+          className="admin-finance-master-detail"
+          listLabel="Accounts"
+          detailLabel="Account activity"
+          detailActive={!!accountId}
+          backHref="/finance"
+          list={
+            <div className="tux-finance-flow">
+              {finance.workspaceQuery.isLoading ? <LoadingState title="Loading finance" /> : null}
+              {finance.workspaceQuery.isError ? (
+                <ErrorState
+                  title="Finance unavailable"
+                  action={
+                    <button
+                      className="admin-secondary-button"
+                      onClick={() => void finance.workspaceQuery.refetch()}
+                    >
+                      Retry
+                    </button>
+                  }
                 />
-              ) : (
-                <EmptyState
-                  title="Choose an account"
-                  description="Review movements and account details."
-                />
-              )
-            }
-          />
-        </section>
-      ) : null}
-      {workspace ? (
-        <section aria-label="Payment method links" className="tux-finance-mappings">
-          <h2>Payment methods</h2>
-          {paymentMethods.length === 0 ? (
-            <EmptyState
-              title="No active payment methods"
-              description="Configure your operational payment methods before linking accounts."
-            />
-          ) : (
-            <ul>
-              {paymentMethods.map((method) => {
-                const mapped = accounts.find((value) => value.id === method.financeAccountId);
-                return (
-                  <li key={method.id}>
-                    <div>
-                      <strong>{method.displayName}</strong>
-                      <small>{mapped ? mapped.name : 'Not linked'}</small>
-                    </div>
-                    {canManage ? (
-                      <button
-                        type="button"
-                        className="admin-secondary-button"
-                        onClick={() => openMethodMapping(method)}
-                      >
-                        Change link
-                      </button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      ) : null}
-
-      <AdminDialog
-        open={accountFormOpen}
-        title="Create finance account"
-        description="Your opening balance is recorded once. Later corrections are separate adjustments."
-        variant="sheet"
-        onOpenChange={setAccountFormOpen}
-        footer={
-          <>
-            <button
-              type="button"
-              className="admin-secondary-button"
-              onClick={() => setAccountFormOpen(false)}
-              disabled={finance.command.isPending}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="admin-primary-button"
-              onClick={submitAccount}
-              disabled={finance.command.isPending}
-            >
-              {finance.command.isPending ? 'Saving…' : 'Create account'}
-            </button>
-          </>
-        }
-      >
-        <div className="tux-finance-form">
-          <label>
-            Name
-            <input
-              value={accountName}
-              onChange={(event) => setAccountName(event.target.value)}
-              maxLength={160}
-              placeholder="e.g. Shop Cash"
-            />
-          </label>
-          <label>
-            Account type
-            <select
-              value={accountType}
-              onChange={(event) => setAccountType(event.target.value as FinanceAccountType)}
-            >
-              {Object.entries(accountTypeLabels).map(([type, label]) => (
-                <option key={type} value={type}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Scope
-            <select
-              value={accountScope}
-              onChange={(event) => setAccountScope(event.target.value as 'SHOP' | 'BUSINESS')}
-            >
-              <option value="SHOP">This shop</option>
-              {principal.role === 'OWNER' || principal.role === 'ADMIN' ? (
-                <option value="BUSINESS">Business-wide</option>
               ) : null}
-            </select>
-          </label>
-          <label>
-            Opening balance (EGP)
-            <input
-              inputMode="decimal"
-              value={openingEgp}
-              placeholder="0.00"
-              onChange={(event) => setOpeningEgp(event.target.value)}
-              aria-describedby="opening-balance-help"
-            />
-            <small id="opening-balance-help">
-              Use EGP, for example 1,250.00 without the comma.
-            </small>
-          </label>
-          {validationError ? <InlineError>{validationError}</InlineError> : null}
-        </div>
-      </AdminDialog>
-
+              {workspace ? (
+                <>
+                  <section className="tux-finance-balance">
+                    <span>Available money</span>
+                    <strong>{available === null ? 'Unavailable' : formatEgp(available)}</strong>
+                    {position && position.pendingSettlementMinor !== 0 ? (
+                      <small>
+                        {formatEgp(position.pendingSettlementMinor)} pending settlement, not
+                        available
+                      </small>
+                    ) : null}
+                  </section>
+                  <section className="tux-finance-flow" aria-label="Financial accounts">
+                    <h2>Accounts</h2>
+                    {accounts.length === 0 ? (
+                      <EmptyState
+                        title="No accounts yet"
+                        action={
+                          canManage ? (
+                            <button className="admin-primary-button" onClick={openAdd}>
+                              Add account
+                            </button>
+                          ) : undefined
+                        }
+                      />
+                    ) : (
+                      <div className="tux-finance-account-grid">
+                        {accounts.map((a) => {
+                          const Icon = a.accountType === 'BANK' ? Landmark : Wallet;
+                          return (
+                            <button
+                              key={a.id}
+                              onClick={() => navigate(detailPath('/finance', a.id))}
+                              className="tux-finance-account-card"
+                              aria-current={accountId === a.id ? 'true' : undefined}
+                            >
+                              <span className="tux-finance-account-icon">
+                                <Icon size={21} />
+                              </span>
+                              <span className="tux-finance-account-card__main">
+                                <strong>{a.name}</strong>
+                                <small>
+                                  {accountTypes[a.accountType]}
+                                  {a.active ? '' : ' · Inactive'}
+                                </small>
+                                <b>{formatEgp(a.balanceMinor)}</b>
+                              </span>
+                              <ChevronRight size={18} aria-hidden="true" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                  {workspace.unmappedPaymentMethodCount > 0 ? (
+                    <p className="tux-finance-attention">
+                      {workspace.unmappedPaymentMethodCount} payment method(s) need an account link.
+                    </p>
+                  ) : null}
+                  <section className="tux-finance-flow">
+                    <div className="tux-finance-list-heading">
+                      <h2>Payment methods</h2>{' '}
+                      {canManage ? (
+                        <button
+                          className="admin-secondary-button"
+                          onClick={() => {
+                            setKind('method');
+                            setAccountType(logicType === 'CASH' ? 'CASH' : 'BANK');
+                            setExisting('');
+                            openAdd();
+                          }}
+                        >
+                          Add payment method
+                        </button>
+                      ) : null}
+                    </div>
+                    <ul className="tux-finance-ledger-list">
+                      {workspace.paymentMethods.map((method) => (
+                        <li key={method.id}>
+                          <div>
+                            <strong>{method.displayName}</strong>
+                            <small>
+                              {accounts.find((a) => a.id === method.financeAccountId)?.name ??
+                                'Not linked'}
+                            </small>
+                          </div>
+                          {canManage ? (
+                            <button
+                              className="admin-secondary-button"
+                              onClick={() => {
+                                finance.command.reset();
+                                setMappingAccount(method.financeAccountId ?? '');
+                                setMappingId(method.id);
+                              }}
+                            >
+                              {method.financeAccountId ? 'Change account' : 'Link account'}
+                            </button>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                  {canDistribute ? (
+                    <ProfitDistribution
+                      shopId={shopId}
+                      accounts={accounts}
+                      onOpen={() => setDistribution(true)}
+                      open={distribution}
+                      onClose={() => setDistribution(false)}
+                      ownerId={principal.employeeId}
+                      canRecord={canDistribute}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          }
+          detail={
+            account ? (
+              <section className="tux-finance-flow">
+                <div className="tux-finance-balance">
+                  <span>{account.name}</span>
+                  <strong>{formatEgp(account.balanceMinor)}</strong>
+                  <small>{accountTypes[account.accountType]}</small>
+                </div>
+                <h2>Transactions</h2>
+                {finance.historyQuery.isLoading ? <LoadingState title="Loading activity" /> : null}
+                {finance.historyQuery.isError ? (
+                  <ErrorState
+                    title="Account activity unavailable"
+                    action={
+                      <button
+                        className="admin-secondary-button"
+                        onClick={() => void finance.historyQuery.refetch()}
+                      >
+                        Retry
+                      </button>
+                    }
+                  />
+                ) : null}
+                {finance.historyQuery.isSuccess && finance.historyQuery.data.length === 0 ? (
+                  <EmptyState title="No transactions yet" />
+                ) : null}
+                <ul className="tux-finance-ledger-list">
+                  {finance.historyQuery.data?.map((m) => (
+                    <li key={m.id} aria-current={m.id === movementId ? 'true' : undefined}>
+                      <span aria-hidden="true">
+                        {m.amountMinor < 0 ? (
+                          <ArrowUpRight size={18} />
+                        ) : (
+                          <ArrowDownLeft size={18} />
+                        )}
+                      </span>
+                      <div>
+                        <strong>{m.label}</strong>
+                        {m.fromAccountLabel || m.toAccountLabel ? (
+                          <small>
+                            {m.fromAccountLabel ?? '—'} → {m.toAccountLabel ?? '—'}
+                          </small>
+                        ) : null}
+                        <small>
+                          {new Date(m.occurredAt).toLocaleString('en-EG', {
+                            timeZone: 'Africa/Cairo',
+                          })}
+                        </small>
+                      </div>
+                      <strong>{formatEgp(m.amountMinor)}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : (
+              <EmptyState title="Choose an account" />
+            )
+          }
+        />
+      )}
+      {shopId ? (
+        <MoneyMovementSheet
+          shopId={shopId}
+          accounts={accounts}
+          canManageCapital={principal.role === 'OWNER' || principal.role === 'ADMIN'}
+          open={movement}
+          onClose={() => setMovement(false)}
+        />
+      ) : null}
       <AdminDialog
-        open={mappingFormOpen}
-        title="Link payment method"
-        description="Only payments after this link takes effect will receive the account attribution."
+        open={mappingId !== null}
+        onOpenChange={(open) => {
+          if (!open) setMappingId(null);
+        }}
+        title="Payment account"
         variant="sheet"
-        onOpenChange={setMappingFormOpen}
         footer={
           <>
-            <button
-              type="button"
-              className="admin-secondary-button"
-              disabled={finance.command.isPending}
-              onClick={() => setMappingFormOpen(false)}
-            >
+            <button className="admin-secondary-button" onClick={() => setMappingId(null)}>
               Cancel
             </button>
             <button
-              type="button"
               className="admin-primary-button"
-              disabled={finance.command.isPending}
-              onClick={submitMapping}
+              disabled={!mappingAccount || finance.command.isPending}
+              onClick={() => {
+                const method = workspace?.paymentMethods.find((m) => m.id === mappingId);
+                if (method && shopId)
+                  finance.command.mutate(
+                    {
+                      type: 'finance.mapping.set',
+                      shopId,
+                      paymentMethodId: method.id,
+                      financeAccountId: mappingAccount,
+                      expectedVersion: method.mappingVersion,
+                    },
+                    { onSuccess: () => setMappingId(null) },
+                  );
+              }}
             >
-              {finance.command.isPending ? 'Saving…' : 'Save link'}
+              Save link
             </button>
           </>
         }
       >
         <div className="tux-finance-form">
-          <p>{paymentMethods.find((method) => method.id === methodId)?.displayName}</p>
           <label>
-            Finance account
-            <select
-              value={mappedAccountId}
-              onChange={(event) => setMappedAccountId(event.target.value)}
-            >
-              <option value="unmapped">Not linked</option>
+            Account
+            <select value={mappingAccount} onChange={(e) => setMappingAccount(e.target.value)}>
+              <option value="">Choose account</option>
               {accounts
-                .filter((account) => account.active)
-                .map((account) => (
-                  <option value={account.id} key={account.id}>
-                    {account.name} · {accountTypeLabels[account.accountType]}
+                .filter(
+                  (a) =>
+                    a.active &&
+                    (workspace?.paymentMethods.find((m) => m.id === mappingId)?.logicType ===
+                      'CASH') ===
+                      (a.accountType === 'CASH'),
+                )
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
                   </option>
                 ))}
             </select>
           </label>
+          {finance.command.error ? (
+            <InlineError>{finance.command.error.message}</InlineError>
+          ) : null}
         </div>
       </AdminDialog>
-
-      <MoneyMovementSheet
-        shopId={shopId}
-        accounts={accounts}
-        canManageCapital={principal.role === 'OWNER' || principal.role === 'ADMIN'}
-        open={moneyMovementOpen}
-        onClose={() => setMoneyMovementOpen(false)}
-      />
-      <ConfirmationDialog
-        open={deactivateAccount !== null}
-        title="Deactivate account?"
-        description="Existing transactions and balances are preserved. Remove active payment links first."
-        confirmLabel="Deactivate"
-        destructive
-        pending={finance.command.isPending}
-        onOpenChange={(open) => {
-          if (!open) setDeactivateAccount(null);
-        }}
-        onConfirm={() => {
-          if (!deactivateAccount) return;
-          finance.command.mutate(
-            {
-              type: 'finance.account.active',
-              shopId,
-              accountId: deactivateAccount.id,
-              expectedVersion: deactivateAccount.version,
-              active: false,
-            },
-            { onSuccess: () => setDeactivateAccount(null) },
-          );
-        }}
-      />
+      <AdminDialog
+        open={add}
+        onOpenChange={setAdd}
+        title="Add account or payment method"
+        variant="sheet"
+        footer={
+          <>
+            <button className="admin-secondary-button" onClick={() => setAdd(false)}>
+              Cancel
+            </button>
+            <button
+              className="admin-primary-button"
+              disabled={finance.command.isPending}
+              onClick={submit}
+            >
+              {finance.command.isPending ? 'Saving…' : 'Save'}
+            </button>
+          </>
+        }
+      >
+        <div className="tux-finance-form">
+          <label>
+            Add
+            <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+              <option value="method">Payment method + account</option>
+              <option value="account">Account only</option>
+            </select>
+          </label>
+          <label>
+            Name
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Vodafone Cash"
+              maxLength={160}
+            />
+          </label>
+          {kind === 'method' ? (
+            <>
+              <label>
+                Payment type
+                <select
+                  value={logicType}
+                  onChange={(e) => {
+                    const next = e.target.value as typeof logicType;
+                    setLogicType(next);
+                    setExisting('');
+                    setAccountType(next === 'CASH' ? 'CASH' : 'BANK');
+                  }}
+                >
+                  <option value="DIGITAL">Digital transfer</option>
+                  <option value="CASH">Cash</option>
+                  <option value="CARD">Card</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </label>
+              <label>
+                Account
+                <select value={existing} onChange={(e) => setExisting(e.target.value)}>
+                  <option value="">Create new account</option>
+                  {accounts
+                    .filter(
+                      (a) => a.active && (logicType === 'CASH') === (a.accountType === 'CASH'),
+                    )
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </>
+          ) : null}
+          {kind === 'account' || !existing ? (
+            <label>
+              Account type
+              <select
+                value={accountType}
+                onChange={(e) => setAccountType(e.target.value as FinanceAccountType)}
+              >
+                {Object.entries(accountTypes)
+                  .filter(([v]) => kind === 'account' || (logicType === 'CASH') === (v === 'CASH'))
+                  .map(([v, label]) => (
+                    <option key={v} value={v}>
+                      {label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          ) : null}
+          {kind === 'account' ? (
+            <label>
+              Opening balance (EGP)
+              <input
+                inputMode="decimal"
+                value={opening}
+                onChange={(e) => setOpening(e.target.value)}
+                placeholder="0.00"
+              />
+            </label>
+          ) : null}
+          {validation || finance.command.error ? (
+            <InlineError>{validation ?? finance.command.error?.message}</InlineError>
+          ) : null}
+        </div>
+      </AdminDialog>
     </PageScaffold>
   );
 }

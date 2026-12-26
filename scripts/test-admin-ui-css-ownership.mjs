@@ -46,7 +46,7 @@ for (const [foreign, forbidden] of [
     foreign + ' depends on an unrelated lazy stylesheet',
   );
 }
-for (const route of ['ExpensesPage', 'SettlementsPage', 'EndDayPage']) {
+for (const route of ['FinancePage', 'ExpensesPage', 'FinanceReconciliationPage']) {
   assert.match(
     read('finance/' + route + '.tsx'),
     /import ['"]\.\/finance\.css['"]/,

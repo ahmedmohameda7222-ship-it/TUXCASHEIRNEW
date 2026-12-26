@@ -14,19 +14,11 @@ import { z } from 'zod';
 import {
   AdminAuthError,
   loadAdminSession,
-  requireSessionCsrf,
   type AdminSessionContext,
 } from '../../server/adminAuthService.js';
 import { AdminAuthorizationError, requirePermission } from '../../server/authorization.js';
 import { getAdminServerEnv } from '../../server/env.js';
-import {
-  firstHeader,
-  readJsonObject,
-  requireSameOrigin,
-  sendJson,
-  type AdminRequest,
-  type AdminResponse,
-} from '../../server/http.js';
+import { firstHeader, sendJson, type AdminRequest, type AdminResponse } from '../../server/http.js';
 import { createOrderService, type OrderStore } from '../../server/orders/orderService.js';
 import { queryOrdersKpis } from '../../server/orders/orderKpiService.js';
 import { ORDER_EXPORT_MAX_ROWS, renderOrdersCsv } from '../../server/orders/orderCsvExport.js';
@@ -41,8 +33,6 @@ import { AdminRecentReauthError, requireRecentReauth } from '../../server/reauth
 import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAdmin.js';
 
 const uuidSchema = z.string().uuid();
-const commandIdSchema = z.string().trim().min(1).max(160);
-const noteSchema = z.string().trim().max(500).nullable();
 
 export const adminReturnLineItemsSchema = z
   .array(
@@ -68,43 +58,6 @@ export const adminReturnLineItemsSchema = z
       seen.add(item.orderItemId);
     }
   });
-
-const commandSchema = z.discriminatedUnion('type', [
-  z
-    .object({
-      type: z.literal('order.cancel'),
-      shopId: uuidSchema,
-      orderId: uuidSchema,
-      expectedOperationalRevision: z.number().int().nonnegative(),
-      reasonCodeId: uuidSchema,
-      note: noteSchema,
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('order.refund'),
-      shopId: uuidSchema,
-      orderId: uuidSchema,
-      paymentId: uuidSchema,
-      amountMinor: z.number().int().safe().positive(),
-      reasonCodeId: uuidSchema,
-      note: noteSchema,
-      commandId: commandIdSchema,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('order.return'),
-      shopId: uuidSchema,
-      orderId: uuidSchema,
-      items: adminReturnLineItemsSchema,
-      reasonCodeId: uuidSchema,
-      note: noteSchema,
-      commandId: commandIdSchema,
-    })
-    .strict(),
-]);
 
 type BusinessDayRow = {
   id: string;
@@ -1035,44 +988,10 @@ export function requireOrdersWriteReauthentication(
 async function loadContext(
   request: AdminRequest,
   client: AdminSupabaseClient,
-  csrfRequired: boolean,
 ): Promise<AdminSessionContext> {
   const token = readAdminSessionToken(firstHeader(request.headers.cookie));
   if (!token) throw new AdminAuthError('session_required', 401);
-  const context = await loadAdminSession(token, client);
-  if (csrfRequired) {
-    requireSessionCsrf(context, firstHeader(request.headers['x-tux-admin-csrf']).trim());
-    requireOrdersWriteReauthentication(context.session.reauthenticated_at);
-  }
-  return context;
-}
-
-function sendMutationResult(
-  response: AdminResponse,
-  result: AdminOrderCancellationResult | AdminOrderFinancialMutationResult,
-): void {
-  if (result.ok) {
-    sendJson(response, 200, result);
-    return;
-  }
-  if (
-    result.code.includes('conflict') ||
-    result.code.includes('stale') ||
-    result.code.includes('exceed') ||
-    result.code.includes('not_active')
-  ) {
-    sendJson(response, 409, result);
-    return;
-  }
-  if (result.code.includes('permission') || result.code.includes('forbidden')) {
-    sendJson(response, 403, result);
-    return;
-  }
-  if (result.code.includes('not_found')) {
-    sendJson(response, 404, result);
-    return;
-  }
-  sendJson(response, 400, result);
+  return loadAdminSession(token, client);
 }
 
 export function classifyPaidOrderCancellationDatabaseError(
@@ -1239,9 +1158,13 @@ export default async function handler(
     return;
   }
 
-  if (request.method !== 'GET' && request.method !== 'POST') {
-    response.setHeader('allow', 'GET, POST');
-    sendJson(response, 405, { error: 'method_not_allowed' });
+  // Admin Orders is read-only. Retire the write route, not merely its UI.
+  // Operations owns the order lifecycle and historical financial events remain readable.
+  if (request.method !== 'GET') {
+    response.setHeader('allow', 'GET');
+    sendJson(response, 405, {
+      error: request.method === 'POST' ? 'orders_read_only' : 'method_not_allowed',
+    });
     return;
   }
 
@@ -1252,7 +1175,7 @@ export default async function handler(
     if (request.method === 'GET') {
       const url = new URL(request.url ?? '/', 'http://admin.local');
       const shopId = uuidSchema.parse(url.searchParams.get('shopId'));
-      const context = await loadContext(request, client, false);
+      const context = await loadContext(request, client);
       if (url.searchParams.get('view') === 'kpis') {
         sendJson(
           response,
@@ -1412,22 +1335,6 @@ export default async function handler(
       );
       sendJson(response, 200, result);
       return;
-    }
-
-    if (!requireSameOrigin(request, response)) return;
-    const command = commandSchema.parse(await readJsonObject(request));
-    const context = await loadContext(request, client, true);
-
-    switch (command.type) {
-      case 'order.cancel':
-        sendMutationResult(response, await service.cancelActiveOrder(command, context.principal));
-        return;
-      case 'order.refund':
-        sendMutationResult(response, await service.requestRefund(command, context.principal));
-        return;
-      case 'order.return':
-        sendMutationResult(response, await service.returnOrderItems(command, context.principal));
-        return;
     }
   } catch (error) {
     handleFailure(response, error);

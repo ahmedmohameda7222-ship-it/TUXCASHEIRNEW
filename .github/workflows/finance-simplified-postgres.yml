@@ -1,0 +1,50 @@
+name: Simplified Finance isolated PostgreSQL acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'apps/admin/server/finance/**'
+      - 'apps/admin/src/finance/**'
+      - 'apps/operations/src/app/EndDayFlow.tsx'
+      - 'packages/admin-contracts/src/finance.ts'
+      - 'packages/admin-contracts/src/endDay.ts'
+      - 'packages/domain/src/endDay*'
+      - 'scripts/fixtures/finance-*.sql'
+      - 'scripts/test-admin-finance-simplified-postgres.mjs'
+      - 'scripts/test-admin-daily-close-postgres.mjs'
+      - 'supabase/migrations/**'
+      - '.github/workflows/finance-simplified-postgres.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  finance-postgres:
+    name: Daily Close, payment methods, expenses and distribution PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+      - name: Verify split tender, distinct orders and immutable physical counts
+        run: node scripts/test-admin-daily-close-postgres.mjs
+      - name: Verify full migration chain and atomic account/payment distribution
+        run: node scripts/test-admin-finance-simplified-postgres.mjs

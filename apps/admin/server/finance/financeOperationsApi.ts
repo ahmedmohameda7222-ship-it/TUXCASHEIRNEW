@@ -34,6 +34,22 @@ const reason = z.string().trim().min(1).max(500);
 const operationSchema = z.discriminatedUnion('type', [
   z
     .object({
+      type: z.literal('finance.distribution.record'),
+      shopId: uuid,
+      accountId: uuid,
+      allocations: z
+        .array(
+          z
+            .object({ employeeId: uuid, amountMinor: z.number().int().safe().nonnegative() })
+            .strict(),
+        )
+        .min(1)
+        .max(100),
+      commandId,
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal('finance.transfer'),
       shopId: uuid,
       fromAccountId: uuid,
@@ -182,7 +198,10 @@ const advancedViews = new Set([
   'day',
   'days',
   'day-history',
+  'daily-close',
+  'daily-close-orders',
   'expenses',
+  'distributions',
   'settlements',
   'categories',
   'owner-summary',
@@ -209,6 +228,7 @@ export function isAdvancedFinanceCommand(value: unknown): boolean {
     typeof value === 'string' &&
     [
       'finance.transfer',
+      'finance.distribution.record',
       'finance.bank-deposit',
       'finance.owner-contribution',
       'finance.owner-withdrawal',
@@ -252,74 +272,20 @@ function errorResponse(response: AdminResponse, error: unknown, request: AdminRe
 function selectQuery(args: Record<string, string>): URLSearchParams {
   return new URLSearchParams(args);
 }
-/** Salary payments already have an immutable staff-payment expense fact and a ledger movement.
- * Present those records in the existing Finance history without inserting another expense. */
+/** Read a single server-authoritative list of monetary facts, not an extra expense journal. */
 export async function readPostedExpenses(
   client: AdminSupabaseClient,
-  businessId: string,
+  employeeId: string,
   shopId: string,
-  canViewStaffIdentity: boolean,
-): Promise<Array<Record<string, unknown>>> {
-  type Salary = {
-    id: string;
-    shop_id: string;
-    paid_amount_minor: number | string;
-    payment_date: string;
-    created_at: string;
-    employee?: { display_name: string } | null;
-  };
-  const [manual, salaries] = await Promise.all([
-    client.select<Array<Record<string, unknown>>>(
-      'expenses',
-      selectQuery({
-        select:
-          'id,shop_id,business_day_id,description,kind,amount_minor,paid_from,created_at,created_by_worker_id,created_by_employee_id,deleted_at',
-        shop_id: `eq.${shopId}`,
-        kind: 'eq.MANUAL',
-        deleted_at: 'is.null',
-        order: 'created_at.desc,id.desc',
-        limit: '50',
-      }),
-    ),
-    client.select<Salary[]>(
-      'staff_payment_records',
-      selectQuery({
-        select:
-          'id,shop_id,paid_amount_minor,payment_date,created_at' +
-          (canViewStaffIdentity
-            ? ',employee:business_employees!staff_payment_records_business_employee_fkey(display_name)'
-            : ''),
-        business_id: `eq.${businessId}`,
-        shop_id: `eq.${shopId}`,
-        order: 'created_at.desc,id.desc',
-        limit: '50',
-      }),
-    ),
-  ]);
-  const rows: Array<Record<string, unknown>> = manual.map((row) => ({ ...row, source: 'MANUAL' }));
-  for (const salary of salaries) {
-    const amount = Number(salary.paid_amount_minor);
-    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('salary_amount_out_of_range');
-    const name = canViewStaffIdentity ? salary.employee?.display_name : null;
-    rows.push({
-      id: salary.id,
-      shop_id: salary.shop_id,
-      business_day_id: null,
-      description: name ? `Employee salary — ${name}` : 'Employee salary',
-      kind: 'STAFF_PAYMENT',
-      amount_minor: amount,
-      created_at: salary.created_at,
-      payment_date: salary.payment_date,
-      source: 'EMPLOYEE_SALARY',
-    });
-  }
-  return rows
-    .sort(
-      (a, b) =>
-        Date.parse(String(b['created_at'])) - Date.parse(String(a['created_at'])) ||
-        String(b['id']).localeCompare(String(a['id'])),
-    )
-    .slice(0, 50);
+  from: string | null,
+  to: string | null,
+): Promise<Record<string, unknown>> {
+  return client.rpc('finance_expense_history_v1', {
+    p_actor: employeeId,
+    p_shop: shopId,
+    p_from: from,
+    p_to: to,
+  });
 }
 
 function sendCommandResponse(response: AdminResponse, result: Record<string, unknown>) {
@@ -350,6 +316,34 @@ export async function handleAdvancedFinance(
       const shopId = uuid.parse(query.get('shopId'));
       const view = query.get('view');
       requirePermission(principal, 'finance.view', shopId);
+      if (view === 'daily-close') {
+        const result = await client.rpc<Record<string, unknown>>('finance_daily_close_v1', {
+          p_actor_employee_id: principal.employeeId,
+          p_shop_id: shopId,
+          p_start_date: query.has('startDate') ? day.parse(query.get('startDate')) : null,
+          p_end_date: query.has('endDate') ? day.parse(query.get('endDate')) : null,
+        });
+        sendCommandResponse(response, result);
+        return;
+      }
+      if (view === 'daily-close-orders') {
+        const result = await client.rpc<Record<string, unknown>>('finance_daily_close_orders_v1', {
+          p_actor_employee_id: principal.employeeId,
+          p_shop_id: shopId,
+          p_business_day_id: uuid.parse(query.get('businessDayId')),
+          p_payment_method_id: query.has('paymentMethodId')
+            ? uuid.parse(query.get('paymentMethodId'))
+            : null,
+          p_offset: z.coerce
+            .number()
+            .int()
+            .min(0)
+            .max(100000)
+            .parse(query.get('offset') ?? '0'),
+        });
+        sendCommandResponse(response, result);
+        return;
+      }
       if (view === 'days') {
         const rows = await client.select<Array<Record<string, unknown>>>(
           'business_days',
@@ -413,13 +407,29 @@ export async function handleAdvancedFinance(
         return;
       }
       if (view === 'expenses') {
-        const expenses = await readPostedExpenses(
+        const range = z
+          .object({ from: day.nullable(), to: day.nullable() })
+          .parse({ from: query.get('from'), to: query.get('to') });
+        const result = await readPostedExpenses(
           client,
-          principal.businessId,
+          principal.employeeId,
           shopId,
-          principal.permissions.includes('staff.payments'),
+          range.from,
+          range.to,
         );
-        sendJson(response, 200, { expenses });
+        sendCommandResponse(response, result);
+        return;
+      }
+      if (view === 'distributions') {
+        if (principal.role !== 'OWNER') throw new AdminAuthorizationError('permission_forbidden');
+        const result = await client.rpc<Record<string, unknown>>(
+          'finance_distribution_history_v1',
+          {
+            p_actor: principal.employeeId,
+            p_shop: shopId,
+          },
+        );
+        sendCommandResponse(response, result);
         return;
       }
       if (view === 'settlements') {
@@ -552,15 +562,20 @@ export async function handleAdvancedFinance(
         ? 'finance.reconcile'
         : 'finance.adjust';
     requirePermission(principal, permission, shopId);
-    if (
-      command.type === 'finance.day.finalize' ||
-      command.type === 'finance.snapshot.adjust' ||
-      command.type === 'finance.owner-withdrawal'
-    ) {
+    if (command.type === 'finance.day.finalize' || command.type === 'finance.snapshot.adjust') {
       requireRecentReauth(context.session, 300);
     }
     let result: Record<string, unknown>;
-    if (command.type === 'finance.category.create') {
+    if (command.type === 'finance.distribution.record') {
+      if (principal.role !== 'OWNER') throw new AdminAuthorizationError('permission_forbidden');
+      result = await client.rpc('finance_record_distribution_v1', {
+        p_actor: principal.employeeId,
+        p_shop: shopId,
+        p_account: command.accountId,
+        p_allocations: command.allocations,
+        p_command: command.commandId,
+      });
+    } else if (command.type === 'finance.category.create') {
       if (command.scope === 'BUSINESS' && !['OWNER', 'ADMIN'].includes(principal.role)) {
         throw new AdminAuthorizationError('permission_forbidden');
       }

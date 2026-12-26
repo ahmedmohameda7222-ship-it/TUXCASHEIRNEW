@@ -31,6 +31,17 @@ const accountType = z.enum(['CASH', 'BANK', 'WALLET', 'PENDING_SETTLEMENT']);
 const commandSchema = z.discriminatedUnion('type', [
   z
     .object({
+      type: z.literal('finance.payment-method.create'),
+      shopId: uuid,
+      displayName: z.string().trim().min(1).max(120),
+      logicType: z.enum(['CASH', 'CARD', 'DIGITAL', 'OTHER']),
+      accountType,
+      financeAccountId: uuid.nullable(),
+      commandId,
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal('finance.account.create'),
       shopId: uuid,
       scope: z.enum(['SHOP', 'BUSINESS']),
@@ -310,6 +321,16 @@ export async function handleFinanceRequest(
         sendJson(response, 403, { error: 'permission_forbidden' });
         return;
       }
+      const position = workspace['moneyPosition'];
+      if (position && typeof position === 'object' && !Array.isArray(position)) {
+        const money = position as Record<string, unknown>;
+        workspace['moneyPosition'] = {
+          ...money,
+          availableMinor:
+            safeMinor(money['totalTrackedMoneyMinor'] as number) -
+            safeMinor(money['pendingSettlementMinor'] as number),
+        };
+      }
       sendJson(response, 200, workspace);
       return;
     }
@@ -326,6 +347,19 @@ export async function handleFinanceRequest(
 
     let result: Record<string, unknown>;
     switch (command.type) {
+      case 'finance.payment-method.create': {
+        if (principal.role !== 'OWNER') throw new AdminAuthorizationError('permission_forbidden');
+        result = await client.rpc('finance_create_payment_method_v1', {
+          p_actor: principal.employeeId,
+          p_shop: command.shopId,
+          p_name: command.displayName,
+          p_logic: command.logicType,
+          p_account_type: command.accountType,
+          p_account: command.financeAccountId,
+          p_command: command.commandId,
+        });
+        break;
+      }
       case 'finance.account.create': {
         if (command.scope === 'BUSINESS') {
           requireBusinessWidePermission(principal, 'finance.manage_accounts', command.shopId);
@@ -352,13 +386,13 @@ export async function handleFinanceRequest(
         });
         break;
       case 'finance.mapping.set':
-        result = await client.rpc('set_payment_method_finance_account_v1', {
-          p_actor_employee_id: principal.employeeId,
-          p_shop_id: command.shopId,
-          p_payment_method_id: command.paymentMethodId,
-          p_finance_account_id: command.financeAccountId,
-          p_expected_version: command.expectedVersion,
-          p_command_id: command.commandId,
+        result = await client.rpc('finance_link_payment_method_account_v1', {
+          p_actor: principal.employeeId,
+          p_shop: command.shopId,
+          p_method: command.paymentMethodId,
+          p_account: command.financeAccountId,
+          p_version: command.expectedVersion,
+          p_command: command.commandId,
         });
         break;
     }

@@ -1,8 +1,6 @@
 import './finance.css';
 import { FinanceSectionNav } from './FinanceSectionNav';
-import { useSearch } from 'wouter';
 import { useState } from 'react';
-
 import {
   EmptyState,
   ErrorState,
@@ -15,114 +13,86 @@ import { useShopScope } from '../shops/ShopScopeProvider';
 import { formatEgp, parseEgpMinor } from './money';
 import { useFinance } from './useFinance';
 import { useFinanceOperations } from './useFinanceOperations';
-import { RecurringExpenses } from './RecurringExpenses';
-
-function cairoToday(): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    timeZone: 'Africa/Cairo',
-  }).formatToParts(new Date());
-  const field = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return `${field('year')}-${field('month')}-${field('day')}`;
-}
+import { cairoToday, rangeForPeriod } from './financeDates';
+import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
 
 export function ExpensesPage() {
   const { scope, principal } = useShopScope();
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
-  const search = useSearch();
-  const requestedExpenseId = new URLSearchParams(search).get('expenseId');
-  const [open, setOpen] = useState(false);
-  const [categoryOpen, setCategoryOpen] = useState(false);
-  const [newCategory, setNewCategory] = useState('');
-  const [dayId, setDayId] = useState('');
-  const [amount, setAmount] = useState('');
-  const [description, setDescription] = useState('');
-  const [reason, setReason] = useState('');
-  const [expenseDate, setExpenseDate] = useState(cairoToday());
-  const [paymentStatus, setPaymentStatus] = useState<'' | 'paid' | 'unpaid'>('');
-  const [accountId, setAccountId] = useState('');
-  const [categoryId, setCategoryId] = useState('uncategorized');
-  const [receipt, setReceipt] = useState('');
-  const [validation, setValidation] = useState<string | null>(null);
   const finance = useFinance(shopId, null);
-  const operations = useFinanceOperations(shopId, undefined, ['days', 'expenses', 'categories']);
-  const days = operations.daysQuery.data?.days ?? [];
-  const availableDays = days.filter((day) => day.status === 'OPEN');
-  const accounts = finance.workspaceQuery.data?.accounts.filter((account) => account.active) ?? [];
+  const [period, setPeriod] = useState<'day' | 'week' | 'month' | 'year'>('month');
+  const [date, setDate] = useState(cairoToday());
+  const range = rangeForPeriod(period, date);
+  const operations = useFinanceOperations(shopId, undefined, ['days', 'expenses', 'categories'], {
+    from: range.startDate,
+    to: range.endDate,
+  });
+  const [open, setOpen] = useState(false),
+    [amount, setAmount] = useState(''),
+    [note, setNote] = useState(''),
+    [category, setCategory] = useState(''),
+    [account, setAccount] = useState(''),
+    [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'ALL' | 'MANUAL' | 'EMPLOYEE_SALARY' | 'PURCHASE_PAYMENT'>(
+    'ALL',
+  );
+  const day = operations.daysQuery.data?.days.find((day) => day.status === 'OPEN');
+  const accounts = finance.workspaceQuery.data?.accounts.filter((a) => a.active) ?? [];
   const categories = operations.categoriesQuery.data?.categories ?? [];
   const canPost = principal.permissions.includes('finance.adjust');
-
+  const list =
+    operations.expensesQuery.data?.expenses.filter(
+      (e) => filter === 'ALL' || (e.source ?? 'MANUAL') === filter,
+    ) ?? [];
   function submit() {
     if (!shopId) return;
     try {
       const amountMinor = parseEgpMinor(amount);
       if (amountMinor <= 0) throw new Error('Enter a positive amount.');
-      if (!availableDays.some((day) => day.id === dayId)) {
-        throw new Error('Choose an open Operations Business Day.');
-      }
-      if (!description.trim() || !reason.trim()) {
-        throw new Error('Description and reason are required.');
-      }
-      if (!paymentStatus)
-        throw new Error('Choose whether this expense is paid now or not paid yet.');
-      if (paymentStatus === 'paid' && !accounts.some((account) => account.id === accountId)) {
-        throw new Error('Choose an active payment source.');
-      }
+      if (!note.trim()) throw new Error('Enter a short note.');
+      if (!account) throw new Error('Choose an account.');
+      if (!day) throw new Error('No open business day.');
+      setError(null);
       operations.command.mutate(
         {
           draft: {
             type: 'finance.expense.post',
             shopId,
-            businessDayId: dayId,
+            businessDayId: day.id,
             amountMinor,
-            description: description.trim(),
-            reason: reason.trim(),
-            accountId: paymentStatus === 'paid' ? accountId : null,
-            categoryId: categoryId === 'uncategorized' ? null : categoryId,
-            receiptReference: receipt.trim() || null,
-            expenseDate,
+            description: note.trim(),
+            reason: note.trim(),
+            accountId: account,
+            categoryId: category || null,
+            receiptReference: null,
+            expenseDate: cairoToday(),
           },
         },
         {
           onSuccess: () => {
             setOpen(false);
             setAmount('');
-            setDescription('');
-            setReason('');
-            setReceipt('');
-            setPaymentStatus('');
-            setAccountId('');
-            setValidation(null);
+            setNote('');
+            setAccount('');
+            setCategory('');
           },
         },
       );
-    } catch (err) {
-      setValidation(err instanceof Error ? err.message : 'Invalid expense');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to record expense.');
     }
   }
-  if (!shopId)
-    return (
-      <PageScaffold
-        eyebrow="Finance"
-        title="Expenses"
-        description="Choose a shop before recording expenses."
-      />
-    );
-
   return (
     <PageScaffold
-      eyebrow="Finance"
-      title="Expenses"
-      description="Recorded business expenses and employee salaries."
+      title="Finance"
+      className="tux-finance-page"
       primaryAction={
-        canPost ? (
+        shopId && canPost ? (
           <button
-            type="button"
             className="admin-primary-button"
             onClick={() => {
-              setDayId(availableDays[0]?.id ?? '');
+              setError(null);
+              operations.command.reset();
               setOpen(true);
             }}
           >
@@ -131,290 +101,224 @@ export function ExpensesPage() {
         ) : undefined
       }
     >
-      <FinanceSectionNav
-        active="expenses"
-        canReconcile={principal.permissions.includes('finance.reconcile')}
-      />
-      <nav className="tux-finance-expense-tasks" aria-label="Expense workspaces">
-        <a href="#expense-recurring">
-          <strong>Due &amp; recurring</strong>
-          <span>Review scheduled expenses before recording a payment</span>
-        </a>
-        <a href="#expense-history">
-          <strong>Expense history</strong>
-          <span>See posted records and their source amounts</span>
-        </a>
-        {canPost ? (
-          <a href="#expense-categories">
-            <strong>Categories</strong>
-            <span>Manage classifications without posting an expense</span>
-          </a>
-        ) : null}
-      </nav>
-      <section
-        id="expense-recurring"
-        className="tux-finance-expense-task"
-        aria-label="Due and recurring expenses"
-      >
-        <RecurringExpenses
-          shopId={shopId}
-          accounts={accounts}
-          openBusinessDayId={availableDays[0]?.id ?? null}
-          categories={categories}
-          canManage={canPost}
-        />
-      </section>
-      <section
-        id="expense-history"
-        className="tux-finance-expense-task"
-        aria-label="Posted expense history"
-      >
-        <h2>Posted expense history</h2>
-        {operations.expensesQuery.isLoading ? <LoadingState title="Loading expenses" /> : null}
-        {operations.expensesQuery.isError ? (
-          <ErrorState
-            title="Expenses unavailable"
-            action={
-              <button
-                type="button"
-                className="admin-secondary-button"
-                onClick={() => void operations.expensesQuery.refetch()}
+      <FinanceSectionNav active="expenses" />
+      {!shopId ? (
+        <EmptyState title="Choose a shop" />
+      ) : (
+        <section className="tux-finance-flow">
+          <div className="tux-finance-list-heading">
+            <h2>Expense history</h2>
+            <label>
+              Source{' '}
+              <select
+                aria-label="Expense source"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value as typeof filter)}
               >
-                Retry
-              </button>
-            }
-          />
-        ) : null}
-        {!operations.expensesQuery.isLoading &&
-        !operations.expensesQuery.isError &&
-        operations.expensesQuery.data?.expenses.length === 0 ? (
-          <EmptyState
-            title="No expenses recorded"
-            description="Open-day management expenses will appear here."
-          />
-        ) : null}
-        <ul className="tux-finance-ledger-list">
-          {(operations.expensesQuery.data?.expenses ?? []).map((expense) => (
-            <li
-              key={expense.id}
-              aria-current={expense.id === requestedExpenseId ? 'true' : undefined}
-              className={expense.id === requestedExpenseId ? 'is-selected' : undefined}
-            >
-              <div>
-                <strong>{expense.description}</strong>
-                <small>
-                  {new Date(expense.created_at).toLocaleString('en-EG', {
-                    timeZone: 'Africa/Cairo',
-                  })}
-                </small>
-              </div>
-              <strong>{formatEgp(expense.amount_minor)}</strong>
-            </li>
-          ))}
-        </ul>
-      </section>
-      {canPost ? (
-        <section
-          id="expense-categories"
-          className="tux-finance-expense-task"
-          aria-label="Expense categories"
-        >
-          <h2>Expense categories</h2>
-          <p>Classification changes do not post a financial transaction.</p>
-          {categories.length ? (
-            <ul className="tux-finance-expense-categories">
-              {categories.map((category) => (
-                <li key={category.id}>{category.name}</li>
-              ))}
-            </ul>
-          ) : (
-            <p>No categories configured for this shop.</p>
-          )}
-          <button
-            className="admin-secondary-button"
-            type="button"
-            onClick={() => setCategoryOpen(true)}
-          >
-            Add expense category
-          </button>
-        </section>
-      ) : null}
-      <AdminDialog
-        open={categoryOpen}
-        onOpenChange={setCategoryOpen}
-        title="New expense category"
-        variant="sheet"
-        description="Creates a named category for this shop without adding an expense."
-        footer={
-          <>
-            <button
-              type="button"
-              className="admin-secondary-button"
-              onClick={() => setCategoryOpen(false)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="admin-primary-button"
-              disabled={operations.command.isPending || !newCategory.trim()}
-              onClick={() =>
-                operations.command.mutate(
-                  {
-                    draft: {
-                      type: 'finance.category.create',
-                      shopId,
-                      scope: 'SHOP',
-                      name: newCategory.trim(),
-                    },
-                  },
-                  {
-                    onSuccess: () => {
-                      setCategoryOpen(false);
-                      setNewCategory('');
-                    },
-                  },
-                )
-              }
-            >
-              Create category
-            </button>
-          </>
-        }
-      >
-        <div className="tux-finance-form">
-          <label>
-            Category name
-            <input
-              maxLength={100}
-              value={newCategory}
-              onChange={(e) => setNewCategory(e.target.value)}
+                <option value="ALL">All expenses</option>
+                <option value="MANUAL">Manual</option>
+                <option value="EMPLOYEE_SALARY">Salaries</option>
+                <option value="PURCHASE_PAYMENT">Purchases</option>
+              </select>
+            </label>
+          </div>
+          <div className="tux-finance-date-controls">
+            <label>
+              Period
+              <select value={period} onChange={(e) => setPeriod(e.target.value as typeof period)}>
+                {(['day', 'week', 'month', 'year'] as const).map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Date
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => {
+                  if (e.target.value) setDate(e.target.value);
+                }}
+              />
+            </label>
+          </div>
+          {operations.expensesQuery.isSuccess &&
+          operations.expensesQuery.data.paidMinor !== undefined ? (
+            <AdminMetricStrip
+              label="Expenses by source"
+              metrics={[
+                {
+                  id: 'all',
+                  label: 'Total paid',
+                  value: formatEgp(operations.expensesQuery.data.paidMinor),
+                  onSelect: () => setFilter('ALL'),
+                  selected: filter === 'ALL',
+                },
+                {
+                  id: 'manual',
+                  label: 'Manual',
+                  value:
+                    operations.expensesQuery.data.manualMinor === undefined
+                      ? null
+                      : formatEgp(operations.expensesQuery.data.manualMinor),
+                  onSelect: () => setFilter('MANUAL'),
+                  selected: filter === 'MANUAL',
+                },
+                {
+                  id: 'salary',
+                  label: 'Salaries',
+                  value:
+                    operations.expensesQuery.data.salaryMinor === undefined
+                      ? null
+                      : formatEgp(operations.expensesQuery.data.salaryMinor),
+                  onSelect: () => setFilter('EMPLOYEE_SALARY'),
+                  selected: filter === 'EMPLOYEE_SALARY',
+                },
+                {
+                  id: 'purchase',
+                  label: 'Purchases',
+                  value:
+                    operations.expensesQuery.data.purchaseMinor === undefined
+                      ? null
+                      : formatEgp(operations.expensesQuery.data.purchaseMinor),
+                  onSelect: () => setFilter('PURCHASE_PAYMENT'),
+                  selected: filter === 'PURCHASE_PAYMENT',
+                },
+              ]}
             />
-          </label>
-        </div>
-      </AdminDialog>
+          ) : null}
+          {operations.expensesQuery.data?.paidMinor !== undefined &&
+          operations.expensesQuery.data?.trackedPaidMinor !== undefined ? (
+            <div className="tux-finance-cash">
+              <span>Paid outside tracked accounts</span>
+              <strong>
+                {formatEgp(
+                  BigInt(operations.expensesQuery.data.paidMinor) -
+                    BigInt(operations.expensesQuery.data.trackedPaidMinor),
+                )}
+              </strong>
+            </div>
+          ) : null}
+          {operations.expensesQuery.data?.truncated ? (
+            <p role="status">
+              Showing the latest 500 records. Select a shorter period to view older entries.
+            </p>
+          ) : null}
+          {operations.expensesQuery.isLoading ? <LoadingState title="Loading expenses" /> : null}
+          {operations.expensesQuery.isError ? (
+            <ErrorState
+              title="Expenses unavailable"
+              action={
+                <button
+                  className="admin-secondary-button"
+                  onClick={() => void operations.expensesQuery.refetch()}
+                >
+                  Retry
+                </button>
+              }
+            />
+          ) : null}
+          {operations.expensesQuery.isSuccess && list.length === 0 ? (
+            <EmptyState title="No expenses recorded" />
+          ) : null}
+          <ul className="tux-finance-ledger-list">
+            {list.map((e) => (
+              <li key={e.id}>
+                <div>
+                  <strong>{e.description}</strong>
+                  <small>
+                    {e.source === 'EMPLOYEE_SALARY'
+                      ? 'Salary'
+                      : e.source === 'PURCHASE_PAYMENT'
+                        ? 'Purchase'
+                        : 'Expense'}{' '}
+                    ·{' '}
+                    {new Date(
+                      e.payment_date ? e.payment_date + 'T12:00:00Z' : e.created_at,
+                    ).toLocaleDateString('en-EG', {
+                      timeZone: 'Africa/Cairo',
+                    })}
+                  </small>
+                  {e.finance_account_id === null && e.paid_from === 'OTHER' ? (
+                    <small>Unassigned payment account</small>
+                  ) : null}
+                </div>
+                <strong>{formatEgp(e.amount_minor)}</strong>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <AdminDialog
         open={open}
         onOpenChange={setOpen}
-        variant="sheet"
         title="Record expense"
-        description="This is a posted management expense. Historical records cannot be edited after posting."
+        variant="sheet"
         footer={
           <>
-            <button type="button" className="admin-secondary-button" onClick={() => setOpen(false)}>
+            <button className="admin-secondary-button" onClick={() => setOpen(false)}>
               Cancel
             </button>
             <button
-              type="button"
               className="admin-primary-button"
-              disabled={
-                operations.command.isPending ||
-                availableDays.length === 0 ||
-                !paymentStatus ||
-                (paymentStatus === 'paid' && !accounts.some((account) => account.id === accountId))
-              }
+              disabled={operations.command.isPending || !day}
               onClick={submit}
             >
-              {operations.command.isPending ? 'Posting…' : 'Post expense'}
+              {operations.command.isPending ? 'Saving…' : 'Record expense'}
             </button>
           </>
         }
       >
         <div className="tux-finance-form">
-          <label>
-            Operations Business Day
-            <select value={dayId} onChange={(e) => setDayId(e.target.value)}>
-              <option value="">Choose open day</option>
-              {availableDays.map((day) => (
-                <option key={day.id} value={day.id}>
-                  {new Date(day.started_at).toLocaleString('en-EG', { timeZone: 'Africa/Cairo' })}
-                </option>
-              ))}
-            </select>
-          </label>
-          {availableDays.length === 0 ? (
-            <p>No OPEN Business Day; expense posting is unavailable until Operations opens one.</p>
+          {!day && !operations.daysQuery.isLoading ? (
+            <InlineError>
+              No open business day. Open one in Operations before recording expenses.
+            </InlineError>
           ) : null}
           <label>
             Amount (EGP)
             <input
               inputMode="decimal"
               value={amount}
-              placeholder="0.00"
               onChange={(e) => setAmount(e.target.value)}
+              placeholder="0.00"
             />
           </label>
           <label>
             Category
-            <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-              <option value="uncategorized">Uncategorized</option>
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
+            <select value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="">Uncategorized</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            Description
+            Note
             <input
               maxLength={500}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="What was purchased?"
             />
           </label>
           <label>
-            Expense date
-            <input
-              type="date"
-              value={expenseDate}
-              onChange={(e) => setExpenseDate(e.target.value)}
-            />
-          </label>
-          <label>
-            Payment status
-            <select
-              value={paymentStatus}
-              onChange={(e) => {
-                setPaymentStatus(e.target.value as '' | 'paid' | 'unpaid');
-                setAccountId('');
-              }}
-            >
-              <option value="">Choose payment status</option>
-              <option value="paid">Paid now</option>
-              <option value="unpaid">Not paid yet</option>
+            Account
+            <select value={account} onChange={(e) => setAccount(e.target.value)}>
+              <option value="">Choose account</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
             </select>
           </label>
-          {paymentStatus === 'paid' ? (
-            <label>
-              Payment source
-              <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                <option value="">Choose tracked account</option>
-                {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : paymentStatus === 'unpaid' ? (
-            <p>No tracked account will be debited.</p>
-          ) : null}
-          <label>
-            Reason
-            <textarea maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
-          </label>
-          <label>
-            Receipt reference (optional)
-            <input maxLength={600} value={receipt} onChange={(e) => setReceipt(e.target.value)} />
-          </label>
-          {validation ? <InlineError>{validation}</InlineError> : null}
-          {operations.command.error ? (
-            <InlineError>
-              {operations.command.error instanceof Error
-                ? operations.command.error.message
-                : 'Expense posting failed'}
-            </InlineError>
+          {error || operations.command.error ? (
+            <InlineError>{error ?? operations.command.error?.message}</InlineError>
           ) : null}
         </div>
       </AdminDialog>

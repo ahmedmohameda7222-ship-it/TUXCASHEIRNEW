@@ -114,3 +114,71 @@ export type FinanceDayReport = {
   readonly closingTrackedFundsMinor: number | null;
   readonly financialFinalized: boolean;
 };
+
+export type DailyCloseVariance = {
+  readonly count: number;
+  readonly shortfallMinor: number;
+  readonly surplusMinor: number;
+  readonly signedMinor: number;
+};
+
+export type DailyCloseMethod = {
+  readonly id: string;
+  readonly label: string;
+  readonly logicType: 'CASH' | 'CARD' | 'DIGITAL' | 'OTHER';
+  readonly orderCount: number;
+  readonly allocatedMinor: number;
+  readonly refundMinor: number;
+  readonly netMinor: number;
+};
+
+export type DailyCloseDay = {
+  readonly businessDayId: string;
+  readonly businessDayStatus: BusinessDayFinanceStatus;
+  readonly startedAt: string;
+  readonly endedAt: string | null;
+  readonly localDate: string;
+  readonly orderCount: number;
+  readonly paidOrderCount: number;
+  readonly grossPaymentsMinor: number;
+  readonly postedRefundsMinor: number;
+  readonly netSalesMinor: number;
+  readonly paymentMethods: readonly DailyCloseMethod[];
+  readonly reconciliation: OperationsPhysicalReconciliation | null;
+  readonly cashExpectedMinor: number | null;
+  readonly cashActualMinor: number | null;
+  readonly cashVarianceMinor: number | null;
+  readonly financialFinalized: boolean;
+};
+
+export type DailyCloseResponse = {
+  readonly ok: true;
+  readonly days: readonly DailyCloseDay[];
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly variance: {
+    readonly lifetime: DailyCloseVariance;
+    readonly selectedRange: DailyCloseVariance;
+    readonly week: DailyCloseVariance;
+    readonly today: DailyCloseVariance;
+  };
+  readonly cashVariance: {
+    readonly lifetime: DailyCloseVariance;
+    readonly selectedRange: DailyCloseVariance;
+    readonly week: DailyCloseVariance;
+    readonly today: DailyCloseVariance;
+  };
+};
+export type DailyCloseOrdersResponse = {
+  readonly ok: true;
+  readonly orders: readonly {
+    readonly orderId: string;
+    readonly orderNo: number;
+    readonly status: string;
+    readonly createdAt: string;
+    readonly allocatedMinor: number;
+    readonly refundMinor: number;
+    readonly netMinor: number;
+  }[];
+  readonly totalCount: number;
+};

@@ -58,7 +58,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          for scene in orders inventory finance crm reports workforce-list; do
+          for scene in orders inventory finance finance-expenses finance-daily-close crm reports workforce-list; do
             for size in 1536x960 1440x900 1024x900 768x1024 390x844 360x800; do
               test -s "artifacts/p04-p07/${scene}-${size}.png"
             done

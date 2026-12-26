@@ -15,6 +15,7 @@ export type FinanceAccountBalance = {
 
 export type MoneyPosition = {
   readonly totalTrackedMoneyMinor: number;
+  readonly availableMinor?: number;
   readonly cashMinor: number;
   readonly bankMinor: number;
   readonly walletMinor: number;
