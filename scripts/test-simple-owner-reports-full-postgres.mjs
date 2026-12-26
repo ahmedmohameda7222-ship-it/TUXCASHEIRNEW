@@ -62,6 +62,8 @@ psql(
  end loop;
  r:=public.simple_report_orders_v1(a,s,'2026-02-01','2026-02-28','all',null,0);
  if r->>'ok'<>'true' then raise exception 'Actual migration chain drill failed: %',r;end if;
+ r:=public.read_admin_home_v1(a,s);
+ if r->>'ok'<>'true' or r->>'shopId'<>s::text then raise exception 'Actual migration chain Home failed: %',r;end if;
 end $$;`,
   ],
   'all four canonical reports and order drill over full migration chain',

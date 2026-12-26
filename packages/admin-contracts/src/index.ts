@@ -19,3 +19,5 @@ export * from './operationsDaily.js';
 export * from './whatsapp.js';
 
 export * from './simpleReports';
+
+export * from './home';

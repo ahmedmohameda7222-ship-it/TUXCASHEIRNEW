@@ -1,3 +1,4 @@
+import { authorizeHomeSnapshot } from './homeSnapshot.js';
 import { z } from 'zod';
 import { AdminAuthError, loadAdminSession, requireSessionCsrf } from '../adminAuthService.js';
 import { AdminAuthorizationError, requirePermission } from '../authorization.js';
@@ -114,6 +115,18 @@ export async function handleReportsRequest(
       }
       const shopId = uuid.parse(query.get('shopId'));
       requirePermission(principal, 'reports.view', shopId);
+      if (query.get('view') === 'home') {
+        const result = await client.rpc<Record<string, unknown>>('read_admin_home_v1', {
+          p_actor_employee_id: principal.employeeId,
+          p_shop_id: shopId,
+        });
+        if (result['ok'] !== true) {
+          rpcFailure(response, result);
+          return;
+        }
+        sendJson(response, 200, authorizeHomeSnapshot(principal, shopId, result));
+        return;
+      }
       if (query.get('view') === 'configuration') {
         const data = await client.rpc<Record<string, unknown>>('admin_report_config_query_v1', {
           p_actor_employee_id: principal.employeeId,

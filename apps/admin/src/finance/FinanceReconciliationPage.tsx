@@ -88,8 +88,16 @@ export function FinanceReconciliationPage() {
   const search = new URLSearchParams(useSearch());
   const dayId = search.get('businessDayId'),
     methodId = search.get('paymentMethodId');
-  const [period, setPeriod] = useState<FinanceRange>('month'),
-    [date, setDate] = useState(cairoToday()),
+  const linkedDate = search.get('date');
+  const validLinkedDate =
+    linkedDate &&
+    /^\d{4}-\d{2}-\d{2}$/.test(linkedDate) &&
+    !Number.isNaN(Date.parse(linkedDate + 'T00:00:00Z')) &&
+    new Date(linkedDate + 'T00:00:00Z').toISOString().slice(0, 10) === linkedDate
+      ? linkedDate
+      : null;
+  const [period, setPeriod] = useState<FinanceRange>(validLinkedDate ? 'day' : 'month'),
+    [date, setDate] = useState(validLinkedDate ?? cairoToday()),
     [offset, setOffset] = useState(0);
   const range = rangeForPeriod(period, period === 'lifetime' ? cairoToday() : date);
   const base = '/finance/reconciliation';

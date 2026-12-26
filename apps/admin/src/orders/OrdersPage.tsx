@@ -46,9 +46,13 @@ export function OrdersPage() {
       ? (deepLink.get('status') as 'PENDING' | 'PROCESSING' | 'ACCEPTED' | 'REJECTED')
       : '';
   const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<AdminOrderStatus | ''>('');
+  const [status, setStatus] = useState<AdminOrderStatus | ''>(
+    deepLink.get('status') === 'ACTIVE' ? 'ACTIVE' : '',
+  );
   const [source, setSource] = useState<AdminOrderSource | ''>('');
-  const [period, setPeriod] = useState<'today' | 'yesterday' | 'custom' | 'all'>('today');
+  const [period, setPeriod] = useState<'today' | 'yesterday' | 'custom' | 'all'>(
+    deepLink.get('period') === 'all' ? 'all' : 'today',
+  );
   const [fromInput, setFromInput] = useState('');
   const [toInput, setToInput] = useState('');
   const today = cairoDayAt(Date.now());

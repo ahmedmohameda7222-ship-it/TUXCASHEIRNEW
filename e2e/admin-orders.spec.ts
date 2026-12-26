@@ -1528,3 +1528,19 @@ test('dispatched Delivery appears in normal Orders history and cannot be mistake
   await expect(page.getByText('Paid active order', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Rider not assigned')).toHaveCount(0);
 });
+
+test('Home Active orders deep link uses all-date active filter, not today-only orders', async ({
+  page,
+}) => {
+  await mockOrders(page);
+  const request = page.waitForRequest((r) => {
+    const url = new URL(r.url());
+    return (
+      url.pathname.endsWith('/api/admin/orders') && url.searchParams.get('status') === 'ACTIVE'
+    );
+  });
+  await page.goto('/orders?status=ACTIVE&period=all');
+  const url = new URL((await request).url());
+  expect(url.searchParams.has('from')).toBe(false);
+  expect(url.searchParams.has('to')).toBe(false);
+});

@@ -19,6 +19,9 @@ on:
       - 'scripts/fixtures/finance-*.sql'
       - 'scripts/test-admin-finance-simplified-postgres.mjs'
       - 'scripts/test-admin-daily-close-postgres.mjs'
+      - 'scripts/test-simple-home-postgres.mjs'
+      - 'scripts/fixtures/simple-home*.sql'
+      - 'packages/admin-contracts/src/home.ts'
       - 'supabase/migrations/**'
       - '.github/workflows/finance-simplified-postgres.yml'
   workflow_dispatch:
@@ -53,6 +56,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
       - name: Verify split tender, distinct orders and immutable physical counts
         run: node scripts/test-admin-daily-close-postgres.mjs
+      - name: Verify Home shared current-day financial projection and permission boundaries
+        run: node scripts/test-simple-home-postgres.mjs
       - name: Verify full migration chain and atomic account/payment distribution
         run: node scripts/test-admin-finance-simplified-postgres.mjs
       - name: Verify the four authoritative owner reports and their permission boundaries

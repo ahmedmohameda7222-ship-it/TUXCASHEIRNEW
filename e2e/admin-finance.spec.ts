@@ -644,3 +644,19 @@ test('uncertain transfer failure retains command id and pending disables posting
   expect(posts[1]?.commandId).toBe(posts[0]?.commandId);
   await expect(dialog).toBeHidden();
 });
+
+test('Home deep link selects exact business date and payment even across month boundary', async ({
+  page,
+}) => {
+  await mockFinance(page, 'OPEN');
+  const read = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get('view') === 'daily-close',
+  );
+  await page.goto(
+    `/finance/reconciliation?businessDayId=${businessDayId}&date=2026-11-30&paymentMethodId=${bankAccountId}`,
+  );
+  const url = new URL((await read).url());
+  expect(url.searchParams.get('startDate')).toBe('2026-11-30');
+  expect(url.searchParams.get('endDate')).toBe('2026-11-30');
+  await expect(page.getByRole('link', { name: /Order #42/ })).toBeVisible();
+});
