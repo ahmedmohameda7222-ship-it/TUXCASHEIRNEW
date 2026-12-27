@@ -3,7 +3,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { signedUpdatePayload, tryStartupUpdate, validateUpdateManifest } from './startupUpdater';
+import {
+  consumeConfirmedUpdate,
+  signedUpdatePayload,
+  tryStartupUpdate,
+  validateUpdateManifest,
+} from './startupUpdater';
 const key = generateKeyPairSync('ed25519');
 const publicKey = key.publicKey.export({ format: 'pem', type: 'spki' }).toString();
 const feed = { manifestUrl: 'https://updates.example.com/stable.json', publicKey };
@@ -25,15 +30,23 @@ afterEach(async () => {
   for (const t of temp.splice(0)) await rm(t, { force: true, recursive: true });
 });
 async function fixture(
-  options: { quiet?: boolean[]; manifest?: unknown; bytes?: Buffer; offline?: boolean } = {},
+  options: {
+    quiet?: boolean[];
+    manifest?: unknown;
+    bytes?: Buffer;
+    offline?: boolean;
+    failLaunch?: boolean;
+    directory?: string;
+  } = {},
 ) {
-  const directory = await mkdtemp(join(tmpdir(), 'tux-update-'));
-  temp.push(directory);
+  const directory = options.directory ?? (await mkdtemp(join(tmpdir(), 'tux-update-')));
+  if (!options.directory) temp.push(directory);
   const events: string[] = [];
   const quiet = options.quiet ?? [true, true];
   const launch = vi.fn(async (installer: string) => {
     expect(await readFile(installer)).toEqual(packageBytes);
     events.push('launch');
+    if (options.failLaunch) throw new Error('simulated spawn failure');
   });
   const backup = vi.fn(async () => {
     events.push('backup');
@@ -44,6 +57,7 @@ async function fixture(
       ? new Response(JSON.stringify(options.manifest ?? manifest))
       : new Response(Uint8Array.from(options.bytes ?? packageBytes));
   });
+  const progress: number[] = [];
   const result = await tryStartupUpdate({
     currentVersion: '1.2.2',
     feed,
@@ -52,10 +66,10 @@ async function fixture(
     backup,
     launch,
     fetcher,
-    progress: () => {},
+    progress: (percent) => progress.push(percent),
     now: () => now,
   });
-  return { result, events, fetcher, launch, backup };
+  return { result, events, fetcher, launch, backup, directory, progress };
 }
 describe('authenticated startup updates', () => {
   it('accepts only signed newer same-origin version with unexpired manifest', () => {
@@ -78,6 +92,18 @@ describe('authenticated startup updates', () => {
     const f = await fixture();
     expect(f.result).toBe('INSTALLING');
     expect(f.events).toEqual(['backup', 'launch']);
+    expect(f.progress).toEqual([0, 100]);
+  });
+  it('does not retry the same target after failed or interrupted launch and only confirms the running target', async () => {
+    const failed = await fixture({ failLaunch: true });
+    expect(failed.result).toBe('CONTINUE');
+    expect(await consumeConfirmedUpdate(failed.directory, '1.2.2')).toBe(false);
+    const next = await fixture({ directory: failed.directory });
+    expect(next.result).toBe('CONTINUE');
+    expect(next.launch).not.toHaveBeenCalled();
+    expect(next.progress).toEqual([]);
+    expect(await consumeConfirmedUpdate(failed.directory, '1.2.3')).toBe(true);
+    expect(await consumeConfirmedUpdate(failed.directory, '1.2.3')).toBe(false);
   });
   it.each([
     { quiet: [false] },

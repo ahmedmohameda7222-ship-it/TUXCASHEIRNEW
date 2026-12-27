@@ -74,7 +74,7 @@ export interface InventoryRepository {
   }>;
   appendMovement(movement: InventoryMovement): Promise<void>;
   upsertCanonicalMovement(movement: InventoryMovement): Promise<void>;
-  getWeightedUnitCost(itemId: InventoryItem['id']): Promise<number>;
+  getWeightedUnitCost(itemId: InventoryItem['id']): Promise<number | undefined>;
   putWeightedUnitCost(
     shopId: ShopId,
     itemId: InventoryItem['id'],

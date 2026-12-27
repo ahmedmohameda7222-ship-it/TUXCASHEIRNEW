@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { buildRemoteMaterializationPlanV1 } from '@tux/sync';
+import {
+  buildRemoteMaterializationPlanV1,
+  HttpOutboxTransport,
+  OutboxSyncService,
+} from '@tux/sync';
 import {
   ApplicationCommandCoordinator,
   OperationsSessionService,
@@ -436,12 +440,66 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
           );
         }
       });
+      // This fixture has stock quantity but no supplier cost; the actual SQLite
+      // outbox must carry unknown cost through the remote write, never zero.
+      const consumed = plans
+        .flatMap((plan) => plan.mutations)
+        .filter(
+          (m) => m.table === 'inventory_movements' && m.row.movement_type === 'ORDER_CONSUMPTION',
+        );
+      expect(consumed).toHaveLength(21);
+      expect(consumed.every((m) => m.row.unit_cost_minor === null)).toBe(true);
       expect(
         plans.some((plan) => plan.mutations.some((m) => m.row.modifier_id === modifierId)),
       ).toBe(true);
       expect(
         plans.some((plan) => plan.mutations.some((m) => m.row.inventory_item_id === itemId)),
       ).toBe(true);
+      // Exercise the real transport and durable outbox against a deliberately simulated
+      // receipt server. This proves loss/retry/restart on the sender, not PostgreSQL materialization.
+      const receipts = new Map<string, string>();
+      const attempts: string[] = [];
+      const lostEventId = pending.find((event) => event.eventType === 'ORDER_PLACED')!.id;
+      const transport = new HttpOutboxTransport({
+        endpoint: 'https://sync.example.test/events',
+        fetcher: (async (_url, init) => {
+          const body = String(init?.body);
+          const plan = buildRemoteMaterializationPlanV1(JSON.parse(body));
+          attempts.push(plan.eventId);
+          const previous = receipts.get(plan.eventId);
+          if (previous !== undefined) {
+            expect(body).toBe(previous);
+            return new Response(JSON.stringify({ status: 'REPLAY' }));
+          }
+          receipts.set(plan.eventId, body);
+          // Receiver committed but sender never saw a response.
+          if (plan.eventId === lostEventId) throw new TypeError('connection reset after commit');
+          return new Response(JSON.stringify({ status: 'APPLIED' }));
+        }) as typeof fetch,
+      });
+      const syncing = () => new OutboxSyncService(db, transport, runtime, shopId);
+      const firstPass = await syncing().syncOnce(500);
+      expect(firstPass.failed).toBe(1);
+      expect(attempts.at(-1)).toBe(lostEventId);
+      const receiverCount = receipts.size;
+      expect(
+        scalar(file, 'SELECT COUNT(*) AS value FROM outbox_events WHERE delivered_at IS NOT NULL'),
+      ).toBe(receiverCount - 1);
+      // Remain offline for hours, then restart the sender process and replay the pending event.
+      await db.close();
+      db = new SqliteOperationsDatabase(file);
+      await db.initialize();
+      expect((await syncing().syncOnce(500)).attempted).toBe(0);
+      now = instant('2026-12-27T06:00:00Z');
+      const secondPass = await syncing().syncOnce(500);
+      expect(secondPass).toMatchObject({ failed: 0, quarantined: 0, pendingCount: 0 });
+      expect(attempts.filter((id) => id === lostEventId)).toHaveLength(2);
+      expect(receipts.size).toBe(pending.length);
+      expect(attempts).toHaveLength(pending.length + 1);
+      expect(
+        scalar(file, 'SELECT COUNT(*) AS value FROM outbox_events WHERE delivered_at IS NOT NULL'),
+      ).toBe(pending.length);
+      expect(scalar(file, 'SELECT SUM(total_minor) AS value FROM orders')).toBe(339500);
     } finally {
       await reader.close();
       await drafts.close();

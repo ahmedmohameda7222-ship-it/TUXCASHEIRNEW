@@ -145,7 +145,7 @@ function draft(intentKey: string, shopId: ShopId = SHOP_ID, priceMinor = 10_000)
 async function fixture(
   initialStockMicros = 5_000_000,
   shopId: ShopId = SHOP_ID,
-  unitCostMinor = 0,
+  unitCostMinor?: number,
   priceMinor = 10_000,
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'tux-order-inventory-lifecycle-'));
@@ -215,7 +215,7 @@ async function fixture(
       createdAt: AT,
       compensatesMovementId: null,
     });
-    if (unitCostMinor > 0) {
+    if (unitCostMinor !== undefined) {
       await transaction.inventory.putWeightedUnitCost(
         shopId,
         INVENTORY_ITEM_ID,
@@ -323,6 +323,86 @@ describe('Operations order inventory lifecycle', () => {
         reservedDeltaMicros: -500_000,
       });
       expect(orderMovements[3]?.idempotencyKey).not.toBe(orderMovements[1]?.idempotencyKey);
+    } finally {
+      await closeFixture(test);
+    }
+  });
+
+  it.each([undefined, 0, 125])(
+    'does not fabricate COGS when weighted inventory cost is %s',
+    async (cost) => {
+      const test = await fixture(5_000_000, SHOP_ID, cost);
+      try {
+        const placed = await test.orders.placeOrder(draft('75757575-7575-4757-8757-757575757575'));
+        expect(placed.ok).toBe(true);
+        if (!placed.ok) throw Error(placed.error.message);
+        expect((await test.board.markDone(placed.value.order.id)).ok).toBe(true);
+        const movements = await test.database.transaction((tx) =>
+          tx.inventory.listMovementsForOrder(placed.value.order.id),
+        );
+        expect(movements.at(-1)?.unitCostMinor).toBe(cost);
+        expect((await test.board.undoDone(placed.value.order.id)).ok).toBe(true);
+        const reversed = await test.database.transaction((tx) =>
+          tx.inventory.listMovementsForOrder(placed.value.order.id),
+        );
+        expect(reversed.at(-1)?.unitCostMinor).toBe(cost);
+      } finally {
+        await closeFixture(test);
+      }
+    },
+  );
+
+  it('retains the original reservation when catalog price and recipe change during an ACTIVE order', async () => {
+    const test = await fixture(5_000_000, SHOP_ID, 125, 10_000);
+    try {
+      const first = await test.orders.placeOrder(draft('78787878-7878-4787-8787-787878787878'));
+      expect(first.ok).toBe(true);
+      if (!first.ok) throw Error(first.error.message);
+      await test.database.transaction((tx) =>
+        tx.configuration.put({
+          ...CONFIGURATION,
+          version: 2,
+          products: CONFIGURATION.products.map((product) => ({
+            ...product,
+            priceMinor: moneyMinor(11_000),
+          })),
+          recipeLines: CONFIGURATION.recipeLines.map((line) => ({
+            ...line,
+            quantityMicros: stockQuantityMicros(750_000),
+          })),
+        }),
+      );
+      const done = await test.board.markDone(first.value.order.id);
+      expect(done.ok).toBe(true);
+      if (!done.ok) throw Error(done.error.message);
+      expect(done.value.totalMinor).toBe(10_000);
+      let balance = await test.database.transaction((tx) =>
+        tx.inventory.getBalance(INVENTORY_ITEM_ID),
+      );
+      expect(balance).toMatchObject({ onHandMicros: 4_500_000, reservedMicros: 0 });
+      const second = await test.orders.placeOrder(
+        draft('79797979-7979-4797-8797-797979797979', SHOP_ID, 11_000),
+      );
+      expect(second.ok).toBe(true);
+      if (!second.ok) throw Error(second.error.message);
+      expect(second.value.order.totalMinor).toBe(11_000);
+      expect((await test.board.markDone(second.value.order.id)).ok).toBe(true);
+      balance = await test.database.transaction((tx) => tx.inventory.getBalance(INVENTORY_ITEM_ID));
+      expect(balance).toMatchObject({ onHandMicros: 3_750_000, reservedMicros: 0 });
+      const originalMovements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(first.value.order.id),
+      );
+      const nextMovements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(second.value.order.id),
+      );
+      expect(originalMovements.at(-1)).toMatchObject({
+        quantityDeltaMicros: -500_000,
+        unitCostMinor: 125,
+      });
+      expect(nextMovements.at(-1)).toMatchObject({
+        quantityDeltaMicros: -750_000,
+        unitCostMinor: 125,
+      });
     } finally {
       await closeFixture(test);
     }

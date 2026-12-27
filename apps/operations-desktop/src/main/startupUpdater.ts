@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { access, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 export interface UpdateManifest {
@@ -148,6 +148,40 @@ async function download(
     await rm(tmp, { force: true });
   }
 }
+/** Persistent per-target attempt marker. A failed/interrupted installer must not
+ * repeatedly prevent the old version from reaching the PIN screen. A higher
+ * release or manual installer remains available. The marker contains no secrets. */
+function attemptPath(directory: string, version: string): string {
+  versionParts(version);
+  return join(directory, `attempt-${version}`);
+}
+export async function hasUpdateAttempt(directory: string, version: string): Promise<boolean> {
+  try {
+    await access(attemptPath(directory, version));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+export async function recordUpdateAttempt(directory: string, version: string): Promise<void> {
+  await mkdir(directory, { recursive: true });
+  const file = await open(attemptPath(directory, version), 'wx', 0o600);
+  try {
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+export async function consumeConfirmedUpdate(directory: string, version: string): Promise<boolean> {
+  try {
+    if (!(await hasUpdateAttempt(directory, version))) return false;
+    await rm(attemptPath(directory, version));
+    return true;
+  } catch {
+    return false;
+  }
+}
 export async function tryStartupUpdate(input: {
   currentVersion: string;
   feed: UpdateFeed | null;
@@ -175,7 +209,7 @@ export async function tryStartupUpdate(input: {
       input.currentVersion,
       (input.now ?? (() => Math.floor(Date.now() / 1000)))(),
     );
-    if (!manifest) return 'CONTINUE';
+    if (!manifest || (await hasUpdateAttempt(input.directory, manifest.version))) return 'CONTINUE';
     const destination = join(input.directory, `TUX-Operations-${manifest.version}-x64.exe`);
     input.progress(0);
     await download(manifest, destination, fetcher, input.progress);
@@ -184,6 +218,8 @@ export async function tryStartupUpdate(input: {
       return 'CONTINUE';
     }
     await input.backup();
+    // Persist BEFORE starting the installer; even an interrupted spawn cannot loop.
+    await recordUpdateAttempt(input.directory, manifest.version);
     await input.launch(destination);
     return 'INSTALLING';
   } catch {

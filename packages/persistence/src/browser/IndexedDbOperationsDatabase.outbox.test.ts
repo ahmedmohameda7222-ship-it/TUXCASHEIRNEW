@@ -342,6 +342,44 @@ describe('IndexedDB Business Day outbox ordering', () => {
     }
   });
 
+  it('preserves append order after a workstation clock correction and restart', async () => {
+    const name = 'tux-clock-correction-' + crypto.randomUUID();
+    names.add(name);
+    const db = new IndexedDbOperationsDatabase(name);
+    await db.initialize();
+    const day = outbox(
+      '32000000-0000-4000-8000-000000000022',
+      A,
+      'BUSINESS_DAY_STARTED',
+      '2026-10-10T10:00:00.000Z',
+    );
+    const worker = outbox(
+      '32000000-0000-4000-8000-000000000021',
+      A,
+      'WORKER_SIGNED_IN',
+      '2026-10-10T08:00:00.000Z',
+    );
+    await db.transaction(async (tx) => {
+      await tx.outbox.append(day);
+      await tx.outbox.append(worker);
+    });
+    await db.close();
+    const reopened = new IndexedDbOperationsDatabase(name);
+    await reopened.initialize();
+    try {
+      const now = instant('2026-10-10T11:00:00.000Z');
+      expect(
+        (await reopened.transaction((tx) => tx.outbox.listPending(now, 50, A))).map((x) => x.id),
+      ).toEqual([day.id, worker.id]);
+      await reopened.transaction((tx) =>
+        tx.outbox.recordFailure(day.id, 1, instant('2026-10-10T11:00:02.000Z'), 'offline'),
+      );
+      expect(await reopened.transaction((tx) => tx.outbox.listPending(now, 50, A))).toEqual([]);
+    } finally {
+      await reopened.close();
+    }
+  });
+
   it('orders same-timestamp day START before worker login regardless of UUID sort', async () => {
     const name = 'tux-business-day-ties-' + crypto.randomUUID();
     names.add(name);

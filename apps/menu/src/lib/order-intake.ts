@@ -22,6 +22,32 @@ export const configuredOrderShopId = (): string => {
   return shopId;
 };
 
+// Only a recognized authoritative rejection may retire the idempotency attempt.
+// Network errors, malformed replies, conflicts and 5xx remain ambiguous.
+export class OnlineOrderRejected extends Error {
+  constructor(public readonly code: string) {
+    super(code);
+  }
+}
+const definiteRejections = new Set([
+  'invalid_request',
+  'invalid_phone',
+  'invalid_selection',
+  'payload_too_large',
+  'item_unavailable',
+  'shop_unavailable',
+  'shop_not_found',
+  'shop_temporarily_closed',
+  'online_orders_paused',
+  'customer_phone_required',
+  'fulfillment_outside_hours',
+  'fulfillment_unavailable',
+  'minimum_order_not_met',
+  'payment_method_unavailable',
+  'public_delivery_temporarily_disabled',
+  'request_resolved',
+]);
+
 export async function submitOnlineOrder(
   request: OnlineOrderRequestV1,
   signal?: AbortSignal,
@@ -38,6 +64,23 @@ export async function submitOnlineOrder(
   });
 
   if (!response.ok) {
+    if (response.status >= 400 && response.status < 500) {
+      const body: unknown = await response.json().catch(() => null);
+      if (
+        body &&
+        typeof body === 'object' &&
+        'schemaVersion' in body &&
+        body.schemaVersion === 1 &&
+        'error' in body &&
+        body.error &&
+        typeof body.error === 'object' &&
+        'code' in body.error &&
+        typeof body.error.code === 'string' &&
+        definiteRejections.has(body.error.code)
+      ) {
+        throw new OnlineOrderRejected(body.error.code);
+      }
+    }
     throw new Error('order_intake_unavailable');
   }
 

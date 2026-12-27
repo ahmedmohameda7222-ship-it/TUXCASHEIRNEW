@@ -49,9 +49,10 @@ begin
   r := public.post_inventory_waste_v2(e,s,item,500000,'Spilled sauce',null,'qa-free-waste',false);
   if r->>'ok' is distinct from 'true' or r->>'onHandMicros' is distinct from '1500000' then raise exception 'waste: %',r; end if;
   select * into m from public.inventory_movements where id=(r->>'movementId')::uuid;
+  if exists(select 1 from public.inventory_cost_state where shop_id=s and inventory_item_id=item) then raise exception 'fixture must have no known cost'; end if;
   if m.reason_code_id is not null or m.reason_label_snapshot is distinct from 'Spilled sauce'
      or m.reason_family_snapshot is distinct from 'WASTE' or m.note is not null
-     or m.unit_cost_minor is null then raise exception 'waste snapshot lost'; end if;
+     or m.unit_cost_minor is not null then raise exception 'waste snapshot lost or fabricated a zero cost'; end if;
   r := public.post_inventory_waste_v2(e,s,item,500000,'Spilled sauce',null,'qa-free-waste',false);
   if r->>'idempotentReplay' is distinct from 'true' then raise exception 'waste exact retry: %',r; end if;
 

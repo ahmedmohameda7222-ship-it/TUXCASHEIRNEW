@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { clientFingerprint, type AdminRequest } from './http';
 import { AdminRateLimitError, claimAdminPinAttempt, deriveAdminRateKey } from './loginRateLimit';
 
 describe('Admin login rate limiting', () => {
@@ -11,6 +12,33 @@ describe('Admin login rate limiting', () => {
     expect(key).not.toContain(input.ip);
     expect(key).not.toContain(input.userAgent);
     expect(await deriveAdminRateKey(input, 'server-rate-limit-secret')).toBe(key);
+  });
+
+  it('shares one rate-limit budget across User-Agent changes', async () => {
+    const secret = 'server-rate-limit-secret';
+    const ip = '203.0.113.9';
+    expect(await deriveAdminRateKey({ ip, userAgent: 'First' }, secret)).toBe(
+      await deriveAdminRateKey({ ip, userAgent: 'Second' }, secret),
+    );
+    expect(await deriveAdminRateKey({ ip: '203.0.113.10', userAgent: 'First' }, secret)).not.toBe(
+      await deriveAdminRateKey({ ip, userAgent: 'First' }, secret),
+    );
+  });
+
+  it('uses the trusted deployment header instead of arbitrary forwarding data', () => {
+    const request = (headers: Record<string, string>) =>
+      ({ headers, socket: { remoteAddress: '127.0.0.1' } }) as AdminRequest;
+    const header = (ip: string) => ({ 'x-vercel-forwarded-for': ip });
+    expect(
+      clientFingerprint(request({ ...header('203.0.113.9'), 'x-forwarded-for': '203.0.113.10' }))
+        .ip,
+    ).toBe('203.0.113.9');
+    expect(clientFingerprint(request({ 'x-forwarded-for': '203.0.113.9' })).ip).toBe(
+      'unresolved-vercel-client',
+    );
+    expect(clientFingerprint(request(header('not-an-ip'))).ip).toBe('unresolved-vercel-client');
+    expect(clientFingerprint(request(header('2001:0DB8:0:0:0:0:0:1'))).ip).toBe('2001:db8::1');
+    expect(clientFingerprint(request(header('::ffff:203.0.113.9'))).ip).toBe('203.0.113.9');
   });
 
   it('surfaces a stable 429-compatible error and retry-after when the DB budget is exhausted', async () => {

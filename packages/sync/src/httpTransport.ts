@@ -201,6 +201,13 @@ export class HttpOutboxTransport implements OutboxTransport {
                 response.status,
               );
             }
+            if (body['error'] === 'business_day_recovery_required') {
+              throw new OutboxDeliveryError(
+                'Activity was saved locally but rejected because its original Business Day requires End Day recovery. Preserve the outbox and ask an owner to reconcile the original day and verify the device clock.',
+                'PERMANENT',
+                response.status,
+              );
+            }
             if (body['error'] === 'business_day_identity_conflict') {
               throw new OutboxDeliveryError(
                 'Canonical Business Day identity is incompatible with this event. Preserve the local queue and inspect the original day and shop before an explicit, audited recovery.',

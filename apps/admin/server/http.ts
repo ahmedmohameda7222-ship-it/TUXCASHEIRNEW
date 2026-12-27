@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isIP } from 'node:net';
 
 export type AdminRequest = IncomingMessage & { readonly body?: unknown };
 export type AdminResponse = ServerResponse;
@@ -74,9 +75,28 @@ export async function readJsonObject(request: AdminRequest): Promise<Record<stri
 }
 
 export function clientFingerprint(request: AdminRequest): { ip: string; userAgent: string } {
-  const forwarded = firstHeader(request.headers['x-forwarded-for']).split(',')[0]?.trim();
+  // Vercel injects this address at the trusted deployment boundary. Never key
+  // the PIN budget by a client-controlled forwarding header or User-Agent.
+  const forwarded = firstHeader(request.headers['x-vercel-forwarded-for']).split(',')[0]?.trim();
+  let ip = 'unresolved-vercel-client';
+  const version = isIP(forwarded || '');
+  if (forwarded && version === 4) ip = forwarded;
+  else if (forwarded && version === 6) {
+    try {
+      // URL normalizes equivalent IPv6 encodings (including case and compression).
+      ip = new URL(`http://[${forwarded}]/`).hostname.slice(1, -1);
+      const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
+      if (mapped?.[1] && mapped[2]) {
+        const high = Number.parseInt(mapped[1], 16);
+        const low = Number.parseInt(mapped[2], 16);
+        ip = [high >>> 8, high & 255, low >>> 8, low & 255].join('.');
+      }
+    } catch {
+      // Invalid or scoped addresses fall into the same fail-closed bucket.
+    }
+  }
   return {
-    ip: forwarded || request.socket.remoteAddress || 'unknown',
+    ip,
     userAgent: firstHeader(request.headers['user-agent']).trim(),
   };
 }

@@ -472,7 +472,9 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         const row = database
           .prepare('SELECT weighted_unit_cost_minor FROM inventory_cost_state WHERE item_id = ?')
           .get(itemId) as { weighted_unit_cost_minor?: unknown } | undefined;
-        return Number(row?.weighted_unit_cost_minor ?? 0);
+        return row?.weighted_unit_cost_minor == null
+          ? undefined
+          : Number(row.weighted_unit_cost_minor);
       },
       async putWeightedUnitCost(shopId, itemId, unitCostMinor) {
         if (!Number.isFinite(unitCostMinor) || unitCostMinor < 0) {
@@ -574,6 +576,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         if (!Number.isSafeInteger(limit) || limit <= 0) {
           throw new RangeError('Outbox pending limit must be a positive safe integer.');
         }
+        // SQLite rowid records durable append order. Wall-clock timestamps can move backwards.
         const rows =
           shopId === undefined
             ? database
@@ -589,11 +592,9 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                          AND earlier.delivered_at IS NULL
                          AND earlier.quarantined_at IS NULL
                          AND earlier.next_attempt_at > ?
-                         AND (earlier.created_at < candidate.created_at
-                           OR (earlier.created_at = candidate.created_at
-                             AND earlier.rowid < candidate.rowid))
+                         AND earlier.rowid < candidate.rowid
                      )
-                   ORDER BY candidate.created_at ASC, candidate.rowid ASC LIMIT ?`,
+                   ORDER BY candidate.rowid ASC LIMIT ?`,
                 )
                 .all(now, now, limit)
             : database
@@ -610,11 +611,9 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                          AND earlier.delivered_at IS NULL
                          AND earlier.quarantined_at IS NULL
                          AND earlier.next_attempt_at > ?
-                         AND (earlier.created_at < candidate.created_at
-                           OR (earlier.created_at = candidate.created_at
-                             AND earlier.rowid < candidate.rowid))
+                         AND earlier.rowid < candidate.rowid
                      )
-                   ORDER BY candidate.created_at ASC, candidate.rowid ASC LIMIT ?`,
+                   ORDER BY candidate.rowid ASC LIMIT ?`,
                 )
                 .all(now, shopId, now, limit);
         return rows
@@ -627,14 +626,16 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         const summary = database
           .prepare(
             `SELECT
-               COUNT(CASE WHEN delivered_at IS NULL AND quarantined_at IS NULL THEN 1 END) AS pending_count,
-               COUNT(CASE WHEN delivered_at IS NULL AND quarantined_at IS NOT NULL THEN 1 END) AS quarantined_count,
-               MIN(CASE WHEN delivered_at IS NULL AND quarantined_at IS NULL THEN next_attempt_at END) AS next_attempt_at,
-               MAX(delivered_at) AS last_successful_delivery_at
-             FROM outbox_events
-             WHERE 1 = 1${whereShop}`,
+               (SELECT COUNT(*) FROM outbox_events WHERE delivered_at IS NULL
+                 AND quarantined_at IS NULL${whereShop}) AS pending_count,
+               (SELECT COUNT(*) FROM outbox_events WHERE delivered_at IS NULL
+                 AND quarantined_at IS NOT NULL${whereShop}) AS quarantined_count,
+               (SELECT MIN(next_attempt_at) FROM outbox_events WHERE delivered_at IS NULL
+                 AND quarantined_at IS NULL${whereShop}) AS next_attempt_at,
+               (SELECT MAX(delivered_at) FROM outbox_events WHERE delivered_at IS NOT NULL
+                 ${whereShop}) AS last_successful_delivery_at`,
           )
-          .get(...parameters) as
+          .get(...parameters, ...parameters, ...parameters, ...parameters) as
           | {
               pending_count: number;
               quarantined_count: number;

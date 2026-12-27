@@ -191,6 +191,12 @@ Deno.serve(async (request) => {
     ) {
       return jsonResponse(409, { error: 'business_day_identity_conflict' });
     }
+    if (message.includes('TUX_BUSINESS_DAY_RECOVERY_REQUIRED')) {
+      return jsonResponse(409, {
+        error: 'business_day_recovery_required',
+        recovery: 'owner_reconciliation_required',
+      });
+    }
     if (message.includes('TUX_BUSINESS_DAY_PURCHASE_PROJECTION_STALE')) {
       return jsonResponse(409, {
         error: 'business_day_purchase_projection_stale',

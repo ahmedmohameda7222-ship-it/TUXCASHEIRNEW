@@ -25,11 +25,11 @@ import type { OperationsDatabase, OperationsTransaction } from '../contracts';
 import { createIndexedDbWorkerUiPreferencesRepository } from './IndexedDbWorkerUiPreferencesStore';
 import { INDEXED_DB_STORES, type IndexedDbStoreName } from './indexedDbMigrations';
 import { openOperationsIndexedDb } from './openOperationsIndexedDb';
-type StoredOutboxEvent = OutboxEvent & {
-  readonly quarantinedAt: Instant | null;
-  readonly permanentFailureReason: string | null;
-  readonly blockedByEventId: OutboxEventId | null;
-};
+import {
+  appendIndexedDbOutbox,
+  withOutboxReadIndex,
+  type StoredOutboxEvent,
+} from './appendIndexedDbOutbox';
 
 function requestResult<Result>(request: IDBRequest<Result>): Promise<Result> {
   return new Promise((resolve, reject) => {
@@ -45,6 +45,35 @@ function requestResult<Result>(request: IDBRequest<Result>): Promise<Result> {
 async function recordOrNull<Value>(request: IDBRequest<unknown>): Promise<Value | null> {
   const result = await requestResult(request);
   return result === undefined ? null : (result as Value);
+}
+
+async function readOutstandingOutbox(
+  store: IDBObjectStore,
+  shopId?: ShopId,
+): Promise<StoredOutboxEvent[]> {
+  const request =
+    shopId === undefined
+      ? store.index('outstandingAt').getAll()
+      : store
+          .index('shopOutstandingAt')
+          .getAll(IDBKeyRange.bound([shopId, ''], [shopId, '\uffff']));
+  return (await requestResult(request)) as StoredOutboxEvent[];
+}
+
+async function readLastDeliveredAt(
+  store: IDBObjectStore,
+  shopId?: ShopId,
+): Promise<Instant | null> {
+  const request =
+    shopId === undefined
+      ? store.index('deliveredAt').openKeyCursor(null, 'prev')
+      : store
+          .index('shopDeliveredAt')
+          .openKeyCursor(IDBKeyRange.bound([shopId, ''], [shopId, '\uffff']), 'prev');
+  const cursor = await requestResult(request);
+  if (cursor === null) return null;
+  const key = cursor.key;
+  return (Array.isArray(key) ? key[1] : key) as Instant;
 }
 
 function transactionDone(transaction: IDBTransaction): Promise<void> {
@@ -261,7 +290,7 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         const row = await recordOrNull<{ itemId: string; weightedUnitCostMinor: number }>(
           store('inventoryCostState').get(itemId),
         );
-        return row?.weightedUnitCostMinor ?? 0;
+        return row?.weightedUnitCostMinor;
       },
       async putWeightedUnitCost(shopId, itemId, unitCostMinor) {
         if (!Number.isFinite(unitCostMinor) || unitCostMinor < 0) {
@@ -311,48 +340,13 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
     },
     outbox: {
       async append(event: OutboxEvent) {
-        let blockedByEventId: OutboxEventId | null = null;
-        let blockedReason: string | null = null;
-        if (event.aggregateRevision !== null && event.aggregateRevision > 0) {
-          const predecessors = (await requestResult(
-            store('outboxEvents')
-              .index('aggregateStream')
-              .getAll(
-                IDBKeyRange.bound(
-                  [event.shopId, event.aggregateType, event.aggregateId, 0],
-                  [event.shopId, event.aggregateType, event.aggregateId, event.aggregateRevision],
-                  false,
-                  true,
-                ),
-              ),
-          )) as StoredOutboxEvent[];
-          const predecessor = predecessors
-            .filter((candidate) => candidate.quarantinedAt !== null)
-            .sort(
-              (left, right) => (right.aggregateRevision ?? -1) - (left.aggregateRevision ?? -1),
-            )[0];
-          if (predecessor !== undefined) {
-            blockedByEventId = predecessor.id;
-            blockedReason = `DEPENDENCY_BLOCKED_BY:${predecessor.id}`;
-          }
-        }
-        const stored: StoredOutboxEvent = {
-          ...event,
-          nextAttemptAt: blockedReason === null ? event.nextAttemptAt : null,
-          lastError: blockedReason ?? event.lastError,
-          quarantinedAt: blockedReason === null ? null : event.createdAt,
-          permanentFailureReason: blockedReason,
-          blockedByEventId,
-        };
-        await requestResult(store('outboxEvents').add(stored));
+        await appendIndexedDbOutbox(store('outboxEvents'), event);
       },
       async listPending(now: Instant, limit: number, shopId?: ShopId) {
         if (!Number.isSafeInteger(limit) || limit <= 0) {
           throw new RangeError('Outbox pending limit must be a positive safe integer.');
         }
-        const all = (await requestResult(
-          store('outboxEvents').index('createdAt').getAll(),
-        )) as StoredOutboxEvent[];
+        const all = await readOutstandingOutbox(store('outboxEvents'), shopId);
         // Do not let a retry-delayed Business Day START/CLOSE be bypassed by
         // newer worker sessions or Orders in the same shop. Preserve other shop
         // progress, and the existing aggregate-quarantine semantics.
@@ -364,6 +358,13 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
               (event.quarantinedAt ?? null) === null,
           )
           .sort((left, right) => {
+            // Older versions did not capture insertion order. Preserve their legacy ordering
+            // ahead of newly appended facts; never rewrite their immutable timestamps.
+            if (left.appendOrdinal !== undefined || right.appendOrdinal !== undefined) {
+              if (left.appendOrdinal === undefined) return -1;
+              if (right.appendOrdinal === undefined) return 1;
+              return left.appendOrdinal - right.appendOrdinal;
+            }
             const chronological = left.createdAt.localeCompare(right.createdAt);
             if (chronological !== 0) return chronological;
             if (
@@ -410,9 +411,7 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
           .slice(0, limit);
       },
       async getDeliveryStatus(shopId?: ShopId) {
-        const all = (await requestResult(
-          store('outboxEvents').index('createdAt').getAll(),
-        )) as StoredOutboxEvent[];
+        const all = await readOutstandingOutbox(store('outboxEvents'), shopId);
         const scoped = all.filter((event) => shopId === undefined || event.shopId === shopId);
         const pending = scoped.filter(
           (event) => event.deliveredAt === null && (event.quarantinedAt ?? null) === null,
@@ -420,11 +419,7 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         const latestFailure = scoped
           .filter((event) => event.deliveredAt === null && event.lastError !== null)
           .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
-        const latestDelivery = scoped
-          .filter((event) => event.deliveredAt !== null)
-          .sort((left, right) =>
-            (right.deliveredAt ?? '').localeCompare(left.deliveredAt ?? ''),
-          )[0];
+        const latestDelivery = await readLastDeliveredAt(store('outboxEvents'), shopId);
         return {
           pendingCount: pending.length,
           quarantinedCount: scoped.filter(
@@ -441,7 +436,7 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
               : (latestFailure.quarantinedAt ?? null) === null
                 ? latestFailure.lastError
                 : `${latestFailure.lastError} Event: ${latestFailure.eventType} ${latestFailure.id}; Business Day: ${latestFailure.businessDayId ?? 'none'}.`,
-          lastSuccessfulDeliveryAt: latestDelivery?.deliveredAt ?? null,
+          lastSuccessfulDeliveryAt: latestDelivery,
         };
       },
       async markDelivered(id: OutboxEventId, deliveredAt: Instant) {
@@ -449,7 +444,9 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         const existing = await recordOrNull<StoredOutboxEvent>(objectStore.get(id));
         if (existing === null) throw new Error(`Outbox event ${id} was not found.`);
         await requestResult(
-          objectStore.put({ ...existing, deliveredAt, lastError: null, nextAttemptAt: null }),
+          objectStore.put(
+            withOutboxReadIndex({ ...existing, deliveredAt, lastError: null, nextAttemptAt: null }),
+          ),
         );
       },
       async recordFailure(
@@ -462,7 +459,9 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         const existing = await recordOrNull<StoredOutboxEvent>(objectStore.get(id));
         if (existing === null) throw new Error(`Outbox event ${id} was not found.`);
         await requestResult(
-          objectStore.put({ ...existing, attemptCount, nextAttemptAt, lastError }),
+          objectStore.put(
+            withOutboxReadIndex({ ...existing, attemptCount, nextAttemptAt, lastError }),
+          ),
         );
       },
       async quarantine(id: OutboxEventId, quarantinedAt: Instant, reason: string) {
@@ -470,13 +469,15 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         const existing = await recordOrNull<StoredOutboxEvent>(objectStore.get(id));
         if (existing === null) throw new Error(`Outbox event ${id} was not found.`);
         await requestResult(
-          objectStore.put({
-            ...existing,
-            quarantinedAt,
-            permanentFailureReason: reason,
-            lastError: reason,
-            nextAttemptAt: null,
-          }),
+          objectStore.put(
+            withOutboxReadIndex({
+              ...existing,
+              quarantinedAt,
+              permanentFailureReason: reason,
+              lastError: reason,
+              nextAttemptAt: null,
+            }),
+          ),
         );
       },
       async quarantineDependents(origin: OutboxEvent, quarantinedAt: Instant, reason: string) {
@@ -496,17 +497,19 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         )) as StoredOutboxEvent[];
         let blocked = 0;
         for (const candidate of candidates) {
-          if (candidate.deliveredAt !== null || candidate.quarantinedAt !== null) continue;
+          if (candidate.deliveredAt !== null || candidate.quarantinedAt != null) continue;
           const blockedReason = `DEPENDENCY_BLOCKED_BY:${origin.id}:${reason}`;
           await requestResult(
-            objectStore.put({
-              ...candidate,
-              quarantinedAt,
-              permanentFailureReason: blockedReason,
-              blockedByEventId: origin.id,
-              lastError: blockedReason,
-              nextAttemptAt: null,
-            } satisfies StoredOutboxEvent),
+            objectStore.put(
+              withOutboxReadIndex({
+                ...candidate,
+                quarantinedAt,
+                permanentFailureReason: blockedReason,
+                blockedByEventId: origin.id,
+                lastError: blockedReason,
+                nextAttemptAt: null,
+              } satisfies StoredOutboxEvent),
+            ),
           );
           blocked += 1;
         }
@@ -544,17 +547,19 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
           return 'PRESENT';
         }
         await requestResult(
-          objectStore.put({
-            ...origin,
-            createdAt: recoveredCreatedAt,
-            attemptCount: 0,
-            nextAttemptAt: null,
-            lastError: null,
-            deliveredAt: null,
-            quarantinedAt: null,
-            permanentFailureReason: null,
-            blockedByEventId: null,
-          } satisfies StoredOutboxEvent),
+          objectStore.put(
+            withOutboxReadIndex({
+              ...origin,
+              createdAt: recoveredCreatedAt,
+              attemptCount: 0,
+              nextAttemptAt: null,
+              lastError: null,
+              deliveredAt: null,
+              quarantinedAt: null,
+              permanentFailureReason: null,
+              blockedByEventId: null,
+            } satisfies StoredOutboxEvent),
+          ),
         );
         return 'RECOVERED';
       },
@@ -594,17 +599,19 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
           return 'PRESENT';
         }
         await requestResult(
-          objectStore.put({
-            ...origin,
-            createdAt: recoveredCreatedAt,
-            attemptCount: 0,
-            nextAttemptAt: null,
-            lastError: null,
-            deliveredAt: null,
-            quarantinedAt: null,
-            permanentFailureReason: null,
-            blockedByEventId: null,
-          } satisfies StoredOutboxEvent),
+          objectStore.put(
+            withOutboxReadIndex({
+              ...origin,
+              createdAt: recoveredCreatedAt,
+              attemptCount: 0,
+              nextAttemptAt: null,
+              lastError: null,
+              deliveredAt: null,
+              quarantinedAt: null,
+              permanentFailureReason: null,
+              blockedByEventId: null,
+            } satisfies StoredOutboxEvent),
+          ),
         );
         return 'RECOVERED';
       },

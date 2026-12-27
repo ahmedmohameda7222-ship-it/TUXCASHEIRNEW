@@ -4,6 +4,7 @@ on:
     paths:
       - 'supabase/migrations/**'
       - 'scripts/operations-business-day-sync-postgres.sql'
+      - 'scripts/operations-sync-conflicts-postgres.sql'
       - 'scripts/test-operations-business-day-sync-postgres.mjs'
       - '.github/workflows/business-day-sync-postgres.yml'
   workflow_dispatch:

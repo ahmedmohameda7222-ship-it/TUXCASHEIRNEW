@@ -22,3 +22,5 @@ for (const name of readdirSync(resolve('supabase/migrations')).filter((x)=>/^\d+
   sql(readFileSync(resolve('supabase/migrations',name),'utf8'),name);
 }
 console.log(sql(readFileSync(resolve('scripts/operations-business-day-sync-postgres.sql'),'utf8'),'business-day RPC acceptance'));
+
+console.log(sql(readFileSync(resolve("scripts/operations-sync-conflicts-postgres.sql"),"utf8"),"sync conflict RPC acceptance"));

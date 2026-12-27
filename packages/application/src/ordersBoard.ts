@@ -246,7 +246,7 @@ export class OperationsOrdersBoardService {
           reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
           idempotencyKey: `order-consumption:${order.id}:${orderLifecycle(order).revision + 1}:${itemId}`,
           workerId: context.operator.id,
-          unitCostMinor,
+          ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
           orderId: order.id,
           createdAt: now,
           compensatesMovementId: null,
@@ -400,6 +400,9 @@ export class OperationsOrdersBoardService {
 
       if (activeReservations.length > 0) {
         for (const [itemId, reservedMicros] of activeReservations) {
+          const unitCostMinor = input.foodPrepared
+            ? await transaction.inventory.getWeightedUnitCost(itemId)
+            : undefined;
           const movement: InventoryMovement = input.foodPrepared
             ? {
                 id: this.#id<InventoryMovementId>(),
@@ -411,7 +414,7 @@ export class OperationsOrdersBoardService {
                 reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
                 idempotencyKey: `cancel-prepared-consumption:${order.id}:${itemId}`,
                 workerId: context.operator.id,
-                unitCostMinor: await transaction.inventory.getWeightedUnitCost(itemId),
+                ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
                 orderId: order.id,
                 createdAt: now,
                 compensatesMovementId: null,
@@ -546,6 +549,7 @@ export class OperationsOrdersBoardService {
         );
         for (const [itemId, reservedMicros] of reservations) {
           if (reservedMicros <= 0) continue;
+          const unitCostMinor = await transaction.inventory.getWeightedUnitCost(itemId);
           const movement: InventoryMovement = {
             id: this.#id<InventoryMovementId>(),
             shopId: order.shopId,
@@ -556,7 +560,7 @@ export class OperationsOrdersBoardService {
             reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
             idempotencyKey: `delivery-failed-consumption:${order.id}:${orderLifecycle(updated).revision}:${itemId}`,
             workerId: context.operator.id,
-            unitCostMinor: await transaction.inventory.getWeightedUnitCost(itemId),
+            ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
             orderId: order.id,
             createdAt: now,
             compensatesMovementId: null,

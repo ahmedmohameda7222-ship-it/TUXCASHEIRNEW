@@ -552,6 +552,27 @@ WHERE aggregate_type = 'EXPENSE' AND aggregate_revision IS NULL
   ELSE 0 END;
 `,
   },
+  {
+    version: 15,
+    name: 'hot_read_growth_indexes',
+    sql: `
+-- Keep ledger history intact while avoiding a payload table scan on hot reads.
+CREATE INDEX idx_inventory_balance_cover
+ON inventory_movements(item_id, quantity_delta_micros, reserved_delta_micros);
+CREATE INDEX idx_outbox_status_pending
+ON outbox_events(shop_id, next_attempt_at)
+WHERE delivered_at IS NULL AND quarantined_at IS NULL;
+CREATE INDEX idx_outbox_status_quarantined
+ON outbox_events(shop_id)
+WHERE delivered_at IS NULL AND quarantined_at IS NOT NULL;
+CREATE INDEX idx_outbox_status_last_delivered
+ON outbox_events(shop_id, delivered_at DESC)
+WHERE delivered_at IS NOT NULL;
+CREATE INDEX idx_outbox_status_latest_failure
+ON outbox_events(shop_id, created_at DESC)
+WHERE delivered_at IS NULL AND last_error IS NOT NULL;
+`,
+  },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {
