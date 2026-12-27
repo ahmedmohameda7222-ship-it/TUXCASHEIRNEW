@@ -38,6 +38,7 @@ export function DirectPurchaseReturnDialog({
     <AdminDialog
       open
       variant="sheet"
+      mobilePresentation="fullscreen"
       title="Return items"
       description="Record what actually went back to the supplier. Stock and the supplier balance will update together."
       onOpenChange={(open) => {

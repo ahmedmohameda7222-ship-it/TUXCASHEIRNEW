@@ -2,7 +2,7 @@ import type { CatalogCategorySummary, CatalogProductDetail } from '@tux/admin-co
 import { useEffect, useState } from 'react';
 
 import { AvailabilityStatus } from './AvailabilityStatus';
-import { formatEgpMinor } from './ProductEditor';
+import { formatEgp } from '../finance/money';
 
 export type CatalogStatusFilter = 'all' | 'available' | 'sold-out';
 
@@ -132,9 +132,7 @@ export function ProductList({
                   {product.bestSeller ? <small>Best seller</small> : null}
                 </span>
               </span>
-              <strong className="admin-product-row__price">
-                EGP {formatEgpMinor(product.priceMinor)}
-              </strong>
+              <strong className="admin-product-row__price">{formatEgp(product.priceMinor)}</strong>
               <AvailabilityStatus active={product.active} soldOut={product.soldOut} />
               <span aria-hidden="true" className="admin-product-row__chevron">
                 ›

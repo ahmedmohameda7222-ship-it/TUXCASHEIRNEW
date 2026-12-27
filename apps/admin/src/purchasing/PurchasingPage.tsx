@@ -1,5 +1,5 @@
 import './directPurchasing.css';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import type { DirectPurchase } from '@tux/admin-contracts';
@@ -15,6 +15,7 @@ import { DirectPurchaseForm } from './DirectPurchaseForm';
 import { DirectPurchaseDetail } from './DirectPurchaseDetail';
 import { DirectItemPurchaseHistory } from './DirectItemPurchaseHistory';
 import { PurchaseContacts } from './PurchaseContacts';
+import { PurchaseFilterDialog, type PurchaseFilters } from './PurchaseFilterDialog';
 import {
   appliedPurchaseFilterCount,
   paymentLabel,
@@ -71,7 +72,6 @@ export function PurchasingPage() {
     [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const filterId = useId();
   const filterCount = appliedPurchaseFilterCount({ status, supplier, item, from, to });
   const [dirty, setDirty] = useState(false);
   const { workspace, mutation } = useDirectPurchasing(shopId);
@@ -289,11 +289,22 @@ export function PurchasingPage() {
     setFiltersOpen(false);
     navigateTo(target === 'value' ? VALUE : null);
   }
+  function applyFilters(filters: PurchaseFilters) {
+    setStatus(filters.status);
+    setSupplier(filters.supplier);
+    setItem(filters.item);
+    setFrom(filters.from);
+    setTo(filters.to);
+    setPage(1);
+    setFiltersOpen(false);
+  }
+  const cancelledMatching = filtered.filter((p) => p.status === 'CANCELLED').length;
   const list = (
     <section className="direct-purchasing-list" aria-label="Purchases">
       <AdminMetricStrip
         label="Purchasing summary"
         compact
+        featuredId="value"
         className="direct-purchase-metrics"
         metrics={[
           {
@@ -335,6 +346,11 @@ export function PurchasingPage() {
           },
         ]}
       />
+      <p className="direct-summary-scope">
+        {data.truncated
+          ? 'Loaded purchases only · excludes cancelled'
+          : 'Excludes cancelled purchases'}
+      </p>
       <div className="direct-purchase-directory">
         <div className="direct-purchase-search">
           <label className="admin-field">
@@ -350,63 +366,27 @@ export function PurchasingPage() {
             type="button"
             className={`admin-secondary-button direct-filter-button${filterCount ? ' is-selected' : ''}`}
             aria-expanded={filtersOpen}
-            aria-controls={filterId}
-            onClick={() => setFiltersOpen((open) => !open)}
+            aria-haspopup="dialog"
+            onClick={() => setFiltersOpen(true)}
           >
             <SlidersHorizontal size={16} aria-hidden="true" /> Filters
             {filterCount ? ` (${filterCount})` : ''}
           </button>
         </div>
-        <div id={filterId} className="direct-purchase-filters" hidden={!filtersOpen}>
-          <label className="admin-field">
-            <span>Payment status</span>
-            <select value={status} onChange={(e) => setStatus(e.currentTarget.value)}>
-              <option value="all">All records</option>
-              <option value="recorded">Recorded</option>
-              <option value="paid">Paid</option>
-              <option value="due">Outstanding</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-          </label>
-          <label className="admin-field">
-            <span>Supplier</span>
-            <select value={supplier} onChange={(e) => setSupplier(e.currentTarget.value)}>
-              <option value="all">All suppliers</option>
-              {data.suppliers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="admin-field">
-            <span>Inventory item</span>
-            <select value={item} onChange={(e) => setItem(e.currentTarget.value)}>
-              <option value="all">All items</option>
-              {data.inventoryItems.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="admin-field">
-            <span>From</span>
-            <input type="date" value={from} onChange={(e) => setFrom(e.currentTarget.value)} />
-          </label>
-          <label className="admin-field">
-            <span>To</span>
-            <input
-              type="date"
-              value={to}
-              min={from || undefined}
-              onChange={(e) => setTo(e.currentTarget.value)}
-            />
-          </label>
-        </div>
+        {filtersOpen ? (
+          <PurchaseFilterDialog
+            initial={{ status, supplier, item, from, to }}
+            suppliers={data.suppliers}
+            items={data.inventoryItems}
+            onApply={applyFilters}
+            onClose={() => setFiltersOpen(false)}
+          />
+        ) : null}
         <div className="direct-list-toolbar">
           <span>
-            {filtered.length} matching records{data.truncated ? ' (recent records)' : ''}
+            {filtered.length} matching records
+            {cancelledMatching ? ` · ${cancelledMatching} cancelled` : ''}
+            {data.truncated ? ' (loaded history)' : ''}
           </span>
           {item !== 'all' && (
             <button
@@ -435,9 +415,7 @@ export function PurchasingPage() {
           )}
         </div>
         <div className="direct-list-header" aria-hidden="true">
-          <span>Purchase</span>
-          <span>Supplier</span>
-          <span>Recorded by</span>
+          <span>Supplier / purchase</span>
           <span>Total</span>
           <span>Status</span>
         </div>
@@ -450,20 +428,20 @@ export function PurchasingPage() {
             onClick={() => chooseRecord(p.id)}
           >
             <span className="direct-purchase-row__record">
-              <strong>{purchaseReference(p)}</strong>
-              <small>{purchaseDate(p.createdAt)}</small>
+              <strong>{p.supplierName || p.lines[0]?.itemName || 'No supplier'}</strong>
             </span>
-            <span className="direct-purchase-row__parties">
-              <span className="direct-purchase-row__supplier">
-                {p.supplierName ?? 'No supplier'}
-              </span>
-              <span className="direct-purchase-row__actor">
-                {p.actorName}
-                <small>{p.actorKind === 'OPERATIONS' ? 'Operations' : 'Admin'}</small>
-              </span>
+            <span className="direct-purchase-row__financial">
+              <strong className="direct-purchase-row__amount">{purchaseMoney(p.totalMinor)}</strong>
+              <span className={`direct-status ${paymentStatusClass(p)}`}>{paymentLabel(p)}</span>
             </span>
-            <strong className="direct-purchase-row__amount">{purchaseMoney(p.totalMinor)}</strong>
-            <span className={`direct-status ${paymentStatusClass(p)}`}>{paymentLabel(p)}</span>
+            <span className="direct-purchase-row__metadata">
+              <small>
+                {purchaseReference(p)} · {purchaseDate(p.createdAt)}
+              </small>
+              <small>
+                {p.actorName} · {p.actorKind === 'OPERATIONS' ? 'Operations' : 'Admin'}
+              </small>
+            </span>
           </button>
         ))}
         {!display.length && (
@@ -622,9 +600,10 @@ export function PurchasingPage() {
           <button
             className="admin-primary-button direct-record-button"
             type="button"
+            aria-label="Record purchase"
             onClick={() => chooseRecord(NEW)}
           >
-            <Plus size={18} /> Record purchase
+            <Plus size={18} aria-hidden="true" /> <span>New purchase</span>
           </button>
         ) : null
       }

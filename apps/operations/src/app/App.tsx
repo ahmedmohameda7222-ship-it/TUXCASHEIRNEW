@@ -44,7 +44,7 @@ import {
   type OperationsOrdersClient,
 } from './sessionClient';
 import { connectDesktopSyncStatus } from './syncStatus';
-import { UserIcon } from './icons';
+import { UserIcon, MessageIcon, OrdersNavIcon, BoardNavIcon, MoreNavIcon } from './icons';
 import { SyncStatusIndicator } from './SyncStatusIndicator';
 import { StockAlertsIndicator } from './StockAlertsIndicator';
 import { SystemColorPickerDialog } from './SystemColorPickerDialog';
@@ -247,6 +247,9 @@ function ActiveShell({
   readonly onBusinessDayClosed: () => Promise<void>;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [endDayOpen, setEndDayOpen] = useState(false);
   const [recoveryRequired, setRecoveryRequired] = useState(() =>
@@ -263,6 +266,31 @@ function ActiveShell({
   }, [session.businessDayStartedAt]);
   const [theme, setTheme] = useState<ThemePreference>(initialTheme);
   const [area, setArea] = useState<OperationsArea>('ORDERS');
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [area]);
+  useEffect(() => {
+    if (!moreOpen) return;
+    function close(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setMoreOpen(false);
+        document.querySelector<HTMLElement>('.mobile-more-trigger')?.focus();
+      }
+    }
+    function outside(event: PointerEvent) {
+      if (
+        event.target instanceof Element &&
+        !event.target.closest('.operations-nav, .operations-more-back')
+      )
+        setMoreOpen(false);
+    }
+    window.addEventListener('keydown', close);
+    document.addEventListener('pointerdown', outside);
+    return () => {
+      window.removeEventListener('keydown', close);
+      document.removeEventListener('pointerdown', outside);
+    };
+  }, [moreOpen]);
   const [pendingOrdersPrefillIntent, setPendingOrdersPrefillIntent] =
     useState<OrdersPrefillIntent | null>(null);
   const [pendingWhatsAppOpenIntent, setPendingWhatsAppOpenIntent] =
@@ -273,7 +301,15 @@ function ActiveShell({
   const [pendingOrdersBoardFocusId, setPendingOrdersBoardFocusId] = useState<OrderId | null>(null);
   const [menuLayoutExitController, setMenuLayoutExitController] =
     useState<MenuLayoutExitController>(CLOSED_MENU_LAYOUT_EXIT_CONTROLLER);
+  const [purchaseExitController, setPurchaseExitController] = useState<MenuLayoutExitController>(
+    CLOSED_MENU_LAYOUT_EXIT_CONTROLLER,
+  );
+  const [expenseExitController, setExpenseExitController] = useState<MenuLayoutExitController>(
+    CLOSED_MENU_LAYOUT_EXIT_CONTROLLER,
+  );
   const [discardMenuChangesOpen, setDiscardMenuChangesOpen] = useState(false);
+  const [discardContext, setDiscardContext] = useState<'menu' | 'purchase' | 'expense'>('menu');
+  const pendingDiscardRef = useRef<(() => void) | null>(null);
   const pendingProtectedActionRef = useRef<(() => void) | null>(null);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const preferencesClient = useMemo(() => createWorkerUiPreferencesClient(), []);
@@ -436,26 +472,36 @@ function ActiveShell({
   }
 
   function requestProtectedTransition(action: () => void): void {
-    const decision = decideProtectedTransition(menuLayoutExitController.state);
+    const guard =
+      area === 'PURCHASES'
+        ? purchaseExitController
+        : area === 'EXPENSES'
+          ? expenseExitController
+          : menuLayoutExitController;
+    const decision = decideProtectedTransition(guard.state);
     if (decision === 'RUN') {
       action();
       return;
     }
     if (decision === 'BLOCK') return;
     pendingProtectedActionRef.current = action;
+    pendingDiscardRef.current = guard.discard;
+    setDiscardContext(area === 'PURCHASES' ? 'purchase' : area === 'EXPENSES' ? 'expense' : 'menu');
     setMenuOpen(false);
     setDiscardMenuChangesOpen(true);
   }
 
   function keepEditing(): void {
     pendingProtectedActionRef.current = null;
+    pendingDiscardRef.current = null;
     setDiscardMenuChangesOpen(false);
   }
 
   function discardMenuChangesAndContinue(): void {
     const action = pendingProtectedActionRef.current;
     pendingProtectedActionRef.current = null;
-    menuLayoutExitController.discard();
+    pendingDiscardRef.current?.();
+    pendingDiscardRef.current = null;
     setDiscardMenuChangesOpen(false);
     action?.();
   }
@@ -487,6 +533,27 @@ function ActiveShell({
     };
   }
 
+  // Reserve exactly the real bottom navigation height, including reflow under
+  // enlarged system text. Hidden checkout navigation does not change the reserve.
+  useLayoutEffect(() => {
+    if (!accentHydrated) return;
+    const nav = navRef.current;
+    const shell = shellRef.current;
+    if (!nav || !shell) return;
+    const measure = () => {
+      const height = nav.getBoundingClientRect().height;
+      if (height > 0)
+        shell.style.setProperty('--ops-measured-nav-height', `${Math.ceil(height)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    return () => {
+      observer.disconnect();
+      shell.style.removeProperty('--ops-measured-nav-height');
+    };
+  }, [accentHydrated]);
+
   if (!accentHydrated) {
     return (
       <main
@@ -498,37 +565,87 @@ function ActiveShell({
   }
 
   return (
-    <div className="operations-shell" data-operations-area={area}>
+    <div className="operations-shell" data-operations-area={area} ref={shellRef}>
       <header className="operations-header">
         <div className="operations-brand-slot">
           <Brand />
+          {['EXPENSES', 'PURCHASES', 'BULK_STOCK'].includes(area) ? (
+            <button
+              type="button"
+              className="operations-more-back"
+              aria-label="Back to More"
+              aria-expanded={moreOpen}
+              aria-controls="operations-more-destinations"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="m15 6-6 6 6 6"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>{' '}
+              More
+            </button>
+          ) : null}
         </div>
-        <nav className="operations-nav" aria-label="Operations">
+        <nav className="operations-nav" aria-label="Operations" ref={navRef}>
           <button
             type="button"
             className={area === 'ORDERS' ? 'nav-item nav-item-active' : 'nav-item'}
-            onClick={() => setArea('ORDERS')}
+            aria-current={area === 'ORDERS' ? 'page' : undefined}
+            onClick={() => {
+              setMoreOpen(false);
+              if (area === 'PURCHASES' || area === 'EXPENSES')
+                requestProtectedTransition(() => setArea('ORDERS'));
+              else setArea('ORDERS');
+            }}
           >
-            Orders
+            <OrdersNavIcon className="mobile-nav-icon" />
+            <span className="operations-nav-label">Orders</span>
           </button>
           <button
             type="button"
             className={area === 'ORDERS_BOARD' ? 'nav-item nav-item-active' : 'nav-item'}
-            onClick={() => requestProtectedTransition(() => setArea('ORDERS_BOARD'))}
+            aria-label="Orders Board"
+            aria-current={area === 'ORDERS_BOARD' ? 'page' : undefined}
+            onClick={() => {
+              setMoreOpen(false);
+              requestProtectedTransition(() => setArea('ORDERS_BOARD'));
+            }}
           >
-            Orders Board
+            <BoardNavIcon className="mobile-nav-icon" />
+            <span className="desktop-board-label">Orders Board</span>
+            <span className="mobile-board-label" aria-hidden="true">
+              Board
+            </span>
           </button>
           <button
             type="button"
             className={area === 'WHATSAPP' ? 'nav-item nav-item-active' : 'nav-item'}
+            aria-label="WhatsApp"
+            aria-description={
+              whatsappUnreadBadge === null
+                ? undefined
+                : `${whatsappState.totalUnread} unread WhatsApp messages`
+            }
+            aria-current={area === 'WHATSAPP' ? 'page' : undefined}
             onClick={() =>
               requestProtectedTransition(() => {
+                setMoreOpen(false);
                 setWhatsAppFocusConversationId(null);
                 setArea('WHATSAPP');
               })
             }
           >
-            WhatsApp
+            <MessageIcon className="mobile-nav-icon" />
+            <span className="operations-nav-label">
+              Whats
+              <wbr />
+              App
+            </span>
             {whatsappUnreadBadge === null ? null : (
               <span
                 className="nav-unread-badge"
@@ -540,25 +657,64 @@ function ActiveShell({
           </button>
           <button
             type="button"
-            className={area === 'EXPENSES' ? 'nav-item nav-item-active' : 'nav-item'}
-            onClick={() => requestProtectedTransition(() => setArea('EXPENSES'))}
+            className={`nav-item mobile-more-trigger${['EXPENSES', 'PURCHASES', 'BULK_STOCK'].includes(area) ? ' mobile-more-selected' : ''}`}
+            aria-expanded={moreOpen}
+            aria-controls="operations-more-destinations"
+            onClick={() => setMoreOpen((open) => !open)}
           >
-            Expenses
+            <MoreNavIcon className="mobile-nav-icon" />{' '}
+            <span className="operations-nav-label">More</span>
           </button>
-          <button
-            type="button"
-            className={area === 'PURCHASES' ? 'nav-item nav-item-active' : 'nav-item'}
-            onClick={() => requestProtectedTransition(() => setArea('PURCHASES'))}
+          <div
+            className="operations-secondary-nav"
+            id="operations-more-destinations"
+            data-open={moreOpen}
           >
-            Purchases
-          </button>
-          <button
-            type="button"
-            className={area === 'BULK_STOCK' ? 'nav-item nav-item-active' : 'nav-item'}
-            onClick={() => requestProtectedTransition(() => setArea('BULK_STOCK'))}
-          >
-            Bulk Stock
-          </button>
+            <button
+              type="button"
+              className={area === 'EXPENSES' ? 'nav-item nav-item-active' : 'nav-item'}
+              aria-current={area === 'EXPENSES' ? 'page' : undefined}
+              onClick={() => {
+                setMoreOpen(false);
+                requestProtectedTransition(() => setArea('EXPENSES'));
+              }}
+            >
+              Expenses
+            </button>
+            <button
+              type="button"
+              className={area === 'PURCHASES' ? 'nav-item nav-item-active' : 'nav-item'}
+              aria-current={area === 'PURCHASES' ? 'page' : undefined}
+              onClick={() => {
+                setMoreOpen(false);
+                requestProtectedTransition(() => setArea('PURCHASES'));
+              }}
+            >
+              Purchases
+            </button>
+            <button
+              type="button"
+              className={area === 'BULK_STOCK' ? 'nav-item nav-item-active' : 'nav-item'}
+              aria-current={area === 'BULK_STOCK' ? 'page' : undefined}
+              onClick={() => {
+                setMoreOpen(false);
+                requestProtectedTransition(() => setArea('BULK_STOCK'));
+              }}
+            >
+              Bulk Stock
+            </button>
+            <button
+              type="button"
+              className="nav-item mobile-more-end-day"
+              disabled={busy}
+              onClick={() => {
+                setMoreOpen(false);
+                requestProtectedTransition(() => setEndDayOpen(true));
+              }}
+            >
+              End Day
+            </button>
+          </div>
         </nav>
         <div className="header-actions">
           <StockAlertsIndicator
@@ -575,7 +731,9 @@ function ActiveShell({
               onClick={() => setMenuOpen((open) => !open)}
             >
               <UserIcon className="operator-user-icon" />
-              <span>{session.operator.displayName}</span>
+              <span className="operator-name" dir="auto" title={session.operator.displayName}>
+                {session.operator.displayName}
+              </span>
               <span aria-hidden="true">▾</span>
             </button>
             {menuOpen ? (
@@ -745,7 +903,10 @@ function ActiveShell({
           }
         />
       ) : area === 'EXPENSES' ? (
-        <ExpensesWorkspace client={expensesClient} />
+        <ExpensesWorkspace
+          client={expensesClient}
+          onExitControllerChange={setExpenseExitController}
+        />
       ) : area === 'PURCHASES' ? (
         <PurchasesWorkspace
           key={`${session.shopId}:${session.operator.id}`}
@@ -753,6 +914,8 @@ function ActiveShell({
           shopId={session.shopId}
           workerId={session.operator.id}
           workerName={session.operator.displayName}
+          onBack={() => requestProtectedTransition(() => setArea('ORDERS'))}
+          onExitControllerChange={setPurchaseExitController}
         />
       ) : (
         <BulkStockWorkspace client={bulkStockClient} />
@@ -843,11 +1006,29 @@ function ActiveShell({
           >
             <div className="dialog-heading">
               <div>
-                <p className="eyebrow">Menu Edit</p>
-                <h2 id="discard-menu-changes-title">Discard menu changes?</h2>
+                <p className="eyebrow">
+                  {discardContext === 'purchase'
+                    ? 'New purchase'
+                    : discardContext === 'expense'
+                      ? 'Expense'
+                      : 'Menu Edit'}
+                </p>
+                <h2 id="discard-menu-changes-title">
+                  {discardContext === 'purchase'
+                    ? 'Discard unsaved purchase?'
+                    : discardContext === 'expense'
+                      ? 'Discard unsaved expense?'
+                      : 'Discard menu changes?'}
+                </h2>
               </div>
             </div>
-            <p>Your unsaved menu layout changes will be lost.</p>
+            <p>
+              {discardContext === 'purchase'
+                ? 'No inventory or payment has been recorded. Your unsaved purchase will be lost.'
+                : discardContext === 'expense'
+                  ? 'Your unsubmitted expense changes will be lost.'
+                  : 'Your unsaved menu layout changes will be lost.'}
+            </p>
             <div className="drawer-footer">
               <button
                 ref={keepEditingRef}

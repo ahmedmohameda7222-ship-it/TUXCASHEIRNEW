@@ -144,3 +144,59 @@
     transition: background-color 120ms ease-out;
   }
 }
+
+/* A primary monetary total deserves a single hierarchy, not three cramped boxes. */
+.admin-metric-strip--featured {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8rem, 45%)), 1fr));
+  gap: 0;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
+  overflow: hidden;
+  margin-bottom: 0;
+}
+.admin-metric-strip--featured .admin-metric-strip__tile {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 10px 12px;
+  gap: 3px;
+}
+.admin-metric-strip--featured .admin-metric-strip__tile dt {
+  min-height: 0;
+}
+.admin-metric-strip--featured .admin-metric-strip__tile[data-featured='true'] {
+  grid-column: 1/-1;
+  grid-row: 1;
+  border-bottom: 1px solid var(--tux-border-subtle);
+  padding: 12px;
+}
+.admin-metric-strip--featured .admin-metric-strip__tile[data-featured='true'] dd {
+  font-size: clamp(24px, 3vw, 30px);
+  overflow-wrap: anywhere;
+}
+.admin-metric-strip--featured .admin-metric-strip__tile[data-featured='true'] dt {
+  font-size: 14px;
+}
+.admin-metric-strip--featured .admin-metric-strip__tile:nth-child(3) {
+  border-inline-start: 1px solid var(--tux-border-subtle);
+}
+.admin-metric-strip--featured .admin-metric-strip__action::after {
+  border-radius: 0;
+}
+.admin-metric-strip--featured .admin-metric-strip__action:focus-visible::after {
+  outline-offset: -3px;
+}
+
+@media (min-width: 768px) {
+  .admin-metric-strip--featured {
+    grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+  }
+  .admin-metric-strip--featured .admin-metric-strip__tile[data-featured='true'] {
+    grid-column: 1;
+    grid-row: auto;
+    border-bottom: 0;
+  }
+  .admin-metric-strip--featured .admin-metric-strip__tile + .admin-metric-strip__tile {
+    border-inline-start: 1px solid var(--tux-border-subtle);
+  }
+}

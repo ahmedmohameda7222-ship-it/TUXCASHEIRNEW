@@ -1,3 +1,4 @@
+import { captureAdminSequence } from './adminViewportSequence';
 import { expect, test, type Page } from '@playwright/test';
 import type { AdminHomeSnapshot, AdminOfflineConflict } from '@tux/admin-contracts';
 
@@ -134,8 +135,9 @@ for (const viewport of [
     await expect(sales).toBeVisible();
     await expect(sales.locator('h2 svg[aria-hidden=true]')).toHaveCount(1);
     await expect(sales.getByText('EGP 1,550.00')).toBeVisible();
-    await expect(sales.getByText('Cash', { exact: true })).toBeVisible();
-    await expect(sales.getByText('InstaPay', { exact: true })).toBeVisible();
+    const payments = page.getByRole('region', { name: 'Payments' });
+    await expect(payments.getByText('Cash', { exact: true })).toBeVisible();
+    await expect(payments.getByText('InstaPay', { exact: true })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Needs attention' })).toContainText('Low stock');
     await expect(page.getByRole('region', { name: 'Restaurant' })).toContainText('Hassan');
     await expect(page.getByRole('button', { name: 'Manage restaurant' })).toBeVisible();
@@ -153,10 +155,11 @@ for (const viewport of [
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    if (viewport.width === 390)
-      expect((await sales.getByText('InstaPay', { exact: true }).boundingBox())!.y).toBeLessThan(
-        740,
-      );
+    if (viewport.width === 390) {
+      const attention = page.getByRole('region', { name: 'Needs attention' });
+      await expect(attention.getByText('3 categories', { exact: true })).toBeVisible();
+      expect((await attention.boundingBox())!.y).toBeLessThan((await payments.boundingBox())!.y);
+    }
     await page.screenshot({
       path: `test-results/simple-home-${viewport.width}-light.png`,
       fullPage: true,
@@ -384,12 +387,12 @@ for (const viewport of [
     await expect(detail).toContainText('Order #42');
     await expect(detail).toContainText('25 Dec 2026');
     await expect(detail).toContainText('Closed');
-    await expect(detail).toContainText('Original local outcome');
-    await expect(detail).toContainText('Canonical outcome');
+    await expect(detail).toContainText('Terminal outcome');
+    await expect(detail).toContainText('Server outcome');
     await expect(detail).toContainText('EGP 165.00');
     await page.screenshot({ path: `test-results/offline-conflict-${viewport.width}-top.png` });
 
-    await expect(detail.getByRole('radio', { name: /Confirm canonical record/ })).toHaveCount(0);
+    await expect(detail.getByRole('radio', { name: /Confirm server record/ })).toHaveCount(0);
     await detail.getByRole('radio', { name: /Confirm sale using an existing stock count/ }).check();
     const quantity = detail.getByRole('textbox', { name: /Beef count .* quantity/ });
     await expect(quantity).toHaveValue('');
@@ -492,7 +495,7 @@ test('Changed terminal revision requires renewed owner evidence confirmation in 
   await page.goto('/');
   await page.getByRole('button', { name: /Offline conflicts awaiting review/ }).click();
   const detail = page.getByRole('region', { name: 'Conflict details' });
-  await detail.getByRole('radio', { name: /Confirm canonical record/ }).check();
+  await detail.getByRole('radio', { name: /Confirm server record/ }).check();
   await detail
     .getByRole('textbox', { name: /Resolution note/ })
     .fill('Verified actual restaurant outcome.');
@@ -516,4 +519,72 @@ test('Changed terminal revision requires renewed owner evidence confirmation in 
   expect(requests[0]).toMatchObject({ expectedLocalRevision: 2, countAllocations: [] });
   expect(requests[1]).toMatchObject({ expectedLocalRevision: 3, countAllocations: [] });
   expect(requests[0]?.['commandId']).not.toEqual(requests[1]?.['commandId']);
+});
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockHome(page);
+  await page.goto('/');
+  await expect(page.getByRole('region', { name: 'Sales today' })).toBeVisible();
+  await captureAdminSequence(page, info, 'home');
+});
+
+for (const [width, height] of [
+  [320, 640],
+  [360, 740],
+  [375, 812],
+  [390, 844],
+  [430, 932],
+  [768, 1024],
+  [1024, 768],
+  [1280, 800],
+  [1440, 900],
+] as const) {
+  test('refinement Home matrix ' + width, async ({ page }, info) => {
+    const theme = width % 3 === 0 ? 'light' : 'dark';
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await mockHome(page);
+    await page.goto('/');
+    const attention = page.getByRole('region', { name: 'Needs attention' });
+    const payments = page.getByRole('region', { name: 'Payments' });
+    await expect(attention.getByText('3 categories', { exact: true })).toBeVisible();
+    if (width <= 768)
+      expect((await attention.boundingBox())!.y).toBeLessThan((await payments.boundingBox())!.y);
+    await captureAdminSequence(page, info, 'home-' + theme);
+    await attention.getByRole('link', { name: /Low stock/ }).click();
+    await expect(page).toHaveURL(/\/inventory\?stock=low/);
+  });
+}
+test('refinement Home large exact money and names do not split digits', async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await mockHome(page, 'OWNER', {
+    ...snapshot,
+    netSalesMinor: 9007199254740991,
+    paymentMethods: [
+      {
+        ...snapshot.paymentMethods![0]!,
+        label: 'Arabic long method طريقة دفع طويلة للغاية',
+        netMinor: 9007199254740991,
+      },
+    ],
+    staff: [
+      { id: 'sample', name: 'Very long employee name أحمد محمد عبدالله', startedAt: snapshot.asOf },
+    ],
+  });
+  await page.goto('/');
+  await page.evaluate(() => (document.documentElement.style.fontSize = '125%'));
+  const value = page.locator('.tux-home-fact--primary>strong');
+  await expect(value).toHaveText('EGP 90,071,992,547,409.91');
+  const lines = await value.evaluate((node) => {
+    const text = node.firstChild!;
+    const range = new Range();
+    range.setStart(text, 4);
+    range.setEnd(text, text.textContent!.length);
+    return range.getClientRects().length;
+  });
+  expect(lines).toBe(1);
+  await captureAdminSequence(page, info, 'home-large-text-dark');
 });

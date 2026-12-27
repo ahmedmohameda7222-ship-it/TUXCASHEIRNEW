@@ -317,7 +317,7 @@ async function openSystemColorDialog(page: Page, workerName: string): Promise<Lo
   await page.getByRole('button', { name: 'Choose system color', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Choose system color' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("input[type='color']")).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Forest color', exact: true })).toBeFocused();
   return dialog;
 }
 
@@ -454,6 +454,7 @@ test('system color dialog remains usable without horizontal clipping at every su
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
   await expect(dialog.locator("input[type='color']")).toBeVisible();
+  await dialog.getByRole('button', { name: 'Advanced settings' }).click();
   await expect(dialog.getByLabel('HEX')).toBeVisible();
   await expect(dialog.getByLabel('Red')).toBeVisible();
   await expect(dialog.getByLabel('Green')).toBeVisible();

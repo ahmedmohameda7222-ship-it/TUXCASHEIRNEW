@@ -387,39 +387,54 @@ export function FinanceReconciliationPage() {
                   ) : null}
                 </div>
               </div>
-              <AdminMetricStrip
-                label="All payment method variances"
-                metrics={[
-                  {
-                    id: 'short',
-                    label: 'Shortfall',
-                    value: metricVariance(variance, 'shortfallMinor'),
-                  },
-                  {
-                    id: 'surplus',
-                    label: 'Surplus',
-                    value: metricVariance(variance, 'surplusMinor'),
-                  },
-                  {
-                    id: 'net',
-                    label: 'Net variance',
-                    value: metricVariance(variance, 'signedMinor'),
-                  },
-                  {
-                    id: 'lifetime',
-                    label: 'Lifetime variance',
-                    value: metricVariance(query.data?.variance.lifetime, 'signedMinor'),
-                    onSelect: () => setPeriod('lifetime'),
-                    selected: period === 'lifetime',
-                  },
-                ]}
-              />
-              <div className="tux-finance-cash tux-finance-period-cash">
-                <span>Cash variance only</span>
-                <strong>
-                  <VarianceAmount value={signedVariance(cashVariance, 'signedMinor')} />
-                </strong>
-              </div>
+              <section
+                className="tux-finance-variance-summary"
+                aria-label={
+                  period === 'lifetime' ? 'Lifetime variance' : 'Selected period variance'
+                }
+              >
+                <h2>{period === 'lifetime' ? 'Lifetime variance' : 'Selected period variance'}</h2>
+                <AdminMetricStrip
+                  label="All payment method variances"
+                  compact
+                  metrics={[
+                    {
+                      id: 'short',
+                      label: 'Shortfall',
+                      value: metricVariance(variance, 'shortfallMinor'),
+                    },
+                    {
+                      id: 'surplus',
+                      label: 'Surplus',
+                      value: metricVariance(variance, 'surplusMinor'),
+                    },
+                    {
+                      id: 'net',
+                      label: 'Net variance',
+                      value: metricVariance(variance, 'signedMinor'),
+                    },
+                  ]}
+                />
+                <div className="tux-finance-cash tux-finance-period-cash">
+                  <span>Cash variance only</span>
+                  <strong>
+                    <VarianceAmount value={signedVariance(cashVariance, 'signedMinor')} />
+                  </strong>
+                </div>
+              </section>
+              {period !== 'lifetime' ? (
+                <button
+                  type="button"
+                  className="tux-finance-lifetime"
+                  onClick={() => setPeriod('lifetime')}
+                >
+                  <span>Lifetime variance</span>
+                  <strong>
+                    {metricVariance(query.data?.variance.lifetime, 'signedMinor') ?? 'Unavailable'}
+                  </strong>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              ) : null}
               {query.isLoading ? <LoadingState title="Loading business days" /> : null}
               {query.isError ? (
                 <ErrorState

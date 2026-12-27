@@ -239,7 +239,11 @@ test('keeps the canonical Menu order consistent through Operations and scoped Ad
   await expect(page.getByText('Integration Customer')).toBeVisible();
 
   await page.goto('/whatsapp/conversations/' + CONVERSATION);
-  await expect(page.getByText('Automatic order #8042 accepted update')).toBeVisible();
+  await expect(
+    page
+      .getByLabel('Message history')
+      .getByText('Automatic order #8042 accepted update', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('TUX Automatic')).toBeVisible();
   await expect(page.getByRole('button', { name: /send/i })).toHaveCount(0);
 

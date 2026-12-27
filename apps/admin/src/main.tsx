@@ -5,6 +5,8 @@ import { Toaster } from 'sonner';
 
 import App from './app/App';
 import { queryClient } from './app/queryClient';
+import { registerNativePdfSave } from './app/nativePdfSave';
+import { registerAdminPwa } from './app/registerAdminPwa';
 import './styles/index.css';
 // Shared controls load at boot, independent of lazy feature entrypoints.
 import './components/ui/primitives.css';
@@ -21,3 +23,6 @@ createRoot(root).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+registerNativePdfSave();
+registerAdminPwa();

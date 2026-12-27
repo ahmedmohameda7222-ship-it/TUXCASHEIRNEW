@@ -1,5 +1,7 @@
 import type { MoneyMinor, OrderDraft } from '@tux/domain';
 
+const poundsFormatter = new Intl.NumberFormat('en-EG', { maximumFractionDigits: 0 });
+
 const BROWSER_DRAFT_SCOPE_KEY = 'tux.orders.draft-scope-id';
 
 export function formatMoneyMinor(value: MoneyMinor): string {
@@ -8,7 +10,7 @@ export function formatMoneyMinor(value: MoneyMinor): string {
   const absolute = negative ? -minor : minor;
   const pounds = absolute / 100n;
   const cents = (absolute % 100n).toString().padStart(2, '0');
-  return `${negative ? '-' : ''}EGP ${pounds.toString()}.${cents}`;
+  return `${negative ? '-' : ''}EGP ${poundsFormatter.format(pounds)}.${cents}`;
 }
 
 export function moneyMinorInputValue(value: MoneyMinor): string {

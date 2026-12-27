@@ -1,4 +1,4 @@
-import { ExternalLink, Phone, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { WhatsAppAdminResponse } from '@tux/admin-contracts';
 import { useState } from 'react';
 import { useWhatsApp } from './useWhatsApp';
@@ -81,7 +81,13 @@ export function WhatsAppConnection({ shopId, canManage }: { shopId: string; canM
   const number = activeNumbers.length === 1 ? activeNumbers[0]?.maskedBusinessPhone : null;
   const mayManage = canManage && channels.data?.canManage !== false;
   const refreshing = channels.isFetching || health.isFetching;
-  const manageLabel = status.label === 'Connected' ? 'Manage connection' : 'Connect WhatsApp';
+  const summary =
+    number ??
+    (status.label === 'Checking connection'
+      ? 'Checking business number'
+      : status.label === 'Connection unavailable'
+        ? 'Refresh to verify'
+        : 'Business number');
 
   function refresh() {
     void Promise.all([channels.refetch(), health.refetch()]);
@@ -90,35 +96,27 @@ export function WhatsAppConnection({ shopId, canManage }: { shopId: string; canM
   return (
     <section className="admin-wa-connection" aria-label="WhatsApp connection">
       <div className="admin-wa-connection__summary">
-        <div className="admin-wa-connection__icon" aria-hidden="true">
-          <Phone size={20} />
-        </div>
         <div className="admin-wa-connection__body">
           <div className="admin-wa-connection__title">
-            <h2>Business number</h2>
             <span className="admin-wa-status" data-tone={status.tone} role="status">
               {status.label}
             </span>
+            <span className="admin-wa-number" dir={number ? 'ltr' : undefined}>
+              {summary}
+            </span>
           </div>
-          {number ? (
-            <strong className="admin-wa-number" dir="ltr">
-              {number}
-            </strong>
-          ) : null}
-          <p>{status.description}</p>
+          {!mayManage && status.tone === 'warning' ? <p>{status.description}</p> : null}
         </div>
         <div className="admin-wa-connection__actions">
           {mayManage ? (
             <button
               type="button"
-              className={
-                status.label === 'Connected' ? 'admin-secondary-button' : 'admin-primary-button'
-              }
+              className="admin-secondary-button"
               onClick={() => setSetupOpen(!setupOpen)}
               aria-expanded={setupOpen}
               aria-controls="whatsapp-setup"
             >
-              {setupOpen ? 'Close setup' : manageLabel}
+              {setupOpen ? 'Close setup' : 'Manage connection'}
             </button>
           ) : null}
           <button
@@ -140,6 +138,7 @@ export function WhatsAppConnection({ shopId, canManage }: { shopId: string; canM
           aria-label="Connect your business number"
         >
           <h3>Connect your business number</h3>
+          <p role="status">{status.description}</p>
           <p>
             Connection is completed through Meta. TUX does not collect a password, token or
             verification code here.

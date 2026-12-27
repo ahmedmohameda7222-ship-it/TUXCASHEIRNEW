@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { toast } from 'sonner';
 
 import { LoginPage } from '../auth/LoginPage';
 import { AdminSessionProvider } from '../auth/AdminSessionProvider';
@@ -20,6 +21,31 @@ function AdminAppContent() {
       </main>
     );
   }
+  if (session.state.status === 'unavailable') {
+    const offline = session.state.reason === 'connection';
+    return (
+      <main className="admin-entry" aria-labelledby="session-unavailable-title">
+        <section className="admin-entry__card">
+          <p className="admin-entry__eyebrow">TUX Admin</p>
+          <h1 id="session-unavailable-title">
+            {offline ? 'Connection unavailable' : 'Session unavailable'}
+          </h1>
+          <p role="alert">
+            {offline
+              ? 'Reconnect to verify your Admin session. Admin changes need an internet connection.'
+              : 'TUX could not verify your session. Try again before continuing.'}
+          </p>
+          <button
+            className="admin-secondary-button"
+            type="button"
+            onClick={() => void session.refresh()}
+          >
+            Try again
+          </button>
+        </section>
+      </main>
+    );
+  }
   if (session.state.status === 'unauthenticated') return <LoginPage login={session.login} />;
 
   const principal = session.state.session.principal;
@@ -35,7 +61,11 @@ function AdminAppContent() {
           <button
             className="admin-secondary-button"
             type="button"
-            onClick={() => void session.logout()}
+            onClick={() => {
+              void session
+                .logout()
+                .catch(() => toast.error('Sign-out could not complete. Reconnect and try again.'));
+            }}
           >
             Sign out
           </button>
@@ -44,7 +74,14 @@ function AdminAppContent() {
     );
   return (
     <ShopScopeProvider principal={principal}>
-      <AdminShell principal={principal} onLogout={() => void session.logout()}>
+      <AdminShell
+        principal={principal}
+        onLogout={() => {
+          void session
+            .logout()
+            .catch(() => toast.error('Sign-out could not complete. Reconnect and try again.'));
+        }}
+      >
         <Suspense fallback={<LoadingState title="Loading management workspace" />}>
           <AdminRoutes principal={principal} />
         </Suspense>

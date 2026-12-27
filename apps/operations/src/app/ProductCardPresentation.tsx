@@ -40,19 +40,21 @@ export function ProductCardPresentation({
   return (
     <div className="product-card-presentation" data-product-presentation="true">
       <div className="product-media" data-product-media="true">
-        <ProductMedia product={product} />
+        <ProductMedia key={product.imageKey} product={product} />
         {quantity !== undefined && quantity > 0 ? (
           <span className="product-quantity-badge" aria-label={`${quantity} in current order`}>
             {quantity}
           </span>
         ) : null}
       </div>
-      <div className="product-copy">
-        <strong>{product.name}</strong>
-        {showDescription && product.description?.trim() ? <p>{product.description}</p> : null}
-        {product.soldOut ? <em>Sold Out</em> : null}
+      <div className="product-text-price">
+        <div className="product-copy">
+          <strong>{product.name}</strong>
+          {showDescription && product.description?.trim() ? <p>{product.description}</p> : null}
+          {product.soldOut ? <em>Sold Out</em> : null}
+        </div>
+        <strong className="product-price">{formatMoneyMinor(product.priceMinor)}</strong>
       </div>
-      <strong className="product-price">{formatMoneyMinor(product.priceMinor)}</strong>
     </div>
   );
 }

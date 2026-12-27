@@ -1,3 +1,4 @@
+import { captureAdminSequence } from './adminViewportSequence';
 import { capturePremiumScreenshot, premiumVisualViewports } from './premiumVisualEvidence';
 import { expect, test, type Page } from '@playwright/test';
 import { contrast, resolvedColor } from './worker-system-color-assertions';
@@ -103,6 +104,8 @@ async function mockFinance(
     cashVarianceMinor?: number;
     digitalVarianceMinor?: number;
     lateAdjustmentState?: DailyCloseLateAdjustmentState;
+    canReviewOrders?: boolean;
+    largeBalance?: boolean;
     unresolvedFinanceEffects?: {
       paymentCount: number;
       paymentMinor: number | null;
@@ -123,7 +126,17 @@ async function mockFinance(
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(session),
+      body: JSON.stringify(
+        options.canReviewOrders
+          ? {
+              ...session,
+              principal: {
+                ...session.principal,
+                permissions: [...session.principal.permissions, 'orders.view'],
+              },
+            }
+          : session,
+      ),
     });
   });
   await page.route('**/api/admin/reauth', async (route) => {
@@ -174,6 +187,9 @@ async function mockFinance(
     expect(url.searchParams.get('shopId')).toBe(shopId);
     let data: unknown = {
       ...workspace,
+      ...(options.largeBalance
+        ? { moneyPosition: { ...workspace.moneyPosition, availableMinor: 9007199254740991 } }
+        : {}),
       ...(options.unresolvedFinanceEffects !== undefined
         ? { unresolvedFinanceEffects: options.unresolvedFinanceEffects }
         : {}),
@@ -621,7 +637,10 @@ for (const theme of ['light', 'dark'] as const) {
     const positive = grid.locator('[data-variance="positive"]');
     await expect(negative).toHaveText('EGP -5.00');
     await expect(positive).toHaveText('EGP +5.00');
-    await expect(grid.locator('[data-variance="neutral"]')).toHaveCount(2);
+    await expect(grid.locator('[data-variance="neutral"]')).toHaveCount(1);
+    await expect(
+      page.getByRole('button', { name: /Lifetime variance/ }).locator('[data-variance="neutral"]'),
+    ).toHaveCount(1);
     await expect(negative).toHaveCSS(
       'color',
       theme === 'light' ? 'rgb(180, 35, 24)' : 'rgb(240, 107, 97)',
@@ -652,7 +671,8 @@ for (const theme of ['light', 'dark'] as const) {
       const metricColumns = await grid.evaluate(
         (node) => getComputedStyle(node).gridTemplateColumns.split(' ').length,
       );
-      expect(metricColumns).toBe(2);
+      expect(metricColumns).toBeGreaterThanOrEqual(2);
+      expect(metricColumns).toBeLessThanOrEqual(3);
     }
     const facts = page.locator('.tux-finance-cash-detail');
     await expect(facts.locator('[data-variance="positive"]').first()).toHaveText('EGP +5.00');
@@ -672,7 +692,10 @@ test('Daily Close remains signed and distinguishable in forced colors', async ({
   const grid = page.getByLabel('All payment method variances');
   await expect(grid.locator('[data-variance="negative"]')).toHaveText('EGP -5.00');
   await expect(grid.locator('[data-variance="positive"]')).toHaveText('EGP +5.00');
-  await expect(grid.locator('[data-variance="neutral"]')).toHaveCount(2);
+  await expect(grid.locator('[data-variance="neutral"]')).toHaveCount(1);
+  await expect(
+    page.getByRole('button', { name: /Lifetime variance/ }).locator('[data-variance="neutral"]'),
+  ).toHaveCount(1);
 });
 test('expense history includes linked purchases and salaries without reposting', async ({
   page,
@@ -886,10 +909,15 @@ for (const width of [390, 1440]) {
     await page.goto('/finance');
     const warning = page.getByRole('status').filter({ hasText: 'Unresolved account attribution' });
     await expect(warning).toBeVisible();
-    await expect(warning).toContainText('1 payment(s) totaling EGP 100.00');
-    await expect(warning).toContainText('1 refund(s) totaling EGP 20.00');
-    await expect(warning).toContainText('no account effect is verified');
-    const available = page.locator('.tux-finance-balance').filter({ hasText: 'Available money' });
+    await expect(warning.getByText('1 payment', { exact: true })).toBeVisible();
+    await expect(warning.getByText('EGP 100.00', { exact: true })).toBeVisible();
+    await expect(warning.getByText('1 refund', { exact: true })).toBeVisible();
+    await expect(warning.getByText('EGP 20.00', { exact: true })).toBeVisible();
+    await expect(warning).toContainText('Account effects are not verified');
+    const available = page
+      .locator('.tux-finance-balance')
+      .filter({ hasText: 'Recorded available money' });
+    expect((await warning.boundingBox())!.y).toBeLessThan((await available.boundingBox())!.y);
     await expect(available.getByText('EGP 3,720.00', { exact: true })).toBeVisible();
     const accounts = page.getByRole('region', { name: 'Financial accounts' });
     await expect(accounts.getByRole('button', { name: /Till cash/ })).toContainText('EGP 720.00');
@@ -930,4 +958,195 @@ for (const mode of ['zero', 'old-server'] as const) {
     await expect(page.getByText('Unresolved account attribution', { exact: true })).toHaveCount(0);
     expect(posts).toHaveLength(0);
   });
+}
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockFinance(page, 'CLOSED', {
+    unresolvedFinanceEffects: {
+      paymentCount: 1,
+      paymentMinor: 10000,
+      refundCount: 1,
+      refundMinor: 2000,
+    },
+  });
+  await page.goto('/finance');
+  await expect(page.getByText('Unresolved account attribution')).toBeVisible();
+  await captureAdminSequence(page, info, 'finance');
+  await page.goto('/finance/reconciliation');
+  await expect(page.getByText('EGP 1,200.00').first()).toBeVisible();
+  await captureAdminSequence(page, info, 'finance-daily-close');
+});
+
+test('Finance attribution separates unknown amounts, counted facts and permitted review', async ({
+  page,
+}) => {
+  await mockFinance(page, 'CLOSED', {
+    unresolvedFinanceEffects: {
+      paymentCount: 2,
+      paymentMinor: null,
+      refundCount: 0,
+      refundMinor: 0,
+    },
+  });
+  await page.goto('/finance');
+  const warning = page.getByRole('status').filter({ hasText: 'Unresolved account attribution' });
+  await expect(warning.getByText('2 payments', { exact: true })).toBeVisible();
+  await expect(warning.getByText('Amount unavailable', { exact: true })).toBeVisible();
+  await expect(warning.getByText('0 refunds', { exact: true })).toBeVisible();
+  await expect(warning.getByText('EGP 0.00', { exact: true })).toBeVisible();
+  await expect(warning.getByRole('link', { name: 'Review records' })).toHaveCount(0);
+});
+test('Daily Close presents selected-period variance and lifetime separately', async ({ page }) => {
+  await mockFinance(page, 'CLOSED');
+  await page.goto('/finance/reconciliation');
+  const period = page.getByRole('region', { name: 'Selected period variance' });
+  await expect(period).toContainText('Shortfall');
+  await expect(period).toContainText('Surplus');
+  await expect(period).toContainText('Net variance');
+  await expect(period.getByText('Lifetime variance', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Lifetime variance/ })).toBeVisible();
+});
+
+test('Finance attribution review link only appears for orders.view', async ({ page }) => {
+  await mockFinance(page, 'CLOSED', {
+    canReviewOrders: true,
+    unresolvedFinanceEffects: {
+      paymentCount: 1,
+      paymentMinor: 10000,
+      refundCount: 1,
+      refundMinor: 2000,
+    },
+  });
+  await page.goto('/finance');
+  const review = page.getByRole('link', { name: 'Review records' });
+  await expect(review).toHaveAttribute('href', '/orders?period=all');
+  await review.click();
+  await expect(page).toHaveURL(/\/orders\?period=all$/);
+});
+
+for (const [width, height] of [
+  [320, 640],
+  [360, 740],
+  [375, 812],
+  [390, 844],
+  [430, 932],
+  [768, 1024],
+  [1024, 768],
+  [1280, 800],
+  [1440, 900],
+] as const) {
+  test('refinement Finance matrix ' + width, async ({ page }, info) => {
+    const theme = width % 3 === 0 ? 'dark' : 'light';
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await mockFinance(page, 'CLOSED', {
+      canReviewOrders: true,
+      unresolvedFinanceEffects: {
+        paymentCount: 1,
+        paymentMinor: 10000,
+        refundCount: 2,
+        refundMinor: null,
+      },
+    });
+    await page.goto('/finance');
+    const warning = page.getByRole('status').filter({ hasText: 'Unresolved account attribution' });
+    await expect(warning.getByText('Amount unavailable')).toBeVisible();
+    await expect(warning.getByRole('link', { name: 'Review records' })).toBeVisible();
+    await captureAdminSequence(page, info, 'finance-' + theme);
+    await page.goto('/finance/reconciliation');
+    await expect(page.getByRole('region', { name: 'Selected period variance' })).toBeVisible();
+    await captureAdminSequence(page, info, 'daily-close-' + theme);
+    await page.getByRole('button', { name: /Lifetime variance/ }).click();
+    await expect(page.getByRole('region', { name: 'Lifetime variance' })).toBeVisible();
+    await expect(page.getByLabel('Period')).toHaveValue('lifetime');
+  });
+}
+test('refinement Finance long amount and accessible large text preserve digits', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await mockFinance(page, 'CLOSED', {
+    largeBalance: true,
+    unresolvedFinanceEffects: {
+      paymentCount: 1,
+      paymentMinor: 9007199254740991,
+      refundCount: 1,
+      refundMinor: null,
+    },
+  });
+  await page.goto('/finance');
+  await page.evaluate(() => (document.documentElement.style.fontSize = '125%'));
+  const balance = page.locator('.tux-finance-balance>strong').first();
+  await expect(balance).toHaveText('EGP 90,071,992,547,409.91');
+  const amountLines = await balance.evaluate((node) => {
+    const text = node.firstChild!;
+    const range = new Range();
+    range.setStart(text, 4);
+    range.setEnd(text, text.textContent!.length);
+    return range.getClientRects().length;
+  });
+  expect(amountLines).toBe(1);
+  await captureAdminSequence(page, info, 'finance-large-text-dark');
+});
+for (const theme of ['light', 'dark'] as const) {
+  test(
+    'Finance 320px 200% root text tabs and date controls reflow ' + theme,
+    async ({ page }, info) => {
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await mockFinance(page, 'CLOSED', {
+        canReviewOrders: true,
+        unresolvedFinanceEffects: {
+          paymentCount: 1,
+          paymentMinor: 10000,
+          refundCount: 2,
+          refundMinor: null,
+        },
+      });
+      for (const path of ['/finance', '/finance/reconciliation']) {
+        await page.goto(path);
+        await expect(page.getByRole('navigation', { name: 'Finance sections' })).toBeVisible();
+        if (path.endsWith('reconciliation'))
+          await expect(
+            page.getByRole('region', { name: 'Selected period variance' }),
+          ).toBeVisible();
+        else
+          await expect(
+            page.getByRole('status').filter({ hasText: 'Unresolved account attribution' }),
+          ).toBeVisible();
+        await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+        const metrics = await page.evaluate(() => {
+          const nav = [...document.querySelectorAll('.tux-finance-section-nav a')];
+          return {
+            overflow: document.documentElement.scrollWidth - innerWidth,
+            clipped: nav
+              .filter((node) => {
+                const box = node.getBoundingClientRect(),
+                  r = new Range();
+                r.selectNodeContents(node);
+                return [...r.getClientRects()].some(
+                  (t) =>
+                    t.left < box.left - 1 ||
+                    t.right > box.right + 1 ||
+                    t.top < box.top - 1 ||
+                    t.bottom > box.bottom + 1,
+                );
+              })
+              .map((node) => node.textContent),
+          };
+        });
+        console.log(path, theme, JSON.stringify(metrics));
+        await page.screenshot({
+          path: info.outputPath(
+            path.endsWith('reconciliation') ? 'daily-close-200.png' : 'finance-200.png',
+          ),
+        });
+        expect(metrics.overflow).toBeLessThanOrEqual(1);
+        expect(metrics.clipped).toEqual([]);
+      }
+    },
+  );
 }

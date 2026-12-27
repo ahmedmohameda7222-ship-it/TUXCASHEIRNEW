@@ -22,20 +22,33 @@ export function AdminMetricStrip({
   metrics,
   className,
   compact = false,
+  featuredId,
 }: {
   label: string;
   metrics: readonly AdminSummaryMetric[];
   className?: string;
   compact?: boolean;
+  featuredId?: string;
 }) {
   return (
     <dl
-      className={['admin-metric-strip', compact && 'admin-metric-strip--compact', className]
+      className={[
+        'admin-metric-strip',
+        compact && 'admin-metric-strip--compact',
+        featuredId && 'admin-metric-strip--featured',
+        className,
+      ]
         .filter(Boolean)
         .join(' ')}
       aria-label={label}
     >
-      {metrics.map((metric) => (
+      {(featuredId
+        ? [
+            ...metrics.filter((metric) => metric.id === featuredId),
+            ...metrics.filter((metric) => metric.id !== featuredId),
+          ]
+        : metrics
+      ).map((metric) => (
         <div
           className={
             metric.tone && metric.tone !== 'default'
@@ -45,6 +58,7 @@ export function AdminMetricStrip({
           key={metric.id}
           data-interactive={metric.onSelect ? 'true' : undefined}
           data-selected={metric.selected ? 'true' : undefined}
+          data-featured={metric.id === featuredId ? 'true' : undefined}
         >
           <dt>
             {metric.onSelect ? (

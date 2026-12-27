@@ -29,6 +29,8 @@ import {
 } from '@tux/application';
 import {
   ZERO_MONEY,
+  calculateCheckoutPricing,
+  resolveEffectiveCheckoutPolicy,
   addProductUnit,
   decrementDraftLine,
   decrementProductUnit,
@@ -423,6 +425,63 @@ export function OrdersWorkspace({
   const handledPrefillRequestRef = useRef<string | null>(null);
   const [undo, setUndo] = useState<UndoState | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [discardLayoutPrompt, setDiscardLayoutPrompt] = useState(false);
+  const mobileCartRef = useRef<HTMLDivElement>(null);
+  const mobileCartTriggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!mobileCartOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const frame = requestAnimationFrame(() =>
+      mobileCartRef.current?.querySelector<HTMLElement>('.mobile-cart-back')?.focus(),
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+      document.body.style.overflow = previousOverflow;
+      if (mobileCartTriggerRef.current && !mobileCartTriggerRef.current.disabled)
+        mobileCartTriggerRef.current.focus();
+    };
+  }, [mobileCartOpen]);
+  useEffect(() => {
+    if (!mobileCartOpen) return;
+    function handleKey(event: KeyboardEvent) {
+      const dialog = mobileCartRef.current;
+      if (!dialog) return;
+      const topmost = [
+        ...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+      ].at(-1);
+      if (event.key === 'Escape') {
+        if (placing) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (clearConfirmOpen) setClearConfirmOpen(false);
+        else if (customizer !== null) setCustomizer(null);
+        else if (quickInfoProductId !== null) setQuickInfoProductId(null);
+        else {
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          setMobileCartOpen(false);
+        }
+        return;
+      }
+      if (event.key !== 'Tab' || topmost !== dialog) return;
+      const targets = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+        ),
+      ].filter((el) => el.getClientRects().length > 0);
+      const first = targets.at(0),
+        last = targets.at(-1);
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    }
+    document.addEventListener('keydown', handleKey, true);
+    return () => document.removeEventListener('keydown', handleKey, true);
+  }, [mobileCartOpen, clearConfirmOpen, customizer, quickInfoProductId, placing]);
   const [desktopCartResizable, setDesktopCartResizable] = useState(desktopCartResizeMatches);
   const [cartWidth, setCartWidth] = useState(() =>
     typeof window === 'undefined'
@@ -532,6 +591,7 @@ export function OrdersWorkspace({
     dispatchMenuLayoutEditor({ type: 'CANCEL_EDITOR' });
     setActiveMenuDragId(null);
     setMenuEditAnnouncement('');
+    setDiscardLayoutPrompt(false);
   }, []);
   const setCategoryTabRef = useCallback(
     (categoryId: MenuCategoryId, node: HTMLButtonElement | null): void => {
@@ -895,7 +955,10 @@ export function OrdersWorkspace({
 
   useEffect(() => {
     const media = window.matchMedia(DESKTOP_CART_RESIZE_QUERY);
-    const sync = () => setDesktopCartResizable(media.matches);
+    const sync = () => {
+      setDesktopCartResizable(media.matches);
+      if (media.matches) setMobileCartOpen(false);
+    };
     sync();
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
@@ -1064,6 +1127,22 @@ export function OrdersWorkspace({
     showValidation && validation !== null && !validation.valid ? validation.issues : [];
 
   const totalQuantity = draft?.lines.reduce((total, line) => total + line.quantity, 0) ?? 0;
+  const payableTotal = useMemo(() => {
+    if (draft === null || configuration === null) return null;
+    try {
+      const delivery = configuration.orderTypes.some(
+        (type) => type.active && type.id === draft.orderTypeId && type.behavior === 'DELIVERY',
+      );
+      return calculateCheckoutPricing({
+        lines: draft.lines,
+        discountMinor: draft.discountMinor,
+        deliveryFeeMinor: delivery ? draft.delivery.finalFeeMinor : ZERO_MONEY,
+        policy: resolveEffectiveCheckoutPolicy(configuration),
+      }).totalMinor;
+    } catch {
+      return null;
+    }
+  }, [draft, configuration]);
   const quickInfoProduct =
     quickInfoProductId === null
       ? null
@@ -1145,6 +1224,10 @@ export function OrdersWorkspace({
 
   function cancelMenuEdit(): void {
     if (menuEditSaving) return;
+    if (menuEditSession.dirty) {
+      setDiscardLayoutPrompt(true);
+      return;
+    }
     discardMenuLayoutEditor();
   }
 
@@ -1603,7 +1686,11 @@ export function OrdersWorkspace({
     const checked = validateOrderDraft(current, configuration);
     if (!checked.valid) {
       setShowValidation(true);
-      setGlobalError(checked.issues[0]?.message ?? 'Check the order details.');
+      // Compact checkout has section-level validation and moves focus to it.
+      // A duplicate floating toast can cover the very control needed to fix it.
+      setGlobalError(
+        mobileCartOpen ? null : (checked.issues[0]?.message ?? 'Check the order details.'),
+      );
       return;
     }
 
@@ -1631,7 +1718,7 @@ export function OrdersWorkspace({
     setPlacing(false);
     if (!result.ok) {
       setShowValidation(true);
-      if (result.error.currentConfigurationVersion !== undefined)
+      if (result.error.currentConfigurationVersion !== undefined || mobileCartOpen)
         setCheckoutNotice(result.error.message);
       else setGlobalError(result.error.message);
       return;
@@ -1756,13 +1843,14 @@ export function OrdersWorkspace({
   return (
     <main
       className="orders-workspace"
+      data-menu-editing={menuEditActive}
       style={
         desktopCartResizable
           ? { gridTemplateColumns: `minmax(0, 1fr) 0.5rem ${cartWidth}px` }
           : undefined
       }
     >
-      <section className="menu-pane" aria-label="Menu">
+      <section className="menu-pane" aria-label="Menu" inert={mobileCartOpen}>
         {prefillConflict === null ? null : (
           <section className="orders-prefill-conflict" role="status">
             <div>
@@ -2162,6 +2250,7 @@ export function OrdersWorkspace({
         {menuEditActive ? (
           <div className="menu-edit-actions" aria-label="Menu edit actions">
             <div className="menu-edit-action-status">
+              <strong className="menu-edit-mode-label">Editing menu layout</strong>
               {menuEditError === null ? null : (
                 <span className="category-editor-error" role="alert">
                   {menuEditError}
@@ -2248,44 +2337,12 @@ export function OrdersWorkspace({
       ) : null}
 
       <div className="desktop-cart-wrap">
-        <OrdersCart
-          draft={draft}
-          configuration={configuration}
-          issues={visibleIssues}
-          busy={saving}
-          placing={placing}
-          checkoutNotice={checkoutNotice}
-          onMutate={enqueueMutation}
-          onEditLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
-          onEditLineExtras={(lineId) =>
-            setCustomizer({ kind: 'EDIT', lineId, focusSection: 'EXTRAS' })
-          }
-          onDecrementLine={decrementLine}
-          onIncrementLine={incrementLine}
-          onClear={() => setClearConfirmOpen(true)}
-          onDeliveryPhoneCommit={commitDeliveryPhone}
-          onPlace={() => void placeOrder()}
-        />
-      </div>
-
-      <button
-        type="button"
-        className="mobile-cart-trigger"
-        onClick={() => setMobileCartOpen(true)}
-        disabled={draft.lines.length === 0}
-      >
-        <span>Order · {totalQuantity}</span>
-        <strong>Review & pay</strong>
-      </button>
-
-      {mobileCartOpen ? (
-        <div className="mobile-cart-overlay">
-          <div className="mobile-cart-bar">
-            <strong>Review & pay</strong>
-            <button type="button" className="quiet-action" onClick={() => setMobileCartOpen(false)}>
-              Close
-            </button>
+        {menuEditActive ? (
+          <div className="menu-edit-cart-notice" role="status">
+            <strong>Editing menu layout</strong>
+            <p>Save or cancel your changes to resume checkout. Your current order is preserved.</p>
           </div>
+        ) : (
           <OrdersCart
             draft={draft}
             configuration={configuration}
@@ -2302,7 +2359,55 @@ export function OrdersWorkspace({
             onIncrementLine={incrementLine}
             onClear={() => setClearConfirmOpen(true)}
             onDeliveryPhoneCommit={commitDeliveryPhone}
-            onPlace={() => void placeOrder()}
+            onPlace={placeOrder}
+          />
+        )}
+      </div>
+
+      {!menuEditActive ? (
+        <button
+          type="button"
+          className="mobile-cart-trigger"
+          ref={mobileCartTriggerRef}
+          onClick={() => setMobileCartOpen(true)}
+          disabled={draft.lines.length === 0}
+        >
+          <span>
+            <strong>Review & pay</strong>
+            <small>
+              {totalQuantity} {totalQuantity === 1 ? 'item' : 'items'}
+            </small>
+          </span>
+          <strong>{payableTotal === null ? '—' : formatMoneyMinor(payableTotal)}</strong>
+        </button>
+      ) : null}
+
+      {mobileCartOpen ? (
+        <div
+          className="mobile-cart-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Review & pay"
+          ref={mobileCartRef}
+        >
+          <OrdersCart
+            draft={draft}
+            configuration={configuration}
+            issues={visibleIssues}
+            busy={saving}
+            placing={placing}
+            checkoutNotice={checkoutNotice}
+            onMutate={enqueueMutation}
+            onEditLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
+            onEditLineExtras={(lineId) =>
+              setCustomizer({ kind: 'EDIT', lineId, focusSection: 'EXTRAS' })
+            }
+            onDecrementLine={decrementLine}
+            onIncrementLine={incrementLine}
+            onClear={() => setClearConfirmOpen(true)}
+            onDeliveryPhoneCommit={commitDeliveryPhone}
+            onPlace={placeOrder}
+            onClose={() => setMobileCartOpen(false)}
           />
         </div>
       ) : null}
@@ -2331,6 +2436,35 @@ export function OrdersWorkspace({
         />
       )}
 
+      {discardLayoutPrompt ? (
+        <div className="orders-overlay" role="presentation">
+          <section
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Discard menu layout changes?"
+          >
+            <h2>Discard menu layout changes?</h2>
+            <p>Your current order will remain unchanged.</p>
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="secondary-action"
+                onClick={() => setDiscardLayoutPrompt(false)}
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="destructive-action"
+                onClick={discardMenuLayoutEditor}
+              >
+                Discard changes
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
       {clearConfirmOpen ? (
         <div className="orders-overlay" role="presentation">
           <section

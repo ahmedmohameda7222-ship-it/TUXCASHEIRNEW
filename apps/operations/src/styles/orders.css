@@ -1677,3 +1677,9 @@
   color: var(--tux-text-secondary);
   text-align: right;
 }
+
+@media (max-width: 54rem) {
+  .mobile-cart-overlay .payment-section .money-input-wrap input {
+    font-size: 1rem;
+  }
+}

@@ -197,6 +197,7 @@ export function OrdersCart({
   onClear,
   onDeliveryPhoneCommit,
   onPlace,
+  onClose,
 }: {
   readonly draft: OrderDraft;
   readonly configuration: OperationsConfigurationSnapshot;
@@ -211,8 +212,14 @@ export function OrdersCart({
   readonly onIncrementLine: (lineId: DraftLineId) => void;
   readonly onClear: () => void;
   readonly onDeliveryPhoneCommit: (displayPhone: string) => void;
-  readonly onPlace: () => void;
+  readonly onPlace: () => Promise<void>;
+  readonly onClose?: () => void;
 }) {
+  const cartRef = useRef<HTMLElement>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const submitLock = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const handledFocus = useRef(0);
   const instanceId = useId();
   const controlId = (suffix: string): string => `${instanceId}-${suffix}`;
   const orderTypes = configuration.orderTypes
@@ -252,6 +259,11 @@ export function OrdersCart({
     }
   }, [checkoutPolicy, delivery, draft.delivery.finalFeeMinor, draft.discountMinor, draft.lines]);
 
+  const showPaymentHint =
+    draft.lines.length > 0 &&
+    draft.payment.mode === 'NONE' &&
+    (pricing === null || pricing.totalMinor > ZERO_MONEY);
+
   const preparedPayments = useMemo(() => {
     if (pricing === null) return null;
     try {
@@ -289,6 +301,81 @@ export function OrdersCart({
     }
   }, [draft.discountMinor, discountHasIssue]);
 
+  useEffect(() => {
+    if (focusRequest === handledFocus.current) return;
+    const cart = cartRef.current;
+    if (!cart) return;
+    const issue = issues[0];
+    handledFocus.current = focusRequest;
+    if (!issue && !checkoutNotice) return;
+    const localField = (suffix: string) => document.getElementById(`${instanceId}-${suffix}`);
+    const section = (selector: string) => cart.querySelector<HTMLElement>(selector);
+    const firstControl = (selector: string) =>
+      section(`${selector} :is(button,input,select,textarea):not(:disabled)`);
+    let target: HTMLElement | null = null;
+    if (issue?.path === 'payment') {
+      const message = issue.message;
+      if (/reference/i.test(message)) {
+        const references = Array.from(
+          cart.querySelectorAll<HTMLInputElement>(
+            '.payment-section input[id$="-payment-reference"], .payment-section input[id*="-split-reference-"]',
+          ),
+        );
+        target =
+          references.find(
+            (input) =>
+              !input.disabled && (input.value.trim() === '' || input.value.trim().length > 200),
+          ) ?? null;
+      } else if (/manual confirmation/i.test(message)) {
+        target = section('.payment-section input[type="checkbox"]:not(:checked):not(:disabled)');
+      } else if (/cash received/i.test(message)) {
+        target = localField('single-cash-received');
+      } else if (/methods must be different/i.test(message)) {
+        target = localField('split-method-b');
+      } else if (draft.payment.mode === 'SPLIT') {
+        target = localField('split-amount-a');
+      }
+      target ??= firstControl('.payment-section');
+    } else if (issue?.path.startsWith('delivery.')) {
+      target =
+        localField(`delivery-${issue.path.slice('delivery.'.length)}`) ??
+        firstControl('.delivery-section');
+    } else if (issue?.path === 'orderType') {
+      target = firstControl('.order-type-section');
+    } else if (issue?.path === 'discount') {
+      target = localField('discount');
+    } else if (issue?.path.startsWith('line:')) {
+      const row = Array.from(cart.querySelectorAll<HTMLElement>('[data-checkout-line]')).find(
+        (node) => `line:${node.dataset['checkoutLine']}` === issue.path,
+      );
+      target =
+        row?.querySelector<HTMLElement>('.field-error') ??
+        row?.querySelector<HTMLElement>('button:not(:disabled)') ??
+        null;
+    } else if (issue?.path === 'cart') {
+      target = firstControl('.cart-lines-section');
+    }
+    target ??= section('.checkout-notice') ?? section('.section-errors');
+    if (target) {
+      if (!target.matches('button,input,select,textarea')) target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+  }, [focusRequest, issues, checkoutNotice, instanceId, draft.payment.mode]);
+
+  async function submitOrder(): Promise<void> {
+    if (submitLock.current) return;
+    submitLock.current = true;
+    setSubmitting(true);
+    try {
+      await onPlace();
+    } finally {
+      submitLock.current = false;
+      setSubmitting(false);
+      setFocusRequest((request) => request + 1);
+    }
+  }
+
   function selectOrderType(orderTypeId: OrderTypeId): void {
     onMutate((current) => ({ ...current, orderTypeId }));
   }
@@ -325,11 +412,90 @@ export function OrdersCart({
     }));
   }
 
+  const summary = (
+    <>
+      <dl>
+        {!onClose ? (
+          <div>
+            <dt>Items</dt>
+            <dd>{formatMoneyMinor(itemsSubtotalMinor)}</dd>
+          </div>
+        ) : null}
+        {!onClose || draft.discountMinor !== ZERO_MONEY ? (
+          <div>
+            <dt>Discount</dt>
+            <dd>
+              {draft.discountMinor === ZERO_MONEY
+                ? formatMoneyMinor(ZERO_MONEY)
+                : `− ${formatMoneyMinor(draft.discountMinor)}`}
+            </dd>
+          </div>
+        ) : null}
+        {delivery ? (
+          <div>
+            <dt>Delivery fee</dt>
+            <dd>{formatMoneyMinor(draft.delivery.finalFeeMinor)}</dd>
+            {selectedZone &&
+            (selectedZone.feeMinor !== draft.delivery.finalFeeMinor ||
+              selectedZone.feeMinor !== draft.delivery.configuredFeeMinor) ? (
+              <button
+                type="button"
+                className="secondary-action"
+                disabled={busy}
+                onClick={() => onMutate((current) => applyDeliveryZone(current, selectedZone))}
+              >
+                Use current zone price · {formatMoneyMinor(selectedZone.feeMinor)}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {pricing !== null && pricing.serviceChargeMinor > ZERO_MONEY ? (
+          <div>
+            <dt>Service charge</dt>
+            <dd>{formatMoneyMinor(pricing.serviceChargeMinor)}</dd>
+          </div>
+        ) : null}
+        {pricing !== null && pricing.taxMinor > ZERO_MONEY ? (
+          <div>
+            <dt>Tax</dt>
+            <dd>{formatMoneyMinor(pricing.taxMinor)}</dd>
+          </div>
+        ) : null}
+        {!onClose ? (
+          <div className="grand-total">
+            <dt>Total</dt>
+            <dd>{pricing === null ? '—' : formatMoneyMinor(pricing.totalMinor)}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {onClose || preparedPayments === null ? null : preparedPayments.some(
+          (part) => part.changeMinor !== null && part.changeMinor > ZERO_MONEY,
+        ) ? (
+        <p className="payment-summary">
+          Change:{' '}
+          {formatMoneyMinor(
+            addMoney(...preparedPayments.map((part) => part.changeMinor ?? ZERO_MONEY)),
+          )}
+        </p>
+      ) : null}
+    </>
+  );
+  const showMobileBreakdown =
+    delivery ||
+    draft.discountMinor !== ZERO_MONEY ||
+    (pricing !== null &&
+      (pricing.serviceChargeMinor > ZERO_MONEY || pricing.taxMinor > ZERO_MONEY));
+
   return (
-    <aside className="orders-cart" aria-label="Current order">
-      <div className="cart-heading">
+    <aside ref={cartRef} className="orders-cart" aria-label="Current order">
+      <div className={onClose ? 'cart-heading mobile-cart-bar' : 'cart-heading'}>
+        {onClose ? (
+          <button type="button" className="quiet-action mobile-cart-back" onClick={onClose}>
+            Close
+          </button>
+        ) : null}
         <div>
-          <strong className="cart-title">Current Order</strong>
+          <strong className="cart-title">{onClose ? 'Review & pay' : 'Current Order'}</strong>
           <span className="cart-count">
             {totalQuantity === 0
               ? 'Empty'
@@ -365,7 +531,7 @@ export function OrdersCart({
               {draft.lines.map((line) => {
                 const lineIssues = issues.filter((issue) => issue.path === `line:${line.id}`);
                 return (
-                  <article className="cart-line" key={line.id}>
+                  <article className="cart-line" key={line.id} data-checkout-line={line.id}>
                     <div className="cart-line-top">
                       <div>
                         <strong>{line.productName}</strong>
@@ -638,6 +804,13 @@ export function OrdersCart({
               {draft.payment.mode === 'SPLIT' ? <span>Split 2 ways</span> : null}
             </div>
 
+            {showPaymentHint ? (
+              <p className="checkout-payment-hint" id={controlId('payment-hint')}>
+                {methods.length === 0
+                  ? 'No payment methods are available for this order.'
+                  : 'Choose a payment method before placing the order.'}
+              </p>
+            ) : null}
             {draft.payment.mode !== 'SPLIT' ? (
               <>
                 <div className="payment-methods payment-methods-inline">
@@ -734,6 +907,10 @@ export function OrdersCart({
               </>
             ) : pricing === null ? null : (
               <div className="split-editor">
+                <div className="split-order-total">
+                  <span>Order total</span>
+                  <strong>{formatMoneyMinor(pricing.totalMinor)}</strong>
+                </div>
                 <div className="split-method-block">
                   <label className="field-stack" htmlFor={controlId('split-method-a')}>
                     <span>Method A</span>
@@ -866,6 +1043,7 @@ export function OrdersCart({
                         : '—'}
                     </strong>
                   </div>
+                  <small className="checkout-payment-hint">Automatic remainder.</small>
                   {methodById(methods, draft.payment.methodBId)?.requiresReference ? (
                     <DraftTextField
                       id={controlId('split-reference-b')}
@@ -901,6 +1079,25 @@ export function OrdersCart({
                   ) : null}
                 </div>
 
+                <div className="split-allocation-status" role="status">
+                  <span>
+                    {draft.payment.amountAMinor > pricing.totalMinor
+                      ? 'Over allocated by'
+                      : 'Remaining to allocate'}
+                  </span>
+                  <strong>
+                    {formatMoneyMinor(
+                      draft.payment.amountAMinor > pricing.totalMinor
+                        ? subtractMoney(draft.payment.amountAMinor, pricing.totalMinor)
+                        : ZERO_MONEY,
+                    )}
+                  </strong>
+                </div>
+                {pricing.totalMinor > ZERO_MONEY &&
+                (draft.payment.amountAMinor === ZERO_MONEY ||
+                  draft.payment.amountAMinor === pricing.totalMinor) ? (
+                  <p className="checkout-payment-hint">Full total is allocated to one method.</p>
+                ) : null}
                 <button
                   type="button"
                   className="split-payment-action"
@@ -915,69 +1112,20 @@ export function OrdersCart({
             <SectionIssues issues={issues} paths={['payment']} />
           </section>
         ) : null}
+        {onClose && showMobileBreakdown ? (
+          <div className="cart-summary-details">{summary}</div>
+        ) : null}
+        {onClose && checkoutNotice ? (
+          <div className="section-errors checkout-notice" role="alert">
+            <p>{checkoutNotice}</p>
+          </div>
+        ) : null}
       </div>
 
       <div className="cart-totals">
-        <dl>
-          <div>
-            <dt>Items</dt>
-            <dd>{formatMoneyMinor(itemsSubtotalMinor)}</dd>
-          </div>
-          <div>
-            <dt>Discount</dt>
-            <dd>
-              {draft.discountMinor === ZERO_MONEY
-                ? formatMoneyMinor(ZERO_MONEY)
-                : `− ${formatMoneyMinor(draft.discountMinor)}`}
-            </dd>
-          </div>
-          {delivery ? (
-            <div>
-              <dt>Delivery fee</dt>
-              <dd>{formatMoneyMinor(draft.delivery.finalFeeMinor)}</dd>
-              {selectedZone &&
-              (selectedZone.feeMinor !== draft.delivery.finalFeeMinor ||
-                selectedZone.feeMinor !== draft.delivery.configuredFeeMinor) ? (
-                <button
-                  type="button"
-                  className="secondary-action"
-                  disabled={busy}
-                  onClick={() => onMutate((current) => applyDeliveryZone(current, selectedZone))}
-                >
-                  Use current zone price · {formatMoneyMinor(selectedZone.feeMinor)}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          {pricing !== null && pricing.serviceChargeMinor > ZERO_MONEY ? (
-            <div>
-              <dt>Service charge</dt>
-              <dd>{formatMoneyMinor(pricing.serviceChargeMinor)}</dd>
-            </div>
-          ) : null}
-          {pricing !== null && pricing.taxMinor > ZERO_MONEY ? (
-            <div>
-              <dt>Tax</dt>
-              <dd>{formatMoneyMinor(pricing.taxMinor)}</dd>
-            </div>
-          ) : null}
-          <div className="grand-total">
-            <dt>Total</dt>
-            <dd>{pricing === null ? '—' : formatMoneyMinor(pricing.totalMinor)}</dd>
-          </div>
-        </dl>
-        {preparedPayments === null ? null : preparedPayments.some(
-            (part) => part.changeMinor !== null && part.changeMinor > ZERO_MONEY,
-          ) ? (
-          <p className="payment-summary">
-            Change:{' '}
-            {formatMoneyMinor(
-              addMoney(...preparedPayments.map((part) => part.changeMinor ?? ZERO_MONEY)),
-            )}
-          </p>
-        ) : null}
-        {checkoutNotice ? (
-          <div className="section-errors" role="alert">
+        {!onClose ? summary : null}
+        {!onClose && checkoutNotice ? (
+          <div className="section-errors checkout-notice" role="alert">
             <p>{checkoutNotice}</p>
           </div>
         ) : null}
@@ -985,11 +1133,17 @@ export function OrdersCart({
           type="button"
           className="place-order-action"
           aria-label="Place Order"
-          disabled={busy || placing || draft.lines.length === 0}
-          onClick={onPlace}
+          aria-describedby={showPaymentHint ? controlId('payment-hint') : undefined}
+          aria-description={
+            pricing === null ? undefined : `Payable total ${formatMoneyMinor(pricing.totalMinor)}`
+          }
+          disabled={busy || placing || submitting || draft.lines.length === 0}
+          onClick={() => void submitOrder()}
         >
-          <span>{placing ? 'Saving order…' : 'Place Order'}</span>
-          <strong>{pricing === null ? '—' : formatMoneyMinor(pricing.totalMinor)}</strong>
+          <span>{placing || submitting ? 'Saving order…' : 'Place Order'}</span>
+          {onClose ? (
+            <strong>{pricing === null ? '—' : formatMoneyMinor(pricing.totalMinor)}</strong>
+          ) : null}
         </button>
       </div>
     </aside>

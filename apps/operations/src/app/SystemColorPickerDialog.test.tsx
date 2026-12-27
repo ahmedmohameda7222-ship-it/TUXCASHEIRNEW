@@ -21,22 +21,23 @@ function renderDialog(saving = false, saveError: string | null = null) {
 }
 
 describe('SystemColorPickerDialog', () => {
-  it('renders the binding native, HEX, RGB, preview, eyedropper, reset, cancel, and save surface', () => {
+  it('renders the preview and presets with the advanced settings collapsed by default', () => {
     const markup = renderDialog();
 
     expect(markup).toContain('role="dialog"');
     expect(markup).toContain('aria-modal="true"');
     expect(markup).toContain('Choose system color');
     expect(markup.match(/type="color"/g)).toHaveLength(1);
-    expect(markup.match(/type="text"/g)).toHaveLength(1);
-    expect(markup.match(/type="number"/g)).toHaveLength(3);
-    expect(markup).toContain('HEX');
-    expect(markup).toContain('Red');
-    expect(markup).toContain('Green');
-    expect(markup).toContain('Blue');
+    expect(markup).not.toContain('type="text"');
+    expect(markup).not.toContain('type="number"');
+    expect(markup).toContain('Advanced settings');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain('aria-controls="system-color-advanced-fields"');
     expect(markup).toContain('Current color');
     expect(markup).toContain('#1E3A8A');
-    expect(markup).toContain('Pick from screen');
+    expect(markup).not.toContain('Pick from screen');
+    expect(markup).toContain('Color presets');
+    expect(markup).toContain('Ocean color');
     expect(markup).toContain('Reset to TUX default');
     expect(markup).toContain('Cancel');
     expect(markup).toContain('Save');
@@ -46,8 +47,8 @@ describe('SystemColorPickerDialog', () => {
   it('disables every mutating control while saving and keeps Escape guarded in flight', () => {
     const markup = renderDialog(true);
 
-    expect(markup.match(/disabled=""/g)?.length ?? 0).toBeGreaterThanOrEqual(7);
-    expect(markup).toContain('<fieldset class="system-color-rgb-fieldset" disabled="">');
+    expect(markup.match(/disabled=""/g)?.length ?? 0).toBeGreaterThanOrEqual(6);
+    expect(markup).toContain('<fieldset class="system-color-swatches" disabled="">');
     expect(source).toContain('<fieldset className="system-color-rgb-fieldset" disabled={saving}>');
     expect(markup).toContain('Saving…');
     expect(source).toMatch(/if \(saving\) return;/);
@@ -58,8 +59,8 @@ describe('SystemColorPickerDialog', () => {
     expect(source).toContain(
       "aria-describedby={hexError === null ? undefined : 'system-color-hex-error'}",
     );
-    expect(source).toContain(
-      "aria-describedby={rgbError === null ? undefined : 'system-color-rgb-error'}",
+    expect(source).toMatch(
+      /aria-describedby=\{\s*rgbError === null \? undefined : 'system-color-rgb-error'\s*\}/,
     );
     expect(source).toContain('id="system-color-hex-error"');
     expect(source).toContain('id="system-color-rgb-error"');
@@ -81,6 +82,6 @@ describe('SystemColorPickerDialog', () => {
 
   it('returns focus to the persistent operator trigger when the modal closes', () => {
     expect(source).toContain("document.querySelector<HTMLElement>('.operator-trigger')");
-    expect(source).toMatch(/return \(\) => returnFocusTarget\?\.focus\(\);/);
+    expect(source).toContain('returnFocusTarget?.focus();');
   });
 });

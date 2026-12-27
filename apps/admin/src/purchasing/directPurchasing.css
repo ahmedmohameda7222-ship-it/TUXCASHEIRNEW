@@ -78,21 +78,26 @@
   background: var(--tux-surface-selected);
   color: var(--tux-text-primary);
 }
-.direct-purchase-filters {
+/* Keep each filter's label visually attached to its own control. The shared
+   dialog body remains the only scrolling surface on short viewports. */
+.admin-dialog__body:has(> .direct-purchase-filter-dates) {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  align-content: start;
   gap: var(--tux-space-3);
-  padding: 0 var(--tux-space-3) var(--tux-space-3);
 }
-.direct-purchase-filters[hidden] {
-  display: none;
+.direct-purchase-filter-dates {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.direct-purchase-filters input,
-.direct-purchase-filters select,
 .direct-purchase-search input {
   font-size: 1rem;
   max-width: 100%;
   box-sizing: border-box;
+}
+.direct-summary-scope {
+  margin: 6px 2px 12px;
+  color: var(--tux-text-secondary);
+  font-size: 13px;
+  line-height: 1.35;
 }
 .direct-list-toolbar,
 .direct-pager {
@@ -118,13 +123,28 @@
 .direct-list-header,
 .direct-purchase-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.92fr) minmax(
-      0,
-      0.86fr
-    );
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 9rem);
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   padding: 12px;
+}
+.direct-purchase-row {
+  grid-template-areas: 'record amount status' 'metadata amount status';
+}
+.direct-purchase-row__record {
+  grid-area: record;
+}
+.direct-purchase-row__metadata {
+  grid-area: metadata;
+}
+.direct-purchase-row__financial {
+  display: contents;
+}
+.direct-purchase-row__amount {
+  grid-area: amount;
+}
+.direct-purchase-row .direct-status {
+  grid-area: status;
 }
 .direct-list-header {
   font-size: var(--tux-font-size-xs);
@@ -173,14 +193,17 @@
 }
 .direct-purchase-row__amount {
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  text-align: end;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
 }
 .direct-purchase-row small,
 .direct-history-row small {
   display: block;
   color: var(--tux-text-secondary);
-  font-size: var(--tux-font-size-xs);
-  margin-top: var(--tux-space-1);
+  font-size: 13px;
+  margin-top: 2px;
   line-height: 1.35;
 }
 .direct-status {
@@ -460,47 +483,48 @@
     display: none;
   }
   .direct-purchase-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'record amount' 'parties status';
+    grid-template-columns: minmax(0, 1fr) fit-content(48%);
+    grid-template-areas: 'record amount' 'metadata status';
     align-items: start;
-    gap: var(--tux-space-2) var(--tux-space-3);
-  }
-  .direct-purchase-row__record {
-    grid-area: record;
+    gap: 4px 12px;
+    padding: 12px;
   }
   .direct-purchase-row__amount {
-    grid-area: amount;
     text-align: end;
   }
-  .direct-purchase-row__parties {
-    grid-area: parties;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--tux-space-1);
-    font-size: var(--tux-font-size-xs);
-    color: var(--tux-text-secondary);
-  }
-  .direct-purchase-row__supplier,
-  .direct-purchase-row__actor {
-    font-size: inherit;
-  }
-  .direct-purchase-row__actor::before {
-    content: '· ';
-  }
-  .direct-purchase-row__actor small {
-    display: inline;
-    margin-inline-start: var(--tux-space-1);
-  }
   .direct-purchase-row .direct-status {
-    grid-area: status;
     justify-self: end;
   }
 }
-@container direct-purchases (max-width:520px) {
-  .direct-purchase-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--tux-space-2);
+/* Full identity, amount/status, and dated actor metadata in reading order when effective width is narrow. */
+@container direct-purchases (max-width: 19rem) {
+  .direct-purchase-row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'record' 'financial' 'metadata';
+    gap: 6px;
+  }
+  .direct-purchase-row__financial {
+    grid-area: financial;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .direct-purchase-row__amount {
+    text-align: start;
+    font-size: clamp(16px, 5.6cqi, 1rem);
+  }
+  .direct-purchase-row .direct-status {
+    justify-self: start;
+  }
+}
+@container direct-purchases (max-width: 18rem) {
+  .direct-purchase-search {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .direct-filter-button {
+    justify-self: start;
   }
 }
 @container direct-price-history (max-width:480px) {
@@ -529,9 +553,17 @@
 .direct-purchasing-page > .admin-page__body > .admin-tabs > .admin-tabs__list {
   width: fit-content;
   max-width: 100%;
+  flex-wrap: wrap;
+  overflow: visible;
   border: 0;
   background: transparent;
   padding: 0;
+}
+.direct-purchasing-page > .admin-page__body > .admin-tabs > .admin-tabs__list .admin-tabs__tab {
+  max-inline-size: 100%;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .direct-purchasing-page
   > .admin-page__body
@@ -550,26 +582,24 @@
 }
 @media (max-width: 767px) {
   .direct-purchasing-page > .admin-page__header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--tux-space-2);
     margin-bottom: var(--tux-space-3);
   }
   .direct-purchasing-page > .admin-page__header > div:first-child {
-    display: contents;
-  }
-  .direct-purchasing-page > .admin-page__header h1 {
-    grid-column: 1;
-    grid-row: 1;
+    min-width: 0;
+    flex: 1 1 auto;
   }
   .direct-purchasing-page > .admin-page__header .admin-page__primary-action {
-    grid-column: 2;
-    grid-row: 1;
+    max-inline-size: 100%;
   }
   .direct-purchasing-page .direct-record-button {
     padding-inline: var(--tux-space-2);
     min-height: 44px;
+    max-inline-size: 100%;
+    white-space: normal;
   }
   .direct-purchase-detail {
     --direct-panel-padding: var(--tux-space-3);
@@ -632,4 +662,69 @@
 .direct-muted {
   color: var(--tux-text-secondary);
   font-size: var(--tux-font-size-sm);
+}
+
+/* A single field opens a searchable picker; all controls remain in the native dialog focus scope. */
+.direct-purchase-choice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.direct-choice-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--tux-border-strong);
+  border-radius: var(--tux-radius-control);
+  color: var(--tux-text-primary);
+  background: var(--tux-surface-panel);
+  text-align: start;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.direct-choice-trigger span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.direct-choice-trigger svg {
+  flex: none;
+  color: var(--tux-text-secondary);
+}
+.direct-choice-trigger:disabled {
+  opacity: 0.55;
+}
+.direct-choice-options {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+.direct-choice-options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: start;
+  min-height: 48px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--tux-border-subtle);
+  background: transparent;
+  color: var(--tux-text-primary);
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.direct-choice-options button[aria-pressed='true'] {
+  background: var(--tux-surface-selected);
+  font-weight: 650;
+}
+.direct-choice-options button:focus-visible {
+  outline-offset: -2px;
+}
+.direct-choice-options button svg {
+  flex: none;
 }

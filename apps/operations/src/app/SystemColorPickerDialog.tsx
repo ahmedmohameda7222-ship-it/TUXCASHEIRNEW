@@ -66,16 +66,21 @@ export function SystemColorPickerDialog({
   const [pickerColor, setPickerColor] = useState<SystemAccentColor>(initialColor);
   const [hexInput, setHexInput] = useState<string>(initialColor);
   const [rgbInput, setRgbInput] = useState<RgbDraft>(() => rgbDraft(initialColor));
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [hexError, setHexError] = useState<string | null>(null);
   const [rgbError, setRgbError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const pickerRef = useRef<HTMLInputElement>(null);
+  const screenRequest = useRef(0);
   const EyeDropper = eyeDropperConstructor();
 
   useEffect(() => {
     const returnFocusTarget = document.querySelector<HTMLElement>('.operator-trigger');
-    pickerRef.current?.focus();
-    return () => returnFocusTarget?.focus();
+    dialogRef.current?.querySelector<HTMLButtonElement>('.system-color-swatches button')?.focus();
+    return () => {
+      screenRequest.current += 1;
+      returnFocusTarget?.focus();
+    };
   }, []);
 
   useEffect(() => {
@@ -110,6 +115,7 @@ export function SystemColorPickerDialog({
   }, [onCancel, onPreview, savedAccentColor, saving]);
 
   function syncColorState(color: SystemAccentColor): void {
+    screenRequest.current += 1;
     setPickerColor(color);
     setDraftAccentColor(color);
     setRgbInput(rgbDraft(color));
@@ -170,6 +176,7 @@ export function SystemColorPickerDialog({
 
   function resetToDefault(): void {
     if (saving) return;
+    screenRequest.current += 1;
     setPickerColor(defaultPreviewColor);
     setDraftAccentColor(null);
     setHexInput(defaultPreviewColor);
@@ -181,8 +188,10 @@ export function SystemColorPickerDialog({
 
   async function pickFromScreen(): Promise<void> {
     if (saving || EyeDropper === null) return;
+    const request = ++screenRequest.current;
     try {
       const result = await new EyeDropper().open();
+      if (request !== screenRequest.current) return;
       const parsed = parseHexDraft(result.sRGBHex);
       if (parsed !== null) syncCustomColor(parsed);
     } catch {
@@ -214,93 +223,158 @@ export function SystemColorPickerDialog({
           </div>
         </div>
 
-        <div className="system-color-current" aria-label="Current color">
-          <span className="system-color-current-copy">
-            <strong>Current color</strong>
-            <span>{draftAccentColor ?? 'TUX default'}</span>
-          </span>
-          <span
-            className="system-color-current-swatch"
-            style={{ backgroundColor: pickerColor }}
-            aria-hidden="true"
-          />
-        </div>
-
-        <div className="system-color-editor">
-          <label className="system-color-native-field">
-            <span>Visual picker</span>
-            <input
-              ref={pickerRef}
-              type="color"
-              value={pickerColor}
-              disabled={saving}
-              onInput={(event) => chooseNativeColor(event.currentTarget.value)}
-              onChange={(event) => chooseNativeColor(event.currentTarget.value)}
+        <div className="system-color-dialog-body">
+          <div className="system-color-current" aria-label="Current color">
+            <span className="system-color-current-copy">
+              <strong>Current color</strong>
+              <span>{draftAccentColor ?? 'TUX default'}</span>
+            </span>
+            <span
+              className="system-color-current-swatch"
+              style={{ backgroundColor: pickerColor }}
+              aria-hidden="true"
             />
-          </label>
+          </div>
 
-          <label className="system-color-hex-field">
-            <span>HEX</span>
-            <input
-              type="text"
-              value={hexInput}
-              disabled={saving}
-              aria-invalid={hexError !== null}
-              aria-describedby={hexError === null ? undefined : 'system-color-hex-error'}
-              onChange={(event) => chooseHex(event.currentTarget.value)}
-              onBlur={commitHex}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter') return;
-                event.preventDefault();
-                commitHex();
-              }}
-            />
-          </label>
-
-          <fieldset className="system-color-rgb-fieldset" disabled={saving}>
-            <legend>RGB</legend>
-            {(['r', 'g', 'b'] as const).map((channel) => (
-              <label key={channel}>
-                <span>{channel === 'r' ? 'Red' : channel === 'g' ? 'Green' : 'Blue'}</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={255}
-                  step={1}
-                  value={rgbInput[channel]}
-                  aria-invalid={rgbError !== null}
-                  aria-describedby={rgbError === null ? undefined : 'system-color-rgb-error'}
-                  onChange={(event) => chooseRgb(channel, event.currentTarget.value)}
-                />
-              </label>
+          <fieldset className="system-color-swatches" disabled={saving}>
+            <legend>Color presets</legend>
+            {[
+              ['Forest', '#1F6B52'],
+              ['Ocean', '#1E3A8A'],
+              ['Berry', '#9D174D'],
+              ['Plum', '#6D28D9'],
+              ['Amber', '#B45309'],
+              ['Slate', '#475569'],
+            ].map(([label, value]) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={`${label} color`}
+                aria-pressed={pickerColor.toUpperCase() === value}
+                onClick={() => chooseNativeColor(value!)}
+                style={{ '--swatch-color': value } as React.CSSProperties}
+              >
+                <span aria-hidden="true" />
+                {label}
+              </button>
             ))}
           </fieldset>
-        </div>
+          <div className="system-color-editor">
+            <label className="system-color-native-field">
+              <span>Visual picker</span>
+              <input
+                ref={pickerRef}
+                type="color"
+                value={pickerColor}
+                disabled={saving}
+                onInput={(event) => chooseNativeColor(event.currentTarget.value)}
+                onChange={(event) => chooseNativeColor(event.currentTarget.value)}
+              />
+            </label>
+            {EyeDropper !== null ? (
+              <button
+                type="button"
+                className="system-color-secondary-action"
+                disabled={saving}
+                onClick={pickFromScreen}
+              >
+                Pick from screen
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="system-color-advanced-toggle"
+              aria-expanded={advancedOpen}
+              aria-controls="system-color-advanced-fields"
+              disabled={saving}
+              onClick={() => setAdvancedOpen((open) => !open)}
+            >
+              Advanced settings <span aria-hidden="true">{advancedOpen ? '−' : '+'}</span>
+            </button>
+            <div id="system-color-advanced-fields" hidden={!advancedOpen}>
+              {advancedOpen ? (
+                <div className="system-color-advanced-fields">
+                  <label className="system-color-hex-field">
+                    <span>HEX</span>
+                    <input
+                      type="text"
+                      value={hexInput}
+                      disabled={saving}
+                      aria-invalid={hexError !== null}
+                      aria-describedby={hexError === null ? undefined : 'system-color-hex-error'}
+                      onChange={(event) => chooseHex(event.currentTarget.value)}
+                      onBlur={commitHex}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Enter') return;
+                        event.preventDefault();
+                        commitHex();
+                      }}
+                    />
+                  </label>
+                  {hexError !== null ? (
+                    <p
+                      className="system-color-validation"
+                      id="system-color-hex-error"
+                      role="status"
+                    >
+                      {hexError}
+                    </p>
+                  ) : null}
+                  <fieldset className="system-color-rgb-fieldset" disabled={saving}>
+                    <legend>RGB</legend>
+                    {(['r', 'g', 'b'] as const).map((channel) => (
+                      <label key={channel}>
+                        <span>{channel === 'r' ? 'Red' : channel === 'g' ? 'Green' : 'Blue'}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={255}
+                          step={1}
+                          value={rgbInput[channel]}
+                          aria-invalid={rgbError !== null}
+                          aria-describedby={
+                            rgbError === null ? undefined : 'system-color-rgb-error'
+                          }
+                          onChange={(event) => chooseRgb(channel, event.currentTarget.value)}
+                        />
+                      </label>
+                    ))}
+                  </fieldset>
+                  {rgbError !== null ? (
+                    <p
+                      className="system-color-validation"
+                      id="system-color-rgb-error"
+                      role="status"
+                    >
+                      {rgbError}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {invalidDraft && !advancedOpen ? (
+              <p className="system-color-validation" role="status">
+                Open Advanced settings to correct the invalid color.
+              </p>
+            ) : null}
+          </div>
 
-        {hexError !== null ? (
-          <p className="system-color-validation" id="system-color-hex-error">
-            {hexError}
-          </p>
-        ) : null}
-        {rgbError !== null ? (
-          <p className="system-color-validation" id="system-color-rgb-error">
-            {rgbError}
-          </p>
-        ) : null}
-        {saveError !== null ? (
-          <p className="system-color-validation" role="alert" aria-live="polite">
-            {saveError}
-          </p>
-        ) : null}
+          {saveError !== null ? (
+            <p className="system-color-validation" role="alert" aria-live="polite">
+              {saveError}
+            </p>
+          ) : null}
 
-        <div className="system-color-dialog-actions">
-          <button type="button" disabled={saving || EyeDropper === null} onClick={pickFromScreen}>
-            Pick from screen
-          </button>
-          <button type="button" disabled={saving} onClick={resetToDefault}>
+          <button
+            type="button"
+            className="system-color-secondary-action system-color-reset-action"
+            disabled={saving}
+            onClick={resetToDefault}
+          >
             Reset to TUX default
           </button>
-          <span className="system-color-action-spacer" />
+        </div>
+        <div className="system-color-dialog-actions">
           <button type="button" disabled={saving} onClick={cancel}>
             Cancel
           </button>
@@ -308,7 +382,10 @@ export function SystemColorPickerDialog({
             type="button"
             className="system-color-save-action"
             disabled={saving || invalidDraft}
-            onClick={() => void onSave(draftAccentColor)}
+            onClick={() => {
+              screenRequest.current += 1;
+              void onSave(draftAccentColor);
+            }}
           >
             {saving ? 'Saving…' : 'Save'}
           </button>

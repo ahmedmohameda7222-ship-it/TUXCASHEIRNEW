@@ -299,3 +299,102 @@
 .bulk-stock-undo button {
   min-height: 44px;
 }
+
+/* Physical stock rows use the actual base unit and expose conversion before confirmation. */
+.bulk-stock-workspace .bulk-stock-grid {
+  gap: 8px;
+}
+.bulk-stock-workspace .bulk-stock-card {
+  padding: 12px;
+  gap: 8px;
+  align-items: center;
+}
+.bulk-stock-workspace .bulk-stock-card-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.bulk-stock-workspace .bulk-stock-card-main h2 {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.bulk-stock-workspace .bulk-stock-balance {
+  margin: 0;
+  font-size: 1.35rem;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+.bulk-stock-workspace .bulk-stock-balance small {
+  font-size: 0.875rem;
+}
+.bulk-stock-workspace .bulk-stock-card-actions {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bulk-stock-workspace .bulk-stock-card-actions button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  white-space: normal;
+  word-break: normal;
+}
+.bulk-stock-workspace .bulk-stock-dialog {
+  padding: 16px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+}
+.bulk-stock-dialog .bulk-stock-dialog-heading {
+  margin-block-end: 12px;
+  gap: 8px;
+  align-items: baseline;
+}
+.bulk-stock-dialog .bulk-stock-dialog-heading h2 {
+  font-size: 1.25rem;
+}
+.bulk-stock-dialog-subtitle {
+  margin: 4px 0 0;
+  color: var(--tux-text-secondary);
+  font-size: 0.875rem;
+  overflow-wrap: break-word;
+}
+.bulk-stock-workspace .bulk-stock-dialog .bulk-stock-quantity-field {
+  margin-block-end: 12px;
+  gap: 4px;
+}
+.bulk-stock-conversion {
+  display: grid;
+  gap: 4px;
+  margin-block: 0 12px;
+  padding: 10px;
+  border-inline-start: 2px solid var(--tux-accent);
+  background: var(--tux-surface-panel);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+.bulk-stock-conversion span {
+  color: var(--tux-text-secondary);
+}
+@media (max-width: 40rem) {
+  .bulk-stock-workspace .modal-backdrop {
+    align-items: end;
+    padding: 0;
+  }
+  .bulk-stock-workspace .bulk-stock-dialog {
+    width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top));
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0;
+  }
+  .bulk-stock-workspace .bulk-stock-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bulk-stock-workspace .bulk-stock-undo {
+    inset-block-end: calc(64px + env(safe-area-inset-bottom));
+  }
+}

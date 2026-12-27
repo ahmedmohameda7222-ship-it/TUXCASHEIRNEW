@@ -1,7 +1,7 @@
 .end-day-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--tux-z-dialog);
+  z-index: calc(var(--tux-z-toast) + 1);
   display: grid;
   place-items: center;
   padding: var(--tux-space-5);
@@ -220,9 +220,9 @@
 
   .end-day-flow {
     width: 100%;
-    height: 100vh;
+    height: 100dvh;
     max-height: none;
-    padding: var(--tux-space-5);
+    padding: calc(12px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
   }
 
   .end-day-choice-actions,
@@ -234,5 +234,136 @@
   .end-day-summary-totals,
   .end-day-reconciliation-line dl {
     grid-template-columns: 1fr;
+  }
+  .end-day-reconciliation-line dl > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+  }
+  .end-day-reconciliation-line dd {
+    text-align: end;
+    overflow-wrap: anywhere;
+  }
+  .end-day-flow :is(input, textarea, select) {
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 40rem) {
+  .end-day-heading {
+    margin-bottom: 12px;
+  }
+  .end-day-summary {
+    gap: 12px;
+  }
+  .end-day-summary h4 {
+    margin: 8px 0;
+  }
+  .end-day-summary .end-day-muted {
+    margin: 8px 0;
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+  .end-day-summary [aria-labelledby='end-day-orders-summary'] .end-day-summary-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .end-day-summary [aria-labelledby='end-day-orders-summary'] .end-day-summary-totals > div {
+    padding: 8px;
+    border: 0;
+    border-bottom: 1px solid var(--tux-border-subtle);
+  }
+  .end-day-summary [aria-labelledby='end-day-orders-summary'] .end-day-summary-totals span {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .end-day-reconciliation-line {
+    border-radius: var(--tux-radius-sm);
+    padding: 12px;
+  }
+}
+
+/* Keep the financial summary groups together; full figures reflow rather than breaking digits. */
+.end-day-flow .end-day-heading {
+  margin-block-end: 12px;
+}
+.end-day-flow .end-day-summary {
+  gap: 12px;
+}
+.end-day-summary h4 {
+  margin: 8px 0;
+}
+.end-day-flow .end-day-summary .end-day-muted {
+  margin: 4px 0;
+  line-height: 1.4;
+}
+.end-day-flow .end-day-summary-totals {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 4px;
+}
+.end-day-flow .end-day-summary [aria-labelledby='end-day-orders-summary'] .end-day-summary-totals {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr));
+}
+.end-day-flow .end-day-summary-totals > div {
+  padding: 8px;
+  border: 0;
+  border-bottom: 1px solid var(--tux-border-subtle);
+  background: transparent;
+}
+.end-day-flow .end-day-summary-totals span {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.end-day-flow .end-day-reconciliation-line {
+  border-radius: var(--tux-radius-sm);
+  padding: 12px;
+}
+.end-day-flow .end-day-reconciliation-line header {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.end-day-flow .end-day-reconciliation-line dl {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 6px;
+  margin-block-start: 8px;
+}
+.end-day-flow .end-day-reconciliation-line dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.end-day-flow .end-day-reconciliation-line dd {
+  min-width: min-content;
+  margin-inline-start: auto;
+  text-align: end;
+  overflow-wrap: normal;
+  word-break: normal;
+  font-variant-numeric: tabular-nums;
+}
+.end-day-flow .end-day-reconciliation-line label {
+  margin-block-start: 8px;
+  gap: 4px;
+}
+.end-day-flow .end-day-reconciliation-line select {
+  max-width: 100%;
+  min-height: 44px;
+}
+@media (max-width: 40rem) {
+  .end-day-flow
+    .end-day-summary
+    [aria-labelledby='end-day-orders-summary']
+    .end-day-summary-totals {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr));
+  }
+  .end-day-flow .end-day-reconciliation-line dl {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

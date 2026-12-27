@@ -5,10 +5,11 @@ import {
   type ManualExpenseRecord,
   type MoneyMinor,
 } from '@tux/domain';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useState, type FormEvent } from 'react';
 import { MoneyInput } from './MoneyInput';
 import { formatMoneyMinor } from './ordersView';
 import type { OperationsExpensesClient } from './sessionClient';
+import type { MenuLayoutExitController } from './unsavedChangesGuard';
 
 interface ExpenseFormValues {
   readonly description: string;
@@ -66,7 +67,7 @@ function ExpenseFields({
         onCommit={(amountMinor) => onChange({ ...values, amountMinor })}
       />
       <fieldset className="expense-paid-from" disabled={disabled}>
-        <legend>Paid From</legend>
+        <legend>Payment source</legend>
         <div className="expense-paid-options">
           <button
             type="button"
@@ -302,8 +303,15 @@ function DeliveryFailedRow({
   );
 }
 
-export function ExpensesWorkspace({ client }: { readonly client: OperationsExpensesClient }) {
+export function ExpensesWorkspace({
+  client,
+  onExitControllerChange,
+}: {
+  readonly client: OperationsExpensesClient;
+  readonly onExitControllerChange?: (controller: MenuLayoutExitController) => void;
+}) {
   const [expenses, setExpenses] = useState<readonly ExpenseLedgerRecord[]>([]);
+  const [ledgerState, setLedgerState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [totalExpensesMinor, setTotalExpensesMinor] = useState<MoneyMinor>(ZERO_MONEY);
   const [form, setForm] = useState<ExpenseFormValues>(EMPTY_FORM);
   const [noteExpanded, setNoteExpanded] = useState(false);
@@ -314,13 +322,42 @@ export function ExpensesWorkspace({ client }: { readonly client: OperationsExpen
   const [error, setError] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const dirty = Boolean(
+    form.description.trim() ||
+    form.amountMinor !== ZERO_MONEY ||
+    form.note.trim() ||
+    form.paidFrom !== 'CASH' ||
+    editTarget,
+  );
+  useLayoutEffect(() => {
+    if (!onExitControllerChange) return;
+    onExitControllerChange({
+      state: { lifecycle: busy ? 'SAVING' : 'EDITING', dirty },
+      discard: () => {
+        if (!busy) {
+          setForm(EMPTY_FORM);
+          setNoteExpanded(false);
+          setEditTarget(null);
+          setDeleteTarget(null);
+          setError(null);
+        }
+      },
+    });
+    return () =>
+      onExitControllerChange({
+        state: { lifecycle: 'CLOSED', dirty: false },
+        discard: () => undefined,
+      });
+  }, [busy, dirty, onExitControllerChange]);
 
   async function refresh(): Promise<void> {
     const result = await client.loadLedger();
     if (!result.ok) {
+      setLedgerState('unavailable');
       setError(result.error.message);
       return;
     }
+    setLedgerState('ready');
     setExpenses(result.value.expenses);
     setTotalExpensesMinor(result.value.totalExpensesMinor);
     setError(null);
@@ -361,18 +398,24 @@ export function ExpensesWorkspace({ client }: { readonly client: OperationsExpen
         <div>
           <p className="eyebrow">Current Business Day</p>
           <h1>Expenses</h1>
-          <p>Shift expenses and locked operational exceptions.</p>
         </div>
         <div className="expenses-total" aria-label="Total Expenses">
-          <span>Total Expenses</span>
-          <strong>{formatMoneyMinor(totalExpensesMinor)}</strong>
+          <span>Business day total</span>
+          <strong>
+            {ledgerState === 'ready'
+              ? formatMoneyMinor(totalExpensesMinor)
+              : ledgerState === 'loading'
+                ? 'Loading…'
+                : 'Unavailable'}
+          </strong>
         </div>
       </header>
 
-      <form className="expense-add-card" onSubmit={(event) => void addExpense(event)}>
-        <div className="expense-add-heading">
-          <h2>Add Expense</h2>
-        </div>
+      <form
+        className="expense-add-card"
+        aria-label="Record expense"
+        onSubmit={(event) => void addExpense(event)}
+      >
         <ExpenseFields
           prefix="add-expense"
           values={form}
@@ -404,11 +447,23 @@ export function ExpensesWorkspace({ client }: { readonly client: OperationsExpen
       <section className="expense-ledger" aria-labelledby="expense-ledger-title">
         <div className="expense-ledger-heading">
           <h2 id="expense-ledger-title">Current ledger</h2>
-          <span>{expenses.length} entries · Newest first</span>
+          <span>
+            {ledgerState === 'ready'
+              ? expenses.length + ' entries · Newest first'
+              : ledgerState === 'loading'
+                ? 'Loading…'
+                : 'Last saved entries'}
+          </span>
         </div>
         {expenses.length === 0 ? (
           <div className="expense-empty">
-            <strong>No expenses this business day</strong>
+            <strong>
+              {ledgerState === 'ready'
+                ? 'No expenses this business day'
+                : ledgerState === 'loading'
+                  ? 'Loading local ledger…'
+                  : 'Local ledger unavailable'}
+            </strong>
           </div>
         ) : (
           <>

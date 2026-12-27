@@ -320,8 +320,8 @@ export function EndDayFlow({
               <p className="eyebrow">Final Closing Summary</p>
               <h3>Review before closing</h3>
               <p className="end-day-muted">
-                Variance is allowed, but every non-zero difference needs a reason. Closing writes
-                the Business Day locally and does not depend on cloud or printing.
+                A reason is required for every difference. Closing records the day locally; no cloud
+                connection or printing is needed.
               </p>
             </div>
 
@@ -358,7 +358,7 @@ export function EndDayFlow({
                         <dd>{formatMoneyMinor(line.expectedMinor)}</dd>
                       </div>
                       <div>
-                        <dt>{line.paymentMethod.logicType === 'CASH' ? 'Counted' : 'Actual'}</dt>
+                        <dt>Counted</dt>
                         <dd>{formatMoneyMinor(line.actualMinor)}</dd>
                       </div>
                       <div>

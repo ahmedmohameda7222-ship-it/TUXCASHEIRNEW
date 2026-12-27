@@ -144,6 +144,7 @@ export function ProfitDistribution({
         }}
         title="Record profit distribution"
         variant="sheet"
+        mobilePresentation="fullscreen"
         footer={
           <>
             <button className="admin-secondary-button" onClick={onClose}>

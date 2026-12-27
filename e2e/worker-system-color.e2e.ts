@@ -261,11 +261,14 @@ async function openSystemColorDialog(page: Page, workerName: string): Promise<Lo
 async function assertBindingDialog(page: Page, dialog: Locator): Promise<void> {
   await expect(dialog.getByText('Current color', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Visual picker', { exact: true })).toBeVisible();
-  await expect(dialog.getByText('HEX', { exact: true })).toBeVisible();
-  await expect(dialog.getByText('RGB', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Advanced settings' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await expect(dialog.getByLabel('HEX')).toHaveCount(0);
   await expect(dialog.locator("input[type='color']")).toHaveCount(1);
-  await expect(dialog.locator("input[type='text']")).toHaveCount(1);
-  await expect(dialog.locator("input[type='number']")).toHaveCount(3);
+  await expect(dialog.locator("input[type='text']")).toHaveCount(0);
+  await expect(dialog.locator("input[type='number']")).toHaveCount(0);
   await expect(dialog.locator("input[type='checkbox']")).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Pick from screen', exact: true })).toHaveCount(
     1,
@@ -273,7 +276,7 @@ async function assertBindingDialog(page: Page, dialog: Locator): Promise<void> {
   await expect(
     dialog.getByRole('button', { name: 'Reset to TUX default', exact: true }),
   ).toBeVisible();
-  await expect(dialog.locator("input[type='color']")).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Forest color', exact: true })).toBeFocused();
 
   const viewport = page.viewportSize();
   const box = await dialog.boundingBox();
@@ -299,7 +302,7 @@ async function assertBindingDialog(page: Page, dialog: Locator): Promise<void> {
   await page.keyboard.press('Shift+Tab');
   await expect(save).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(dialog.locator("input[type='color']")).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Forest color', exact: true })).toBeFocused();
 }
 
 async function switchWorker(

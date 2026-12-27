@@ -69,9 +69,13 @@ function sameSpecial(a: AdminSpecialHoursConfiguration, b: AdminSpecialHoursConf
   );
 }
 const weeklyLabel = (row: AdminWeeklyHoursConfiguration) =>
-  row.active ? `${row.opensLocal.slice(0, 5)}–${row.closesLocal.slice(0, 5)}` : 'Inactive';
+  row.active
+    ? `${row.opensLocal.slice(0, 5)}–${row.closesLocal.slice(0, 5)}${row.closesLocal < row.opensLocal ? ' (next day)' : ''}`
+    : 'Inactive';
 const specialLabel = (row: AdminSpecialHoursConfiguration) =>
-  row.closed ? 'Closed' : `${row.opensLocal?.slice(0, 5)}–${row.closesLocal?.slice(0, 5)}`;
+  row.closed
+    ? 'Closed'
+    : `${row.opensLocal?.slice(0, 5)}–${row.closesLocal?.slice(0, 5)}${row.opensLocal && row.closesLocal && row.closesLocal < row.opensLocal ? ' (next day)' : ''}`;
 
 export function RestaurantControl({
   shopId,
@@ -377,6 +381,11 @@ export function RestaurantControl({
         <>
           <section className="tux-restaurant-section">
             <h3>Availability</h3>
+            <p className="tux-home-status">
+              These controls override configured hours. Temporarily closing the shop stops new
+              orders; pausing online orders affects online ordering only. Existing orders remain in
+              Operations.
+            </p>
             <label className="tux-restaurant-switch">
               <span>Temporarily close shop</span>
               <input

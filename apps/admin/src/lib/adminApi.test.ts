@@ -42,3 +42,17 @@ describe('adminFetch error contracts', () => {
     });
   });
 });
+
+describe('Admin online-only writes', () => {
+  it('does not send an offline mutation or queue it', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    const send = vi.fn(
+      async () => new Response('{"ok":true}', { headers: { 'content-type': 'application/json' } }),
+    );
+    vi.stubGlobal('fetch', send);
+    await expect(
+      adminFetch('/api/admin/finance', { method: 'POST', body: '{}' }, 'csrf'),
+    ).rejects.toThrow(/connection|offline/i);
+    expect(send).not.toHaveBeenCalled();
+  });
+});

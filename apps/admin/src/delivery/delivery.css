@@ -126,7 +126,7 @@ button.tux-delivery-zone-row:focus-visible {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
-  margin-inline: -16px;
+  margin-inline: calc(-1 * var(--admin-mobile-gutter, 16px));
   margin-bottom: -16px;
   padding: 16px;
   background: var(--tux-surface-panel);

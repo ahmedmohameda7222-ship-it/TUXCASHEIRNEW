@@ -4,7 +4,7 @@ import {
   convertInventoryMicros,
   type InventoryMovementId,
 } from '@tux/domain';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { OperationsBulkStockClient } from './sessionClient';
 
 interface UndoNotice {
@@ -32,6 +32,14 @@ function AddStockDialog({
   readonly onAdd: (units: number) => Promise<void>;
 }) {
   const [unitsText, setUnitsText] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    inputRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
   const options = item.unitOptions ?? inventoryUnitOptions(item.unitLabel);
   const [selectedUnit, setSelectedUnit] = useState(item.unitLabel);
   const factor = options.find((unit) => unit.label === selectedUnit)?.baseMicrosPerUnit;
@@ -57,13 +65,34 @@ function AddStockDialog({
         className="bulk-stock-dialog"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="bulk-stock-add-title"
+        aria-label={'Add Stock — ' + item.name}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !busy) {
+            event.preventDefault();
+            onClose();
+          }
+          if (event.key !== 'Tab') return;
+          const controls = [
+            ...event.currentTarget.querySelectorAll<HTMLElement>(
+              'button:not(:disabled), input:not(:disabled), select:not(:disabled)',
+            ),
+          ];
+          const first = controls[0],
+            last = controls.at(-1);
+          if (event.shiftKey && document.activeElement === first && last) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last && first) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
         onSubmit={(event) => void submit(event)}
       >
         <header className="bulk-stock-dialog-heading">
           <div>
-            <p className="eyebrow">Physical stock received</p>
-            <h2 id="bulk-stock-add-title">Add Stock — {item.name}</h2>
+            <h2 id="bulk-stock-add-title">Add Stock</h2>
+            <p className="bulk-stock-dialog-subtitle">{item.name}</p>
           </div>
           <button type="button" className="quiet-action" disabled={busy} onClick={onClose}>
             Cancel
@@ -76,18 +105,13 @@ function AddStockDialog({
             type="text"
             inputMode="decimal"
             autoComplete="off"
-            autoFocus
+            ref={inputRef}
+            aria-describedby="bulk-stock-conversion"
             value={unitsText}
             placeholder="Quantity"
             disabled={busy}
             onChange={(event) => setUnitsText(event.target.value)}
           />
-          <span>
-            {valid
-              ? `${units} ${unitText(item)} will be added.`
-              : `Must convert to whole ${unitText(item)}.`}{' '}
-            This does not create a Purchase or Expense.
-          </span>
         </label>
         <label className="bulk-stock-quantity-field">
           Unit
@@ -104,6 +128,16 @@ function AddStockDialog({
             ))}
           </select>
         </label>
+        <div className="bulk-stock-conversion" id="bulk-stock-conversion" role="status">
+          <strong>
+            {valid
+              ? units + ' ' + unitText(item) + ' will be added.'
+              : unitsText.trim()
+                ? 'Must convert to whole ' + unitText(item) + '.'
+                : 'Enter a quantity to preview the conversion.'}
+          </strong>
+          <span>This does not create a Purchase or Expense.</span>
+        </div>
         {error === null ? null : (
           <p className="form-error" role="alert">
             {error}
@@ -166,7 +200,7 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
       setError(result.error.message);
       return;
     }
-    showUndo(result.value, `${item.name}: finished 1`);
+    showUndo(result.value, `${item.name}: finished 1 ${unitText(item)}`);
     await load();
   }
 
@@ -213,7 +247,7 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
         <div>
           <p className="eyebrow">Physical whole-unit ledger</p>
           <h1 id="bulk-stock-title">Bulk Stock</h1>
-          <p>Record only when a whole unit finishes or new physical stock arrives.</p>
+          <p>Track whole units received or finished.</p>
         </div>
       </header>
 
@@ -236,8 +270,10 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
             <article className="bulk-stock-card" key={item.id}>
               <div className="bulk-stock-card-main">
                 <h2>{item.name}</h2>
-                <span>Current Stock</span>
-                <strong className="bulk-stock-balance">
+                <strong
+                  className="bulk-stock-balance"
+                  aria-label={'Current stock: ' + item.currentWholeUnits + ' ' + unitText(item)}
+                >
                   {item.currentWholeUnits} <small>{unitText(item)}</small>
                 </strong>
               </div>
@@ -248,7 +284,7 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
                   disabled={busyItemId !== null}
                   onClick={() => void finishOne(item)}
                 >
-                  {busyItemId === item.id ? 'Saving…' : 'Finished 1'}
+                  {busyItemId === item.id ? 'Saving…' : `Finished 1 ${unitText(item)}`}
                 </button>
                 <button
                   type="button"

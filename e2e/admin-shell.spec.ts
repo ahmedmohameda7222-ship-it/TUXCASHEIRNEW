@@ -1,3 +1,4 @@
+import { captureAdminSequence } from './adminViewportSequence';
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_CORE_VIEWPORTS } from './adminViewports';
 
@@ -369,4 +370,155 @@ test('owner requested shell: logo stays above the collapse control, role badge a
   });
   expect(parseFloat(radii[0]!)).toBeGreaterThan(0);
   expect(parseFloat(radii[1]!)).toBe(0);
+});
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockSession(page);
+  await page.goto('/more');
+  await expect(page.getByRole('heading', { name: 'More', exact: true })).toBeVisible();
+  await captureAdminSequence(page, info, 'more');
+});
+
+test('mobile shell is flat with one work bar, role-safe account navigation and honest offline state', async ({
+  page,
+  context,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockSession(page);
+  await page.goto('/more');
+  await expect(page.getByRole('heading', { name: 'More', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
+  await page.getByRole('link', { name: 'Purchasing', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Purchasing', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'User menu' })).toBeHidden();
+  const nav = await page.locator('[data-admin-mobile-nav]').boundingBox();
+  expect(nav?.x).toBe(0);
+  expect(nav?.width).toBe(390);
+  expect(nav?.y).toBeGreaterThanOrEqual(780);
+  await context.setOffline(true);
+  await expect(page.getByText('Offline · read-only', { exact: true })).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath('mobile-offline-banner.png'),
+    animations: 'disabled',
+  });
+  await context.setOffline(false);
+  await expect(page.getByText('Offline · read-only', { exact: true })).toHaveCount(0);
+  await page.locator('[data-admin-mobile-nav]').getByRole('link', { name: 'More' }).click();
+  await page.getByRole('button', { name: 'User menu' }).click();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+});
+
+// Customer acceptance: stable parent navigation and a true compact bottom sheet.
+test('secondary mobile pages return to More and filters use a bottom anchored accessible sheet', async ({
+  page,
+  context,
+}, info) => {
+  const { blockExternal, setupAdmin } = await import('./ui-redesign-visual-fixtures');
+  await blockExternal(context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setupAdmin(page, info.project.use.baseURL as string);
+  const back = page.getByRole('link', { name: 'Back to More' });
+  await expect(back).toBeVisible();
+  expect((await back.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  await expect(page.getByRole('heading', { name: 'Purchasing', exact: true })).toHaveCount(1);
+  const filter = page.getByRole('button', { name: 'Filters', exact: true });
+  await filter.click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet).toBeVisible();
+  const box = await sheet.boundingBox();
+  expect(box!.y + box!.height).toBeGreaterThanOrEqual(842);
+  expect(box!.width).toBeGreaterThanOrEqual(364);
+  await page.screenshot({ path: info.outputPath('refined-purchasing-bottom-sheet-390.png') });
+  await sheet.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(filter).toBeFocused();
+  await page.screenshot({ path: info.outputPath('refined-purchasing-header-390.png') });
+  await back.click();
+  await expect(page).toHaveURL(/\/more$/);
+  await expect(page.getByRole('heading', { name: 'More', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Purchasing', exact: true }).click();
+  await expect(back).toBeVisible();
+  for (const width of [320, 360, 375, 390, 430, 768, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: width < 431 ? 700 : 960 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(width);
+    if (width < 768) await expect(back).toBeVisible();
+    else await expect(back).toBeHidden();
+    await page.screenshot({ path: info.outputPath(`refinement-admin-shell-${width}.png`) });
+  }
+});
+
+test('mobile detail Back restores parent scroll position and current purchase search', async ({
+  page,
+  context,
+}, info) => {
+  const { blockExternal, setupAdmin } = await import('./ui-redesign-visual-fixtures');
+  await blockExternal(context);
+  await page.setViewportSize({ width: 390, height: 640 });
+  await setupAdmin(page, info.project.use.baseURL as string);
+  const search = page.getByRole('searchbox', { name: 'Search purchases' });
+  await search.fill('Prime Foods');
+  const last = page.locator('.direct-purchase-row').last();
+  await last.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const prior = await page.evaluate(() => window.scrollY);
+  expect(prior).toBeGreaterThan(80);
+  await last.click();
+  const back = page.getByRole('link', { name: /Back to purchases/i });
+  await expect(back).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(1);
+  await back.click();
+  await expect(search).toHaveValue('Prime Foods');
+  await expect
+    .poll(() => page.evaluate((y) => Math.abs(window.scrollY - y), prior))
+    .toBeLessThanOrEqual(4);
+});
+
+test('enlarged Admin text reflows five stable tab destinations without clipping labels', async ({
+  page,
+}, info) => {
+  await mockSession(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/more');
+  const nav = page.locator('[data-admin-mobile-nav]');
+  await expect(nav).toBeVisible();
+  await page.evaluate(() => (document.documentElement.style.fontSize = '32px'));
+  const metrics = await nav.evaluate((el) =>
+    Array.from(el.querySelectorAll('a')).map((a) => {
+      const box = a.getBoundingClientRect();
+      const label = a.querySelector('span')!;
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return {
+        name: label.textContent,
+        size: parseFloat(getComputedStyle(label).fontSize),
+        inside: Array.from(range.getClientRects()).every(
+          (r) =>
+            r.x >= box.x - 1 &&
+            r.right <= box.right + 1 &&
+            r.y >= box.y - 1 &&
+            r.bottom <= box.bottom + 1,
+        ),
+      };
+    }),
+  );
+  await page.screenshot({ path: info.outputPath('admin-mobile-tabs-200-percent-320.png') });
+  expect(metrics).toHaveLength(5);
+  expect(
+    metrics.every((m) => m.size >= 22 && m.inside),
+    JSON.stringify(metrics),
+  ).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  const last = page.locator('.admin-more-card').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  expect(
+    await last.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    }),
+  ).toBe(true);
 });

@@ -5,6 +5,7 @@ import {
   convertBaseToInventoryMicros,
 } from '@tux/domain';
 import { X, Plus } from 'lucide-react';
+import { formatEgp } from '../finance/money';
 import { estimateRecipeCostMinor } from './catalogRecipeCost';
 import {
   formatQuantityMicrosForInput,
@@ -186,11 +187,12 @@ export function ProductInventoryUsage({
       {estimate !== null ? (
         <p className="admin-catalog-cost-estimate">
           <span>Estimated ingredient cost</span>
-          <strong>
-            {new Intl.NumberFormat('en-EG', { style: 'currency', currency: 'EGP' }).format(
-              estimate / 100,
-            )}
-          </strong>
+          <strong>{formatEgp(estimate)} / product</strong>
+        </p>
+      ) : linked.length ? (
+        <p className="admin-catalog-cost-estimate">
+          <span>Estimated ingredient cost</span>
+          <strong>Unavailable</strong>
         </p>
       ) : null}
       {!readOnly &&

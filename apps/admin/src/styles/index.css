@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import '../../../../packages/ui/src/tokens.css';
+@import '../../../../packages/ui/src/workspace-typography.css';
 
 /* Admin-specific semantic contrast: the cashier and public Menu keep their approved palettes. */
 :root:not([data-theme='dark']),
@@ -174,6 +175,7 @@ select {
 
 .admin-shell {
   --admin-topbar-height: calc(64px + env(safe-area-inset-top));
+  --admin-mobile-gutter: 16px;
   min-height: 100vh;
   background: var(--tux-surface-canvas);
 }
@@ -328,7 +330,7 @@ select {
 }
 .admin-page h1 {
   margin: 0;
-  font-size: clamp(28px, 2.6vw, 34px);
+  font-size: var(--tux-workspace-page-title);
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: -0.04em;
@@ -666,5 +668,185 @@ select {
     display: block;
     position: static;
     height: auto;
+  }
+}
+
+/* Small-screen console: one task bar, flat navigation, account access on Home/More.
+   Desktop sidebar, top account bar and dock retain their original arrangement. */
+.admin-offline-notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: var(--tux-surface-subtle);
+  border: 1px solid var(--tux-border-strong);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.admin-offline-notice svg {
+  flex: none;
+  margin-top: 2px;
+}
+.admin-offline-notice span {
+  display: grid;
+  gap: 4px;
+}
+.admin-offline-notice small {
+  color: var(--tux-text-secondary);
+  font-size: 13px;
+}
+.admin-more-card {
+  justify-content: flex-start;
+  min-height: 52px;
+}
+.admin-more-card strong {
+  flex: 1;
+  min-width: 0;
+}
+.admin-more-card__chevron {
+  color: var(--tux-text-secondary);
+  flex: none;
+}
+@media (max-width: 767px) {
+  html {
+    scroll-padding-bottom: calc(
+      max(
+        76px + env(safe-area-inset-bottom),
+        var(--admin-mobile-nav-occupied, 60px + env(safe-area-inset-bottom)) + 16px
+      )
+    );
+  }
+  .admin-shell {
+    --admin-topbar-height: calc(52px + env(safe-area-inset-top));
+  }
+  .admin-shell[data-mobile-brand='false'] .admin-topbar,
+  .admin-shell:has(.home-restaurant[data-detail-active='true']) .admin-topbar {
+    display: none;
+  }
+  .admin-shell[data-mobile-brand='false'] .admin-shell__content,
+  .admin-shell:has(.home-restaurant[data-detail-active='true']) .admin-shell__content {
+    padding-top: env(safe-area-inset-top);
+    min-height: 100dvh;
+  }
+  .admin-shell__content {
+    padding-inline: var(--admin-mobile-gutter);
+    padding-top: 12px;
+    padding-bottom: calc(
+      max(
+        76px + env(safe-area-inset-bottom),
+        var(--admin-mobile-nav-occupied, 60px + env(safe-area-inset-bottom)) + 16px
+      )
+    );
+  }
+  .admin-shell[data-mobile-brand='false'] .admin-page__header {
+    min-height: 52px;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .admin-shell[data-mobile-brand='false'] .admin-page__header > div:first-child {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .admin-shell[data-mobile-brand='false'] .admin-page h1 {
+    font-size: var(--tux-workspace-page-title);
+    line-height: var(--tux-workspace-title-line);
+  }
+  .admin-shell[data-mobile-brand='false'] .admin-page__primary-action {
+    align-self: center;
+  }
+  .admin-shell[data-mobile-brand='false'] .admin-page__primary-action > button {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+  .admin-mobile-tabs {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    min-height: calc(60px + env(safe-area-inset-bottom));
+    border: 0;
+    border-top: 1px solid var(--tux-border-subtle);
+    border-radius: 0;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    gap: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.125rem), 1fr));
+    background: var(--tux-surface-panel);
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .admin-mobile-tabs__item {
+    border-radius: 10px;
+    font-size: var(--tux-font-size-xs);
+  }
+  .admin-more-page .admin-page__header {
+    margin-bottom: 12px;
+  }
+  .admin-more-grid {
+    gap: 0;
+    border: 1px solid var(--tux-border-subtle);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .admin-more-card {
+    border: 0;
+    border-radius: 0;
+    padding: 12px 14px;
+  }
+  .admin-more-card + .admin-more-card {
+    border-top: 1px solid var(--tux-border-subtle);
+  }
+  .admin-more-group {
+    gap: 8px;
+  }
+}
+@media (max-width: 359px) {
+  .admin-shell {
+    --admin-mobile-gutter: 12px;
+  }
+}
+
+/* Shared page heading: one title and an explicit parent action on compact routes. */
+.admin-page__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.admin-page__title-row h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-page__mobile-back {
+  display: none;
+}
+@media (max-width: 767px) {
+  .admin-page__mobile-back {
+    display: inline-flex;
+    flex: 0 0 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--tux-radius-md);
+    color: var(--tux-text-primary);
+  }
+  .admin-page__mobile-back:hover {
+    background: var(--tux-surface-selected);
+  }
+  .admin-shell .admin-page__header {
+    min-height: 52px;
+  }
+  .admin-mobile-tabs__item {
+    min-inline-size: 0;
+    line-height: 1.15;
+  }
+  .admin-mobile-tabs__item span {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
 }

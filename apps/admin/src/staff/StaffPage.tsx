@@ -387,6 +387,7 @@ export function StaffPage() {
       <AdminDialog
         open={createOpen}
         variant="sheet"
+        mobilePresentation="fullscreen"
         title={pendingId ? 'Complete employee setup' : 'Add Employee'}
         onOpenChange={(open) => {
           if (!open && !busy) {

@@ -346,8 +346,10 @@ test('Owners list visible, only own profile changes PIN, employees not repeated'
   page,
 }) => {
   const f = await mock(page);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('/staff/owners');
+  await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByText('Ahmed (You)', { exact: true })).toBeVisible();
   await expect(page.getByText('Karim', { exact: true })).toBeVisible();
   if (process.env['STAFF_SCREENSHOTS'])
@@ -355,6 +357,12 @@ test('Owners list visible, only own profile changes PIN, employees not repeated'
   // The approved profile moved from Staff into the single top-right account menu.
   await expect(page.getByRole('button', { name: 'My profile' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Reset employee PIN' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'User menu' })).toBeHidden();
+  await page
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('link', { name: 'More', exact: true })
+    .click();
+  await expect(page.getByRole('heading', { name: 'More', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'User menu' }).click();
   await expect(page.getByRole('button', { name: 'My profile' })).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
@@ -403,4 +411,37 @@ test('no finance account means no payment action', async ({ page }) => {
   await page.goto(`/staff/${employeeId}?section=pay`);
   await expect(page.getByText('No active payment account.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Record payment' })).toHaveCount(0);
+});
+
+test('mobile long employee form uses full visible viewport and keeps dismiss and form actions reachable', async ({
+  page,
+}, info) => {
+  await mock(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/staff');
+  const open = page.getByRole('button', { name: 'Add Employee', exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'Add Employee' });
+  await expect(dialog).toBeVisible();
+  let box = await dialog.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(389);
+  expect(box!.height).toBeGreaterThanOrEqual(843);
+  await page.screenshot({ path: info.outputPath('employee-full-screen-390.png') });
+  await page.setViewportSize({ width: 390, height: 440 }); // keyboard-height browser proxy only
+  await dialog.getByLabel('Pay day of month').focus();
+  await dialog.getByLabel('Pay day of month').scrollIntoViewIfNeeded();
+  await expect(dialog.getByLabel('Pay day of month')).toBeInViewport();
+  await expect(dialog.getByRole('button', { name: 'Close dialog' })).toBeInViewport();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).scrollIntoViewIfNeeded();
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport();
+  await page.screenshot({ path: info.outputPath('employee-full-screen-keyboard-height-390.png') });
+  await dialog.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open.click();
+  box = await dialog.boundingBox();
+  expect(box!.width).toBeLessThanOrEqual(560);
+  expect(box!.x).toBeGreaterThan(250);
+  await page.screenshot({ path: info.outputPath('employee-centered-desktop-1280.png') });
 });

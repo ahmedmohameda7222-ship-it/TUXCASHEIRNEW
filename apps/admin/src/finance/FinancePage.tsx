@@ -1,7 +1,14 @@
 import type { FinanceAccountType } from '@tux/admin-contracts';
 import { useState } from 'react';
-import { useLocation, useSearch } from 'wouter';
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, Landmark, Wallet } from 'lucide-react';
+import { Link, useLocation, useSearch } from 'wouter';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  ChevronRight,
+  Landmark,
+  TriangleAlert,
+  Wallet,
+} from 'lucide-react';
 import {
   EmptyState,
   ErrorState,
@@ -123,7 +130,10 @@ export function FinancePage() {
               </button>
             ) : null}
             {canAdjust ? (
-              <button className="admin-secondary-button" onClick={() => setMovement(true)}>
+              <button
+                className="admin-secondary-button tux-finance-move-desktop"
+                onClick={() => setMovement(true)}
+              >
                 Move money
               </button>
             ) : null}
@@ -160,18 +170,98 @@ export function FinancePage() {
               ) : null}
               {workspace ? (
                 <>
+                  {unresolved && unresolved.paymentCount + unresolved.refundCount > 0 ? (
+                    <section
+                      className="tux-finance-attribution"
+                      role="status"
+                      aria-label="Unresolved account attribution"
+                    >
+                      <h2>
+                        <TriangleAlert size={20} aria-hidden="true" /> Unresolved account
+                        attribution
+                      </h2>
+                      <dl>
+                        {[
+                          {
+                            count: unresolved.paymentCount,
+                            label: 'payment',
+                            value: unresolved.paymentMinor,
+                          },
+                          {
+                            count: unresolved.refundCount,
+                            label: 'refund',
+                            value: unresolved.refundMinor,
+                          },
+                        ].map((fact) => (
+                          <div key={fact.label}>
+                            <dt>
+                              {fact.count.toLocaleString('en-EG')} {fact.label}
+                              {fact.count === 1 ? '' : 's'}
+                            </dt>
+                            <dd>
+                              {fact.value === null ? 'Amount unavailable' : formatEgp(fact.value)}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <p>
+                        Account effects are not verified for these recorded transactions. Check the
+                        original records before relying on balances.
+                      </p>
+                      {principal.permissions.includes('orders.view') ? (
+                        <Link className="admin-secondary-button" href="/orders?period=all">
+                          Review records
+                        </Link>
+                      ) : null}
+                    </section>
+                  ) : null}
                   <section className="tux-finance-balance">
-                    <span>Available money</span>
-                    <strong>{available === null ? 'Unavailable' : formatEgp(available)}</strong>
+                    <span>
+                      {unresolved && unresolved.paymentCount + unresolved.refundCount > 0
+                        ? 'Recorded available money'
+                        : 'Available money'}
+                    </span>
+                    <strong
+                      data-wide-money={
+                        available !== null && formatEgp(available).length > 18 ? 'true' : undefined
+                      }
+                    >
+                      {available === null ? 'Unavailable' : formatEgp(available)}
+                    </strong>
+                    {finance.workspaceQuery.isError ? (
+                      <small>Showing last recorded balances. Refresh failed.</small>
+                    ) : null}
+                    {unresolved === undefined ? (
+                      <small>Account attribution status unavailable.</small>
+                    ) : null}
                     {position && position.pendingSettlementMinor !== 0 ? (
                       <small>
                         {formatEgp(position.pendingSettlementMinor)} pending settlement, not
                         available
                       </small>
                     ) : null}
+                    {canAdjust ? (
+                      <button
+                        className="admin-secondary-button tux-finance-move-mobile"
+                        onClick={() => setMovement(true)}
+                      >
+                        Move money
+                      </button>
+                    ) : null}
                   </section>
+                  {workspace.unmappedPaymentMethodCount > 0 ? (
+                    <p className="tux-finance-attention">
+                      {workspace.unmappedPaymentMethodCount} payment method(s) need an account link.
+                    </p>
+                  ) : null}
                   <section className="tux-finance-flow" aria-label="Financial accounts">
                     <h2>Accounts</h2>
+                    {unresolved && unresolved.paymentCount + unresolved.refundCount > 0 ? (
+                      <p className="tux-finance-recorded-note">
+                        Recorded account balances. Unresolved transaction amounts are shown
+                        separately above.
+                      </p>
+                    ) : null}
                     {accounts.length === 0 ? (
                       <EmptyState
                         title="No accounts yet"
@@ -212,28 +302,6 @@ export function FinancePage() {
                       </div>
                     )}
                   </section>
-                  {workspace.unmappedPaymentMethodCount > 0 ? (
-                    <p className="tux-finance-attention">
-                      {workspace.unmappedPaymentMethodCount} payment method(s) need an account link.
-                    </p>
-                  ) : null}
-                  {unresolved && unresolved.paymentCount + unresolved.refundCount > 0 ? (
-                    <div className="tux-finance-attention" role="status">
-                      <strong>Unresolved account attribution</strong>
-                      <p>
-                        {unresolved.paymentCount > 0
-                          ? `${unresolved.paymentCount} payment(s)${unresolved.paymentMinor === null ? '' : ` totaling ${formatEgp(unresolved.paymentMinor)}`}. `
-                          : ''}
-                        {unresolved.refundCount > 0
-                          ? `${unresolved.refundCount} refund(s)${unresolved.refundMinor === null ? '' : ` totaling ${formatEgp(unresolved.refundMinor)}`}.`
-                          : ''}
-                      </p>
-                      <p>
-                        These are recorded order facts, but no account effect is verified. Review
-                        the original payment records before relying on account balances.
-                      </p>
-                    </div>
-                  ) : null}
                   <section className="tux-finance-flow">
                     <div className="tux-finance-list-heading">
                       <h2>Payment methods</h2>{' '}

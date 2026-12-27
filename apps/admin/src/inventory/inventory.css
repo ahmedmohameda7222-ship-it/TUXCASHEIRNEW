@@ -78,7 +78,7 @@
 }
 .admin-inventory-actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.3rem), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
 .admin-inventory-actions > button {
@@ -131,12 +131,36 @@
 }
 .inventory-balance-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7rem, 45%)), 1fr));
+  gap: 12px 0;
   margin: 0;
+  border-bottom: 1px solid var(--tux-border-subtle);
+  padding-bottom: 12px;
+  font-variant-numeric: tabular-nums;
 }
-
-.inventory-balance-grid > div,
+.inventory-balance-grid > div {
+  min-width: 0;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.inventory-balance-grid > div:last-child {
+  border-inline-start: 1px solid var(--tux-border-subtle);
+}
+.inventory-balance-grid .inventory-available-primary {
+  grid-column: 1/-1;
+  background: var(--tux-surface-subtle);
+  border-radius: var(--tux-radius-lg);
+  padding: 16px;
+}
+.inventory-balance-grid .inventory-available-primary dd:not(.inventory-available-status) {
+  font-size: clamp(1.75rem, 5vw, 2.25rem);
+  line-height: 1.15;
+}
+.inventory-balance-grid .inventory-available-status {
+  font-size: 14px;
+  font-weight: 650;
+  margin-top: 8px;
+}
 .admin-inventory-stocktake-row {
   border: 1px solid var(--tux-border-subtle);
   border-radius: 14px;
@@ -331,7 +355,7 @@
   color: var(--tux-text-primary);
   background: var(--tux-surface-panel);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 1rem;
 }
 .admin-inventory-master-detail.admin-master-detail {
   min-width: 0;
@@ -345,7 +369,7 @@
   display: grid;
   grid-template-columns:
     minmax(0, 1.6fr) minmax(0, 0.9fr) minmax(0, 0.65fr)
-    minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr);
+    minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr) 18px;
   gap: 0.75rem;
   align-items: center;
   padding-inline: 0.8rem;
@@ -362,7 +386,7 @@
 .admin-inventory-master-detail .admin-inventory-row {
   min-height: 58px;
   padding-block: 0.6rem;
-  font-size: 0.875rem;
+  font-size: var(--tux-workspace-body, 1rem);
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
@@ -375,7 +399,7 @@
   overflow-wrap: anywhere;
 }
 .admin-inventory-master-detail .admin-inventory-row small {
-  font-size: 0.67rem;
+  font-size: var(--tux-workspace-secondary, 13px);
 }
 .admin-inventory-master-detail .admin-inventory-row > span:nth-child(n + 3):nth-child(-n + 5),
 .admin-inventory-table-header > span:nth-child(n + 3):nth-child(-n + 5) {
@@ -441,7 +465,7 @@
     display: none;
   }
   .admin-inventory-master-detail .admin-inventory-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) 18px;
     min-height: 64px;
     gap: 0.3rem 0.8rem;
   }
@@ -465,12 +489,41 @@
     text-align: end;
   }
   .admin-inventory-list-controls {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   }
-  .admin-inventory-list-controls label {
-    flex: 1 1 100%;
+  .admin-inventory-master-detail .admin-inventory-row-chevron {
+    grid-column: 3;
+    grid-row: 1/3;
+    justify-self: end;
   }
 }
+@container (max-width: 20rem) {
+  .admin-inventory-list-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-inventory-master-detail .admin-inventory-row {
+    grid-template-columns: minmax(0, 1fr) auto 18px;
+  }
+  .admin-inventory-master-detail .admin-inventory-row > span:first-child {
+    grid-column: 1/3;
+    grid-row: 1;
+  }
+  .admin-inventory-master-detail .admin-inventory-available {
+    grid-column: 1;
+    grid-row: 2;
+    text-align: start;
+  }
+  .admin-inventory-master-detail .admin-inventory-row > span:nth-child(6) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+.admin-inventory-row-chevron {
+  color: var(--tux-text-secondary);
+  flex: none;
+}
+
 .admin-inventory-inspector-meta {
   display: inline-flex;
   flex-wrap: wrap;
@@ -482,8 +535,8 @@
 }
 .admin-inventory-inspector-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
-  overflow-x: auto;
 }
 .admin-inventory-inspector-tabs button {
   min-height: var(--tux-touch-target);
@@ -590,29 +643,6 @@
   display: none;
 }
 
-/* Match the approved mobile inspector's three adjacent factual balances.
-   Unlike its decorative mock stock bar, these are canonical micros. */
-@media (max-width: 690px) {
-  .admin-inventory-master-detail[data-detail-active='true'] .inventory-balance-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.4rem;
-  }
-
-  .admin-inventory-master-detail[data-detail-active='true'] .inventory-balance-grid > div {
-    min-width: 0;
-    padding: 0.65rem 0.4rem;
-  }
-
-  .admin-inventory-master-detail[data-detail-active='true'] .inventory-balance-grid dt {
-    font-size: 0.68rem;
-  }
-
-  .admin-inventory-master-detail[data-detail-active='true'] .inventory-balance-grid dd {
-    font-size: 1.05rem;
-    overflow-wrap: anywhere;
-  }
-}
-
 /* I3: the approved stock adjustment/waste sheets are proper touch-first
    form dialogs, not an inline select label and body-level action buttons. */
 .admin-dialog:has(input[aria-label='Quantity change']) .admin-dialog__body,
@@ -696,4 +726,139 @@
   margin: 0;
   font-size: 1rem;
   font-weight: 650;
+}
+
+.admin-stock-preview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: 12px;
+  padding: 12px;
+  margin: 4px 0;
+}
+.admin-stock-preview div {
+  min-width: 0;
+}
+.admin-stock-preview dt {
+  color: var(--tux-text-secondary);
+  font-size: 13px;
+}
+.admin-stock-preview dd {
+  margin: 4px 0 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stock-first details, compact list filters, and accessible management disclosure. */
+.inventory-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.inventory-filter-chips button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-control);
+  color: var(--tux-text-secondary);
+  background: var(--tux-surface-panel);
+  font-size: var(--tux-workspace-secondary, 14px);
+  font-weight: 650;
+  cursor: pointer;
+}
+.inventory-filter-chips button[aria-pressed='true'] {
+  background: var(--tux-surface-selected);
+  color: var(--tux-text-primary);
+  border-color: var(--tux-border-strong);
+}
+.inventory-filter-chips button span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+}
+.inventory-filter-chips [data-tone='low'] {
+  color: var(--tux-warning-text);
+}
+.inventory-filter-chips [data-tone='out'] {
+  color: var(--tux-destructive);
+}
+.inventory-more-actions {
+  border-top: 1px solid var(--tux-border-subtle);
+  padding-top: 8px;
+}
+.inventory-more-actions summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: var(--tux-radius-control);
+  font-weight: 650;
+  color: var(--tux-text-secondary);
+  list-style: none;
+}
+.inventory-more-actions summary::-webkit-details-marker {
+  display: none;
+}
+.inventory-more-actions[open] summary {
+  background: var(--tux-surface-subtle);
+}
+.inventory-more-actions > div {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+}
+.inventory-more-actions .inventory-delete-action {
+  color: var(--tux-destructive);
+}
+.inventory-movement-history {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.inventory-movement-history ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.inventory-movement-history li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--tux-border-subtle);
+  padding: 12px 0;
+}
+.inventory-movement-history li > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inventory-movement-history li span,
+.inventory-movement-history li time {
+  font-size: 13px;
+  color: var(--tux-text-secondary);
+}
+.inventory-movement-history li > div:last-child {
+  font-variant-numeric: tabular-nums;
+}
+
+.inventory-inline-quantity-error {
+  color: var(--tux-destructive);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.admin-inventory-item__header h2 {
+  font-size: var(--tux-workspace-detail-title, 20px);
+  line-height: 1.3;
 }

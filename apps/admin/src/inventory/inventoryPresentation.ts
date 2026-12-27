@@ -1,5 +1,14 @@
 import { inventoryStatus, type InventoryStatus } from '@tux/domain';
 export { inventoryStatus, type InventoryStatus };
+export function inventoryStatusLabel(status: InventoryStatus): string {
+  return {
+    OUT_OF_STOCK: 'Out of stock',
+    LOW_STOCK: 'Low stock',
+    ARCHIVED: 'Unavailable',
+    UNCONFIGURED: 'Threshold not set',
+    IN_STOCK: 'In stock',
+  }[status];
+}
 
 type InventorySummary = {
   id: string;

@@ -26,7 +26,8 @@ describe('decideProtectedTransition', () => {
 
 describe('ActiveShell protected transition scope', () => {
   it('does not guard the already-active Orders destination', () => {
-    expect(appSource).toContain("onClick={() => setArea('ORDERS')}");
-    expect(appSource).not.toContain("requestProtectedTransition(() => setArea('ORDERS'))");
+    expect(appSource).toContain("if (area === 'PURCHASES' || area === 'EXPENSES')");
+    expect(appSource).toContain("requestProtectedTransition(() => setArea('ORDERS'));");
+    expect(appSource).toContain("else setArea('ORDERS');");
   });
 });

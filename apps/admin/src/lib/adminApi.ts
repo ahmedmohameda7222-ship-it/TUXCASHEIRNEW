@@ -17,6 +17,14 @@ export async function adminFetch<T>(
 ): Promise<T> {
   if (!path.startsWith('/api/admin/')) throw new Error('admin_api_path_required');
   const method = (init.method ?? 'GET').toUpperCase();
+  // Admin writes are online-only. Never enqueue a stock, finance or access command.
+  if (
+    MUTATION_METHODS.has(method) &&
+    typeof navigator !== 'undefined' &&
+    navigator.onLine === false
+  ) {
+    throw new TypeError('No internet connection. Reconnect before saving changes.');
+  }
   const headers = new Headers(init.headers);
   headers.set('accept', 'application/json');
   if (init.body !== undefined && !headers.has('content-type')) {

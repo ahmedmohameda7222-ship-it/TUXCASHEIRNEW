@@ -47,26 +47,19 @@ function WhatsAppWorkspace({
       list={
         <div ref={listRef} className="admin-wa-workspace">
           <WhatsAppConnection shopId={shopId} canManage={canManage} />
-          <WhatsAppInbox shopId={shopId} selectedId={selectedId} />
-          {canManage ? (
-            <section className="admin-wa-quick-panel" aria-label="Reply shortcuts">
-              <button
-                type="button"
-                className="admin-secondary-button"
-                onClick={() => setQuickRepliesOpen(!quickRepliesOpen)}
-                aria-expanded={quickRepliesOpen}
-                aria-controls="whatsapp-quick-replies"
-              >
-                Quick replies
-              </button>
-              <span>Optional saved text for workers.</span>
-              {quickRepliesOpen ? (
-                <div id="whatsapp-quick-replies" className="admin-wa-quick-panel__content">
-                  <QuickReplyManager shopId={shopId} />
-                </div>
-              ) : null}
-            </section>
-          ) : null}
+          <WhatsAppInbox
+            shopId={shopId}
+            selectedId={selectedId}
+            quickReplies={
+              canManage
+                ? {
+                    open: quickRepliesOpen,
+                    toggle: () => setQuickRepliesOpen((open) => !open),
+                    content: quickRepliesOpen ? <QuickReplyManager shopId={shopId} /> : null,
+                  }
+                : undefined
+            }
+          />
         </div>
       }
       detail={

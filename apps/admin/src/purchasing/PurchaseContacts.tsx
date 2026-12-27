@@ -145,7 +145,9 @@ export function PurchaseContacts({
                 <div>
                   <strong>{purchaseMoney(due(contact.id))}</strong>
                   <small>
-                    {truncated && !supplierBalances ? 'Recent outstanding' : 'Outstanding'}
+                    {truncated && !supplierBalances
+                      ? 'Recent known outstanding'
+                      : 'Known outstanding'}
                   </small>
                 </div>
               </button>
@@ -232,10 +234,20 @@ export function PurchaseContacts({
             <div className="direct-purchase-total">
               <span>
                 {truncated && !supplierBalances
-                  ? 'Recent outstanding balance'
-                  : 'Outstanding balance'}
+                  ? 'Recent known outstanding balance'
+                  : 'Known outstanding balance'}
               </span>
               <strong>{purchaseMoney(due(selected.id))}</strong>
+              {purchases.some(
+                (p) =>
+                  p.supplierId === selected.id &&
+                  p.status === 'RECORDED' &&
+                  p.outstandingMinor === null,
+              ) ? (
+                <small className="direct-muted">
+                  Some historical purchase payments are unknown and not included in this balance.
+                </small>
+              ) : null}
             </div>
             <button
               className="admin-secondary-button"

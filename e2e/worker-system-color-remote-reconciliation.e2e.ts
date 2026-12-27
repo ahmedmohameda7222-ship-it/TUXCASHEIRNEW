@@ -13,8 +13,6 @@ import {
   switchWorker,
 } from './worker-system-color-test-helpers';
 
-const REMOTE_ORIGIN = 'https://tux.localhost:4173';
-const LOOPBACK_ORIGIN = 'http://127.0.0.1:4173';
 const RUNTIME_SENTINEL = 'remote-preference-runtime-sentinel';
 
 type DeferredGate = {
@@ -70,8 +68,16 @@ async function triggerProductionPreferenceRetry(page: Page): Promise<void> {
 
 test('delayed remote worker preferences reconcile through the production subscription without reload', async ({
   page,
+  baseURL,
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-browser-fallback');
+
+  if (!baseURL) throw new Error('Configured browser fallback baseURL is required');
+  const loopbackOrigin = new URL(baseURL).origin;
+  const remoteURL = new URL(loopbackOrigin);
+  remoteURL.protocol = 'https:';
+  remoteURL.hostname = 'tux.localhost';
+  const remoteOrigin = remoteURL.origin;
 
   const configuration = minimalConfiguration();
   const workerAGate = deferredGate();
@@ -89,7 +95,7 @@ test('delayed remote worker preferences reconcile through the production subscri
   const workerARemote = remotePreference(WORKER, '#1E3A8A', 11);
   let workerBRemote = remotePreference(WORKER_TWO, '#7E22CE', 12);
 
-  await page.route(`${REMOTE_ORIGIN}/**`, async (route: Route) => {
+  await page.route(`${remoteOrigin}/**`, async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
 
@@ -178,12 +184,12 @@ test('delayed remote worker preferences reconcile through the production subscri
       return;
     }
 
-    const target = `${LOOPBACK_ORIGIN}${url.pathname}${url.search}`;
+    const target = `${loopbackOrigin}${url.pathname}${url.search}`;
     const response = await route.fetch({ url: target });
     await route.fulfill({ response });
   });
 
-  await enterActiveOrders(page, REMOTE_ORIGIN);
+  await enterActiveOrders(page, remoteOrigin);
   await setWorkerAppearance(page, 'Demo Worker One', 'Light');
   await triggerProductionPreferenceRetry(page);
   await workerASeen;

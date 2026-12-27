@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@tux/ui/tokens.css';
+import '../../../packages/ui/src/workspace-typography.css';
 import './styles/global.css';
 import './styles/orders.css';
 import './styles/orders-board.css';
@@ -14,6 +15,7 @@ import './styles/menu-layout-editor.css';
 import './styles/final-pos-corrections.css';
 import './styles/menu-edit-stability.css';
 import './styles/system-color-picker.css';
+import './styles/acceptance-shell.css';
 import { BrowserBootstrapGate } from './app/BrowserBootstrapGate';
 
 const rootElement = document.getElementById('root');

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import type { SimpleReportArea } from '@tux/admin-contracts';
+import { saveNativePdf } from '../app/nativePdfSave';
 import { validReportDateRange } from './reportDateRange';
 
 export function ReportExportActions({
@@ -55,10 +56,12 @@ export function ReportExportActions({
         throw new Error('Invalid PDF response from report server.');
       const blob = await response.blob();
       if (!blob.size) throw new Error('Empty PDF response from report server.');
+      const fileName = `tux-${filters.area}-${filters.fromDate}-${filters.toDate}.pdf`;
+      if (await saveNativePdf(blob, fileName, abort.signal)) return;
       const url = URL.createObjectURL(blob),
         anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `tux-${filters.area}-${filters.fromDate}-${filters.toDate}.pdf`;
+      anchor.download = fileName;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();

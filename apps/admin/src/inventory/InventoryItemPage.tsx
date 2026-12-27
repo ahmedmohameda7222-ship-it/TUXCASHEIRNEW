@@ -1,4 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { MoreHorizontal } from 'lucide-react';
+import type { AdminInventoryItemHistory, AdminInventoryMovement } from '@tux/admin-contracts';
+import { adminFetch } from '../lib/adminApi';
+import { inventoryStatus, inventoryStatusLabel } from './inventoryPresentation';
 import { DirectItemPurchaseHistory } from '../purchasing/DirectItemPurchaseHistory';
 import '../purchasing/directPurchasing.css';
 
@@ -38,32 +43,119 @@ export function formatInventoryQuantity(micros: number, unitLabel: string): stri
   return `${formatInventoryMicros(micros)} ${unitLabel}`;
 }
 
-type InspectorTab = 'overview' | 'purchases';
+type InspectorTab = 'overview' | 'movements' | 'purchases';
+
+function StockMovementHistory({ shopId, item }: { shopId: string; item: InventoryItemPageItem }) {
+  const query = useQuery({
+    queryKey: ['admin', 'inventory', shopId, 'movement-history', item.id],
+    queryFn: async ({ signal }) => {
+      const result = await adminFetch<AdminInventoryItemHistory>(
+        `/api/admin/inventory?shopId=${encodeURIComponent(shopId)}&inventoryItemId=${encodeURIComponent(item.id)}`,
+        { signal },
+      );
+      if (result.inventoryItemId !== item.id || !Array.isArray(result.history))
+        throw new Error('Movement history unavailable');
+      const history: readonly AdminInventoryMovement[] = result.history;
+      return history;
+    },
+    staleTime: 5000,
+  });
+  const signed = (quantity: number) =>
+    (quantity > 0 ? '+' : '') + formatInventoryQuantity(quantity, item.unitLabel);
+  return (
+    <section aria-label="Stock movement history" className="inventory-movement-history">
+      {query.isPending ? <p role="status">Loading stock movements…</p> : null}
+      {query.isError ? (
+        <div role="alert">
+          <p>Could not verify stock movements.</p>
+          <button
+            className="admin-secondary-button"
+            type="button"
+            onClick={() => void query.refetch()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {query.data?.length === 0 ? (
+        <p className="admin-inventory-muted">No recorded stock movements.</p>
+      ) : null}
+      {query.data?.length ? (
+        <>
+          <p className="admin-inventory-muted">Latest recorded movements (up to 50).</p>
+          <ul>
+            {query.data.map((movement) => (
+              <li key={movement.id}>
+                <div>
+                  <strong>
+                    {movement.movementType
+                      .toLowerCase()
+                      .replaceAll('_', ' ')
+                      .replace(/^./, (c) => c.toUpperCase())}
+                  </strong>
+                  {movement.reasonLabel ? <span>{movement.reasonLabel}</span> : null}
+                  <time dateTime={movement.createdAt}>
+                    {new Intl.DateTimeFormat('en-GB', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                      timeZone: 'Africa/Cairo',
+                    }).format(new Date(movement.createdAt))}
+                  </time>
+                </div>
+                <div>
+                  <strong>{signed(movement.quantityDeltaMicros)}</strong>
+                  {movement.reservedDeltaMicros !== 0 ? (
+                    <span>Reserved {signed(movement.reservedDeltaMicros)}</span>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </section>
+  );
+}
 
 export function InventoryItemPage({
   item,
   actions,
+  managementActions,
+  movementHistoryShopId,
   shopName,
   purchaseHistoryShopId,
   initialTab = 'overview',
 }: {
   item: InventoryItemPageItem;
   actions?: ReactNode;
+  managementActions?: ReactNode;
+  movementHistoryShopId?: string | undefined;
   shopName?: string | undefined;
   purchaseHistoryShopId?: string | undefined;
   initialTab?: InspectorTab;
 }) {
   const availableInitialTab =
-    initialTab === 'purchases' && purchaseHistoryShopId ? 'purchases' : 'overview';
+    initialTab === 'purchases' && purchaseHistoryShopId
+      ? 'purchases'
+      : initialTab === 'movements' && movementHistoryShopId
+        ? 'movements'
+        : 'overview';
   const [tab, setTab] = useState<InspectorTab>(availableInitialTab);
   useEffect(() => setTab(availableInitialTab), [item.id, availableInitialTab]);
 
-  const tabs: readonly { key: InspectorTab; label: string }[] = [
+  const tabs: readonly { key: InspectorTab; label: string; shortLabel?: string }[] = [
     { key: 'overview', label: 'Overview' },
-    ...(purchaseHistoryShopId ? [{ key: 'purchases' as const, label: 'Purchase history' }] : []),
+    ...(movementHistoryShopId
+      ? [{ key: 'movements' as const, label: 'Stock movements', shortLabel: 'Movements' }]
+      : []),
+    ...(purchaseHistoryShopId
+      ? [{ key: 'purchases' as const, label: 'Purchase history', shortLabel: 'Purchases' }]
+      : []),
   ];
 
   const threshold = item.lowStockThresholdMicros;
+  const status = inventoryStatus(item);
+  const id = useId();
   return (
     <section className="admin-inventory-item" aria-labelledby="inventory-item-title">
       <header className="admin-inventory-item__header">
@@ -76,22 +168,62 @@ export function InventoryItemPage({
             {shopName ? ` · ${shopName}` : ''}
           </span>
         </div>
-        {actions ? <div className="admin-inventory-actions">{actions}</div> : null}
       </header>
-
+      <section
+        role={tab === 'overview' ? 'tabpanel' : undefined}
+        id={`${id}-overview`}
+        aria-labelledby={tab === 'overview' ? `${id}-tab-overview` : 'inventory-item-title'}
+        className="admin-inventory-inspector-panel"
+      >
+        <dl className="inventory-balance-grid">
+          <div className="inventory-available-primary">
+            <dt>Available</dt>
+            <dd>{formatInventoryQuantity(item.availableMicros, item.unitLabel)}</dd>
+            <dd
+              className={`admin-inventory-status inventory-available-status admin-inventory-status--${status.toLowerCase()}`}
+            >
+              {inventoryStatusLabel(status)}
+            </dd>
+          </div>
+          <div>
+            <dt>On hand</dt>
+            <dd>{formatInventoryQuantity(item.onHandMicros, item.unitLabel)}</dd>
+          </div>
+          <div>
+            <dt>Reserved</dt>
+            <dd>{formatInventoryQuantity(item.reservedMicros, item.unitLabel)}</dd>
+          </div>
+        </dl>
+        <dl className="admin-inventory-definition-overview">
+          <div>
+            <dt>Low-stock threshold</dt>
+            <dd>
+              {threshold == null
+                ? 'Not configured'
+                : formatInventoryQuantity(threshold, item.unitLabel)}
+            </dd>
+          </div>
+          <div>
+            <dt>Average cost per {item.unitLabel}</dt>
+            <dd>{formatInventoryCost(item.weightedUnitCostMinor)}</dd>
+          </div>
+        </dl>
+        {actions ? <div className="admin-inventory-actions">{actions}</div> : null}
+      </section>
       <div
         role="tablist"
         aria-label="Inventory item information"
         className="admin-inventory-inspector-tabs"
       >
-        {tabs.map(({ key, label }) => (
+        {tabs.map(({ key, label, shortLabel }) => (
           <button
             key={key}
-            id={`inventory-tab-${key}`}
+            id={`${id}-tab-${key}`}
             type="button"
             role="tab"
+            aria-label={label}
             aria-selected={tab === key}
-            aria-controls={`inventory-panel-${key}`}
+            aria-controls={`${id}-${key}`}
             tabIndex={tab === key ? 0 : -1}
             className={tab === key ? 'is-selected' : ''}
             onClick={() => setTab(key)}
@@ -113,57 +245,54 @@ export function InventoryItemPage({
               buttons?.[next]?.focus();
             }}
           >
-            {label}
+            {shortLabel ?? label}
           </button>
         ))}
       </div>
 
-      {tab === 'overview' ? (
-        <div
+      {tab === 'movements' && movementHistoryShopId ? (
+        <section
           role="tabpanel"
-          id="inventory-panel-overview"
-          aria-labelledby="inventory-tab-overview"
+          id={`${id}-movements`}
+          aria-labelledby={`${id}-tab-movements`}
           className="admin-inventory-inspector-panel"
         >
-          <dl className="inventory-balance-grid">
-            <div>
-              <dt>On hand</dt>
-              <dd>{formatInventoryQuantity(item.onHandMicros, item.unitLabel)}</dd>
-            </div>
-            <div>
-              <dt>Reserved</dt>
-              <dd>{formatInventoryQuantity(item.reservedMicros, item.unitLabel)}</dd>
-            </div>
-            <div>
-              <dt>Available</dt>
-              <dd>{formatInventoryQuantity(item.availableMicros, item.unitLabel)}</dd>
-            </div>
-          </dl>
-          <dl className="admin-inventory-definition-overview">
-            <div>
-              <dt>Low-stock threshold</dt>
-              <dd>
-                {threshold == null
-                  ? 'Not configured'
-                  : formatInventoryQuantity(threshold, item.unitLabel)}
-              </dd>
-            </div>
-            <div>
-              <dt>Average cost per {item.unitLabel}</dt>
-              <dd>{formatInventoryCost(item.weightedUnitCostMinor)}</dd>
-            </div>
-          </dl>
-        </div>
+          <StockMovementHistory shopId={movementHistoryShopId} item={item} />
+        </section>
       ) : null}
       {tab === 'purchases' && purchaseHistoryShopId ? (
         <section
           role="tabpanel"
-          id="inventory-panel-purchases"
-          aria-labelledby="inventory-tab-purchases"
+          id={`${id}-purchases`}
+          aria-labelledby={`${id}-tab-purchases`}
           className="admin-inventory-inspector-panel"
         >
           <DirectItemPurchaseHistory shopId={purchaseHistoryShopId} itemId={item.id} />
         </section>
+      ) : null}
+      {managementActions ? (
+        <details
+          key={item.id}
+          className="inventory-more-actions"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}
+          onClick={(event) => {
+            if ((event.target as HTMLElement).closest('button')) {
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}
+        >
+          <summary>
+            <MoreHorizontal size={20} aria-hidden="true" /> More actions
+          </summary>
+          <div>{managementActions}</div>
+        </details>
       ) : null}
     </section>
   );

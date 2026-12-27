@@ -648,11 +648,12 @@ async function placeDeliveryInstapayOrder(page: Page, testInfo: TestInfo): Promi
   await cart.getByLabel('Customer name').fill('Mona Adel');
   await cart.getByLabel('Customer name').blur();
   await cart.getByLabel('Zone').selectOption({ value: uuid('90000000', 1) });
-  await expect(
-    cart.locator('.cart-totals').getByText('Delivery fee', { exact: true }),
-  ).toBeVisible();
-  await expect(cart.locator('.cart-totals').getByText('EGP 35.00', { exact: true })).toBeVisible();
-  await expect(cart.locator('.cart-totals').locator('input')).toHaveCount(0);
+  const breakdown = cart.locator(
+    testInfo.project.name.startsWith('mobile') ? '.cart-summary-details' : '.cart-totals',
+  );
+  await expect(breakdown.getByText('Delivery fee', { exact: true })).toBeVisible();
+  await expect(breakdown.getByText('EGP 35.00', { exact: true })).toBeVisible();
+  await expect(breakdown.locator('input')).toHaveCount(0);
   await cart.getByLabel('Full address').fill('12 Nile Street, Cairo');
   await cart.getByLabel('Full address').blur();
   await cart.getByRole('button', { name: 'Instapay', exact: true }).click();
@@ -724,7 +725,16 @@ async function resolveBoardAndExerciseExceptions(page: Page): Promise<void> {
       .getByRole('button', { name: 'Mark Done' })
       .first();
     await expect(button).toBeEnabled({ timeout: 10_000 });
+    const priorCount = await page
+      .getByLabel('Active orders')
+      .getByRole('button', { name: 'Mark Done' })
+      .count();
     await button.click();
+    await expect
+      .poll(() =>
+        page.getByLabel('Active orders').getByRole('button', { name: 'Mark Done' }).count(),
+      )
+      .toBe(priorCount - 1);
     await expect(
       page.getByRole('status').filter({ hasText: /Order #\d+ marked Done\./ }),
     ).toBeVisible();
@@ -746,7 +756,7 @@ async function resolveBoardAndExerciseExceptions(page: Page): Promise<void> {
 }
 
 async function exerciseExpenses(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Expenses', exact: true }).click();
+  await openOperationsArea(page, 'Expenses');
   await expect(page.getByRole('heading', { name: 'Expenses' })).toBeVisible();
   await page.getByLabel('Description').fill('Packaging bags');
   await page.getByLabel('Amount').fill('25');
@@ -758,7 +768,7 @@ async function exerciseExpenses(page: Page): Promise<void> {
 }
 
 async function exerciseBulkStock(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Bulk Stock', exact: true }).click();
+  await openOperationsArea(page, 'Bulk Stock');
   await expect(page.getByRole('heading', { name: 'Bulk Stock' })).toBeVisible();
   const card = page.locator('.bulk-stock-card').filter({ hasText: 'Fries Bulk Bag' });
   await card.getByRole('button', { name: 'Add Stock' }).click();
@@ -800,6 +810,13 @@ async function closeBusinessDay(page: Page, testInfo: TestInfo): Promise<void> {
     await reasons.nth(index).fill('E2E count variance');
   await dialog.getByRole('button', { name: 'Close Business Day' }).click();
   await expect(page.getByText('No active Business Day')).toBeVisible();
+}
+
+async function openOperationsArea(page: Page, name: 'Expenses' | 'Purchases' | 'Bulk Stock') {
+  const destination = page.getByRole('button', { name, exact: true });
+  if (!(await destination.isVisible()))
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+  await destination.click();
 }
 
 test('Operations V2 full browser-fallback workflow stays durable and responsive', async ({
@@ -1042,6 +1059,10 @@ test('unified menu edit persists one combined worker layout with keyboard and ro
   await expect(reorderCards.nth(sourceProductIndex)).toContainText(sourceProductName);
   await expect(reorderCards.nth(targetProductIndex)).toContainText(targetProductName);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Discard menu layout changes?' })
+    .getByRole('button', { name: 'Discard changes' })
+    .click();
   menuCards = page.locator('.product-grid .product-card');
   await expect(menuCards.nth(sourceProductIndex)).toContainText(targetProductName);
 
@@ -1088,6 +1109,21 @@ test('unified menu edit persistence failure keeps the draft and order intact', a
   await expect(page.getByRole('alert')).toHaveText('Could not save menu layout. Try again.');
   await expect(editButton).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('Menu edit actions')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Place Order' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Review & pay/ })).toHaveCount(0);
+  await page
+    .getByLabel('Menu edit actions')
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .click();
+  const discard = page.getByRole('dialog', { name: 'Discard menu layout changes?' });
+  await expect(discard).toBeVisible();
+  await discard.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page.getByLabel('Menu edit actions')).toBeVisible();
+  await page
+    .getByLabel('Menu edit actions')
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .click();
+  await discard.getByRole('button', { name: 'Discard changes' }).click();
   await openCartIfMobile(page, testInfo);
   await expect(currentOrderCart(page, testInfo)).toContainText('Single Smashed Patty');
 });
@@ -1169,10 +1205,21 @@ test('Current Order keeps cashier controls attached to each line', async ({ page
 
   const title = cart.locator('.cart-title');
   const count = cart.locator('.cart-count');
-  await expect(title).toHaveText('Current Order');
+  const mobile = testInfo.project.name.startsWith('mobile');
+  await expect(title).toHaveText(mobile ? 'Review & pay' : 'Current Order');
   await expect(count).toHaveText('1 item');
-  expect(await title.evaluate((node) => getComputedStyle(node).fontSize)).toBe('17px');
-  expect(await title.evaluate((node) => getComputedStyle(node).lineHeight)).toBe('22px');
+  const titleType = await title.evaluate((node) => ({
+    size: Number.parseFloat(getComputedStyle(node).fontSize),
+    lineHeight: Number.parseFloat(getComputedStyle(node).lineHeight),
+  }));
+  if (mobile) {
+    expect(titleType.size).toBeGreaterThanOrEqual(18);
+    expect(titleType.size).toBeLessThanOrEqual(20);
+    expect(titleType.lineHeight).toBeGreaterThanOrEqual(titleType.size * 1.2);
+    expect(titleType.lineHeight).toBeLessThanOrEqual(titleType.size * 1.5);
+  } else {
+    expect(titleType).toEqual({ size: 17, lineHeight: 22 });
+  }
   expect(await count.evaluate((node) => getComputedStyle(node).fontSize)).toBe('13px');
   expect(await count.evaluate((node) => getComputedStyle(node).lineHeight)).toBe('16px');
 
@@ -1227,7 +1274,10 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   await expect(cart.getByRole('textbox', { name: 'Discount' })).toHaveValue('');
   await cart.getByRole('textbox', { name: 'Discount' }).pressSequentially('39');
   await cart.getByRole('textbox', { name: 'Discount' }).blur();
-  await expect(cart.locator('.grand-total')).toContainText('121.00');
+  const payable = cart.getByRole('button', { name: 'Place Order' });
+  await expect(payable).toHaveAttribute('aria-description', 'Payable total EGP 121.00');
+  if (testInfo.project.name.startsWith('mobile')) await expect(payable).toContainText('EGP 121.00');
+  else await expect(cart.locator('.grand-total dd')).toHaveText('EGP 121.00');
 
   await cart.getByRole('button', { name: 'Cash', exact: true }).click();
   const cashReceived = cart.getByLabel('Cash received');
@@ -1885,8 +1935,8 @@ test('final correction keeps mobile Review & pay unobstructed with integrated sp
   const overlay = page.locator('.mobile-cart-overlay');
   await expect(overlay).toBeVisible();
   await expect(overlay.locator('.mobile-cart-bar strong')).toHaveText('Review & pay');
-  await expect(overlay.locator('strong').filter({ hasText: /^Current order$/i })).toHaveCount(1);
-  await expect(overlay.locator('.cart-title')).toHaveText('Current Order');
+  await expect(overlay.locator('strong').filter({ hasText: /^Current order$/i })).toHaveCount(0);
+  await expect(overlay.locator('.cart-title')).toHaveText('Review & pay');
   await expect(page.getByRole('separator', { name: 'Resize Current Order' })).toHaveCount(0);
 
   const payment = overlay.locator('.payment-section');
@@ -2126,7 +2176,13 @@ test('approved cards put 14px price top right and Extra bottom left on every pro
 
   const priceFontSize = await price.evaluate((node) => getComputedStyle(node).fontSize);
   expect(priceFontSize).toBe('14px');
-  expect(priceBox!.y).toBeLessThan(cardBox!.y + 36);
+  const titleBox = await card.locator('.product-copy strong').boundingBox();
+  expect(titleBox).not.toBeNull();
+  // Price stays right-aligned, but may move below an intrinsic title when both do not fit.
+  const sameTitleRow = priceBox!.y < titleBox!.y + titleBox!.height;
+  if (sameTitleRow) expect(priceBox!.x).toBeGreaterThanOrEqual(titleBox!.x + titleBox!.width - 1);
+  else expect(priceBox!.y).toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height - 1);
+  expect(priceBox!.y + priceBox!.height).toBeLessThanOrEqual(extraBox!.y);
   expect(cardBox!.x + cardBox!.width - (priceBox!.x + priceBox!.width)).toBeLessThanOrEqual(16);
   expect(extraBox!.x - cardBox!.x).toBeLessThanOrEqual(16);
   expect(extraBox!.y).toBeGreaterThan(cardBox!.y + cardBox!.height / 2);
@@ -2288,30 +2344,52 @@ test('long-term UI alignment contracts render correctly', async ({ page }, testI
   expect(Math.abs(tabGroupCenter - shellCenter)).toBeLessThanOrEqual(2);
 
   await page.setViewportSize({ width: 320, height: 900 });
+  await expect(tabs).toHaveCount(4);
   await expect
-    .poll(async () => rail.evaluate((node) => node.scrollWidth > node.clientWidth))
-    .toBe(true);
-  await rail.evaluate((node) => {
-    node.scrollLeft = 0;
+    .poll(async () => rail.evaluate((node) => node.scrollWidth - node.clientWidth))
+    .toBeLessThanOrEqual(1);
+  for (const status of ['Active', 'Done', 'Cancelled', 'Returned']) {
+    const tab = rail.getByRole('tab', { name: new RegExp(`^${status}\\b`) });
+    await expect(tab).toBeVisible();
+    const geometry = await tab.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const container = node.parentElement!.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      const text = document.createRange();
+      text.selectNodeContents(node);
+      return {
+        width: box.width,
+        height: box.height,
+        inside:
+          box.left >= container.left - 1 &&
+          box.right <= container.right + 1 &&
+          box.right <= innerWidth + 1,
+        hit: hit !== null && node.contains(hit),
+        textInside: Array.from(text.getClientRects()).every(
+          (part) =>
+            part.left >= box.left - 1 &&
+            part.right <= box.right + 1 &&
+            part.top >= box.top - 1 &&
+            part.bottom <= box.bottom + 1,
+        ),
+      };
+    });
+    expect(geometry.width, status).toBeGreaterThanOrEqual(44);
+    expect(geometry.height, status).toBeGreaterThanOrEqual(44);
+    expect(geometry.inside, status).toBe(true);
+    expect(geometry.hit, status).toBe(true);
+    expect(geometry.textInside, status).toBe(true);
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+  }
+  await page.screenshot({
+    path: testInfo.outputPath('board-statuses-320.png'),
+    animations: 'disabled',
+    fullPage: false,
   });
-  const [narrowRailBox, narrowFirstBox, initialScrollLeft] = await Promise.all([
-    rail.boundingBox(),
-    tabs.first().boundingBox(),
-    rail.evaluate((node) => node.scrollLeft),
-  ]);
-  expect(narrowRailBox).not.toBeNull();
-  expect(narrowFirstBox).not.toBeNull();
-  expect(initialScrollLeft).toBe(0);
-  expect(narrowFirstBox!.x).toBeGreaterThanOrEqual(narrowRailBox!.x - 1);
-  await tabs.last().scrollIntoViewIfNeeded();
-  const narrowLastBox = await tabs.last().boundingBox();
-  expect(narrowLastBox).not.toBeNull();
-  expect(narrowLastBox!.x + narrowLastBox!.width).toBeLessThanOrEqual(
-    narrowRailBox!.x + narrowRailBox!.width + 1,
-  );
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('button', { name: 'Expenses', exact: true }).click();
+  await openOperationsArea(page, 'Expenses');
   await expect(page.getByRole('heading', { name: 'Expenses' })).toBeVisible();
 
   const addCard = page.locator('.expense-add-card');
@@ -2418,7 +2496,7 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
   await expect(deliveryTotal.locator('input')).toHaveCount(0);
   await shot('followup-07-delivery-fee-totals-1440.png');
 
-  await page.getByRole('button', { name: 'Expenses', exact: true }).click();
+  await openOperationsArea(page, 'Expenses');
   await expect(page.getByRole('heading', { name: 'Expenses' })).toBeVisible();
   await expect(page.getByText('No expenses this business day', { exact: true })).toBeVisible();
   await shot('followup-08-expenses-empty-1440.png');
@@ -2436,7 +2514,7 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
   await shot('followup-10-expenses-dark-1440.png');
   await setAppearance(page, 'Light');
 
-  await page.getByRole('button', { name: 'Bulk Stock', exact: true }).click();
+  await openOperationsArea(page, 'Bulk Stock');
   await expect(page.getByRole('heading', { name: 'Bulk Stock' })).toBeVisible();
   await expect(page.locator('.bulk-stock-card')).toHaveCount(2);
   await shot('followup-11-bulk-stock-populated-1440.png');
@@ -2475,7 +2553,7 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
   }, DATABASE);
   await page.reload();
   await waitForActiveShell(page);
-  await page.getByRole('button', { name: 'Bulk Stock', exact: true }).click();
+  await openOperationsArea(page, 'Bulk Stock');
   await expect(page.locator('.bulk-stock-card')).toHaveCount(0);
   await expect(page.locator('.bulk-stock-empty')).toBeVisible();
   await shot('followup-14-bulk-stock-empty-1440.png');
@@ -2529,7 +2607,7 @@ test('follow-up mobile approval evidence is captured from the committed tree', a
   await shot('followup-17-review-pay-bottom-375.png');
   await closeMobileCartIfOpen(page, testInfo);
 
-  await page.getByRole('button', { name: 'Expenses', exact: true }).click();
+  await openOperationsArea(page, 'Expenses');
   await expect(page.getByRole('heading', { name: 'Expenses' })).toBeVisible();
   await shot('followup-18-expenses-form-375.png');
   await page.getByLabel('Description').fill('Packaging bags');
@@ -2539,7 +2617,7 @@ test('follow-up mobile approval evidence is captured from the committed tree', a
   await expect(page.getByText('Packaging bags')).toBeVisible();
   await shot('followup-19-expenses-populated-375.png');
 
-  await page.getByRole('button', { name: 'Bulk Stock', exact: true }).click();
+  await openOperationsArea(page, 'Bulk Stock');
   await expect(page.getByRole('heading', { name: 'Bulk Stock' })).toBeVisible();
   await shot('followup-20-bulk-stock-populated-375.png');
   const stockCard = page.locator('.bulk-stock-card').filter({ hasText: 'Fries Bulk Bag' });
@@ -2814,7 +2892,7 @@ test('stock alerts show low and out stock in the till and recover on receipt', a
   });
   await indicator.click();
   await setAppearance(page, 'Light');
-  await page.getByRole('button', { name: 'Bulk Stock', exact: true }).click();
+  await openOperationsArea(page, 'Bulk Stock');
   const card = page.locator('.bulk-stock-card').filter({ hasText: 'Fries Bulk Bag' });
   await card.getByRole('button', { name: 'Add Stock' }).click();
   const dialog = page.getByRole('dialog');
@@ -2893,7 +2971,7 @@ test('Purchases records fully paid multi-line purchases and retries an uncertain
       },
     });
   });
-  await page.getByRole('button', { name: 'Purchases', exact: true }).click();
+  await openOperationsArea(page, 'Purchases');
   await page.getByLabel('Item 1', { exact: true }).selectOption(itemOne);
   await page.getByLabel('Unit 1', { exact: true }).selectOption('kg');
   await expect(page.getByLabel('Quantity 1', { exact: true })).toHaveValue('');
@@ -2991,6 +3069,24 @@ test('Purchases records fully paid multi-line purchases and retries an uncertain
     await page.getByLabel('Payment source').scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath('operations-purchase-payment.png') });
   }
+  if ((page.viewportSize()?.width ?? 0) <= 864) {
+    await page.getByRole('button', { name: 'Back to Orders', exact: true }).click();
+  } else {
+    await page
+      .getByRole('navigation', { name: 'Operations' })
+      .getByRole('button', { name: 'Orders', exact: true })
+      .click();
+  }
+  let purchaseGuard = page.getByRole('dialog', { name: 'Discard unsaved purchase?' });
+  await expect(purchaseGuard).toBeVisible();
+  await purchaseGuard.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page.getByLabel('Quantity 1', { exact: true })).toHaveValue('2');
+  await page.getByRole('button', { name: /Demo Worker One/ }).click();
+  await page.getByRole('menuitem', { name: 'End Day', exact: true }).click();
+  purchaseGuard = page.getByRole('dialog', { name: 'Discard unsaved purchase?' });
+  await expect(purchaseGuard).toBeVisible();
+  await purchaseGuard.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page.getByLabel('Quantity 1', { exact: true })).toHaveValue('2');
   await page.getByRole('button', { name: 'Record purchase' }).click();
   await expect(page.getByText('The purchase was not confirmed.', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Quantity 1', { exact: true })).toBeDisabled();
@@ -3074,4 +3170,110 @@ test('manual Delivery uses zone fee and dispatches before settlement or failed r
   await expect(page.locator('.history-row').filter({ hasText: 'Delivery' })).toHaveCount(1);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath('delivery-settled.png'), fullPage: true });
+});
+
+test('mobile navigation and long checkout keep one reachable task action across compact widths', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-browser-fallback');
+  await enterActiveOrdersForCategoryTests(page);
+  const nav = page.getByRole('navigation', { name: 'Operations' });
+  for (const width of [320, 360, 375, 390, 430, 768]) {
+    await page.setViewportSize({ width, height: 812 });
+    await expectNoHorizontalOverflow(page);
+    for (const label of ['Orders', 'Orders Board', 'WhatsApp', 'More']) {
+      const target = nav.getByRole('button', { name: label, exact: true });
+      await expect(target).toBeInViewport({ ratio: 1 });
+      const rect = await target.boundingBox();
+      expect(rect!.height).toBeGreaterThanOrEqual(44);
+      expect(rect!.width).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Purchases', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Purchases', exact: true })).toBeHidden();
+  for (const product of [
+    'Single Smashed Patty',
+    'Double Smashed Patty',
+    'Triple Smashed Patty',
+    'Single TUXIFY',
+    'Double TUXIFY',
+    'Triple TUXIFY',
+  ]) {
+    await page.getByRole('button', { name: `Add one ${product}`, exact: true }).click();
+  }
+  const review = page.getByRole('button', { name: /Review & pay/ });
+  await expect(review).toContainText('6 items');
+  await expect(review).toContainText('EGP 1,020.00');
+  await review.click();
+  const overlay = page.getByRole('dialog', { name: 'Review & pay' });
+  await expect(overlay.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+  const place = overlay.getByRole('button', { name: 'Place Order' });
+  const footer = overlay.locator('.cart-totals');
+  await expect(place).toContainText('EGP 1,020.00');
+  await overlay.getByRole('button', { name: 'Split payment', exact: true }).click();
+  await overlay.getByLabel('Amount A').fill('400');
+  await overlay.getByLabel('Amount A').blur();
+  await expect(overlay.locator('.split-remainder')).toContainText('620.00');
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 375, height: 430 },
+    { width: 430, height: 932 },
+    { width: 768, height: 430 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await expectNoHorizontalOverflow(page);
+    const cancelSplit = overlay.getByRole('button', { name: 'Cancel split' });
+    await cancelSplit.scrollIntoViewIfNeeded();
+    const [field, bar] = await Promise.all([cancelSplit.boundingBox(), footer.boundingBox()]);
+    expect(field!.y + field!.height).toBeLessThanOrEqual(bar!.y - 12);
+    await expect(place).toBeInViewport({ ratio: 1 });
+    await page.screenshot({
+      path: testInfo.outputPath(`long-checkout-${viewport.width}x${viewport.height}.png`),
+    });
+  }
+  await page.keyboard.press('Escape');
+  await expect(overlay).toBeHidden();
+  await expect(review).toBeFocused();
+  await expect(review).toContainText('6 items');
+});
+
+test('Windows mid-width navigation never intersects worker or stock status hit targets', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-browser-fallback');
+  await enterActiveOrdersForCategoryTests(page);
+  for (const width of [1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expectNoHorizontalOverflow(page);
+    const geometry = await page.getByRole('navigation', { name: 'Operations' }).evaluate((nav) => {
+      const navRect = nav.getBoundingClientRect();
+      const actions = document.querySelector('.header-actions')!.getBoundingClientRect();
+      return {
+        navRight: navRect.right,
+        actionsLeft: actions.left,
+        buttons: Array.from(nav.querySelectorAll<HTMLButtonElement>('.nav-item'))
+          .filter((button) => button.getClientRects().length > 0)
+          .map((button) => {
+            const box = button.getBoundingClientRect();
+            const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return {
+              label: button.textContent?.trim(),
+              hit: center !== null && button.contains(center),
+              width: box.width,
+              height: box.height,
+            };
+          }),
+      };
+    });
+    expect(geometry.navRight).toBeLessThanOrEqual(geometry.actionsLeft + 1);
+    expect(geometry.buttons).toHaveLength(6);
+    for (const button of geometry.buttons) {
+      expect(button.hit, button.label).toBe(true);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+    }
+    await page.screenshot({ path: testInfo.outputPath(`windows-mid-width-${width}.png`) });
+  }
 });

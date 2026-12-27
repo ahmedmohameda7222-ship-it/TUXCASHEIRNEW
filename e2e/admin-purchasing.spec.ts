@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { captureAdminSequence } from './adminViewportSequence';
+import { expect, test, type Page, type Locator } from '@playwright/test';
 import type {
   DirectPurchase,
   DirectPurchaseLine,
@@ -110,16 +111,88 @@ async function mockDirect(
     loseFirstCreate?: boolean;
     cancelConflict?: boolean;
     paginate?: boolean;
+    representative?: boolean;
+    longAmounts?: boolean;
+    longChoices?: boolean;
   } = {},
 ) {
   const commands: Command[] = [];
   const inventoryEntries = [...inventoryItems];
   let suppliers = [supplier];
+  if (opts.longChoices)
+    for (let n = 1; n <= 20; n++) {
+      suppliers.push({
+        ...supplier,
+        id: `b0000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+        name: `Supplier option ${n}`,
+      });
+      inventoryEntries.push({
+        ...inventoryItems[0]!,
+        id: `c0000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+        name: `Ingredient option ${n}`,
+      });
+    }
   let purchases = [
     purchase(p1, 'PUR-100', '2026-12-26T10:00:00Z', 33000, 10000),
     purchase(p2, 'PUR-099', '2026-12-25T10:00:00Z', 30000, 30000),
     purchase(legacyId, 'OLD-001', '2026-12-24T10:00:00Z', 27000, null, true),
   ];
+  if (opts.representative) {
+    purchases = [
+      ...purchases,
+      {
+        ...purchase(
+          'a0000000-0000-4000-8000-000000000001',
+          'PUR-098',
+          '2026-12-23T09:00:00Z',
+          18000,
+          18000,
+        ),
+        supplierName: 'Maadi Produce',
+      },
+      {
+        ...purchase(
+          'a0000000-0000-4000-8000-000000000002',
+          'PUR-097',
+          '2026-12-22T13:00:00Z',
+          26000,
+          0,
+        ),
+        supplierName: 'Daily Bakery',
+        actorName: 'Hassan Worker',
+        actorKind: 'OPERATIONS',
+      },
+      {
+        ...purchase(
+          'a0000000-0000-4000-8000-000000000003',
+          'PUR-096',
+          '2026-12-21T11:00:00Z',
+          7500,
+          7500,
+        ),
+        supplierName: 'Packing Store',
+      },
+      {
+        ...purchase(
+          'a0000000-0000-4000-8000-000000000004',
+          'PUR-095',
+          '2026-12-20T08:00:00Z',
+          12000,
+          0,
+        ),
+        supplierName: 'Cancelled source',
+        status: 'CANCELLED',
+        cancelledAt: '2026-12-20T09:00:00Z',
+        cancelledByName: 'Ahmed Owner',
+        cancelReason: 'Duplicate fixture receipt',
+      },
+    ];
+  }
+  if (opts.longAmounts)
+    purchases[0] = {
+      ...purchase(p1, 'PUR-100', '2026-12-26T10:00:00Z', 2147483647, 0),
+      supplierName: 'شركة توريدات الأغذية والمستلزمات الطويلة في المعادي',
+    };
   const results = new Map<string, Record<string, unknown>>();
   let lost = false;
   await page.route('**/api/admin/session', (r) =>
@@ -351,16 +424,21 @@ async function openPurchase(page: Page, ref = 'PUR-100') {
   await page.getByRole('button', { name: new RegExp(ref) }).click();
   await expect(page.getByRole('region', { name: 'Purchase detail' })).toBeVisible();
 }
+async function choosePurchaseField(page: Page, form: Locator, name: string, choice: string) {
+  await form.getByRole('button', { name, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `Choose ${name.toLowerCase()}`, exact: true });
+  await dialog.getByRole('button', { name: choice, exact: true }).click();
+}
 async function fillPurchase(page: Page) {
   await page.goto('/purchasing');
   await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
   const form = page.getByRole('region', { name: 'Record purchase' });
-  await form.getByLabel('Inventory item 1').selectOption(beefId);
+  await choosePurchaseField(page, form, 'Inventory item 1', 'Beef');
   await form.getByLabel('Unit 1', { exact: true }).selectOption('g');
   await form.getByLabel('Quantity 1').fill('500');
   await form.getByLabel('Unit price 1').fill('0.30');
   await form.getByRole('button', { name: 'Add another item' }).click();
-  await form.getByLabel('Inventory item 2').selectOption(sauceId);
+  await choosePurchaseField(page, form, 'Inventory item 2', 'Garlic sauce');
   await form.getByLabel('Quantity 2').fill('1');
   await form.getByLabel('Unit price 2').fill('80');
   await form.getByRole('button', { name: 'Cash from till' }).click();
@@ -417,7 +495,9 @@ test('new inventory item from a purchase returns directly to the purchase with i
   await editor.getByLabel('Inventory unit', { exact: true }).selectOption('sheet');
   await editor.getByRole('button', { name: 'Create inventory item' }).click();
   const form = page.getByRole('region', { name: 'Record purchase' });
-  await expect(form.getByLabel('Inventory item 1')).toHaveValue(createdId);
+  await expect(form.getByRole('button', { name: 'Inventory item 1', exact: true })).toContainText(
+    'Paper sheets',
+  );
   await expect(form.getByLabel('Unit 1', { exact: true })).toHaveValue('sheet');
   await expect(form.getByLabel('Quantity 1')).toHaveValue('');
   await expect(form.getByLabel('Unit price 1')).toHaveValue('');
@@ -437,7 +517,9 @@ test('direct purchase posts multi-line exact units once, no PO steps', async ({ 
     animations: 'disabled',
   });
   await form.getByRole('button', { name: 'Save purchase' }).click();
-  await expect(page.getByRole('heading', { name: 'PUR-101' })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Purchase detail' }).getByText('PUR-101', { exact: true }),
+  ).toBeVisible();
   expect(fixture.commands).toHaveLength(1);
   expect(fixture.commands[0]).toMatchObject({
     type: 'purchase.create',
@@ -468,7 +550,7 @@ test('owner can use credit only with supplier then pay part or all without addin
   await page.goto('/purchasing');
   await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
   const form = page.getByRole('region', { name: 'Record purchase' });
-  await form.getByLabel('Inventory item 1').selectOption(beefId);
+  await choosePurchaseField(page, form, 'Inventory item 1', 'Beef');
   await form.getByLabel('Quantity 1').fill('1');
   await form.getByLabel('Unit price 1').fill('1000');
   await form.getByRole('button', { name: 'Partial payment' }).click();
@@ -477,9 +559,11 @@ test('owner can use credit only with supplier then pay part or all without addin
   await form.getByRole('button', { name: 'Save purchase' }).click();
   await expect(form.getByRole('alert')).toContainText('Select a supplier');
   expect(fixture.commands).toHaveLength(0);
-  await form.getByLabel(/Supplier/).selectOption(supplierId);
+  await choosePurchaseField(page, form, 'Supplier', 'Prime Foods');
   await form.getByRole('button', { name: 'Save purchase' }).click();
-  await expect(page.getByRole('heading', { name: 'PUR-101' })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Purchase detail' }).getByText('PUR-101', { exact: true }),
+  ).toBeVisible();
   expect(fixture.commands[0]).toMatchObject({
     type: 'purchase.create',
     paidAmountMinor: 40000,
@@ -545,7 +629,9 @@ test('lost purchase response preserves typed input and same command ID', async (
   await expect(form.getByRole('alert')).toContainText('not confirmed');
   await expect(form.getByLabel('Quantity 1')).toHaveValue('500');
   await form.getByRole('button', { name: 'Save purchase' }).click();
-  await expect(page.getByRole('heading', { name: 'PUR-101' })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Purchase detail' }).getByText('PUR-101', { exact: true }),
+  ).toBeVisible();
   expect(f.commands).toHaveLength(2);
   expect(f.commands[0]?.commandId).toBe(f.commands[1]?.commandId);
 });
@@ -630,7 +716,9 @@ test('pagination loads older records and direct-link opens exact older purchase'
   await page.getByRole('button', { name: 'Load earlier purchases' }).click();
   await expect(page.getByRole('button', { name: /PUR-099/ })).toBeVisible();
   await page.goto('/purchasing/' + legacyId);
-  await expect(page.getByRole('heading', { name: 'OLD-001' })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Purchase detail' }).getByText('OLD-001', { exact: true }),
+  ).toBeVisible();
 });
 
 for (const width of [360, 390, 768, 1440]) {
@@ -666,7 +754,9 @@ test('desktop collapse retains purchase tabs and restores the open detail', asyn
   await expect(panel.getByRole('tab', { name: 'PUR-099' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('purchases-collapsed.png') });
   await panel.getByRole('button', { name: 'Reopen purchase details' }).click();
-  await expect(panel.getByRole('heading', { name: 'PUR-099' })).toBeVisible();
+  await expect(
+    panel.getByRole('region', { name: 'Purchase detail' }).getByText('PUR-099', { exact: true }),
+  ).toBeVisible();
   await page.screenshot({ path: info.outputPath('purchases-reopened.png') });
 });
 
@@ -710,7 +800,9 @@ test('removing an unsaved purchase line can be undone without any server writes'
   await form.getByRole('button', { name: 'Remove item 2' }).click();
   await expect(form.locator('.direct-purchase-total')).toContainText('EGP 150.00');
   await form.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(form.getByLabel('Inventory item 2')).toHaveValue(sauceId);
+  await expect(form.getByRole('button', { name: 'Inventory item 2', exact: true })).toContainText(
+    'Garlic sauce',
+  );
   await expect(form.getByLabel('Unit price 2')).toHaveValue('80');
   await expect(form.locator('.direct-purchase-total')).toContainText('EGP 230.00');
   expect(f.commands).toHaveLength(0);
@@ -848,13 +940,25 @@ test('mobile purchase directory keeps search and records visible with counted ad
   await page.screenshot({ path: info.outputPath('purchase-mobile-priority.png') });
   await filter.click();
   await expect(page.getByRole('combobox', { name: 'Payment status', exact: true })).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'Purchase filters' });
+  const fields = await dialog.locator('label.admin-field').all();
+  for (let index = 1; index < fields.length; index++) {
+    const previous = (await fields[index - 1]!.boundingBox())!;
+    const current = (await fields[index]!.boundingBox())!;
+    expect(current.y - (previous.y + previous.height)).toBeGreaterThanOrEqual(12);
+  }
   await page.screenshot({ path: info.outputPath('purchase-mobile-filters.png') });
+  await page.setViewportSize({ width: 360, height: 430 });
+  const apply = (await dialog.getByRole('button', { name: 'Apply filters' }).boundingBox())!;
+  expect(apply.y + apply.height).toBeLessThanOrEqual(430);
+  await page.screenshot({ path: info.outputPath('purchase-mobile-filters-short.png') });
+  await page.setViewportSize({ width: 360, height: 844 });
   await page.getByRole('combobox', { name: 'Payment status', exact: true }).selectOption('due');
   await page.getByLabel('From', { exact: true }).fill('2026-01-01');
   await page.getByLabel('To', { exact: true }).fill('2026-12-31');
   const counted = page.getByRole('button', { name: 'Filters (2)', exact: true });
-  await expect(counted).toHaveAttribute('aria-expanded', 'true');
-  await counted.click();
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(counted).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('combobox', { name: 'Payment status', exact: true })).toBeHidden();
   await expect(counted).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('button', { name: 'Clear filters' }).click();
@@ -877,7 +981,7 @@ test('purchase editor has one primary task and visible save footer with strong f
   await expect(
     page.locator('.admin-page__primary-action .direct-record-button.admin-primary-button'),
   ).toHaveCount(0);
-  const select = form.getByLabel('Inventory item 1');
+  const select = form.getByRole('button', { name: 'Inventory item 1', exact: true });
   const borders = await select.evaluate((el) => {
     const input = getComputedStyle(el);
     const ref = document.createElement('span');
@@ -911,7 +1015,9 @@ test('a dirty purchase draft survives moving the same inspector between desktop,
   await expect(form).toBeVisible();
   await expect(field).toHaveValue('81');
   expect(await panel.evaluate((node) => !!node.closest('.admin-shell__dock'))).toBe(false);
-  await expect(form.getByLabel('Inventory item 2')).toHaveValue(sauceId);
+  await expect(form.getByRole('button', { name: 'Inventory item 2', exact: true })).toContainText(
+    'Garlic sauce',
+  );
   await expect(field).toBeFocused();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(panel.getByRole('button', { name: 'Collapse purchase details' })).toBeVisible();
@@ -938,3 +1044,321 @@ test('desktop purchase detail decision bar stays at the bottom of the full-heigh
   await expect(actions).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath('purchase-fullheight-dark.png') });
 });
+
+// Matched historical data across baseline and redesign. Identical route and normal viewport.
+for (const width of [360, 390]) {
+  test(`mobile purchasing anchor evidence at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockDirect(page, { representative: true });
+    const started = Date.now();
+    await page.goto('/purchasing');
+    const rows = page.locator('.direct-purchase-row');
+    await expect(rows).toHaveCount(7);
+    const usefulMs = Date.now() - started;
+    await page.getByRole('heading', { name: 'Purchasing' }).scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const actual = await rows.evaluateAll((elements) => {
+      const nav = document.querySelector('.admin-mobile-tabs')?.getBoundingClientRect();
+      const bottom = nav?.top ?? innerHeight;
+      return {
+        complete: elements.filter((e) => {
+          const r = e.getBoundingClientRect();
+          return r.top >= 0 && r.bottom <= bottom;
+        }).length,
+        firstTop: elements[0]?.getBoundingClientRect().top,
+        bottom,
+        scrollWidth: document.documentElement.scrollWidth,
+      };
+    });
+    console.log(JSON.stringify({ width, usefulMs, ...actual }));
+    expect(actual.scrollWidth).toBeLessThanOrEqual(width);
+    expect(actual.complete).toBeGreaterThanOrEqual(3);
+    await expect(page.getByText(/7 matching records.*1 cancelled/)).toBeVisible();
+    await page.screenshot({
+      path: info.outputPath(`purchasing-${width}-top.png`),
+      animations: 'disabled',
+    });
+    await rows.nth(3).evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await page.screenshot({
+      path: info.outputPath(`purchasing-${width}-middle.png`),
+      animations: 'disabled',
+    });
+    await rows.last().evaluate((node) => node.scrollIntoView({ block: 'end' }));
+    await page.screenshot({
+      path: info.outputPath(`purchasing-${width}-bottom.png`),
+      animations: 'disabled',
+    });
+  });
+}
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockDirect(page, { representative: true });
+  await page.goto('/purchasing');
+  await expect(page.getByRole('button', { name: /PUR-100/ })).toBeVisible();
+  await captureAdminSequence(page, info, 'purchase-list');
+  await page.getByRole('button', { name: /PUR-100/ }).click();
+  await expect(page.getByRole('region', { name: 'Purchase detail' })).toBeVisible();
+  await captureAdminSequence(page, info, 'purchase-detail');
+  await page.goto('/purchasing');
+  await page.getByRole('tab', { name: 'Contacts', exact: true }).click();
+  await expect(page.getByText('Prime Foods', { exact: true })).toBeVisible();
+  await captureAdminSequence(page, info, 'contacts');
+  await page.goto('/purchasing');
+  await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save purchase' })).toBeVisible();
+  await captureAdminSequence(page, info, 'purchase-form');
+});
+
+for (const viewport of [
+  { width: 320, height: 640 },
+  { width: 390, height: 844 },
+]) {
+  test(`purchasing title action reflow and intact large amounts at ${viewport.width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize(viewport);
+    await mockDirect(page, { longAmounts: true });
+    await page.goto('/purchasing');
+    await expect(page.getByRole('heading', { name: 'Purchasing' })).toBeVisible();
+    if (viewport.width === 390)
+      await page.addStyleTag({ content: 'html {font-size:200% !important}' });
+    const title = await page.getByRole('heading', { name: 'Purchasing' }).boundingBox();
+    const action = await page
+      .getByRole('button', { name: 'Record purchase', exact: true })
+      .boundingBox();
+    expect(title && action).toBeTruthy();
+    expect(
+      title!.x + title!.width <= action!.x + 1 || title!.y + title!.height <= action!.y + 1,
+    ).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      viewport.width,
+    );
+    const tabs = page.getByRole('tablist', { name: 'Purchasing sections' });
+    const tabBounds = (await tabs.boundingBox())!;
+    for (const tab of await tabs.getByRole('tab').all()) {
+      const bounds = (await tab.boundingBox())!;
+      expect(bounds.x).toBeGreaterThanOrEqual(tabBounds.x - 1);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(
+        Math.min(tabBounds.x + tabBounds.width, viewport.width) + 1,
+      );
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+    }
+    const feature = page.locator('.admin-metric-strip__tile[data-featured="true"] dd');
+    await expect(feature).toContainText('EGP 21,475,406.47');
+    const digits = await feature.evaluate((node) => {
+      const text = node.firstChild!;
+      const range = document.createRange();
+      const start = text.textContent!.indexOf('21,475');
+      range.setStart(text, start);
+      range.setEnd(text, text.textContent!.length);
+      return Array.from(range.getClientRects()).map((r) => r.y);
+    });
+    expect(new Set(digits).size).toBe(1);
+    const record = page.locator('.direct-purchase-row__record').first();
+    expect((await record.boundingBox())!.width).toBeGreaterThanOrEqual(200);
+    await captureAdminSequence(page, info, 'purchase-reflow');
+  });
+}
+
+test('mobile searchable purchase choices preserve exact IDs and existing draft through no matches', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await mockDirect(page, { longChoices: true });
+  await page.goto('/purchasing');
+  await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
+  const form = page.getByRole('region', { name: 'Record purchase' });
+  await form.getByRole('button', { name: 'Supplier', exact: true }).click();
+  const supplier = page.getByRole('dialog', { name: 'Choose supplier', exact: true });
+  const supplierSearch = supplier.getByRole('searchbox');
+  await expect(supplierSearch).toBeFocused();
+  await supplierSearch.fill('not found');
+  await expect(
+    supplier.getByText('No matching choices. The current selection is unchanged.'),
+  ).toBeVisible();
+  await supplierSearch.fill('Supplier option 17');
+  await supplier.getByRole('button', { name: 'Supplier option 17', exact: true }).click();
+  await expect(form.getByRole('button', { name: 'Supplier', exact: true })).toContainText(
+    'Supplier option 17',
+  );
+  await form.getByRole('button', { name: 'Inventory item 1', exact: true }).click();
+  const items = page.getByRole('dialog', { name: 'Choose inventory item 1', exact: true });
+  const search = items.getByRole('searchbox');
+  await expect(search).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 430 });
+  await search.fill('Ingredient option 19');
+  await search.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: info.outputPath('purchase-search-keyboard-viewport.png'),
+    animations: 'disabled',
+  });
+  await items.getByRole('button', { name: 'Ingredient option 19', exact: true }).click();
+  await expect(form.getByRole('button', { name: 'Inventory item 1', exact: true })).toContainText(
+    'Ingredient option 19',
+  );
+  await form.getByLabel('Quantity 1').fill('2');
+  await form.getByLabel('Unit price 1').fill('15');
+  await form.getByRole('button', { name: 'Inventory item 1', exact: true }).click();
+  await search.fill('no result');
+  await expect(
+    items.getByText('No matching choices. The current selection is unchanged.'),
+  ).toBeVisible();
+  await items.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(form.getByLabel('Quantity 1')).toHaveValue('2');
+  await expect(form.getByLabel('Unit price 1')).toHaveValue('15');
+  await expect(form.getByRole('button', { name: 'Supplier', exact: true })).toContainText(
+    'Supplier option 17',
+  );
+  await form.getByRole('button', { name: 'Cash from till' }).click();
+  await form.getByRole('button', { name: 'Save purchase' }).click();
+  await expect.poll(() => fixture.commands.length).toBe(1);
+  expect(fixture.commands[0]).toMatchObject({
+    supplierId: 'b0000000-0000-4000-8000-000000000017',
+    lines: [
+      {
+        inventoryItemId: 'c0000000-0000-4000-8000-000000000019',
+        quantityMicros: 2000000,
+        unitCostMinor: 1500,
+      },
+    ],
+  });
+});
+
+test('refinement purchasing narrow rows place full identity above amount then metadata', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await mockDirect(page, { longAmounts: true });
+  await page.goto('/purchasing');
+  const row = page.locator('.direct-purchase-row').first();
+  await expect(row).toBeVisible();
+  await captureAdminSequence(page, info, 'purchase-narrow');
+  const name = row.locator('strong').first();
+  const amount = row.locator('.direct-purchase-row__amount');
+  const reference = row.getByText(/PUR-100/);
+  const status = row.getByText('Unpaid', { exact: true });
+  expect((await name.boundingBox())!.width).toBeGreaterThan(200);
+  expect((await name.boundingBox())!.y).toBeLessThan((await amount.boundingBox())!.y);
+  expect((await amount.boundingBox())!.y).toBeLessThan((await reference.boundingBox())!.y);
+  expect((await status.boundingBox())!.y).toBeLessThan((await reference.boundingBox())!.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+test('refinement one searchable field opens a single choice sheet and retains draft', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const f = await mockDirect(page, { longChoices: true });
+  await page.goto('/purchasing');
+  await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
+  const form = page.getByRole('region', { name: 'Record purchase' });
+  await captureAdminSequence(page, info, 'purchase-choice-before');
+  await expect(form.getByRole('button', { name: 'Search supplier choices' })).toHaveCount(0);
+  await form.getByRole('button', { name: 'Supplier', exact: true }).click({ timeout: 1500 });
+  const dialog = page.getByRole('dialog', { name: 'Choose supplier', exact: true });
+  await expect(dialog.getByRole('searchbox')).toBeFocused();
+  await dialog.getByRole('searchbox').fill('Supplier option 17');
+  await dialog.getByRole('button', { name: 'Supplier option 17', exact: true }).click();
+  await expect(form.getByRole('button', { name: 'Supplier', exact: true })).toContainText(
+    'Supplier option 17',
+  );
+  await form.getByRole('button', { name: 'Inventory item 1', exact: true }).click();
+  const items = page.getByRole('dialog', { name: 'Choose inventory item 1', exact: true });
+  await items.getByRole('searchbox').fill('Ingredient option 19');
+  await items.getByRole('button', { name: 'Ingredient option 19', exact: true }).click();
+  await form.getByLabel('Quantity 1').fill('2');
+  await form.getByLabel('Unit price 1').fill('15');
+  await form.getByRole('button', { name: 'Inventory item 1', exact: true }).click();
+  await items.getByRole('searchbox').fill('not found');
+  await expect(
+    items.getByText('No matching choices. The current selection is unchanged.'),
+  ).toBeVisible();
+  await items.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(form.getByLabel('Quantity 1')).toHaveValue('2');
+  await expect(form.getByLabel('Unit price 1')).toHaveValue('15');
+  await expect(form.getByRole('button', { name: 'Inventory item 1', exact: true })).toContainText(
+    'Ingredient option 19',
+  );
+  expect(f.commands).toHaveLength(0);
+});
+
+test('refinement mobile long return form reserves the whole visible viewport and keeps confirmation safe', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const f = await mockDirect(page);
+  await openPurchase(page);
+  await page.getByRole('button', { name: 'Return items' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Return items' });
+  await expect(dialog).toBeVisible();
+  const box = (await dialog.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(820);
+  expect(box.y).toBeLessThanOrEqual(4);
+  await dialog.getByLabel('Return quantity for Beef').fill('0.8');
+  await dialog.getByLabel('Reason').fill('Returned to supplier');
+  await expect(dialog.getByRole('button', { name: 'Record return' })).toBeDisabled();
+  await page.setViewportSize({ width: 390, height: 430 });
+  await dialog.getByRole('button', { name: 'Other / outside till' }).click();
+  await expect(dialog.getByRole('button', { name: 'Record return' })).toBeVisible();
+  const button = (await dialog.getByRole('button', { name: 'Record return' }).boundingBox())!;
+  expect(button.y + button.height).toBeLessThanOrEqual(430);
+  await page.screenshot({
+    path: info.outputPath('return-fullscreen-keyboard-height.png'),
+    animations: 'disabled',
+  });
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(f.commands).toHaveLength(0);
+});
+
+if (process.env['TUX_REFINEMENT_MATRIX'] === '1') {
+  const profiles = [
+    ...[320, 360, 375, 390, 430, 768, 1024, 1280, 1440].map((width) => ({
+      width,
+      height: width <= 430 ? 844 : 900,
+      theme: 'light' as const,
+      large: false,
+    })),
+    { width: 390, height: 844, theme: 'dark' as const, large: false },
+    { width: 1440, height: 900, theme: 'dark' as const, large: false },
+    { width: 390, height: 844, theme: 'light' as const, large: true },
+    { width: 844, height: 390, theme: 'light' as const, large: false },
+  ];
+  for (const profile of profiles)
+    test(`refinement viewport matrix purchasing ${profile.width}x${profile.height} ${profile.theme} ${profile.large ? 'large' : 'normal'}`, async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width: profile.width, height: profile.height });
+      await page.emulateMedia({ colorScheme: profile.theme });
+      await mockDirect(page, {
+        representative: true,
+        longAmounts: profile.large,
+        longChoices: true,
+      });
+      await page.goto('/purchasing');
+      const rows = page.locator('.direct-purchase-row');
+      await expect(rows).toHaveCount(7);
+      if (profile.large) await page.addStyleTag({ content: 'html{font-size:200% !important}' });
+      await captureAdminSequence(page, info, 'purchase-list');
+      const last = rows.last();
+      await last.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      const nav = page.locator('[data-admin-mobile-nav]');
+      if (await nav.isVisible()) {
+        const b = (await last.boundingBox())!,
+          n = (await nav.boundingBox())!;
+        expect(b.y + b.height).toBeLessThanOrEqual(n.y + 1);
+      }
+      await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
+      const form = page.getByRole('region', { name: 'Record purchase' });
+      await expect(form.getByRole('button', { name: 'Supplier', exact: true })).toBeVisible();
+      await captureAdminSequence(page, info, 'purchase-editor');
+      await form.getByRole('button', { name: 'Supplier', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Choose supplier', exact: true });
+      await dialog.getByRole('searchbox').fill('Supplier option 17');
+      await captureAdminSequence(page, info, 'purchase-choice');
+      await dialog.getByRole('button', { name: 'Supplier option 17', exact: true }).click();
+      await expect(form.getByRole('button', { name: 'Supplier', exact: true })).toContainText(
+        'Supplier option 17',
+      );
+    });
+}

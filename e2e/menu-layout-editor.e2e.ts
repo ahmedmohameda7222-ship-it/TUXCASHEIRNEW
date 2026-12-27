@@ -106,8 +106,17 @@ async function continuePastGreetingForWorker(
 
 test('menu editor keeps selected category reachable and preserves Product Card geometry', async ({
   page,
+  baseURL,
 }, testInfo) => {
-  await startMenuLayoutActiveOrders(page);
+  if (!baseURL) throw new Error('Configured local fixture origin required');
+  const thumbnail = new URL('/qa-menu-layout-thumbnail.svg', baseURL).href;
+  await page.route('**/qa-menu-layout-thumbnail.svg', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#205443"/><text x="12" y="38" fill="white" font-size="20">QA</text></svg>',
+    }),
+  );
+  await startMenuLayoutActiveOrders(page, thumbnail);
   await expectNoHorizontalOverflow(page);
   await expect(page.getByRole('button', { name: 'Manage order' })).toHaveCount(0);
   await expect(page.locator('.product-position-editor')).toHaveCount(0);
@@ -116,8 +125,22 @@ test('menu editor keeps selected category reachable and preserves Product Card g
     .locator('.product-card')
     .filter({ hasText: 'Single Smashed Patty' })
     .first();
+  const compact = testInfo.project.name !== 'desktop-browser-fallback';
   const normalMediaBox = await normalSingle.locator('.product-media').boundingBox();
-  expect(normalMediaBox).not.toBeNull();
+  if (compact) await expect(normalSingle.locator('.product-image-fallback')).toBeHidden();
+  else expect(normalMediaBox).not.toBeNull();
+  const normalImage = page
+    .locator('.product-card')
+    .filter({ hasText: 'Double Smashed Patty' })
+    .first()
+    .locator('img.product-image');
+  await expect(normalImage).toBeVisible();
+  await expect
+    .poll(() => normalImage.evaluate((node) => (node as HTMLImageElement).naturalWidth))
+    .toBe(64);
+  const normalImageBox = await normalImage.boundingBox();
+  expect(normalImageBox).not.toBeNull();
+  const normalHeaderWidth = (await normalSingle.locator('.product-main').boundingBox())!.width;
   await attachMenuLayoutScreenshot(page, testInfo, `${testInfo.project.name}-menu-normal`);
 
   const rail = page.getByLabel('Menu categories');
@@ -150,9 +173,28 @@ test('menu editor keeps selected category reachable and preserves Product Card g
     .locator('.menu-edit-product-card')
     .filter({ hasText: 'Single Smashed Patty' });
   const editMediaBox = await editSingle.locator('.product-media').boundingBox();
-  expect(editMediaBox).not.toBeNull();
-  expect(editMediaBox!.width).toBeCloseTo(normalMediaBox!.width, 0);
-  expect(editMediaBox!.height).toBeCloseTo(normalMediaBox!.height, 0);
+  if (compact) {
+    expect(normalMediaBox).toBeNull();
+    await expect(editSingle.locator('.product-image-fallback')).toBeHidden();
+    expect(editMediaBox).toBeNull();
+  } else {
+    expect(editMediaBox).not.toBeNull();
+    expect(editMediaBox!.width).toBeCloseTo(normalMediaBox!.width, 0);
+    expect(editMediaBox!.height).toBeCloseTo(normalMediaBox!.height, 0);
+  }
+  const editImage = page
+    .locator('.menu-edit-product-card')
+    .filter({ hasText: 'Double Smashed Patty' })
+    .locator('img.product-image');
+  await expect(editImage).toBeVisible();
+  const editImageBox = await editImage.boundingBox();
+  expect(editImageBox).not.toBeNull();
+  expect(editImageBox!.width).toBeCloseTo(normalImageBox!.width, 0);
+  expect(editImageBox!.height).toBeCloseTo(normalImageBox!.height, 0);
+  const editHeaderWidth = (await editSingle.locator('.product-main').boundingBox())!.width;
+  expect(Math.abs(editHeaderWidth - normalHeaderWidth)).toBeLessThanOrEqual(2);
+  await expect(editSingle.getByRole('button', { name: /Add one|Extra/ })).toHaveCount(0);
+  await expect(editSingle).toHaveAttribute('tabindex', '0');
 
   if (testInfo.project.name === 'desktop-browser-fallback') {
     await attachMenuLayoutScreenshot(page, testInfo, 'desktop-menu-edit');
