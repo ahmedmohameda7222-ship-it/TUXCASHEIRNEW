@@ -1,4 +1,5 @@
-import { pbkdf2Sync } from 'node:crypto';
+import { createHash, pbkdf2Sync } from 'node:crypto';
+import type { OpenBusinessDay, OrderSnapshot, WorkerSession } from '@tux/domain';
 import { expect, test, type Route } from '@playwright/test';
 import { createOrderStore } from '../apps/admin/api/admin/orders';
 import type { AdminSupabaseClient } from '../apps/admin/server/supabaseAdmin';
@@ -22,6 +23,37 @@ function workerPinHash(pin: string): string {
   return `pbkdf2-sha256$210000$${salt.toString('hex')}$${digest.toString('hex')}`;
 }
 
+/** Materialize accepted day/session events: an APPLIED receipt must agree with the canonical read. */
+function canonicalFixture() {
+  return {
+    day: null as OpenBusinessDay | null,
+    sessions: new Map<string, WorkerSession>(),
+    orders: new Map<string, OrderSnapshot>(),
+    accepted: new Set<string>(),
+    rejected: new Set<string>(),
+    reported: new Set<string>(),
+    verifiedReads: [] as Array<{
+      dayId: string | null;
+      localDayId: string | null;
+      openWorkerCount: number;
+    }>,
+  };
+}
+
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+  const record = value as Record<string, unknown>;
+  return (
+    '{' +
+    Object.keys(record)
+      .sort()
+      .map((key) => JSON.stringify(key) + ':' + stableJson(record[key]))
+      .join(',') +
+    '}'
+  );
+}
+
 async function routeRemoteRuntime(
   route: Route,
   capture: {
@@ -32,7 +64,9 @@ async function routeRemoteRuntime(
     orderIds: string[];
     auxiliaryUnavailablePaths: string[];
     rejectOrder?: boolean;
+    waitToReject?: Promise<void>;
   },
+  canonical: ReturnType<typeof canonicalFixture>,
 ): Promise<void> {
   const request = route.request();
   const url = new URL(request.url());
@@ -131,21 +165,89 @@ async function routeRemoteRuntime(
     return;
   }
   if (url.pathname === '/api/operations-sync' && request.method() === 'GET') {
+    const day = canonical.day;
+    const localDayId = url.searchParams.get('localDayId');
+    const sessions = [...canonical.sessions.values()].map((session) => ({
+      ...session,
+      deviceId: DEVICE_ID,
+    }));
+    const openWorkerCount = sessions.filter((session) => session.endedAt === null).length;
+    const history = {
+      orders: [...canonical.orders.values()],
+      sessions,
+      expenses: [],
+      reconciliation: null,
+      workers: day
+        ? [{ id: WORKER, shopId: SHOP, displayName: 'Demo Worker One', active: true }]
+        : [],
+    };
+    const snapshot =
+      day && url.searchParams.get('snapshot') === '1'
+        ? {
+            version: 1,
+            dayId: day.id,
+            revision: String(canonical.accepted.size),
+            fingerprint: createHash('sha256')
+              .update(JSON.stringify({ day, ...history }))
+              .digest('hex'),
+            ...history,
+          }
+        : null;
+    canonical.verifiedReads.push({ dayId: day?.id ?? null, localDayId, openWorkerCount });
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         shopId: SHOP,
-        openDayId: null,
-        openDay: null,
-        openWorkerCount: 0,
-        localDayStatus: null,
+        openDayId: day?.id ?? null,
+        openDay: day,
+        openWorkerCount,
+        localDayStatus: day && localDayId === day.id ? 'OPEN' : null,
+        snapshot,
       }),
+    });
+    return;
+  }
+  if (url.pathname === '/api/operations-purchases' && request.method() === 'GET') {
+    const sessionId = url.searchParams.get('sessionId') ?? '';
+    expect(url.searchParams.get('shopId')).toBe(SHOP);
+    expect(url.searchParams.get('workerId')).toBe(WORKER);
+    expect(canonical.sessions.get(sessionId)?.businessDayId).toBe(canonical.day?.id);
+    await route.fulfill({
+      json: {
+        shopId: SHOP,
+        businessDayId: canonical.day?.id,
+        suppliers: [],
+        inventoryItems: [],
+        purchases: [],
+        supplierBalances: [],
+        truncated: false,
+        nextOffset: null,
+        purchasePaymentsMinor: 0,
+        purchaseCashPaymentsMinor: 0,
+      },
     });
     return;
   }
   if (url.pathname === '/api/operations-sync' && request.method() === 'POST') {
     const envelope = request.postDataJSON();
+    if (envelope.action === 'REPORT_OFFLINE_CONFLICT_V1') {
+      expect(canonical.rejected.has(String(envelope.conflictId))).toBe(true);
+      canonical.reported.add(String(envelope.conflictId));
+      const events = (envelope.events as Array<{ eventId: string }>).map((event) => {
+        buildRemoteMaterializationPlanV1(event);
+        return {
+          eventId: event.eventId,
+          accepted: canonical.accepted.has(event.eventId),
+          payloadSha256: createHash('sha256').update(stableJson(event)).digest('hex'),
+          canonicalMovementIds: [],
+        };
+      });
+      await route.fulfill({
+        json: { ok: true, conflictId: envelope.conflictId, status: 'UNRESOLVED', events },
+      });
+      return;
+    }
     const plan = buildRemoteMaterializationPlanV1(envelope);
     const orderMutation = plan.mutations.find((mutation) => mutation.table === 'orders');
     if (orderMutation !== undefined) {
@@ -160,6 +262,8 @@ async function routeRemoteRuntime(
       expect(request.headers()['x-tux-idempotency-key']).toBe(envelope.idempotencyKey);
     }
     if (capture.rejectOrder && orderMutation !== undefined) {
+      canonical.rejected.add(String(envelope.eventId));
+      await capture.waitToReject;
       await route.fulfill({
         status: 409,
         contentType: 'application/json',
@@ -167,9 +271,34 @@ async function routeRemoteRuntime(
           error: 'stale_operational_revision',
           canonicalStatus: 'CANCELLED',
           canonicalOperationalRevision: 1,
+          conflictId: envelope.eventId,
         }),
       });
       return;
+    }
+    // Only accepted immutable events update the mock server; replay does not duplicate history.
+    if (!canonical.accepted.has(String(envelope.eventId))) {
+      if (envelope.eventType === 'BUSINESS_DAY_STARTED') {
+        expect(canonical.day).toBeNull();
+        canonical.day = envelope.payload.businessDay as OpenBusinessDay;
+      } else if (envelope.eventType === 'WORKER_SIGNED_IN') {
+        const session = envelope.payload.session as WorkerSession;
+        expect(session.businessDayId).toBe(canonical.day?.id);
+        canonical.sessions.set(session.id, session);
+      } else if (orderMutation !== undefined) {
+        const order = envelope.payload.order as OrderSnapshot;
+        expect(order.businessDayId).toBe(canonical.day?.id);
+        canonical.orders.set(order.id, order);
+        if (canonical.day)
+          canonical.day = {
+            ...canonical.day,
+            lastAllocatedDisplayOrderNo: Math.max(
+              canonical.day.lastAllocatedDisplayOrderNo,
+              order.displayOrderNo,
+            ),
+          };
+      }
+      canonical.accepted.add(String(envelope.eventId));
     }
     await route.fulfill({
       status: 200,
@@ -218,7 +347,8 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
   page.on('console', (message) => {
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
-  await page.route(`${REMOTE_ORIGIN}/**`, (route) => routeRemoteRuntime(route, capture));
+  const canonical = canonicalFixture();
+  await page.route(`${REMOTE_ORIGIN}/**`, (route) => routeRemoteRuntime(route, capture, canonical));
 
   await page.goto(REMOTE_ORIGIN);
   await page.getByLabel('Enter PIN to Sign In').fill('1234');
@@ -231,6 +361,17 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
   const greeting = page.locator('.welcome-action');
   if (await greeting.isVisible()) await greeting.click();
   await waitForActiveShell(page);
+  expect(canonical.verifiedReads[0]).toEqual({
+    dayId: null,
+    localDayId: null,
+    openWorkerCount: 0,
+  });
+  expect(canonical.verifiedReads).toContainEqual({
+    dayId: canonical.day?.id,
+    localDayId: canonical.day?.id,
+    openWorkerCount: 1,
+  });
+  expect(canonical.sessions.size).toBe(1);
   await prepareRenderedOrderControls(page);
   await page.getByRole('button', { name: 'Place Order', exact: true }).click();
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -330,6 +471,10 @@ test('Operations owner reconciliation warning remains visible without covering c
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-browser-fallback');
   test.skip(process.env['TUX_OPERATIONS_BRANCH_E2E'] !== '1');
+  let releaseRejection!: () => void;
+  const waitToReject = new Promise<void>((resolve) => {
+    releaseRejection = resolve;
+  });
   const capture = {
     orderRow: null,
     paymentRows: new Map(),
@@ -338,8 +483,10 @@ test('Operations owner reconciliation warning remains visible without covering c
     orderIds: [],
     auxiliaryUnavailablePaths: [],
     rejectOrder: true,
+    waitToReject,
   };
-  await page.route(`${REMOTE_ORIGIN}/**`, (route) => routeRemoteRuntime(route, capture));
+  const canonical = canonicalFixture();
+  await page.route(`${REMOTE_ORIGIN}/**`, (route) => routeRemoteRuntime(route, capture, canonical));
   await page.goto(REMOTE_ORIGIN);
   await page.getByLabel('Enter PIN to Sign In').fill('1234');
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
@@ -351,11 +498,29 @@ test('Operations owner reconciliation warning remains visible without covering c
   const greeting = page.locator('.welcome-action');
   if (await greeting.isVisible()) await greeting.click();
   await waitForActiveShell(page);
+  expect(canonical.verifiedReads[0]).toEqual({
+    dayId: null,
+    localDayId: null,
+    openWorkerCount: 0,
+  });
+  expect(canonical.verifiedReads).toContainEqual({
+    dayId: canonical.day?.id,
+    localDayId: canonical.day?.id,
+    openWorkerCount: 1,
+  });
+  expect(canonical.sessions.size).toBe(1);
   await expect(page.locator('.sync-status--compact-review')).toHaveCount(0);
   await prepareRenderedOrderControls(page);
   await page.getByRole('button', { name: 'Place Order', exact: true }).click();
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(() => capture.orderPosts, { timeout: 20_000 }).toBeGreaterThan(0);
+  // A second cart was already in progress before the first receipt revealed the
+  // conflict. Preserve it for layout/safety review; never create a new sale
+  // after unresolved canonical recovery has been discovered.
+  const secondCart = page.getByRole('button', { name: 'Place Order', exact: true });
+  await expect(secondCart).toBeDisabled();
+  await prepareRenderedOrderControls(page);
+  releaseRejection();
   const warning = page.getByRole('status', { name: /Owner order review required/ });
   await expect(warning).toBeVisible({ timeout: 20_000 });
   await expect(warning).toHaveAttribute('title', /reconcile the conflicting action/);
@@ -373,7 +538,6 @@ test('Operations owner reconciliation warning remains visible without covering c
   const controls = page.locator('.orders-workspace');
   await expect(controls).toBeVisible();
   expect((await controls.boundingBox())!.y).toBeGreaterThanOrEqual(box!.y + box!.height);
-  await page.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
   const review = page.getByRole('button', { name: /Review & pay/ });
   await expect(review).toBeEnabled();
   const reviewBox = await review.boundingBox();
@@ -385,13 +549,54 @@ test('Operations owner reconciliation warning remains visible without covering c
   await review.click();
   const overlay = page.locator('.mobile-cart-overlay');
   await expect(overlay).toBeVisible();
-  await overlay.getByRole('button', { name: 'Take Away', exact: true }).click();
+  await expect(overlay.getByRole('button', { name: 'Take Away', exact: true })).toBeVisible();
   const cash = overlay.getByRole('button', { name: 'Cash', exact: true });
   await expect(cash).toBeVisible();
-  await cash.click();
-  await expect(overlay.getByRole('button', { name: 'Place Order', exact: true })).toBeEnabled();
+  const place = overlay.getByRole('button', { name: 'Place Order', exact: true });
+  await expect(place).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath('sync-owner-review-cash-controls-390.png'),
     animations: 'disabled',
   });
+  await expect(place).toBeEnabled(); // Existing cart remains readable and actionable.
+  await place.click(); // The real application authority must reject new activity.
+  await expect(overlay.getByText(/Business Day recovery required/)).toBeVisible();
+  expect(new Set(capture.orderIds).size).toBe(1);
+  await expect.poll(() => canonical.reported.size).toBe(1);
+  const localEvidence = await page.evaluate(
+    () =>
+      new Promise<{
+        orderCount: number;
+        quarantinedOrderCount: number;
+      }>((resolve, reject) => {
+        const open = indexedDB.open('tux-operations-v2');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction(['orders', 'outboxEvents'], 'readonly');
+          const orders = tx.objectStore('orders').count();
+          const events = tx.objectStore('outboxEvents').getAll();
+          tx.oncomplete = () => {
+            resolve({
+              orderCount: orders.result,
+              quarantinedOrderCount: (
+                events.result as Array<{
+                  eventType: string;
+                  quarantinedAt: string | null;
+                  deliveredAt: string | null;
+                }>
+              ).filter(
+                (event) =>
+                  event.eventType === 'ORDER_PLACED' &&
+                  event.quarantinedAt !== null &&
+                  event.deliveredAt === null,
+              ).length,
+            });
+            db.close();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+  );
+  expect(localEvidence).toEqual({ orderCount: 1, quarantinedOrderCount: 1 });
 });

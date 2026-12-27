@@ -31,6 +31,7 @@ import {
   adminSessionCookie,
   clearAdminSessionCookie,
   readAdminSessionToken,
+  sha256Hex,
 } from './session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from './supabaseAdmin.js';
 
@@ -128,6 +129,48 @@ export async function handleAdminSession(
   request: AdminRequest,
   response: AdminResponse,
 ): Promise<void> {
+  const query = new URL(request.url ?? '/', 'https://tux.invalid').searchParams;
+  if (query.get('revisions') === '1') {
+    if (!requireMethod(request, response, 'GET')) return;
+    if (firstHeader(request.headers.origin) && !requireSameOrigin(request, response)) return;
+    try {
+      const token = readAdminSessionToken(firstHeader(request.headers.cookie));
+      if (!token) throw new AdminAuthError('session_required', 401);
+      const { client } = serverContext();
+      const raw = await client.rpc<{ shopId?: unknown; scopes?: unknown } | null>(
+        'read_tux_admin_revision_probe_v1',
+        { p_token_hash: sha256Hex(token) },
+      );
+      if (!raw) throw new AdminAuthError('session_required', 401);
+      const keys = [
+        'configuration',
+        'orders',
+        'inventory',
+        'purchasing',
+        'finance',
+        'staff',
+        'customers',
+        'whatsapp',
+      ] as const;
+      const source = raw.scopes as Record<string, unknown> | undefined;
+      if (
+        typeof raw.shopId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw.shopId) ||
+        !source ||
+        keys.some((key) => typeof source[key] !== 'string' || !/^\d+$/.test(source[key] as string))
+      ) {
+        sendJson(response, 503, { error: 'revision_probe_unavailable' });
+        return;
+      }
+      sendJson(response, 200, {
+        shopId: raw.shopId,
+        scopes: Object.fromEntries(keys.map((key) => [key, source[key]])),
+      });
+    } catch (error) {
+      handleFailure(response, error);
+    }
+    return;
+  }
   if (request.method === 'POST') {
     await handleOwnPinChange(request, response);
     return;

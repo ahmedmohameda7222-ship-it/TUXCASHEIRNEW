@@ -144,6 +144,7 @@ export type * from './settings.js';
 export {
   OPERATIONS_SYNC_PAYLOAD_VERSION,
   operationsSyncPayloadJson,
+  parseCanonicalRecoveryRecords,
   parseOperationsSyncEnvelopeV1,
   parseOperationsSyncPayloadV1,
   toOperationsSyncEnvelopeV1,

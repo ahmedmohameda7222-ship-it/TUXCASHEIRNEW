@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { parseOperationsSyncPayloadV1, type OperationsSyncPayloadV1 } from './syncContract';
+import {
+  parseCanonicalRecoveryRecords,
+  parseOperationsSyncPayloadV1,
+  type OperationsSyncPayloadV1,
+} from './syncContract';
 import { moneyMinor } from './money';
 import { stockQuantityMicros } from './quantity';
 import { instant } from './time';
@@ -431,6 +435,62 @@ describe('OperationsSyncPayloadV1', () => {
         customerContactUpsert: null,
         inventoryMovements: [],
         configurationVersion: 1,
+      }),
+    ).toThrow();
+  });
+});
+
+describe('canonical recovery record parser', () => {
+  const recover = {
+    ...order,
+    status: 'DONE' as const,
+    lifecycle: { revision: 1, doneAt: at, cancellation: null, returned: null },
+  };
+  const recoveredSession = {
+    id: '12345678-1234-4234-8234-123456789012',
+    shopId,
+    businessDayId,
+    workerId,
+    startedAt: at,
+    endedAt: at,
+    deviceId: '12345678-4321-4321-8321-123456789012',
+  };
+  it('preserves recovered exact order, allocations, session device and immutable identity', () => {
+    const result = parseCanonicalRecoveryRecords({
+      orders: [recover],
+      expenses: [],
+      sessions: [recoveredSession],
+      reconciliation: null,
+    });
+    expect(result.orders[0]?.status).toBe('DONE');
+    expect(result.orders[0]?.payments[0]?.allocatedMinor).toBe(22500);
+    expect(result.orders[0]?.id).toBe(order.id);
+    expect(result.sessions[0]?.deviceId).toBe(recoveredSession.deviceId);
+    expect(result.reconciliation).toBeNull();
+  });
+  it('rejects malformed, financially inconsistent or incomplete orders rather than casting them', () => {
+    expect(() =>
+      parseCanonicalRecoveryRecords({
+        orders: [{ ...recover, totalMinor: 1 }],
+        expenses: [],
+        sessions: [],
+        reconciliation: null,
+      }),
+    ).toThrow();
+    expect(() =>
+      parseCanonicalRecoveryRecords({
+        orders: [{ ...recover, lifecycle: { ...recover.lifecycle, doneAt: null } }],
+        expenses: [],
+        sessions: [],
+        reconciliation: null,
+      }),
+    ).toThrow();
+    expect(() =>
+      parseCanonicalRecoveryRecords({
+        orders: [],
+        expenses: [],
+        sessions: [{ ...recoveredSession, deviceId: 'not-a-uuid' }],
+        reconciliation: null,
       }),
     ).toThrow();
   });

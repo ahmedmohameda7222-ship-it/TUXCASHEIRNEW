@@ -214,6 +214,8 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Verify native Windows SQLite day recovery and immutable offline close
+        run: npx vitest run apps/operations/src/app/canonicalDayRecovery.persistence.test.ts packages/application/src/canonicalDayRecovery.test.ts packages/application/src/endDay.test.ts packages/domain/src/businessDayRecovery.test.ts packages/sync/src/httpTransport.test.ts packages/sync/src/outboxSync.test.ts apps/operations-desktop/src/main/desktopPinActivation.test.ts
       - name: Build unsigned Windows x64 package
         run: npm run package:win -- --publish never
       - name: Install and smoke-test actual Windows package

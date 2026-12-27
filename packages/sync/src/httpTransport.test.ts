@@ -147,7 +147,20 @@ describe('HttpOutboxTransport', () => {
       message: expect.stringMatching(
         /closed locally but not accepted remotely.*owner to reconcile/,
       ),
-      kind: 'PERMANENT',
+      kind: 'TRANSIENT',
+    });
+  });
+  it('preserves stale financial reconciliation as sticky pending recovery evidence', async () => {
+    const transport = new HttpOutboxTransport({
+      endpoint: 'https://sync.example.test/events',
+      fetcher: async () =>
+        new Response(JSON.stringify({ error: 'canonical_end_day_financial_mismatch' }), {
+          status: 409,
+        }),
+    });
+    await expect(transport.deliver(event)).rejects.toMatchObject({
+      kind: 'TRANSIENT',
+      message: expect.stringMatching(/End Day financial snapshot changed/),
     });
   });
   it('sends immutable event identity and idempotency headers', async () => {

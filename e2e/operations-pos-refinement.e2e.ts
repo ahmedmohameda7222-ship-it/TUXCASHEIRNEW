@@ -272,6 +272,7 @@ test('configured product thumbnail stays visible while broken media leaves no pl
       { thumbnail, broken: baseURL + '/qa-broken-thumbnail.png' },
     );
     await page.reload();
+    await page.getByRole('button', { name: 'Continue existing day' }).click();
     await waitForActiveShell(page);
     const short = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' });
     const long = page.locator('.product-card').filter({ hasText: longName });
@@ -380,6 +381,7 @@ test('payment reference and confirmation validation focus the actual missing fie
       }
     });
     await page.reload();
+    await page.getByRole('button', { name: 'Continue existing day' }).click();
     await waitForActiveShell(page);
     await page.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
     await page.getByRole('button', { name: /Review & pay/i }).click();

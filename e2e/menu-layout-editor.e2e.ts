@@ -317,6 +317,7 @@ test('desktop Apple-style Menu Edit reflows categories and Product Cards live in
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Menu layout saved' })).toBeVisible();
   await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   await expect(page.getByRole('navigation', { name: 'Operations' })).toBeVisible();
   await page.getByRole('button', { name: 'Edit menu' }).click();
   await expect.poll(() => menuLayoutDraftSnapshot(page)).toEqual(expectedDraft);

@@ -20,7 +20,7 @@ import type {
   WorkerId,
   WorkerSession,
 } from '@tux/domain';
-import type { Instant } from '@tux/domain';
+import { moneyMinor, toExpenseLedgerRecord, type Instant } from '@tux/domain';
 import type { OperationsDatabase, OperationsTransaction } from '../contracts';
 import { createIndexedDbWorkerUiPreferencesRepository } from './IndexedDbWorkerUiPreferencesStore';
 import { INDEXED_DB_STORES, type IndexedDbStoreName } from './indexedDbMigrations';
@@ -120,6 +120,11 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
       },
     },
     workerSessions: {
+      async listByBusinessDay(id) {
+        return (await requestResult(
+          store('workerSessions').index('businessDayId').getAll(id),
+        )) as WorkerSession[];
+      },
       async put(session: WorkerSession) {
         await requestResult(store('workerSessions').put(session));
       },
@@ -158,6 +163,46 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
       },
     },
     businessDays: {
+      async getCanonicalPurchaseProjection(id) {
+        const row = await recordOrNull<{ purchaseTotalMinor?: number; purchaseCashMinor?: number }>(
+          store('canonicalDayVerifications').get(id),
+        );
+        return typeof row?.purchaseTotalMinor === 'number' &&
+          typeof row?.purchaseCashMinor === 'number'
+          ? {
+              totalMinor: moneyMinor(row.purchaseTotalMinor),
+              cashMinor: moneyMinor(row.purchaseCashMinor),
+            }
+          : null;
+      },
+      async putCanonicalPurchaseProjection(id, projection) {
+        const row = await recordOrNull<Record<string, unknown>>(
+          store('canonicalDayVerifications').get(id),
+        );
+        if (row === null)
+          throw new Error('Cannot cache purchase payments for an unverified Business Day.');
+        await requestResult(
+          store('canonicalDayVerifications').put({
+            ...row,
+            purchaseTotalMinor: projection.totalMinor,
+            purchaseCashMinor: projection.cashMinor,
+          }),
+        );
+      },
+      async getCanonicalVerification(id) {
+        const row = await recordOrNull<{ dayId: BusinessDayId; fingerprint: string }>(
+          store('canonicalDayVerifications').get(id),
+        );
+        return row?.fingerprint ?? null;
+      },
+      async putCanonicalVerification(id, fingerprint) {
+        const row = await recordOrNull<Record<string, unknown>>(
+          store('canonicalDayVerifications').get(id),
+        );
+        await requestResult(
+          store('canonicalDayVerifications').put({ ...row, dayId: id, fingerprint }),
+        );
+      },
       async getById(id: BusinessDayId) {
         return recordOrNull<BusinessDay>(store('businessDays').get(id));
       },
@@ -225,6 +270,15 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
       },
     },
     expenses: {
+      async getById(id) {
+        const row = await recordOrNull<Expense>(store('expenses').get(id));
+        return row === null ? null : toExpenseLedgerRecord(row);
+      },
+      async listByBusinessDay(id: BusinessDayId) {
+        return (
+          (await requestResult(store('expenses').index('businessDayId').getAll(id))) as Expense[]
+        ).map(toExpenseLedgerRecord);
+      },
       async put(expense: Expense) {
         await requestResult(store('expenses').put(expense));
       },
@@ -566,7 +620,21 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         );
         const latestFailure = scoped
           .filter((event) => event.deliveredAt === null && event.lastError !== null)
-          .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
+          .sort(
+            (left, right) =>
+              Number(
+                (right.lastError?.startsWith('Canonical Business Day ') &&
+                  right.lastError.includes(' remains OPEN.')) ||
+                  right.lastError?.startsWith('End Day financial snapshot changed') ||
+                  right.lastError?.startsWith('End Day purchase totals changed'),
+              ) -
+                Number(
+                  (left.lastError?.startsWith('Canonical Business Day ') &&
+                    left.lastError.includes(' remains OPEN.')) ||
+                    left.lastError?.startsWith('End Day financial snapshot changed') ||
+                    left.lastError?.startsWith('End Day purchase totals changed'),
+                ) || right.createdAt.localeCompare(left.createdAt),
+          )[0];
         const latestDelivery = await readLastDeliveredAt(store('outboxEvents'), shopId);
         return {
           pendingCount: pending.length,
@@ -611,6 +679,26 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
             withOutboxReadIndex({ ...existing, attemptCount, nextAttemptAt, lastError }),
           ),
         );
+        if (
+          existing.businessDayId !== null &&
+          ((lastError.startsWith('Canonical Business Day ') &&
+            lastError.includes(' remains OPEN.')) ||
+            lastError.startsWith('End Day financial snapshot changed') ||
+            lastError.startsWith('End Day purchase totals changed'))
+        ) {
+          const prior = await recordOrNull<{ fingerprint: string }>(
+            store('canonicalDayVerifications').get(existing.businessDayId),
+          );
+          await requestResult(
+            store('canonicalDayVerifications').put({
+              ...prior,
+              dayId: existing.businessDayId,
+              fingerprint: prior?.fingerprint.startsWith('RECOVERY_ONLY')
+                ? 'RECOVERY_ONLY_CONFLICT'
+                : 'CONFLICT',
+            }),
+          );
+        }
       },
       async quarantine(id: OutboxEventId, quarantinedAt: Instant, reason: string) {
         const objectStore = store('outboxEvents');

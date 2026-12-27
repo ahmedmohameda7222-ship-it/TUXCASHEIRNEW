@@ -107,6 +107,41 @@ describe('operations sync gateway', () => {
     expect(init.headers).toMatchObject({ 'x-tux-device-id': DEVICE_ID });
   });
 
+  it('forwards the read-only revision probe via existing enrolled device gateway', async () => {
+    const data = { shopId: SHOP_ID, scopes: { orders: '9007199254740993', staff: '0' } };
+    const fetcher = vi.fn().mockResolvedValue(Response.json(data));
+    vi.stubGlobal('fetch', fetcher);
+    const captured = responseCapture();
+    const req = {
+      ...request({}),
+      method: 'GET',
+      url: '/api/operations-sync?revisions=1',
+    } as GatewayRequest;
+    await proxyAuthenticatedFunction(req, captured.response, 'operations-sync');
+    expect(captured.status()).toBe(200);
+    expect(captured.json()).toEqual(data);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0] as [URL, RequestInit];
+    expect(String(url)).toBe(
+      'https://project.supabase.co/functions/v1/operations-sync?revisions=1',
+    );
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    expect(init.headers).toMatchObject({
+      apikey: 'publishable-key',
+      authorization: expect.stringMatching(/^Bearer /),
+      'x-tux-device-id': DEVICE_ID,
+    });
+    const unauth = responseCapture();
+    await proxyAuthenticatedFunction(
+      { ...req, headers: {} } as GatewayRequest,
+      unauth.response,
+      'operations-sync',
+    );
+    expect(unauth.status()).toBe(401);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('forwards a local Business Day ID to the authenticated GET authority only', async () => {
     const fetcher = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ shopId: SHOP_ID, openDayId: null, localDayStatus: 'CLOSED' }), {

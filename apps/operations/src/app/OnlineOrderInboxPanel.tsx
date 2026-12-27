@@ -1,5 +1,7 @@
+import { createInboxProjectionFence } from './inboxProjectionFence';
+import { subscribeCanonicalRefresh, createCanonicalRefreshGate } from './canonicalRefresh';
 import { formatMoneyMinor } from './ordersView';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   OnlineOrderMutationLock,
   type OnlineOrderAcceptanceConfirmation,
@@ -723,35 +725,82 @@ export function OnlineOrderInboxPanelController({
     () => new Set(),
   );
 
+  const fence = useMemo(createInboxProjectionFence, [client]);
+  const snapshotInitialized = useRef(false);
+  const applySnapshot = (next: OnlineOrderInboxSnapshot) => {
+    snapshotInitialized.current = true;
+    setSnapshot(next);
+    setHasSnapshot(true);
+  };
   useEffect(() => {
     let active = true;
+    snapshotInitialized.current = false;
     const unsubscribe = client.subscribe((next) => {
-      if (active) {
-        setSnapshot(next);
-        setHasSnapshot(true);
+      if (
+        active &&
+        ((fence.canPublish() && next.syncState !== 'CACHED') ||
+          (!snapshotInitialized.current && next.syncState === 'CACHED'))
+      ) {
+        applySnapshot(next);
       }
     });
+    const read = fence.beginRead();
     void client
       .load()
       .then((next) => {
-        if (active) {
-          setSnapshot(next);
-          setHasSnapshot(true);
-        }
+        if (active && read.isCurrent()) applySnapshot(next);
       })
       .catch((error: unknown) => {
-        if (active) {
+        if (active && read.isCurrent()) {
           setActionError(
             error instanceof Error ? error.message : 'Could not load incoming web orders.',
           );
         }
+      })
+      .finally(() => {
+        read.finish();
+        gateRef.current?.resume();
       });
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [client]);
+  }, [client, fence]);
 
+  const canonicalReady =
+    hasSnapshot &&
+    !refreshing &&
+    busyRequestId === null &&
+    !snapshot.requests.some((request) => request.status === 'PROCESSING');
+  const readiness = useRef({ ready: canonicalReady, revision: 0 });
+  if (readiness.current.ready !== canonicalReady)
+    readiness.current = { ready: canonicalReady, revision: readiness.current.revision + 1 };
+  const gateRef = useRef<ReturnType<typeof createCanonicalRefreshGate> | null>(null);
+  useEffect(() => {
+    const gate = createCanonicalRefreshGate({
+      isReady: () => readiness.current.ready && fence.canRead(),
+      revision: () => readiness.current.revision + fence.revision(),
+      read: async () => {
+        const read = fence.beginRead();
+        try {
+          return await client.load();
+        } finally {
+          read.finish();
+        }
+      },
+      apply: applySnapshot,
+    });
+    gateRef.current = gate;
+    const off = subscribeCanonicalRefresh(undefined, 'ONLINE_ORDERS', gate.request);
+    return () => {
+      off();
+      gate.dispose();
+      gateRef.current = null;
+    };
+  }, [client, fence]);
+  useEffect(() => {
+    gateRef.current?.resume();
+  }, [canonicalReady]);
   useEffect(() => {
     let active = true;
     const processingRequests = snapshot.requests.filter(
@@ -793,23 +842,27 @@ export function OnlineOrderInboxPanelController({
   }, [ordersClient, snapshot.requests]);
 
   async function retryInbox(): Promise<void> {
-    if (refreshing) return;
+    if (refreshing || !fence.canRead()) return;
+    const read = fence.beginRead();
     setRefreshing(true);
     setActionError(null);
     try {
       const next = await client.load();
-      setSnapshot(next);
-      setHasSnapshot(true);
+      if (read.isCurrent()) applySnapshot(next);
     } catch (error) {
-      setActionError(
-        error instanceof Error ? error.message : 'Could not refresh incoming web orders.',
-      );
+      if (read.isCurrent())
+        setActionError(
+          error instanceof Error ? error.message : 'Could not refresh incoming web orders.',
+        );
     } finally {
+      read.finish();
       setRefreshing(false);
+      gateRef.current?.resume();
     }
   }
 
   async function run(requestId: string, action: () => Promise<unknown>): Promise<void> {
+    if (!fence.beginAction()) return;
     setBusyRequestId(requestId);
     setActionError(null);
     try {
@@ -817,9 +870,29 @@ export function OnlineOrderInboxPanelController({
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Online-order review action failed.');
     } finally {
+      fence.finishAction();
       setBusyRequestId(null);
+      gateRef.current?.request();
     }
   }
+
+  // Claim/release return the server-authorized lifecycle row; rejection returns
+  // an acknowledgement. Apply those receipts explicitly while subscription
+  // publications are blocked, without changing order/payment authority.
+  const replaceReviewRequest = (request: CachedOnlineOrderRequest) => {
+    setSnapshot((current) => ({
+      ...current,
+      requests: current.requests.map((row) =>
+        row.requestId === request.requestId ? request : row,
+      ),
+    }));
+  };
+  const removeReviewedRequest = (requestId: string) => {
+    setSnapshot((current) => ({
+      ...current,
+      requests: current.requests.filter((row) => row.requestId !== requestId),
+    }));
+  };
 
   async function accept(
     request: CachedOnlineOrderRequest,
@@ -850,12 +923,19 @@ export function OnlineOrderInboxPanelController({
         acceptanceWorkspaces={acceptanceWorkspaces}
         acceptanceErrors={acceptanceErrors}
         acceptedRequestIds={acceptedRequestIds}
-        onClaim={(requestId) => run(requestId, () => client.claim(requestId))}
+        onClaim={(requestId) =>
+          run(requestId, async () => replaceReviewRequest(await client.claim(requestId)))
+        }
         onRelease={(requestId, processingOrderId) =>
-          run(requestId, () => client.release(requestId, processingOrderId))
+          run(requestId, async () =>
+            replaceReviewRequest(await client.release(requestId, processingOrderId)),
+          )
         }
         onReject={(requestId, processingOrderId, reason) =>
-          run(requestId, () => client.reject(requestId, processingOrderId, reason))
+          run(requestId, async () => {
+            await client.reject(requestId, processingOrderId, reason);
+            removeReviewedRequest(requestId);
+          })
         }
         onAccept={accept}
       />

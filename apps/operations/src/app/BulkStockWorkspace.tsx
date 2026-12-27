@@ -1,3 +1,4 @@
+import { subscribeCanonicalRefresh, createCanonicalRefreshGate } from './canonicalRefresh';
 import type { BulkStockBoard, BulkStockBoardItem, BulkStockMutation } from '@tux/application';
 import {
   inventoryUnitOptions,
@@ -152,7 +153,13 @@ function AddStockDialog({
   );
 }
 
-export function BulkStockWorkspace({ client }: { readonly client: OperationsBulkStockClient }) {
+export function BulkStockWorkspace({
+  client,
+  shopId,
+}: {
+  readonly client: OperationsBulkStockClient;
+  readonly shopId?: string;
+}) {
   const [board, setBoard] = useState<BulkStockBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
@@ -182,23 +189,36 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
   useEffect(() => {
     void load();
   }, [client]);
+  const canonicalReady = !loading && busyItemId === null && addItem === null && undo === null;
+  const readiness = useRef({ ready: canonicalReady, revision: 0 });
+  if (readiness.current.ready !== canonicalReady)
+    readiness.current = { ready: canonicalReady, revision: readiness.current.revision + 1 };
+  const canonicalGate = useRef<ReturnType<typeof createCanonicalRefreshGate> | null>(null);
   useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      try {
-        const result = await client.loadBoard();
-        if (active && result.ok) setBoard(result.value);
-      } catch {
-        /* retain readable board */
-      }
-    };
-    if (bulkRejection !== null) void refresh();
-    const timer = window.setInterval(() => void refresh(), 30000);
+    const gate = createCanonicalRefreshGate({
+      isReady: () => readiness.current.ready,
+      revision: () => readiness.current.revision,
+      read: () => client.loadBoard(),
+      apply: (result) => {
+        if (result.ok) setBoard(result.value);
+      },
+    });
+    canonicalGate.current = gate;
+    const unsubscribe = subscribeCanonicalRefresh(shopId, 'INVENTORY', gate.request);
+    const timer = window.setInterval(gate.request, 30000);
     return () => {
-      active = false;
+      unsubscribe();
       window.clearInterval(timer);
+      gate.dispose();
+      canonicalGate.current = null;
     };
-  }, [client, bulkRejection]);
+  }, [client, shopId]);
+  useEffect(() => {
+    canonicalGate.current?.resume();
+  }, [canonicalReady]);
+  useEffect(() => {
+    if (bulkRejection !== null) canonicalGate.current?.request();
+  }, [bulkRejection]);
 
   useEffect(() => {
     if (undo === null) return;

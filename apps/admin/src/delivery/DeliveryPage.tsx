@@ -13,7 +13,7 @@ import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { adminFetch, AdminApiError } from '../lib/adminApi';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { ZoneEditor } from './ZoneEditor';
 import {
   formatZoneFee,
@@ -82,6 +82,7 @@ export function DeliveryPage() {
     onError: () => setConfirmDelete(null),
   });
   const pending = mutation.isPending;
+  useUnsavedShopDraft(dirty || pending);
   const selectedZone = workspaceQuery.data?.zones.find((zone) => zone.id === selectedId) ?? null;
   function select(id: string | null | undefined) {
     if (id === selectedId || pending || (dirty && !window.confirm('Discard unsaved changes?')))

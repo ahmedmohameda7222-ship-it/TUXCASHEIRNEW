@@ -1,3 +1,4 @@
+import { useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import type { EmployeeDetail, StaffFinanceAccountChoice } from '@tux/admin-contracts';
 import { useRef, useState } from 'react';
 import { AdminTabs } from '../components/navigation/AdminTabs';
@@ -43,6 +44,7 @@ export function EmployeeDetailPage({
     [repeatPin, setRepeatPin] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
+  useUnsavedShopDraft(profileOpen || profileBusy || mode !== null || busy);
   const pinId = useRef(crypto.randomUUID());
   const lock = useRef(false);
   const isEmployee = employee.role !== 'OWNER';

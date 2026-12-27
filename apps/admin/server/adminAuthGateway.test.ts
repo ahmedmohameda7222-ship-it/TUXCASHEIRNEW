@@ -473,3 +473,81 @@ describe('Staff owner session-only command boundary', () => {
     });
   }
 });
+
+describe('cheap authenticated revision probe', () => {
+  const scopes = {
+    configuration: '1',
+    orders: '9007199254740993',
+    inventory: '0',
+    purchasing: '2',
+    finance: '3',
+    staff: '4',
+    customers: '5',
+    whatsapp: '0',
+  };
+  const makeRequest = (cookie = `tux_admin_session=${sessionToken}`): AdminRequest =>
+    ({
+      method: 'GET',
+      url: '/api/admin/session?revisions=1&shopId=ignored',
+      headers: { cookie },
+    }) as unknown as AdminRequest;
+
+  it('uses one scoped RPC, returns only explicit decimal-string scopes and no session fields', async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual({ p_token_hash: sha256Hex(sessionToken) });
+      return Response.json({
+        shopId: '10000000-0000-4000-8000-000000000001',
+        scopes: { ...scopes, extra: 'sensitive' },
+        pin_hash: 'secret',
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const capture = responseCapture();
+    await handleAdminSession(makeRequest(), capture.response);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('read_tux_admin_revision_probe_v1');
+    expect(capture.status()).toBe(200);
+    expect(capture.body()).toEqual({ shopId: '10000000-0000-4000-8000-000000000001', scopes });
+    expect(capture.header('cache-control')).toBe('no-store');
+  });
+  it('rejects missing and revoked sessions, fails closed when payload malformed', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(
+        Response.json({
+          shopId: '10000000-0000-4000-8000-000000000001',
+          scopes: { ...scopes, orders: 13 },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    let capture = responseCapture();
+    await handleAdminSession(makeRequest(''), capture.response);
+    expect(capture.status()).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+    capture = responseCapture();
+    await handleAdminSession(makeRequest(), capture.response);
+    expect(capture.status()).toBe(401);
+    capture = responseCapture();
+    await handleAdminSession(makeRequest(), capture.response);
+    expect(capture.status()).toBe(503);
+  });
+  it('never sends a cross-origin GET or non-GET into the revision RPC', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const badOrigin = {
+      ...makeRequest(),
+      headers: { ...makeRequest().headers, origin: 'https://other.invalid', host: 'admin.invalid' },
+    } as AdminRequest;
+    let capture = responseCapture();
+    await handleAdminSession(badOrigin, capture.response);
+    expect(capture.status()).toBe(403);
+    capture = responseCapture();
+    await handleAdminSession(
+      { ...makeRequest(), method: 'POST' } as AdminRequest,
+      capture.response,
+    );
+    expect(capture.status()).toBe(405);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

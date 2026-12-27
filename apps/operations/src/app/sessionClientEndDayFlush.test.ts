@@ -2,6 +2,40 @@ import { describe, expect, it, vi } from 'vitest';
 import { closeBrowserDayAndFlush } from './sessionClient';
 
 describe('browser End Day delivery handoff', () => {
+  it('returns pending local close after offline transport without implying server acceptance', async () => {
+    const result = {
+      ok: true as const,
+      value: { businessDayId: 'day', closedAt: '2026-10-25T06:10:00Z', replayed: false },
+    };
+    await expect(
+      closeBrowserDayAndFlush({
+        shopId: 'shop' as never,
+        input: {} as never,
+        closeDay: vi.fn(async () => result as never),
+        flushShopOutbox: vi.fn(async () => {
+          throw new Error('offline');
+        }),
+        getPendingCount: vi.fn(async () => 3),
+      }),
+    ).resolves.toEqual({ ok: true, value: { ...result.value, syncPending: true } });
+  });
+  it('preserves canonical financial conflict as owner recovery, not routine pending close', async () => {
+    const result = {
+      ok: true as const,
+      value: { businessDayId: 'day', closedAt: '2026-10-25T06:10:00Z', replayed: false },
+    };
+    const issue = 'End Day financial snapshot changed on another device.';
+    await expect(
+      closeBrowserDayAndFlush({
+        shopId: 'shop' as never,
+        input: {} as never,
+        closeDay: vi.fn(async () => result as never),
+        flushShopOutbox: vi.fn(async () => {}),
+        getSyncIssue: vi.fn(async () => issue),
+        getPendingCount: vi.fn(async () => 3),
+      }),
+    ).resolves.toEqual({ ok: true, value: { ...result.value, syncIssue: issue } });
+  });
   it('flushes the closed day outbox before returning control to the PIN screen', async () => {
     const order: string[] = [];
     const result = {

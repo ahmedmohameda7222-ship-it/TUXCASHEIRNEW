@@ -62,10 +62,17 @@ describe('fresh browser bootstrap greeting handoff', () => {
     expect(gateSource).toContain('<App initialAuthenticatedSession={freshSession} />');
   });
 
-  it('keeps recovered ACTIVE state direct while normal PIN and worker-switch transitions keep Greeting', () => {
-    expect(appSource).toContain(
-      "if (result.ok) setScreen({ kind: 'SESSION', session: result.value });",
+  it('renders explicit existing-day choice on restart or hydrated authenticated day', () => {
+    const resumed = renderToStaticMarkup(<App initialResumedSession={activeSession} />);
+    const authenticated = renderToStaticMarkup(
+      <App initialAuthenticatedSession={{ ...activeSession, existingDay: true }} />,
     );
+    for (const html of [resumed, authenticated]) {
+      expect(html).toContain('Business Day is open');
+      expect(html).toContain('Create new day');
+      expect(html).toContain('Review existing day');
+      expect(html).not.toContain('greeting-shell');
+    }
     expect(appSource).toContain("setScreen({ kind: 'GREETING', session: active, copy });");
     expect(appSource).toContain('onSwitch={applyPin}');
   });

@@ -1,3 +1,4 @@
+import { subscribeCanonicalRefresh, createCanonicalRefreshGate } from './canonicalRefresh';
 import { renderOrderReceiptHtml } from '@tux/printing';
 import {
   moneyMinor,
@@ -6,7 +7,7 @@ import {
   type OrderSnapshot,
   type OrderStatus,
 } from '@tux/domain';
-import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { OperationsOrdersBoardClient, OperationsOrdersClient } from './sessionClient';
 import { OnlineOrderInboxPanelController } from './OnlineOrderInboxPanel';
 import { formatMoneyMinor } from './ordersView';
@@ -564,12 +565,14 @@ function ReturnDialog({
 
 export function OrdersBoardWorkspace({
   client,
+  shopId,
   ordersClient,
   focusOrderId,
   onFocusOrderHandled,
   onWhatsAppCustomer,
 }: {
   readonly client: OperationsOrdersBoardClient;
+  readonly shopId?: string;
   readonly ordersClient: OperationsOrdersClient;
   readonly focusOrderId?: OrderId | null;
   readonly onFocusOrderHandled?: () => void;
@@ -621,6 +624,42 @@ export function OrdersBoardWorkspace({
   useEffect(() => {
     void refresh();
   }, [client]);
+  const canonicalReady = !busy && cancelTarget === null && returnTarget === null && undo === null;
+  const readiness = useRef({ ready: canonicalReady, revision: 0 });
+  if (readiness.current.ready !== canonicalReady)
+    readiness.current = { ready: canonicalReady, revision: readiness.current.revision + 1 };
+  const canonicalGate = useRef<ReturnType<typeof createCanonicalRefreshGate> | null>(null);
+  useEffect(() => {
+    const gate = createCanonicalRefreshGate({
+      isReady: () => readiness.current.ready,
+      revision: () => readiness.current.revision,
+      read: () => client.loadBoard(),
+      apply: (result) => {
+        if (!result.ok) return;
+        setOrders(result.value.orders);
+        setCancellationReasonMode(result.value.cancellationReasonMode);
+        setCancellationReasons(result.value.cancellationReasons);
+        setReturnReasonMode(result.value.returnReasonMode);
+        setReturnReasons(result.value.returnReasons);
+        setSelected((current) =>
+          current === null
+            ? null
+            : (result.value.orders.find((order) => order.id === current.id) ?? null),
+        );
+      },
+    });
+    canonicalGate.current = gate;
+    const unsubscribe = subscribeCanonicalRefresh(shopId, 'ORDERS', gate.request);
+    return () => {
+      unsubscribe();
+      gate.dispose();
+      canonicalGate.current = null;
+    };
+  }, [client, shopId]);
+  useEffect(() => {
+    canonicalGate.current?.resume();
+  }, [canonicalReady]);
+
   useEffect(() => {
     if (focusOrderId == null) return;
     const target = orders.find((order) => order.id === focusOrderId);

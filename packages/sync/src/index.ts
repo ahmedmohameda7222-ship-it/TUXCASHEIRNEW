@@ -30,7 +30,11 @@ export {
   type SupabaseWorkerAuthenticationResult,
   type SupabaseWorkerAuthenticatorOptions,
 } from './supabaseWorkerAuthentication';
-export { AutomaticOutboxScheduler, type AutomaticOutboxSchedulerOptions } from './scheduler';
+export {
+  AutomaticOutboxScheduler,
+  readDueOutboxWorkKey,
+  type AutomaticOutboxSchedulerOptions,
+} from './scheduler';
 export { buildSyncHealth, type SyncHealthSnapshot, type SyncHealthState } from './syncHealth';
 
 export {
@@ -43,3 +47,5 @@ export {
 } from './inventoryConvergence';
 
 export * from './orderLifecycleConvergence';
+
+export * from './revisionProbe';

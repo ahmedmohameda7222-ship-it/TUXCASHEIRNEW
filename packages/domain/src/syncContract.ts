@@ -8,6 +8,7 @@ import {
   type BusinessDayId,
   type CustomerContactId,
   type DeliveryZoneId,
+  type DeviceId,
   type EntityId,
   type ExpenseId,
   type InventoryItemId,
@@ -1068,6 +1069,32 @@ function parseReconciliation(value: unknown): Reconciliation {
         ...(varianceReasonCode === undefined ? {} : { varianceReasonCode }),
       };
     }),
+  };
+}
+
+/** Deep-validate persisted recovery records using the exact same parsers as sync. */
+export function parseCanonicalRecoveryRecords(value: unknown) {
+  const source = record(value, 'canonical recovery snapshot');
+  return {
+    orders: arrayValue(source['orders'], 'canonical orders').map(parseOrder),
+    expenses: arrayValue(source['expenses'], 'canonical expenses').map((expense) => {
+      const row = record(expense, 'canonical expense');
+      return row['kind'] === 'DELIVERY_FAILED'
+        ? parseDeliveryFailedExpense(row)
+        : parseManualExpense(row);
+    }),
+    sessions: arrayValue(source['sessions'], 'canonical worker sessions').map((session) => {
+      const row = record(session, 'canonical worker session');
+      return {
+        ...parseWorkerSession(row),
+        deviceId:
+          row['deviceId'] === null
+            ? null
+            : entityId<DeviceId>(row['deviceId'], 'worker session deviceId'),
+      };
+    }),
+    reconciliation:
+      source['reconciliation'] === null ? null : parseReconciliation(source['reconciliation']),
   };
 }
 

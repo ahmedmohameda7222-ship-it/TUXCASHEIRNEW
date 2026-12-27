@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { parseCanonicalRecoveryRecords } from '@tux/domain';
 import { buildRemoteMaterializationPlanV1 } from '@tux/remote-materializer';
 import { closedDayConvergenceCandidate } from './closedDayConvergence.ts';
 
@@ -7,7 +8,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 function jsonResponse(status: number, body: Readonly<Record<string, unknown>>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
   });
 }
 
@@ -38,6 +39,10 @@ Deno.serve(async (request) => {
     return jsonResponse(405, { error: 'method_not_allowed' });
   }
 
+  if (new URL(request.url).searchParams.get('revisions') === '1' && request.method !== 'GET') {
+    return jsonResponse(405, { error: 'method_not_allowed' });
+  }
+
   const token = bearerToken(request);
   const deviceId = request.headers.get('x-tux-device-id')?.trim() ?? '';
   if (token === null || !UUID_PATTERN.test(deviceId)) {
@@ -63,21 +68,90 @@ Deno.serve(async (request) => {
     const reader = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const localDayId = new URL(request.url).searchParams.get('localDayId');
+    const query = new URL(request.url).searchParams;
+    if (query.get('revisions') === '1') {
+      // Scope is derived from the verified JWT and active enrolled device in
+      // the same SQL read. No caller-supplied shop ID is trusted.
+      const { data, error } = await reader.rpc('read_tux_operations_revision_probe_v1', {
+        p_auth_user_id: userData.user.id,
+        p_device_id: deviceId,
+      });
+      if (error) return jsonResponse(503, { error: 'revision_probe_unavailable' });
+      if (!data) return jsonResponse(403, { error: 'device_not_authorized' });
+      const keys = ['configuration', 'orders', 'inventory', 'purchasing', 'staff', 'whatsapp'];
+      if (
+        typeof data.shopId !== 'string' ||
+        !data.scopes ||
+        keys.some((key) => typeof data.scopes[key] !== 'string' || !/^\d+$/.test(data.scopes[key]))
+      )
+        return jsonResponse(503, { error: 'revision_probe_unavailable' });
+      return jsonResponse(200, {
+        shopId: data.shopId,
+        scopes: Object.fromEntries(keys.map((key) => [key, data.scopes[key]])),
+      });
+    }
+    const localDayId = query.get('localDayId');
+    const includeSnapshot = query.get('snapshot') === '1';
     if (localDayId !== null && !UUID_PATTERN.test(localDayId)) {
       return jsonResponse(400, { error: 'invalid_local_day_id' });
     }
-    const { data, error } = await reader.rpc('read_tux_operations_business_day_state_v2', {
-      p_auth_user_id: userData.user.id,
-      p_device_id: deviceId,
-      p_local_day_id: localDayId,
-    });
+    const { data, error } = await reader.rpc(
+      includeSnapshot
+        ? 'read_tux_operations_business_day_snapshot_v3'
+        : 'read_tux_operations_business_day_state_v2',
+      {
+        p_auth_user_id: userData.user.id,
+        p_device_id: deviceId,
+        p_local_day_id: localDayId,
+      },
+    );
     if (error) {
       if (error.message?.includes('TUX_DEVICE_NOT_AUTHORIZED')) {
         return jsonResponse(403, { error: 'device_not_authorized' });
       }
+      if (error.message?.includes('TUX_CANONICAL_SNAPSHOT_INCOMPLETE')) {
+        // Expose an allowlisted non-sensitive reason; never leak row/customer details.
+        const reason = error.message.includes('active_orders_need_original_device')
+          ? 'active_orders_need_original_device'
+          : error.message.includes('unsupported_financial_history')
+            ? 'unsupported_financial_history'
+            : 'missing_or_stale_canonical_records';
+        return jsonResponse(409, { error: 'canonical_snapshot_incomplete', reason });
+      }
       console.error('operations-sync canonical business day read failed', error);
       return jsonResponse(503, { error: 'canonical_business_day_unavailable' });
+    }
+    let snapshot: unknown = null;
+    if (includeSnapshot && data.openDayId !== null) {
+      try {
+        const raw = data.snapshot;
+        if (
+          !raw ||
+          raw.version !== 1 ||
+          raw.dayId !== data.openDayId ||
+          typeof raw.revision !== 'string' ||
+          !/^\d+$/.test(raw.revision) ||
+          typeof raw.fingerprint !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(raw.fingerprint) ||
+          !Array.isArray(raw.workers)
+        ) {
+          throw new TypeError('Canonical snapshot metadata is missing or invalid.');
+        }
+        const records = parseCanonicalRecoveryRecords(raw);
+        snapshot = {
+          version: 1,
+          dayId: raw.dayId,
+          revision: raw.revision,
+          fingerprint: raw.fingerprint,
+          workers: raw.workers,
+          ...records,
+        };
+      } catch {
+        return jsonResponse(409, {
+          error: 'canonical_snapshot_incomplete',
+          reason: 'missing_or_stale_canonical_records',
+        });
+      }
     }
     return jsonResponse(200, {
       shopId: data.shopId,
@@ -85,6 +159,7 @@ Deno.serve(async (request) => {
       openDay: data.openDay ?? null,
       openWorkerCount: data.openWorkerCount ?? 0,
       localDayStatus: data.localDayStatus ?? null,
+      ...(includeSnapshot ? { snapshot } : {}),
     });
   }
 
@@ -266,6 +341,12 @@ Deno.serve(async (request) => {
     if (message.includes('TUX_BUSINESS_DAY_RECOVERY_REQUIRED')) {
       return jsonResponse(409, {
         error: 'business_day_recovery_required',
+        recovery: 'owner_reconciliation_required',
+      });
+    }
+    if (message.includes('TUX_BUSINESS_DAY_FINANCIAL_SNAPSHOT_MISMATCH')) {
+      return jsonResponse(409, {
+        error: 'canonical_end_day_financial_mismatch',
         recovery: 'owner_reconciliation_required',
       });
     }

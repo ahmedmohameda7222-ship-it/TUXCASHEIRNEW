@@ -1,6 +1,7 @@
 import {
   OperationsEndDayService,
   type EndDayPurchasePaymentsProvider,
+  type EndDayCanonicalVerifier,
   type ApplicationCommandCoordinator,
 } from '@tux/application';
 import {
@@ -36,7 +37,9 @@ interface EndDayIpcRuntimeInput {
   };
   readonly coordinator: ApplicationCommandCoordinator;
   readonly purchasePaymentsProvider?: EndDayPurchasePaymentsProvider;
+  readonly verifyCanonicalDay?: EndDayCanonicalVerifier;
   readonly afterClose?: () => Promise<string | null>;
+  readonly pendingAfterClose?: () => Promise<boolean>;
 }
 
 function assertObjectPayload(
@@ -99,6 +102,7 @@ export class EndDayIpcRuntime {
     expenseStore: SqliteExpenseLedgerStore,
     service: OperationsEndDayService,
     private readonly afterClose?: () => Promise<string | null>,
+    private readonly pendingAfterClose?: () => Promise<boolean>,
   ) {
     this.#expenseStore = expenseStore;
     this.#service = service;
@@ -117,8 +121,10 @@ export class EndDayIpcRuntime {
         input.runtime,
         input.coordinator,
         input.purchasePaymentsProvider,
+        input.verifyCanonicalDay,
       ),
       input.afterClose,
+      input.pendingAfterClose,
     );
   }
 
@@ -174,11 +180,22 @@ export class EndDayIpcRuntime {
       if (result.ok && this.afterClose) {
         try {
           const issue = await this.afterClose();
-          if (issue?.includes('End Day purchase totals changed'))
+          if (
+            issue?.includes('End Day purchase totals changed') ||
+            issue?.includes('End Day financial snapshot changed')
+          )
             return { ok: true, value: { ...result.value, syncIssue: issue } };
         } catch {
           /* local event remains durable */
         }
+      }
+      if (result.ok && this.pendingAfterClose) {
+        try {
+          if (!(await this.pendingAfterClose())) return result;
+        } catch {
+          /* unknown delivery status remains pending */
+        }
+        return { ok: true, value: { ...result.value, syncPending: true } };
       }
       return result;
     });

@@ -1157,6 +1157,19 @@ export class OperationsOrdersService {
         message: 'Menu data is syncing. Orders will be available automatically when ready.',
       });
     }
+    if (
+      (
+        await this.#database.transaction(
+          (tx) =>
+            tx.businessDays.getCanonicalVerification?.(state.day!.id) ?? Promise.resolve(null),
+        )
+      )?.match(/^(CONFLICT|RECOVERY_ONLY)/)
+    )
+      return err({
+        code: 'CONFLICT_ERROR',
+        message:
+          'Business Day recovery required; reconcile and close the recovered day before new activity. Local events have been preserved.',
+      });
     const session = await this.#readModel.getOpenWorkerSession(state.day.id);
     if (session === null || session.endedAt !== null) {
       return err({ code: 'CONFLICT_ERROR', message: 'A Current Operator is required.' });

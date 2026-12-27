@@ -373,6 +373,7 @@ test('worker system color is isolated, persistent, and responsive', async ({ pag
   });
 
   await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   await waitForActiveShell(page);
   await expect.poll(() => renderedSystemAccent(page)).toBe(workerOneLightAccent);
   await expect(page.getByLabel('Menu categories')).toHaveAttribute('data-alignment', 'right');
@@ -425,6 +426,7 @@ test('worker system color is isolated, persistent, and responsive', async ({ pag
   await expect(dialog).toBeHidden();
   await expect.poll(() => renderedSystemAccent(page)).toBe(defaultLightAccent);
   await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   await waitForActiveShell(page);
   await expect.poll(() => renderedSystemAccent(page)).toBe(defaultLightAccent);
   dialog = await openSystemColorDialog(page, 'Demo Worker Two');

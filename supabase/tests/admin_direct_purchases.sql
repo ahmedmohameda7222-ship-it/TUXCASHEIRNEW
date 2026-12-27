@@ -6,6 +6,7 @@ declare
  supplier uuid; po uuid; ops_po uuid; a uuid:=gen_random_uuid(); w uuid:=gen_random_uuid(); d uuid:=gen_random_uuid();
  bd uuid:=gen_random_uuid(); ws uuid:=gen_random_uuid(); cash uuid:=gen_random_uuid(); r jsonb; cmd jsonb; lines jsonb;
  balance bigint; c numeric; n bigint; line_id uuid; returned_po uuid; unsafe_po uuid;
+ cash_method uuid:=gen_random_uuid(); reconciliation uuid:=gen_random_uuid();
 begin
  insert into public.businesses(id,name) values(b,'Direct QA');
  insert into public.shops(id,name,active) values(s,'Direct QA',true);
@@ -119,6 +120,21 @@ begin
  values(gen_random_uuid(),s,'stale-close','BUSINESS_DAY_CLOSED',1,'qa',jsonb_build_object('businessDayId',bd,'payload',jsonb_build_object('purchaseProjection',jsonb_build_object('totalMinor',0,'cashMinor',0))));
  raise exception 'stale close projection accepted';
  exception when raise_exception then if sqlerrm<>'TUX_BUSINESS_DAY_PURCHASE_PROJECTION_STALE' then raise;end if;end;
+ -- A correct purchase projection is necessary, but an actual count is now
+ -- also required for a financially nonempty day. Preserve both guards.
+ begin
+ insert into public.operations_sync_event_receipts(event_id,shop_id,idempotency_key,event_type,payload_version,payload_sha256,envelope_json)
+ values(gen_random_uuid(),s,'missing-count-close','BUSINESS_DAY_CLOSED',1,'qa',jsonb_build_object('businessDayId',bd,'payload',jsonb_build_object('purchaseProjection',jsonb_build_object('totalMinor',0,'cashMinor',-2500))));
+ raise exception 'missing reconciliation accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_BUSINESS_DAY_FINANCIAL_SNAPSHOT_MISMATCH:missing_reconciliation' then raise;end if;end;
+ -- Cash inflows EGP150 minus outflows EGP125, no sales or manual expenses:
+ -- exactly EGP25 (2500 minor units) remains for the real drawer count.
+ insert into public.payment_methods(id,shop_id,display_name,logic_type,requires_reconciliation,active,sort_order)
+ values(cash_method,s,'Cash','CASH',true,true,0);
+ insert into public.reconciliations(id,shop_id,business_day_id,created_by_worker_id,created_at)
+ values(reconciliation,s,bd,w,now());
+ insert into public.reconciliation_lines(id,shop_id,reconciliation_id,payment_method_id,payment_method_label_snapshot,logic_type_snapshot,expected_minor,actual_minor,difference_minor)
+ values(gen_random_uuid(),s,reconciliation,cash_method,'Cash','CASH',2500,2500,0);
  insert into public.operations_sync_event_receipts(event_id,shop_id,idempotency_key,event_type,payload_version,payload_sha256,envelope_json)
  values(gen_random_uuid(),s,'exact-close','BUSINESS_DAY_CLOSED',1,'qa',jsonb_build_object('businessDayId',bd,'payload',jsonb_build_object('purchaseProjection',jsonb_build_object('totalMinor',0,'cashMinor',-2500))));
  -- A consumed purchase cannot be cancelled if compensation would overdraw stock.

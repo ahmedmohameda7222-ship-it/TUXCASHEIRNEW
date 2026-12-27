@@ -6,6 +6,8 @@ import type {
   Device,
   DeviceId,
   Expense,
+  MoneyMinor,
+  ExpenseLedgerRecord,
   Instant,
   InventoryItem,
   InventoryMovement,
@@ -36,6 +38,7 @@ export interface WorkerRepository {
   put(worker: Worker): Promise<void>;
 }
 export interface WorkerSessionRepository {
+  listByBusinessDay(id: BusinessDayId): Promise<readonly WorkerSession[]>;
   put(session: WorkerSession): Promise<void>;
 }
 export interface ConfigurationRepository {
@@ -47,6 +50,15 @@ export interface CustomerContactRepository {
   put(contact: CustomerContact): Promise<void>;
 }
 export interface BusinessDayRepository {
+  getCanonicalVerification(id: BusinessDayId): Promise<string | null>;
+  getCanonicalPurchaseProjection?(
+    id: BusinessDayId,
+  ): Promise<{ totalMinor: MoneyMinor; cashMinor: MoneyMinor } | null>;
+  putCanonicalPurchaseProjection?(
+    id: BusinessDayId,
+    projection: { totalMinor: MoneyMinor; cashMinor: MoneyMinor },
+  ): Promise<void>;
+  putCanonicalVerification(id: BusinessDayId, fingerprint: string): Promise<void>;
   getById(id: BusinessDayId): Promise<BusinessDay | null>;
   getOpenForShop(shopId: ShopId): Promise<BusinessDay | null>;
   put(day: BusinessDay): Promise<void>;
@@ -61,6 +73,8 @@ export interface OrderRepository {
   setLifecycleSyncCursor(shopId: ShopId, cursor: string): Promise<void>;
 }
 export interface ExpenseRepository {
+  getById(id: Expense['id']): Promise<ExpenseLedgerRecord | null>;
+  listByBusinessDay(id: BusinessDayId): Promise<readonly ExpenseLedgerRecord[]>;
   put(expense: Expense): Promise<void>;
 }
 export interface InventoryRepository {

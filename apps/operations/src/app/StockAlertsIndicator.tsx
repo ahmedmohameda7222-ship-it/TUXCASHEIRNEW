@@ -1,3 +1,4 @@
+import { subscribeCanonicalRefresh } from './canonicalRefresh';
 import type { OperationsStockAlerts } from '@tux/application';
 import { useEffect, useRef, useState } from 'react';
 import type { OperationsBulkStockClient } from './sessionClient';
@@ -104,7 +105,9 @@ export function StockAlertsDisclosure({
 
 export function StockAlertsIndicator({
   client,
+  shopId,
 }: {
+  shopId?: string;
   client: Pick<OperationsBulkStockClient, 'loadStockAlerts'>;
 }) {
   const [snapshot, setSnapshot] = useState<OperationsStockAlerts | null>(null);
@@ -112,8 +115,14 @@ export function StockAlertsIndicator({
   useEffect(() => {
     let disposed = false;
     let reading = false;
+    let pending = false;
     const refresh = async () => {
-      if (reading || document.visibilityState === 'hidden') return;
+      if (disposed) return;
+      if (reading || document.visibilityState === 'hidden') {
+        pending = true;
+        return;
+      }
+      pending = false;
       reading = true;
       try {
         const result = await client.loadStockAlerts();
@@ -126,16 +135,19 @@ export function StockAlertsIndicator({
         if (!disposed) setStale(true);
       } finally {
         reading = false;
+        if (pending && !disposed) void refresh();
       }
     };
     void refresh();
     const timer = window.setInterval(() => void refresh(), READ_INTERVAL_MS);
     document.addEventListener('visibilitychange', refresh);
+    const unsubscribe = subscribeCanonicalRefresh(shopId, 'INVENTORY', () => void refresh());
     return () => {
       disposed = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
+      unsubscribe();
     };
-  }, [client]);
+  }, [client, shopId]);
   return <StockAlertsDisclosure snapshot={snapshot} stale={stale} />;
 }

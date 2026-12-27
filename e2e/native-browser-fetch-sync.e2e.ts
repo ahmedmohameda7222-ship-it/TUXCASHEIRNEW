@@ -1,3 +1,4 @@
+import type * as RevisionProbe from '../packages/sync/src/revisionProbe';
 import { resolve } from 'node:path';
 import { build } from 'vite';
 import { expect, test } from '@playwright/test';
@@ -134,4 +135,90 @@ test('native Chromium POST accepts APPLIED and REPLAY receipts', async ({ page }
       eventType: 'BUSINESS_DAY_STARTED',
     });
   }
+});
+
+test('native Chromium uses one cheap scoped GET and refreshes only changed projections', async ({
+  page,
+}) => {
+  const built = await build({
+    configFile: false,
+    logLevel: 'silent',
+    build: {
+      write: false,
+      minify: false,
+      target: 'es2022',
+      lib: {
+        entry: resolve('packages/sync/src/revisionProbe.ts'),
+        name: 'TuxNativeRevisionProbe',
+        formats: ['iife'],
+      },
+    },
+  });
+  const artifact = Array.isArray(built) ? built[0] : built;
+  if (!artifact || !('output' in artifact)) throw Error('Revision probe build missing.');
+  const source = artifact.output.find((asset) => asset.type === 'chunk')?.code;
+  if (!source) throw Error('Revision probe JS missing.');
+  await page.route('**/__tux_native_revision_probe__', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><title>Scoped revision probe</title>',
+    }),
+  );
+  const calls: string[] = [];
+  let orders = '900719925474099300001';
+  await page.route('**/api/operations-sync?revisions=1', async (route) => {
+    calls.push(route.request().method());
+    expect(route.request().postData()).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    await route.fulfill({
+      json: {
+        shopId: SHOP_ID,
+        scopes: {
+          configuration: '1',
+          orders,
+          inventory: '1',
+          purchasing: '1',
+          staff: '1',
+          whatsapp: '1',
+        },
+      },
+    });
+  });
+  await page.goto('/__tux_native_revision_probe__');
+  await page.addScriptTag({ content: source });
+  await page.evaluate(async (shopId) => {
+    const host = window as unknown as {
+      TuxNativeRevisionProbe: typeof RevisionProbe;
+      revisionRefreshes: readonly string[][];
+      probe: { tick: () => Promise<void> };
+    };
+    const changes: string[][] = [];
+    host.revisionRefreshes = changes;
+    host.probe = host.TuxNativeRevisionProbe.createOperationsRevisionProbe({
+      read: () =>
+        host.TuxNativeRevisionProbe.readOperationsRevisions(
+          location.origin + '/api/operations-sync',
+          shopId,
+        ),
+      refresh: async (scopes) => {
+        changes.push([...scopes]);
+      },
+      isVisible: () => true,
+    });
+    await host.probe.tick();
+    await host.probe.tick();
+  }, SHOP_ID);
+  expect(calls).toEqual(['GET', 'GET']);
+  orders = '0';
+  await page.evaluate(async () =>
+    (window as unknown as { probe: { tick: () => Promise<void> } }).probe.tick(),
+  );
+  const changes = await page.evaluate(
+    () => (window as unknown as { revisionRefreshes: string[][] }).revisionRefreshes,
+  );
+  expect(changes).toEqual([
+    ['configuration', 'orders', 'inventory', 'purchasing', 'staff', 'whatsapp'],
+    ['orders'],
+  ]);
+  expect(calls).toEqual(['GET', 'GET', 'GET']);
 });

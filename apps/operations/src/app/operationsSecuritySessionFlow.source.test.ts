@@ -31,9 +31,7 @@ describe('Operations browser security session flow', () => {
     expect(bootstrap).not.toContain('configurationService.sync');
     expect(sessionClientSource).toContain('requireActivatedConfiguration: false');
     expect(sessionClientSource).toContain('tux:operations-menu-ready');
-    expect(sessionClientSource).toMatch(
-      /startCatalogRefreshLifecycle\(window, document, \(\) =>\s*refreshShopMenu\(shopId\)/,
-    );
+    expect(sessionClientSource).toMatch(/refreshConfiguration: \(\) => refreshShopMenu\(shopId\)/);
     expect(shopScopeSource).toContain('worker.shopId !== shop.id');
     expect(shopScopeSource).toContain('transaction.shops.put(shop)');
     expect(shopScopeSource).toContain('transaction.workers.put(worker)');
