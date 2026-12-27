@@ -1,0 +1,64 @@
+name: TUX Native Android Admin QA (isolated)
+on:
+  push:
+    branches: ['qa/native-admin-*']
+    paths: ['android/native-admin/**', '.github/workflows/tux-native-admin-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tux-native-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android/native-admin
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check Java and Android tools
+        run: |
+          java -version
+          sdkmanager --version
+          adb version
+      - name: Build native APK and instrumentation APK (no production keys)
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Prepare Android 35 emulator
+        run: |
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | avdmanager create avd --force -n tux-native-qa -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+          emulator -avd tux-native-qa -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2048 > emulator.log 2>&1 &
+          adb wait-for-device
+          timeout 360 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -q "^1$"; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Render actual native Compose fixture screens
+        run: ./gradlew --no-daemon :app:connectedDebugAndroidTest
+      - name: Collect native screenshots and device logs
+        if: always()
+        run: |
+          mkdir -p native-evidence
+          adb logcat -d > native-evidence/logcat.txt || true
+          for name in $(adb shell run-as com.tux.admin.nativeqa ls files/native-qa 2>/dev/null | tr -d '\r'); do
+            adb exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name" > "native-evidence/$name"
+          done
+      - name: Upload QA only artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tux-native-android-qa
+          path: |
+            android/native-admin/app/build/outputs/apk/debug/*.apk
+            android/native-admin/app/build/outputs/apk/androidTest/debug/*.apk
+            android/native-admin/app/build/test-results/testDebugUnitTest/
+            android/native-admin/app/build/outputs/androidTest-results/
+            android/native-admin/native-evidence/
+            android/native-admin/emulator.log
+          retention-days: 7
