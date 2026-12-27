@@ -277,7 +277,16 @@ export function PurchasesWorkspace({
             disabled={busy}
             onClick={onBack}
           >
-            Back
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="m14 6-6 6 6 6"
+                stroke="currentColor"
+                strokeWidth="2"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
         ) : null}
         <div>
@@ -309,7 +318,7 @@ export function PurchasesWorkspace({
           purchase.
         </p>
       )}
-      <form className="purchase-card" onSubmit={(e) => void submit(e)}>
+      <form className="purchase-card" aria-busy={busy} onSubmit={(e) => void submit(e)}>
         <h2>New purchase</h2>
         <p className="purchase-actor">Recorded by {workerName}</p>
         <fieldset disabled={busy || pending !== null || !workspace} className="purchase-fields">

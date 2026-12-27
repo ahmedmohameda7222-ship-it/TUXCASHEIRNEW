@@ -1553,3 +1553,25 @@ test('incomplete historical item and delivery breakdown keeps recorded total unc
   });
   expect(fixture.commands).toHaveLength(0);
 });
+
+test('visual recovery: approved palette and separated desktop KPI cards', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  await expect(page.getByRole('button', { name: 'Total Orders' })).toBeVisible();
+  await expect(page.locator('.admin-shell__content')).toHaveCSS(
+    'background-color',
+    'rgb(240, 243, 245)',
+  );
+  const cards = page.locator('.admin-metric-strip--featured .admin-metric-strip__tile');
+  const a = (await cards.nth(0).boundingBox())!;
+  const b = (await cards.nth(1).boundingBox())!;
+  expect(b.x - a.x - a.width).toBeGreaterThanOrEqual(10);
+  await page.screenshot({ path: info.outputPath('orders-separated-desktop.png') });
+  await page.getByRole('button', { name: /Open order #102/ }).click();
+  await expect(page.locator('.admin-orders-list')).toHaveCSS('overflow', 'hidden');
+  await page.screenshot({ path: info.outputPath('order-selected-rounded.png') });
+});

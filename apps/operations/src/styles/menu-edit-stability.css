@@ -1,24 +1,26 @@
-/* Keep the legacy edit cue without moving sortable hit targets. */
-@keyframes menu-edit-jiggle {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--tux-accent) 0%, transparent);
-  }
-
-  50% {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--tux-accent) 14%, transparent);
-  }
-}
-
+/* Static edit affordance: do not animate every card or shift its hit target. */
 .category-tab-reordering:not(.category-tab-dragging),
 .menu-edit-product-card:not(.menu-edit-product-card-dragging) {
+  animation: none;
   rotate: none;
   translate: none;
   scale: none;
+  border-color: color-mix(in srgb, var(--tux-accent) 24%, var(--tux-border-subtle));
 }
-
-/* Drag sources become invisible placeholders while one lifted overlay follows the gesture. */
 .category-tab-dragging:not(.menu-edit-drag-overlay),
 .menu-edit-product-card-dragging:not(.menu-edit-drag-overlay) {
   visibility: hidden;
+}
+.menu-edit-drag-overlay {
+  rotate: none;
+  translate: none;
+  scale: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .category-tab-reordering,
+  .menu-edit-product-card,
+  .menu-edit-drag-overlay {
+    transition: none !important;
+  }
 }

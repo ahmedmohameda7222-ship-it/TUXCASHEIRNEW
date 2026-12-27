@@ -651,7 +651,7 @@ for (const theme of ['light', 'dark'] as const) {
     );
     await expect(grid.locator('[data-variance="neutral"]').first()).toHaveCSS(
       'color',
-      theme === 'light' ? 'rgb(24, 26, 25)' : 'rgb(244, 247, 245)',
+      theme === 'light' ? 'rgb(23, 34, 42)' : 'rgb(244, 247, 245)',
     );
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
@@ -1150,3 +1150,21 @@ for (const theme of ['light', 'dark'] as const) {
     },
   );
 }
+
+test('visual recovery: selected Finance section has persistent neutral fill', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await mockFinance(page);
+  await page.goto('/finance');
+  const nav = page.getByRole('navigation', { name: 'Finance sections' });
+  const selected = nav.locator('[aria-current=page]');
+  await expect(selected).toBeVisible();
+  const colors = await selected.evaluate((el) => ({
+    own: getComputedStyle(el).backgroundColor,
+    parent: getComputedStyle(el.parentElement!).backgroundColor,
+  }));
+  expect(colors.own).not.toBe(colors.parent);
+  await page.screenshot({ path: info.outputPath('finance-selected.png') });
+});

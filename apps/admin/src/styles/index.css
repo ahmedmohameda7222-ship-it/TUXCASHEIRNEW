@@ -4,10 +4,27 @@
 @import '../../../../packages/ui/src/mobile-safe-area.css';
 
 /* Admin-specific semantic contrast: the cashier and public Menu keep their approved palettes. */
-:root:not([data-theme='dark']),
 :root[data-theme='light'] {
-  --tux-text-secondary: #5d6862;
-  --tux-border-strong: #77847c;
+  --tux-surface-canvas: #f0f3f5;
+  --tux-surface-panel: #fff;
+  --tux-surface-subtle: #f5f7f9;
+  --tux-text-primary: #17222a;
+  --tux-text-secondary: #526371;
+  --tux-border-subtle: #d8e0e5;
+  --tux-border-strong: #768894;
+  --tux-shadow-xs: 0 1px 2px rgb(23 34 42 / 0.045), 0 3px 8px rgb(23 34 42 / 0.035);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    --tux-surface-canvas: #f0f3f5;
+    --tux-surface-panel: #fff;
+    --tux-surface-subtle: #f5f7f9;
+    --tux-text-primary: #17222a;
+    --tux-text-secondary: #526371;
+    --tux-border-subtle: #d8e0e5;
+    --tux-border-strong: #768894;
+    --tux-shadow-xs: 0 1px 2px rgb(23 34 42 / 0.045), 0 3px 8px rgb(23 34 42 / 0.035);
+  }
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
@@ -277,7 +294,7 @@ select {
 .admin-shell__content {
   width: 100%;
   min-width: 0;
-  background: var(--tux-surface-panel);
+  background: var(--tux-surface-canvas);
   min-height: calc(100dvh - var(--admin-topbar-height));
   padding: 22px 16px calc(92px + env(safe-area-inset-bottom));
 }
@@ -856,5 +873,37 @@ select {
     max-inline-size: 100%;
     overflow-wrap: anywhere;
     text-align: center;
+  }
+}
+
+/* Independent panels rise off a neutral canvas; avoid applying shadows to nested rows. */
+.admin-shell__content {
+  background: var(--tux-surface-canvas);
+}
+.admin-more-card {
+  box-shadow: var(--tux-shadow-xs);
+}
+@media (max-width: 767px) {
+  .admin-topbar {
+    background: var(--tux-surface-panel);
+  }
+  .admin-shell__content:has(.admin-master-detail[data-detail-active='true']) {
+    background: var(--tux-surface-panel);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .admin-primary-button,
+  .admin-secondary-button,
+  .admin-icon-button {
+    transition:
+      background-color 140ms ease-out,
+      border-color 140ms ease-out,
+      box-shadow 140ms ease-out;
+  }
+  .admin-primary-button:hover:not(:disabled) {
+    box-shadow: var(--tux-shadow-xs);
+  }
+  .admin-icon-button:hover:not(:disabled) {
+    background: var(--tux-surface-subtle);
   }
 }

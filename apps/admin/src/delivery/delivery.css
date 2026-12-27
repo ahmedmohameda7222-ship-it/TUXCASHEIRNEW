@@ -70,7 +70,7 @@ button.tux-delivery-zone-row:focus-visible {
   font-weight: 600;
 }
 .delivery-zone-status[data-active='true'] {
-  color: var(--tux-success-strong, #216349);
+  color: var(--tux-positive-text);
 }
 .delivery-zone-chevron {
   color: var(--tux-text-secondary);
@@ -189,5 +189,41 @@ button.tux-delivery-zone-row:focus-visible {
     margin-bottom: -12px;
     padding: 12px;
     padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+.tux-delivery-zone-list {
+  box-shadow: var(--tux-shadow-xs);
+}
+.delivery-zone-status {
+  white-space: normal;
+  overflow-wrap: normal;
+}
+.tux-delivery-zone-row > * {
+  min-width: 0;
+}
+.tux-delivery-zone-row strong {
+  overflow-wrap: anywhere;
+}
+@container delivery-list (max-width: 20rem) {
+  .tux-delivery-zone-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .tux-delivery-zone-row strong {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .delivery-zone-chevron {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .delivery-zone-fee {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .delivery-zone-status {
+    grid-column: 2;
+    grid-row: 2;
   }
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { OperationsBulkStockService } from '@tux/application';
+import { HttpOutboxTransport, OutboxSyncService } from '@tux/sync';
 import {
   closeBusinessDay,
   createOpenBusinessDay,
@@ -193,6 +194,194 @@ describe('Operations Bulk Stock SQLite integration', () => {
     ]);
   });
 
+  it('loads several manual stock items atomically from the canonical projection', async () => {
+    const fx = await fixture();
+    const second = parseEntityId<InventoryItemId>(randomUUID());
+    await fx.database.transaction((tx) =>
+      tx.inventory.putItem({
+        id: second,
+        shopId: SHOP_ID,
+        name: 'Packaging',
+        unitLabel: 'box',
+        trackingMode: 'BULK_MANUAL',
+        active: true,
+      }),
+    );
+    expect(await fx.service.loadBoard()).toMatchObject({
+      ok: true,
+      value: {
+        items: [
+          { id: BULK_ITEM_ID, currentWholeUnits: 5 },
+          { id: second, currentWholeUnits: 0 },
+        ],
+      },
+    });
+  });
+  it('rejects overshoot, accepts exact depletion and includes canonical purchase and stocktake', async () => {
+    const fx = await fixture();
+    await fx.database.transaction(async (tx) => {
+      await tx.inventory.appendMovement(
+        movement({
+          id: randomUUID(),
+          dayId: DAY_ID,
+          type: 'PURCHASE_RECEIPT',
+          units: 2,
+          createdAt: STARTED_AT,
+        }),
+      );
+      await tx.inventory.appendMovement(
+        movement({
+          id: randomUUID(),
+          dayId: DAY_ID,
+          type: 'STOCKTAKE_ADJUSTMENT',
+          units: -6,
+          createdAt: STARTED_AT,
+        }),
+      );
+    });
+    expect(await fx.service.loadBoard()).toMatchObject({
+      ok: true,
+      value: { items: [{ currentWholeUnits: 1 }] },
+    });
+    const commandId = randomUUID();
+    expect(await fx.service.finishOne({ itemId: BULK_ITEM_ID, commandId })).toMatchObject({
+      ok: true,
+    });
+    expect(await fx.service.finishOne({ itemId: BULK_ITEM_ID, commandId })).toMatchObject({
+      ok: true,
+    });
+    expect(
+      await fx.service.finishOne({ itemId: BULK_ITEM_ID, commandId: randomUUID() }),
+    ).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(
+      await fx.database.transaction((tx) => tx.inventory.getBalance(BULK_ITEM_ID)),
+    ).toMatchObject({ availableMicros: 0 });
+  });
+  it('rejects Undo receipt after some received units were consumed', async () => {
+    const fx = await fixture();
+    const original = randomUUID();
+    expect(
+      await fx.service.addStock({ itemId: BULK_ITEM_ID, units: 2, commandId: original }),
+    ).toMatchObject({ ok: true });
+    await fx.database.transaction((tx) =>
+      tx.inventory.appendMovement(
+        movement({
+          id: randomUUID(),
+          dayId: DAY_ID,
+          type: 'STOCKTAKE_ADJUSTMENT',
+          units: -6,
+          createdAt: STARTED_AT,
+        }),
+      ),
+    );
+    expect(
+      await fx.service.undoMovement({
+        movementId: parseEntityId<InventoryMovementId>(original),
+        commandId: randomUUID(),
+      }),
+    ).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(
+      await fx.database.transaction((tx) => tx.inventory.getBalance(BULK_ITEM_ID)),
+    ).toMatchObject({ availableMicros: 1000000 });
+  });
+  it('excludes a canonical rejected offline decrement and its queued Undo without dropping original evidence', async () => {
+    const fx = await fixture();
+    const original = randomUUID();
+    const undo = randomUUID();
+    expect(await fx.service.finishOne({ itemId: BULK_ITEM_ID, commandId: original })).toMatchObject(
+      { ok: true },
+    );
+    expect(
+      await fx.service.undoMovement({
+        movementId: parseEntityId<InventoryMovementId>(original),
+        commandId: undo,
+      }),
+    ).toMatchObject({ ok: true });
+    const delivered: string[] = [];
+    const transport = new HttpOutboxTransport({
+      endpoint: 'https://local-fixture.test',
+      fetcher: (async (_url, init) => {
+        const envelope = JSON.parse(String(init?.body));
+        delivered.push(envelope.payload.movement.id);
+        return new Response(
+          JSON.stringify({ error: 'bulk_stock_insufficient', eventId: envelope.eventId }),
+          { status: 422 },
+        );
+      }) as typeof fetch,
+    });
+    const service = new OutboxSyncService(
+      fx.database,
+      transport,
+      { now: () => instant('2026-08-18T14:00:05.000Z') },
+      SHOP_ID,
+    );
+    expect(await service.syncOnce()).toMatchObject({
+      quarantined: 1,
+      dependencyBlocked: 1,
+      pendingCount: 0,
+      quarantinedCount: 2,
+    });
+    expect(delivered).toEqual([original]);
+    expect(
+      await fx.database.transaction((tx) => tx.inventory.getBalance(BULK_ITEM_ID)),
+    ).toMatchObject({ availableMicros: 5000000 });
+    expect(
+      sqlRows(
+        fx.databasePath,
+        'SELECT id FROM inventory_movements WHERE id IN (?,?)',
+        original,
+        undo,
+      ),
+    ).toHaveLength(2);
+    expect(
+      sqlRows(fx.databasePath, 'SELECT id FROM audit_events WHERE business_day_id=?', DAY_ID),
+    ).toHaveLength(2);
+    expect(await fx.service.finishOne({ itemId: BULK_ITEM_ID, commandId: original })).toMatchObject(
+      { ok: false },
+    );
+    expect(
+      await fx.service.undoMovement({
+        movementId: parseEntityId<InventoryMovementId>(original),
+        commandId: randomUUID(),
+      }),
+    ).toMatchObject({ ok: false });
+    expect(await service.syncOnce()).toMatchObject({ attempted: 0 });
+  });
+  it('restores effective local stock after a canonical rejected decrement without fabricating a synced movement', async () => {
+    const fx = await fixture();
+    const original = randomUUID();
+    expect(await fx.service.finishOne({ itemId: BULK_ITEM_ID, commandId: original })).toMatchObject(
+      { ok: true },
+    );
+    const service = new OutboxSyncService(
+      fx.database,
+      new HttpOutboxTransport({
+        endpoint: 'https://local-fixture.test',
+        fetcher: (async (_url, init) =>
+          new Response(
+            JSON.stringify({
+              error: 'bulk_stock_insufficient',
+              eventId: JSON.parse(String(init?.body)).eventId,
+            }),
+            { status: 422 },
+          )) as typeof fetch,
+      }),
+      { now: () => instant('2026-08-18T14:00:05.000Z') },
+      SHOP_ID,
+    );
+    expect(await service.syncOnce()).toMatchObject({ pendingCount: 0, quarantinedCount: 1 });
+    expect(await fx.service.loadBoard()).toMatchObject({
+      ok: true,
+      value: { items: [{ currentWholeUnits: 5 }] },
+    });
+    expect(
+      sqlRows(
+        fx.databasePath,
+        'SELECT id FROM inventory_movements WHERE business_day_id=?',
+        DAY_ID,
+      ),
+    ).toHaveLength(1);
+  });
   it('reads low and out stock for both tracking modes from the same local inventory ledger', async () => {
     const fx = await fixture();
     await fx.database.transaction(async (tx) => {

@@ -398,3 +398,19 @@
     inset-block-end: calc(64px + env(safe-area-inset-bottom));
   }
 }
+
+.bulk-stock-balance[data-stock-state='empty'],
+.bulk-stock-balance[data-stock-state='negative'] {
+  color: var(--tux-destructive);
+}
+.bulk-stock-balance .bulk-stock-state-label {
+  display: block;
+  color: inherit;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.bulk-stock-card,
+.bulk-stock-dialog {
+  border-radius: var(--tux-radius-lg);
+  box-shadow: var(--tux-shadow-xs);
+}

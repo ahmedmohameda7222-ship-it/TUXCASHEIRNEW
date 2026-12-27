@@ -320,7 +320,8 @@ test('zero-payable order and boundary split do not invent extra payment rules', 
       'Full total is allocated to one method.',
     );
     await expect(cart.locator('.split-remainder')).toContainText('EGP 120.00');
-    await cart.getByRole('button', { name: 'Cancel split' }).click();
+    await cart.getByRole('button', { name: 'Cash', exact: true }).click();
+    await expect(cart.locator('.split-editor')).toHaveCount(0);
     await cart.getByRole('button', { name: /Add discount/i }).click();
     await cart.getByRole('textbox', { name: 'Discount' }).fill('120');
     await cart.getByRole('textbox', { name: 'Discount' }).blur();

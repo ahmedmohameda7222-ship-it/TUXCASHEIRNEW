@@ -7,7 +7,12 @@ import {
   type OutboxEvent,
   type WorkerId,
 } from '@tux/domain';
-import { OutboxDeliveryError, OutboxOwnerReviewError, type OutboxTransport } from './outboxSync';
+import {
+  BulkStockCapacityRejectedError,
+  OutboxDeliveryError,
+  OutboxOwnerReviewError,
+  type OutboxTransport,
+} from './outboxSync';
 import type { OfflineConflictReview } from '@tux/persistence';
 
 export interface HttpOutboxConflict {
@@ -405,6 +410,13 @@ export class HttpOutboxTransport implements OutboxTransport {
         if (response.status === 422) {
           try {
             const body = (await response.json()) as Record<string, unknown>;
+            if (
+              body.error === 'bulk_stock_insufficient' &&
+              body.eventId === event.id &&
+              event.eventType === 'INVENTORY_MOVEMENT_RECORDED'
+            ) {
+              throw new BulkStockCapacityRejectedError();
+            }
             if (body.error === 'inventory_reservation_rejected' && body.conflictId === event.id) {
               throw new OutboxOwnerReviewError(
                 'Canonical inventory reservation rejected.',
@@ -413,7 +425,11 @@ export class HttpOutboxTransport implements OutboxTransport {
               );
             }
           } catch (cause) {
-            if (cause instanceof OutboxOwnerReviewError) throw cause;
+            if (
+              cause instanceof OutboxOwnerReviewError ||
+              cause instanceof BulkStockCapacityRejectedError
+            )
+              throw cause;
           }
         }
         throw responseFailure(response.status);

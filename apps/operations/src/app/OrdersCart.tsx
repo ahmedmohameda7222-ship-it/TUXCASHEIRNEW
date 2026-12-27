@@ -381,35 +381,43 @@ export function OrdersCart({
   }
 
   function selectSingleMethod(method: PaymentMethod): void {
-    onMutate((current) => ({
-      ...current,
-      payment: {
-        mode: 'SINGLE',
-        methodId: method.id,
-        cashReceivedMinor: null,
-        reference: null,
-        manualConfirmed: false,
-      },
-    }));
+    onMutate((current) =>
+      current.payment.mode === 'SINGLE' && current.payment.methodId === method.id
+        ? current
+        : {
+            ...current,
+            payment: {
+              mode: 'SINGLE',
+              methodId: method.id,
+              cashReceivedMinor: null,
+              reference: null,
+              manualConfirmed: false,
+            },
+          },
+    );
   }
 
   function startSplit(): void {
     const methodA = methods[0];
     const methodB = methods.find((method) => method.id !== methodA?.id);
     if (methodA === undefined || methodB === undefined) return;
-    onMutate((current) => ({
-      ...current,
-      payment: {
-        mode: 'SPLIT',
-        methodAId: methodA.id,
-        amountAMinor: ZERO_MONEY,
-        methodBId: methodB.id,
-        referenceA: null,
-        referenceB: null,
-        manualConfirmedA: false,
-        manualConfirmedB: false,
-      },
-    }));
+    onMutate((current) =>
+      current.payment.mode === 'SPLIT'
+        ? current
+        : {
+            ...current,
+            payment: {
+              mode: 'SPLIT',
+              methodAId: methodA.id,
+              amountAMinor: ZERO_MONEY,
+              methodBId: methodB.id,
+              referenceA: null,
+              referenceB: null,
+              manualConfirmedA: false,
+              manualConfirmedB: false,
+            },
+          },
+    );
   }
 
   const summary = (
@@ -811,101 +819,106 @@ export function OrdersCart({
                   : 'Choose a payment method before placing the order.'}
               </p>
             ) : null}
-            {draft.payment.mode !== 'SPLIT' ? (
+            <div className="payment-methods payment-methods-inline">
+              {methods.map((method) => (
+                <button
+                  type="button"
+                  key={method.id}
+                  className={
+                    [
+                      draft.payment.mode === 'SINGLE' && draft.payment.methodId === method.id
+                        ? 'selected'
+                        : null,
+                      method.logicType === 'CASH' ||
+                      method.displayName.trim().toLowerCase() === 'instapay'
+                        ? 'cashier-critical-label'
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
+                  aria-pressed={
+                    draft.payment.mode === 'SINGLE' && draft.payment.methodId === method.id
+                  }
+                  disabled={busy}
+                  onClick={() => selectSingleMethod(method)}
+                >
+                  {method.displayName}
+                </button>
+              ))}
+              {methods.length >= 2 ? (
+                <button
+                  type="button"
+                  className={
+                    draft.payment.mode === 'SPLIT'
+                      ? 'split-payment-action selected'
+                      : 'split-payment-action'
+                  }
+                  aria-pressed={draft.payment.mode === 'SPLIT'}
+                  disabled={busy}
+                  onClick={startSplit}
+                >
+                  Split payment
+                </button>
+              ) : null}
+            </div>
+            {draft.payment.mode === 'SINGLE' && pricing !== null ? (
               <>
-                <div className="payment-methods payment-methods-inline">
-                  {methods.map((method) => (
-                    <button
-                      type="button"
-                      key={method.id}
-                      className={
-                        [
-                          draft.payment.mode === 'SINGLE' && draft.payment.methodId === method.id
-                            ? 'selected'
-                            : null,
-                          method.logicType === 'CASH' ||
-                          method.displayName.trim().toLowerCase() === 'instapay'
-                            ? 'cashier-critical-label'
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' ') || undefined
-                      }
+                {methodById(methods, draft.payment.methodId)?.logicType === 'CASH' ? (
+                  <CashEditor
+                    idPrefix={controlId('single')}
+                    label="Cash received"
+                    allocatedMinor={pricing.totalMinor}
+                    receivedMinor={draft.payment.cashReceivedMinor}
+                    busy={busy}
+                    onCommit={(cashReceivedMinor) =>
+                      onMutate((current) =>
+                        current.payment.mode === 'SINGLE'
+                          ? {
+                              ...current,
+                              payment: { ...current.payment, cashReceivedMinor },
+                            }
+                          : current,
+                      )
+                    }
+                  />
+                ) : null}
+                {methodById(methods, draft.payment.methodId)?.requiresReference ? (
+                  <DraftTextField
+                    id={controlId('single-payment-reference')}
+                    label="Payment reference"
+                    value={draft.payment.reference ?? ''}
+                    disabled={busy}
+                    onCommit={(reference) =>
+                      onMutate((current) =>
+                        current.payment.mode === 'SINGLE'
+                          ? { ...current, payment: { ...current.payment, reference } }
+                          : current,
+                      )
+                    }
+                  />
+                ) : null}
+                {methodById(methods, draft.payment.methodId)?.manualConfirmationRequired ? (
+                  <label className="payment-confirmation">
+                    <input
+                      type="checkbox"
+                      checked={draft.payment.manualConfirmed ?? false}
                       disabled={busy}
-                      onClick={() => selectSingleMethod(method)}
-                    >
-                      {method.displayName}
-                    </button>
-                  ))}
-                  {methods.length >= 2 ? (
-                    <button
-                      type="button"
-                      className="split-payment-action"
-                      disabled={busy}
-                      onClick={startSplit}
-                    >
-                      Split payment
-                    </button>
-                  ) : null}
-                </div>
-                {draft.payment.mode === 'SINGLE' && pricing !== null ? (
-                  <>
-                    {methodById(methods, draft.payment.methodId)?.logicType === 'CASH' ? (
-                      <CashEditor
-                        idPrefix={controlId('single')}
-                        label="Cash received"
-                        allocatedMinor={pricing.totalMinor}
-                        receivedMinor={draft.payment.cashReceivedMinor}
-                        busy={busy}
-                        onCommit={(cashReceivedMinor) =>
-                          onMutate((current) =>
-                            current.payment.mode === 'SINGLE'
-                              ? {
-                                  ...current,
-                                  payment: { ...current.payment, cashReceivedMinor },
-                                }
-                              : current,
-                          )
-                        }
-                      />
-                    ) : null}
-                    {methodById(methods, draft.payment.methodId)?.requiresReference ? (
-                      <DraftTextField
-                        id={controlId('single-payment-reference')}
-                        label="Payment reference"
-                        value={draft.payment.reference ?? ''}
-                        disabled={busy}
-                        onCommit={(reference) =>
-                          onMutate((current) =>
-                            current.payment.mode === 'SINGLE'
-                              ? { ...current, payment: { ...current.payment, reference } }
-                              : current,
-                          )
-                        }
-                      />
-                    ) : null}
-                    {methodById(methods, draft.payment.methodId)?.manualConfirmationRequired ? (
-                      <label className="payment-confirmation">
-                        <input
-                          type="checkbox"
-                          checked={draft.payment.manualConfirmed ?? false}
-                          disabled={busy}
-                          onChange={(event) => {
-                            const manualConfirmed = event.currentTarget.checked;
-                            onMutate((current) =>
-                              current.payment.mode === 'SINGLE'
-                                ? { ...current, payment: { ...current.payment, manualConfirmed } }
-                                : current,
-                            );
-                          }}
-                        />
-                        <span>Payment manually confirmed</span>
-                      </label>
-                    ) : null}
-                  </>
+                      onChange={(event) => {
+                        const manualConfirmed = event.currentTarget.checked;
+                        onMutate((current) =>
+                          current.payment.mode === 'SINGLE'
+                            ? { ...current, payment: { ...current.payment, manualConfirmed } }
+                            : current,
+                        );
+                      }}
+                    />
+                    <span>Payment manually confirmed</span>
+                  </label>
                 ) : null}
               </>
-            ) : pricing === null ? null : (
+            ) : null}
+            {draft.payment.mode === 'SPLIT' && pricing !== null ? (
               <div className="split-editor">
                 <div className="split-order-total">
                   <span>Order total</span>
@@ -1098,16 +1111,8 @@ export function OrdersCart({
                   draft.payment.amountAMinor === pricing.totalMinor) ? (
                   <p className="checkout-payment-hint">Full total is allocated to one method.</p>
                 ) : null}
-                <button
-                  type="button"
-                  className="split-payment-action"
-                  disabled={busy}
-                  onClick={() => onMutate((current) => ({ ...current, payment: { mode: 'NONE' } }))}
-                >
-                  Cancel split
-                </button>
               </div>
-            )}
+            ) : null}
 
             <SectionIssues issues={issues} paths={['payment']} />
           </section>

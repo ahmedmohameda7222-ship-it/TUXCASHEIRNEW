@@ -376,3 +376,32 @@ test('Cairo Sunday week-to-date is legitimately a single date', async ({ page })
   expect(reportQueries.at(-1)?.get('from')).toBe('2026-12-27');
   expect(reportQueries.at(-1)?.get('to')).toBe('2026-12-27');
 });
+
+test('visual recovery: report date presets reflow at 200% root text', async ({ page }, info) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await mockReports(page);
+  await page.goto('/reports');
+  await expect(page.getByRole('heading', { name: 'Daily sales', exact: true })).toBeVisible();
+  await page.addStyleTag({ content: 'html {font-size:200% !important}' });
+  const result = await page.locator('.tux-report-presets').evaluate((el) => {
+    const nodes = [...el.querySelectorAll('button')],
+      overlaps = nodes.flatMap((n, i) =>
+        nodes.slice(i + 1).filter((o) => {
+          const a = n.getBoundingClientRect(),
+            b = o.getBoundingClientRect();
+          return (
+            a.left < b.right - 1 &&
+            a.right > b.left + 1 &&
+            a.top < b.bottom - 1 &&
+            a.bottom > b.top + 1
+          );
+        }),
+      );
+    return {
+      overlaps: overlaps.length,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  expect(result).toEqual({ overlaps: 0, overflow: 0 });
+  await page.screenshot({ path: info.outputPath('report-presets-large-text.png') });
+});

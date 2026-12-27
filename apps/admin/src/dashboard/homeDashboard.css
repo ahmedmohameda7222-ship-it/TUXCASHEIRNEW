@@ -11,6 +11,7 @@
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-lg);
   background: var(--tux-surface-panel);
+  box-shadow: var(--tux-shadow-xs);
 }
 .tux-home-heading {
   display: flex;

@@ -39,6 +39,15 @@ export class OutboxDeliveryError extends Error {
   }
 }
 
+export class BulkStockCapacityRejectedError extends OutboxDeliveryError {
+  constructor() {
+    super(
+      'Bulk Stock rejected: available stock changed. The local movement was excluded; check the current count before recording it again.',
+      'PERMANENT',
+      422,
+    );
+  }
+}
 export class OutboxOwnerReviewError extends OutboxDeliveryError {
   constructor(
     message: string,
@@ -453,8 +462,10 @@ export class OutboxSyncService {
     let attempted = 0;
     let lastPermanentError: string | null = null;
     const blockedAggregateRevisions = new Map<string, number>();
+    const rejectedBulkDependents = new Set<OutboxEvent['id']>();
 
     for (const event of pending) {
+      if (rejectedBulkDependents.has(event.id)) continue;
       const aggregateKey = `${event.shopId}:${event.aggregateType}:${event.aggregateId}`;
       const blockedAfterRevision = blockedAggregateRevisions.get(aggregateKey);
       if (
@@ -480,7 +491,37 @@ export class OutboxSyncService {
         if (failureKind(error) === 'PERMANENT') {
           let permanentError = lastError;
           dependencyBlocked += await this.#database.transaction(async (transaction) => {
-            if (isCanonicalReservationRejection(error)) {
+            if (error instanceof BulkStockCapacityRejectedError) {
+              const payload = toOperationsSyncEnvelopeV1(event).payload;
+              if (
+                payload.eventType !== 'INVENTORY_MOVEMENT_RECORDED' ||
+                !['BULK_UNIT_FINISHED', 'UNDO_BULK_STOCK_RECEIVED'].includes(
+                  payload.movement.movementType,
+                )
+              )
+                throw new Error('Unexpected canonical Bulk Stock rejection.');
+              const dependents = await transaction.inventory.rejectLocalBulkMovement(
+                payload.movement,
+                failedAt,
+              );
+              let blocked = 0;
+              for (const dependent of dependents) {
+                const pendingUndo = await transaction.outbox.getPendingByIdempotencyKey(
+                  event.shopId,
+                  `inventory-movement:${dependent.id}`,
+                );
+                if (pendingUndo === null) continue;
+                await transaction.outbox.quarantine(
+                  pendingUndo.id,
+                  failedAt,
+                  `DEPENDENCY_BLOCKED_BY:${event.id}:${lastError}`,
+                );
+                rejectedBulkDependents.add(pendingUndo.id);
+                blocked += 1;
+              }
+              await transaction.outbox.quarantine(event.id, failedAt, permanentError);
+              return blocked;
+            } else if (isCanonicalReservationRejection(error)) {
               const fulfilled = await reconcileRejectedOrderPlacement(transaction, event, failedAt);
               permanentError = fulfilled ?? lastError;
               if (

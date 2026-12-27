@@ -22,6 +22,21 @@ describe('SyncStatusIndicator diagnostics', () => {
     expect(html).toContain('conflicting local DONE and canonical CANCELLED');
   });
 
+  it('shows a visible stock count review instead of generic sync issue for a rejected Bulk Stock command', () => {
+    syncStatusStore.setExternalSnapshot({
+      state: 'SYNC_ISSUE',
+      label: 'Sync issue',
+      remoteConfigured: true,
+      attentionRequired: true,
+      pendingCount: 0,
+      lastSuccessfulDeliveryAt: null,
+      lastError: 'Bulk Stock rejected: available stock changed. The local movement was excluded.',
+      nextRetryAt: null,
+    });
+    expect(renderToStaticMarkup(<SyncStatusIndicator compactReviewOnly />)).toContain(
+      'Stock count review required',
+    );
+  });
   it('shows Retrying with pending count and exposes safe delivery diagnostics', () => {
     syncStatusStore.setExternalSnapshot({
       state: 'SYNC_RETRYING',

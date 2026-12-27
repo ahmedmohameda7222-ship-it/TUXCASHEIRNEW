@@ -230,3 +230,15 @@
     gap: 8px;
   }
 }
+
+.purchase-heading > div {
+  min-width: 0;
+}
+.purchase-heading .purchase-back {
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px;
+}
+.purchase-card {
+  box-shadow: var(--tux-shadow-xs);
+}

@@ -313,6 +313,12 @@ Deno.serve(async (request) => {
     if (/TUX_DELIVERY_(DISPATCH|RETURN|SETTLEMENT)/.test(message)) {
       return jsonResponse(409, { error: 'delivery_transition_conflict' });
     }
+    if (
+      message.includes('TUX_BULK_STOCK_INSUFFICIENT') &&
+      plan.eventType === 'INVENTORY_MOVEMENT_RECORDED'
+    ) {
+      return jsonResponse(422, { error: 'bulk_stock_insufficient', eventId: plan.eventId });
+    }
     if (message.includes('TUX_INVENTORY_INSUFFICIENT_STOCK')) {
       if (plan.eventType === 'ORDER_PLACED') {
         const conflictId = await recordConflict('STOCK_SHORTAGE');

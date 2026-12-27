@@ -42,12 +42,18 @@ const baseProduct: CatalogProductDetail = {
 };
 async function mockCatalog(
   page: Page,
-  opts: { permissions?: string[]; otherShop?: boolean; legacy?: boolean } = {},
+  opts: { permissions?: string[]; otherShop?: boolean; legacy?: boolean; richRows?: boolean } = {},
 ) {
   let version = 48,
     categories = [baseCategory],
     products = [
-      baseProduct,
+      opts.richRows
+        ? {
+            ...baseProduct,
+            name: 'Classic Smash with extra cheese and double caramelized onions برجر كلاسيك دبل جبنة وبصل مكرمل',
+            priceMinor: 2147483647,
+          }
+        : baseProduct,
       { ...baseProduct, id: product2, name: 'Double Smash', priceMinor: 18500, sortOrder: 20 },
       {
         ...baseProduct,
@@ -706,3 +712,66 @@ test('safe-area protects loaded Catalog list and product editor on a notched pho
   });
   expect(fixture.commands).toHaveLength(0);
 });
+
+test('visual recovery: catalog search leaves breathing room and explains no matches', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockCatalog(page);
+  await page.goto('/catalog/products');
+  const search = page.getByPlaceholder('Search categories or products');
+  const card = page.locator('.admin-catalog-category').first();
+  await expect(card).toBeVisible();
+  expect(
+    (await card.boundingBox())!.y -
+      ((await search.boundingBox())!.y + (await search.boundingBox())!.height),
+  ).toBeGreaterThanOrEqual(16);
+  await page.screenshot({ path: info.outputPath('catalog-spacing.png') });
+  await search.fill('definitely-no-match-123');
+  await expect(page.getByText('No matching categories or products')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(card).toBeVisible();
+});
+
+for (const enlarged of [false, true]) {
+  test(
+    'visual recovery: rich Catalog reorder row preserves price and controls ' +
+      (enlarged ? 'large text' : 'normal'),
+    async ({ page }, info) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await mockCatalog(page, { richRows: true });
+      await page.goto('/catalog/products');
+      await page.getByRole('button', { name: /TUX Burger/ }).click();
+      await page.getByRole('button', { name: 'Reorder', exact: true }).click();
+      if (enlarged) await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+      const line = page.locator('.admin-catalog-product-line').first();
+      const row = line.locator('.admin-product-row');
+      const identity = row.locator('.admin-product-row__main');
+      const price = row.locator('.admin-product-row__price');
+      const rail = line.locator('.admin-catalog-reorder');
+      await expect(price).toContainText('21,474,836.47');
+      const a = (await identity.boundingBox())!,
+        b = (await price.boundingBox())!,
+        c = (await rail.boundingBox())!,
+        r = (await row.boundingBox())!;
+      expect(a.x + a.width <= b.x + 1 || a.y + a.height <= b.y + 1).toBeTruthy();
+      const priceContained = await price.evaluate((el) => {
+        const bounds = el.getBoundingClientRect();
+        const range = new Range();
+        range.selectNodeContents(el);
+        return [...range.getClientRects()].every(
+          (r) => r.left >= bounds.left - 1 && r.right <= bounds.right + 1,
+        );
+      });
+      expect(priceContained).toBe(true);
+      expect(c.y).toBeGreaterThanOrEqual(r.y + r.height - 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        390,
+      );
+      if (enlarged) expect(a.width).toBeGreaterThan(r.width * 0.8);
+      await line.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath('catalog-rich-reorder-' + enlarged + '.png') });
+    },
+  );
+}

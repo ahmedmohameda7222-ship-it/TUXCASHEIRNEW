@@ -153,7 +153,7 @@
 }
 .board-item-line {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: var(--tux-space-2);
   font-size: var(--tux-font-size-md);
 }
@@ -491,4 +491,36 @@
        when enlarged text needs more room than a fixed half-width cell. */
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   }
+}
+
+/* Long customer/product names, modifier lists and notes must wrap without clipping. */
+.active-order-card,
+.active-card-main,
+.active-card-main > header > div,
+.board-drawer,
+.board-detail-section,
+.board-item-line > span,
+.board-items li,
+.board-history-row {
+  min-width: 0;
+}
+.board-item-line > span,
+.board-note,
+.board-items p,
+.delivery-card-meta > strong,
+.delivery-card-meta > span,
+.board-detail-grid dd,
+.board-drawer-heading > div {
+  overflow-wrap: anywhere;
+}
+.board-detail-grid {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+}
+.active-order-card,
+.board-history,
+.board-confirm-dialog {
+  border-radius: var(--tux-radius-lg);
+}
+.active-order-card {
+  box-shadow: var(--tux-shadow-xs);
 }

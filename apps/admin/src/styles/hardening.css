@@ -109,7 +109,7 @@
 }
 
 .admin-dialog::backdrop {
-  background: color-mix(in srgb, var(--tux-text-primary) 45%, transparent);
+  background: rgb(0 0 0 / 48%);
 }
 
 .admin-dialog__surface {

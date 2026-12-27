@@ -3,8 +3,8 @@ import {
   DomainInvariantError,
   businessDayRequiresRecovery,
   BUSINESS_DAY_RECOVERY_MESSAGE,
-  bulkStockBalance,
-  bulkStockWholeUnitCount,
+  STOCK_QUANTITY_SCALE,
+  stockQuantityMicros,
   canUndoBulkMovement,
   finishedBulkUnitDelta,
   inventoryStatus,
@@ -151,7 +151,14 @@ export class OperationsBulkStockService {
       const context = contextResult.value;
       try {
         const items = await this.#store.listActiveItems(context.shopId);
-        const boardItems = await Promise.all(items.map((item) => this.#boardItem(item)));
+        const boardItems = await this.#database.transaction(async (tx) => {
+          const result: BulkStockBoardItem[] = [];
+          for (const item of items) {
+            const { availableMicros } = await tx.inventory.getBalance(item.id);
+            result.push(this.#boardItem(item, availableMicros));
+          }
+          return result;
+        });
         return ok({
           shopId: context.shopId,
           businessDayId: context.businessDayId,
@@ -290,6 +297,7 @@ export class OperationsBulkStockService {
         const existingUndo = await this.#store.getMovementById(movementId);
         if (existingUndo !== null) {
           if (
+            existingUndo.localRejectedAt === undefined &&
             existingUndo.shopId === context.shopId &&
             existingUndo.businessDayId === context.businessDayId &&
             existingUndo.compensatesMovementId === input.movementId &&
@@ -304,6 +312,7 @@ export class OperationsBulkStockService {
         const original = await this.#store.getMovementById(input.movementId);
         if (
           original === null ||
+          original.localRejectedAt !== undefined ||
           original.shopId !== context.shopId ||
           original.businessDayId !== context.businessDayId
         ) {
@@ -342,15 +351,14 @@ export class OperationsBulkStockService {
     });
   }
 
-  async #boardItem(item: InventoryItem): Promise<BulkStockBoardItem> {
-    const movements = await this.#store.listMovements(item.id);
-    const balanceMicros = bulkStockBalance(movements);
+  #boardItem(item: InventoryItem, availableMicros: number): BulkStockBoardItem {
+    const balanceMicros = stockQuantityMicros(availableMicros);
     return {
       id: item.id,
       name: item.name,
       unitLabel: item.unitLabel,
       balanceMicros,
-      currentWholeUnits: bulkStockWholeUnitCount(balanceMicros),
+      currentWholeUnits: balanceMicros / STOCK_QUANTITY_SCALE,
       unitOptions: inventoryUnitOptions(item.unitLabel, item.unitConversions),
     };
   }
@@ -369,6 +377,7 @@ export class OperationsBulkStockService {
     expectedType: 'BULK_UNIT_FINISHED' | 'BULK_STOCK_RECEIVED',
   ): BulkStockMutationResult {
     if (
+      existing.localRejectedAt !== undefined ||
       existing.shopId !== context.shopId ||
       existing.businessDayId !== context.businessDayId ||
       existing.itemId !== itemId ||

@@ -15,6 +15,7 @@
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-lg);
   background: var(--tux-surface-panel);
+  box-shadow: var(--tux-shadow-xs);
 }
 
 .admin-metric-strip__tile dt {
@@ -152,12 +153,14 @@
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-lg);
   overflow: hidden;
+  box-shadow: var(--tux-shadow-xs);
   margin-bottom: 0;
 }
 .admin-metric-strip--featured .admin-metric-strip__tile {
   min-height: 0;
   border: 0;
   border-radius: 0;
+  box-shadow: none;
   padding: 10px 12px;
   gap: 3px;
 }

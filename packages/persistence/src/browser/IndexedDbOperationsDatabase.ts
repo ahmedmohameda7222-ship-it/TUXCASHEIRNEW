@@ -270,7 +270,7 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         let onHandMicros = 0;
         let reservedMicros = 0;
         for (const movement of movements) {
-          if (movement.itemId !== itemId) continue;
+          if (movement.itemId !== itemId || movement.localRejectedAt !== undefined) continue;
           onHandMicros += movement.quantityDeltaMicros;
           reservedMicros += movement.reservedDeltaMicros ?? 0;
         }
@@ -285,6 +285,29 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
       },
       async upsertCanonicalMovement(movement: InventoryMovement) {
         await requestResult(store('inventoryMovements').put(movement));
+      },
+      async rejectLocalBulkMovement(movement, rejectedAt) {
+        const movements = store('inventoryMovements');
+        const original = await recordOrNull<InventoryMovement>(movements.get(movement.id));
+        if (
+          original === null ||
+          original.shopId !== movement.shopId ||
+          original.itemId !== movement.itemId ||
+          original.movementType !== movement.movementType ||
+          original.idempotencyKey !== movement.idempotencyKey ||
+          original.quantityDeltaMicros !== movement.quantityDeltaMicros
+        )
+          throw new Error('Rejected Bulk Stock movement identity is missing or changed.');
+        const dependents = (await requestResult(
+          movements.index('compensatesMovementId').getAll(movement.id),
+        )) as InventoryMovement[];
+        await requestResult(movements.put({ ...original, localRejectedAt: rejectedAt }));
+        for (const dependent of dependents) {
+          if (dependent.movementType !== 'UNDO_BULK_UNIT_FINISHED')
+            throw new Error('Unexpected dependent Bulk Stock movement.');
+          await requestResult(movements.put({ ...dependent, localRejectedAt: rejectedAt }));
+        }
+        return dependents;
       },
       async getWeightedUnitCost(itemId) {
         const canonical = await recordOrNull<{ weightedUnitCostMinor: number | null }>(
@@ -373,6 +396,14 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
     outbox: {
       async append(event: OutboxEvent) {
         await appendIndexedDbOutbox(store('outboxEvents'), event);
+      },
+      async getPendingByIdempotencyKey(shopId, key) {
+        const event = await recordOrNull<StoredOutboxEvent>(
+          store('outboxEvents').index('shopIdempotency').get([shopId, key]),
+        );
+        return event !== null && event.deliveredAt === null && event.quarantinedAt == null
+          ? event
+          : null;
       },
       async listPending(now: Instant, limit: number, shopId?: ShopId) {
         if (!Number.isSafeInteger(limit) || limit <= 0) {

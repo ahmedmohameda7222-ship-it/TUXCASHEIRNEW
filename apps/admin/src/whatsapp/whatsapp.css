@@ -733,3 +733,15 @@
     padding-inline: 6px;
   }
 }
+
+.admin-wa-connection,
+.admin-wa-inbox,
+.admin-wa-quick-panel {
+  box-shadow: var(--tux-shadow-xs);
+}
+.admin-wa-inbox__header {
+  gap: 12px;
+}
+.admin-wa-inbox__toolbar {
+  margin: 12px 0 8px;
+}
