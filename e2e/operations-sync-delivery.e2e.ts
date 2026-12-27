@@ -31,6 +31,7 @@ async function routeRemoteRuntime(
     orderEventIds: string[];
     orderIds: string[];
     auxiliaryUnavailablePaths: string[];
+    rejectOrder?: boolean;
   },
 ): Promise<void> {
   const request = route.request();
@@ -157,6 +158,18 @@ async function routeRemoteRuntime(
       capture.orderIds.push(String(orderMutation.row['id']));
       expect(request.headers()['x-tux-event-id']).toBe(envelope.eventId);
       expect(request.headers()['x-tux-idempotency-key']).toBe(envelope.idempotencyKey);
+    }
+    if (capture.rejectOrder && orderMutation !== undefined) {
+      await route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: 'stale_operational_revision',
+          canonicalStatus: 'CANCELLED',
+          canonicalOperationalRevision: 1,
+        }),
+      });
+      return;
     }
     await route.fulfill({
       status: 200,
@@ -309,5 +322,76 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
     animations: 'disabled',
     caret: 'hide',
     fullPage: false,
+  });
+});
+
+test('Operations owner reconciliation warning remains visible without covering cash controls on compact screens', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-browser-fallback');
+  test.skip(process.env['TUX_OPERATIONS_BRANCH_E2E'] !== '1');
+  const capture = {
+    orderRow: null,
+    paymentRows: new Map(),
+    orderPosts: 0,
+    orderEventIds: [],
+    orderIds: [],
+    auxiliaryUnavailablePaths: [],
+    rejectOrder: true,
+  };
+  await page.route(`${REMOTE_ORIGIN}/**`, (route) => routeRemoteRuntime(route, capture));
+  await page.goto(REMOTE_ORIGIN);
+  await page.getByLabel('Enter PIN to Sign In').fill('1234');
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.welcome-action') !== null ||
+      document.querySelector('[aria-label="Operations"]') !== null,
+  );
+  const greeting = page.locator('.welcome-action');
+  if (await greeting.isVisible()) await greeting.click();
+  await waitForActiveShell(page);
+  await expect(page.locator('.sync-status--compact-review')).toHaveCount(0);
+  await prepareRenderedOrderControls(page);
+  await page.getByRole('button', { name: 'Place Order', exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => capture.orderPosts, { timeout: 20_000 }).toBeGreaterThan(0);
+  const warning = page.getByRole('status', { name: /Owner order review required/ });
+  await expect(warning).toBeVisible({ timeout: 20_000 });
+  await expect(warning).toHaveAttribute('title', /reconcile the conflicting action/);
+  await page.screenshot({
+    path: testInfo.outputPath('sync-owner-review-1440.png'),
+    animations: 'disabled',
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(warning).toBeVisible();
+  const box = await warning.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const controls = page.locator('.orders-workspace');
+  await expect(controls).toBeVisible();
+  expect((await controls.boundingBox())!.y).toBeGreaterThanOrEqual(box!.y + box!.height);
+  await page.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
+  const review = page.getByRole('button', { name: /Review & pay/ });
+  await expect(review).toBeEnabled();
+  const reviewBox = await review.boundingBox();
+  expect(reviewBox!.y + reviewBox!.height).toBeLessThanOrEqual(844);
+  await page.screenshot({
+    path: testInfo.outputPath('sync-owner-review-390.png'),
+    animations: 'disabled',
+  });
+  await review.click();
+  const overlay = page.locator('.mobile-cart-overlay');
+  await expect(overlay).toBeVisible();
+  await overlay.getByRole('button', { name: 'Take Away', exact: true }).click();
+  const cash = overlay.getByRole('button', { name: 'Cash', exact: true });
+  await expect(cash).toBeVisible();
+  await cash.click();
+  await expect(overlay.getByRole('button', { name: 'Place Order', exact: true })).toBeEnabled();
+  await page.screenshot({
+    path: testInfo.outputPath('sync-owner-review-cash-controls-390.png'),
+    animations: 'disabled',
   });
 });

@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, stat, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, stat, writeFile, mkdir, realpath, rm } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from '@playwright/test';
+import { extractFile } from '@electron/asar';
 import { signedUpdatePayload } from '../apps/operations-desktop/src/main/startupUpdater.ts';
 import { canUpdateBeforeStartup } from '../apps/operations-desktop/src/main/startupUpdateDatabase.ts';
 
@@ -25,6 +26,24 @@ const appId = 'com.tux.operations.updatefixture';
 const oldVersion = '90.0.0';
 const newVersion = '90.0.1';
 const installed = join(root, 'installed');
+// appId and executable productName do not set Electron's package-level userData
+// path. Both fixture binaries must use the SAME isolated absolute profile even
+// when NSIS automatically restarts the new binary without launch arguments.
+const profile = join(root, 'user-data');
+await mkdir(profile, { recursive: false });
+const fixtureMain = 'apps/operations-desktop/dist/main/fixture-profile.cjs';
+const fixtureSource = `const { app } = require('electron');\napp.setPath('userData', ${JSON.stringify(profile)});\napp.setPath('sessionData', ${JSON.stringify(profile)});\nrequire('./index.js');\n`;
+function verifyFixtureAsar(asarPath, version) {
+  const metadata = JSON.parse(extractFile(asarPath, 'package.json').toString('utf8'));
+  assert.equal(metadata.name, 'tux-operations-update-fixture');
+  assert.equal(metadata.main, fixtureMain);
+  assert.equal(metadata.version, version);
+  assert.equal(
+    extractFile(asarPath, join(...fixtureMain.split('/'))).toString('utf8'),
+    fixtureSource,
+  );
+}
+
 const executable = join(installed, `${appName}.exe`);
 const packagePath = resolve('package.json');
 const originalPackage = await readFile(packagePath, 'utf8');
@@ -124,6 +143,9 @@ assert.notEqual(desktopEnv.NODE_TLS_REJECT_UNAUTHORIZED, '0');
 function fixtureVersion(version, env) {
   const value = JSON.parse(originalPackage);
   value.version = version;
+  value.name = 'tux-operations-update-fixture';
+  value.productName = appName;
+  value.main = fixtureMain;
   const destination = join(root, `build-${version}`);
   return { value, destination, env };
 }
@@ -131,6 +153,9 @@ async function build(version, env) {
   const { value, destination } = fixtureVersion(version, env);
   await writeFile(packagePath, JSON.stringify(value, null, 2) + '\n');
   run(process.execPath, [npmCli, 'run', 'build'], env);
+  // Generated only in this CI workflow after Vite empties dist. No runtime
+  // override or activation path is added to the shipped Operations source.
+  await writeFile(fixtureMain, fixtureSource, { flag: 'wx' });
   run(
     process.execPath,
     [
@@ -149,6 +174,8 @@ async function build(version, env) {
   );
   const installer = join(destination, `fixture-${version}.exe`);
   assert.ok(existsSync(installer), 'Fixture installer missing');
+  verifyFixtureAsar(join(destination, 'win-unpacked', 'resources', 'app.asar'), version);
+  await rm(fixtureMain);
   return installer;
 }
 async function until(predicate, message, timeout = 60_000) {
@@ -250,6 +277,8 @@ try {
   // Actual NSIS install of old package; use explicit fixture directory.
   run(old, ['/S', `/D=${installed}`], desktopEnv);
   assert.ok(existsSync(executable));
+  // Never run an installed fixture if its package-level isolation is missing.
+  verifyFixtureAsar(join(installed, 'resources', 'app.asar'), oldVersion);
   const first = await open();
   const firstPin = await pinWindow(first);
   await firstPin.screenshot({ path: join(output, '01-old-installed-pin.png') });
@@ -260,8 +289,9 @@ try {
   }));
   assert.equal(metadata.version, oldVersion);
   assert.equal(metadata.packaged, true);
-  assert.ok(
-    metadata.userData.toLowerCase().includes('update fixture'),
+  assert.equal(
+    await realpath(metadata.userData),
+    await realpath(profile),
     'Refuse non-fixture profile',
   );
   assert.ok(requests.manifest > 0, 'Trusted local HTTPS never reached; no silent skip accepted');
@@ -374,6 +404,7 @@ try {
   await close().catch(() => {});
   stopInstalled();
   await writeFile(packagePath, originalPackage);
+  await rm(fixtureMain, { force: true });
   server.closeAllConnections();
   server.close();
 }

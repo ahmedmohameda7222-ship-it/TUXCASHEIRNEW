@@ -674,6 +674,7 @@ function ActiveShell({
           </div>
         </div>
       </header>
+      <SyncStatusIndicator compactReviewOnly />
 
       {recoveryRequired ? (
         <section

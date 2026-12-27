@@ -59,12 +59,17 @@ function SyncStatusIcon({ state }: { readonly state: SyncHealthState }) {
   );
 }
 
-export function SyncStatusIndicator() {
+export function SyncStatusIndicator({
+  compactReviewOnly = false,
+}: {
+  readonly compactReviewOnly?: boolean;
+}) {
   const snapshot = useSyncExternalStore(
     syncStatusStore.subscribe,
     syncStatusStore.getSnapshot,
     syncStatusStore.getSnapshot,
   );
+  if (compactReviewOnly && snapshot.state !== 'SYNC_ISSUE') return null;
   const text = snapshot.lastError?.includes('End Day purchase totals changed')
     ? 'End Day review required'
     : snapshot.state === 'SYNC_ISSUE' &&
@@ -84,7 +89,7 @@ export function SyncStatusIndicator() {
 
   return (
     <span
-      className="sync-status"
+      className={compactReviewOnly ? 'sync-status sync-status--compact-review' : 'sync-status'}
       data-state={snapshot.state}
       role="status"
       aria-live="polite"

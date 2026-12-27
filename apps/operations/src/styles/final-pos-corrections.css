@@ -232,6 +232,14 @@
     --tux-floating-header-space: 7rem;
     padding-top: var(--tux-space-2);
   }
+  .operations-shell:has(> .sync-status--compact-review) {
+    --tux-floating-header-space: 9.75rem;
+  }
+  /* The compact cash workspace's own viewport rule is defined in responsive-safe-area.css.
+     Reserve the critical 36px alert + 8px spacing without pushing Review & pay offscreen. */
+  .operations-shell:has(> .sync-status--compact-review) .orders-workspace {
+    height: calc(100dvh - 7.3rem - 44px);
+  }
   .operations-header {
     grid-template-areas: 'brand actions' 'nav nav';
     grid-template-columns: auto minmax(0, 1fr);

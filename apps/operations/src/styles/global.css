@@ -248,6 +248,10 @@ button:not(:disabled) {
   white-space: nowrap;
 }
 
+.sync-status--compact-review {
+  display: none;
+}
+
 .sync-status svg {
   width: 0.95rem;
   height: 0.95rem;
@@ -1096,6 +1100,20 @@ button:not(:disabled) {
 
   .sync-status {
     display: none;
+  }
+
+  /* Critical sync failures must not disappear with the compact header's optional status. */
+  .sync-status--compact-review {
+    display: flex;
+    flex: 0 0 auto;
+    width: calc(100% - 16px);
+    min-height: 36px;
+    margin: 0 8px 8px;
+    padding: 6px 12px;
+    border: 1px solid currentColor;
+    border-radius: var(--tux-radius-md);
+    background: var(--tux-surface-panel);
+    white-space: normal;
   }
 
   .orders-phase-placeholder {
