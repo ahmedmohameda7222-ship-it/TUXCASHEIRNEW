@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import '../../../../packages/ui/src/tokens.css';
 @import '../../../../packages/ui/src/workspace-typography.css';
+@import '../../../../packages/ui/src/mobile-safe-area.css';
 
 /* Admin-specific semantic contrast: the cashier and public Menu keep their approved palettes. */
 :root:not([data-theme='dark']),
@@ -717,7 +718,14 @@ select {
     );
   }
   .admin-shell {
-    --admin-topbar-height: calc(52px + env(safe-area-inset-top));
+    --admin-topbar-height: calc(52px + var(--tux-safe-top) + var(--tux-safe-top-gap));
+  }
+  .admin-topbar {
+    padding-top: calc(var(--tux-safe-top) + var(--tux-safe-top-gap));
+    background: var(--tux-surface-panel);
+  }
+  .admin-skip-link:focus-visible {
+    top: calc(var(--tux-safe-top) + 10px);
   }
   .admin-shell[data-mobile-brand='false'] .admin-topbar,
   .admin-shell:has(.home-restaurant[data-detail-active='true']) .admin-topbar {
@@ -725,7 +733,7 @@ select {
   }
   .admin-shell[data-mobile-brand='false'] .admin-shell__content,
   .admin-shell:has(.home-restaurant[data-detail-active='true']) .admin-shell__content {
-    padding-top: env(safe-area-inset-top);
+    padding-top: calc(var(--tux-safe-top) + var(--tux-safe-top-gap));
     min-height: 100dvh;
   }
   .admin-shell__content {

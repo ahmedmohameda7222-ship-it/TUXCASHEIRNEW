@@ -19,7 +19,14 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <App />
-      <Toaster position="top-center" richColors />
+      <Toaster
+        position="top-center"
+        richColors
+        theme="system"
+        style={{ zIndex: 'var(--tux-z-toast)' }}
+        offset={{ top: 'calc(32px + var(--tux-safe-top))' }}
+        mobileOffset={{ top: 'calc(16px + var(--tux-safe-top))' }}
+      />
     </QueryClientProvider>
   </StrictMode>,
 );

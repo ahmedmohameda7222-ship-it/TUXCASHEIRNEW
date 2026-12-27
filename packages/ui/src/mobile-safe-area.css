@@ -1,0 +1,27 @@
+/* Shared internal-workspace status-bar treatment. The browser supplies the
+   device inset; a rectangular viewport (Android/desktop) remains zero. */
+:root {
+  --tux-safe-top: env(safe-area-inset-top, 0px);
+  --tux-safe-right: env(safe-area-inset-right, 0px);
+  --tux-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --tux-safe-left: env(safe-area-inset-left, 0px);
+  --tux-safe-top-gap: min(8px, var(--tux-safe-top));
+}
+
+/* Keep content from showing through a system status bar during scrolling.
+   No layout or input interception: normal flow reserves the inset separately.
+   Native top-layer dialogs reserve their own header inset. */
+@media (max-width: 54rem) {
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0 0 auto;
+    height: calc(var(--tux-safe-top) + var(--tux-safe-top-gap));
+    background: var(--tux-surface-panel);
+    z-index: calc(var(--tux-z-toast) + 2);
+    pointer-events: none;
+  }
+  html {
+    scroll-padding-top: calc(var(--tux-safe-top) + 8px);
+  }
+}

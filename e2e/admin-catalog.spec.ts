@@ -676,3 +676,33 @@ test('visual redesign audit 390x844', async ({ page }, info) => {
   await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible();
   await captureAdminSequence(page, info, 'catalog-editor');
 });
+
+test('safe-area protects loaded Catalog list and product editor on a notched phone', async ({
+  page,
+}, info) => {
+  const { emulateSafeArea, expectSafeSurface } = await import('./mobileSafeArea');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const verify = await emulateSafeArea(page, 59);
+  const fixture = await mockCatalog(page);
+  await page.goto('/catalog/products');
+  await verify();
+  await expect(page.getByRole('button', { name: /TUX Burger/ })).toBeVisible();
+  const title = page.getByRole('heading', { name: 'Catalog', exact: true });
+  expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(63);
+  await expectSafeSurface(page, 59);
+  await page.screenshot({
+    path: info.outputPath('catalog-list-390-safe59.png'),
+    animations: 'disabled',
+  });
+  await page.getByRole('button', { name: /TUX Burger/ }).click();
+  await page.getByRole('button', { name: /Classic Smash/ }).click();
+  const panel = page.getByRole('complementary', { name: 'Catalog editor' });
+  await expect(panel.getByRole('heading', { name: 'Classic Smash' })).toBeVisible();
+  const back = page.getByRole('link', { name: /Back to/i });
+  expect((await back.first().boundingBox())!.y).toBeGreaterThanOrEqual(63);
+  await page.screenshot({
+    path: info.outputPath('catalog-editor-390-safe59.png'),
+    animations: 'disabled',
+  });
+  expect(fixture.commands).toHaveLength(0);
+});

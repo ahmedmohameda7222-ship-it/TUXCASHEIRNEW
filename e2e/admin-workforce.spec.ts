@@ -104,14 +104,19 @@ async function mock(
     noAccount?: boolean;
     denyReauth?: boolean;
     failCompensation?: boolean;
+    requestDelayMs?: number;
+    waitForProfileRefresh?: () => Promise<void>;
   } = {},
 ) {
   const commands: Record<string, unknown>[] = [];
+  const staffRequests: string[] = [];
   const changes: unknown[] = [];
   let reauth = 0,
     failedComp = false,
     loggedOut = false,
     added: EmployeeDetail | null = null;
+  let existing = employee();
+  let profileUpdated = false;
   await page.route('**/api/admin/session', async (route) => {
     if (route.request().method() === 'POST') {
       changes.push(route.request().postDataJSON());
@@ -135,7 +140,17 @@ async function mock(
     const request = route.request(),
       url = new URL(request.url());
     expect(request.method() === 'POST' || url.searchParams.get('shopId') === shopId).toBe(true);
+    staffRequests.push(
+      request.method() === 'POST'
+        ? String(request.postDataJSON().type)
+        : url.searchParams.has('employeeId')
+          ? 'detail'
+          : 'workspace',
+    );
+    if (opts.requestDelayMs)
+      await new Promise((resolve) => setTimeout(resolve, opts.requestDelayMs));
     if (request.method() === 'GET') {
+      if (profileUpdated) await opts.waitForProfileRefresh?.();
       if (url.searchParams.get('view') === 'owners')
         return route.fulfill({
           json: {
@@ -159,12 +174,12 @@ async function mock(
         });
       if (url.searchParams.get('employeeId'))
         return route.fulfill({
-          json: { employee: url.searchParams.get('employeeId') === addedId ? added : employee() },
+          json: { employee: url.searchParams.get('employeeId') === addedId ? added : existing },
         });
       const workspace: StaffWorkspace = {
         employees: {
           rows: [
-            employeeRow,
+            { ...employeeRow, displayName: existing.displayName, phone: existing.phone },
             { ...employeeRow, id: ownerId, role: 'OWNER', displayName: 'Ahmed' },
             ...(added
               ? [
@@ -189,6 +204,19 @@ async function mock(
     expect(request.headers()['x-tux-admin-csrf']).toBe(csrfToken);
     const cmd = request.postDataJSON() as Record<string, unknown>;
     commands.push(cmd);
+    if (cmd.type === 'employee.update') {
+      expect(cmd.expectedVersion).toBe(existing.profileVersion);
+      existing = {
+        ...existing,
+        displayName: String(cmd.displayName),
+        phone: typeof cmd.phone === 'string' ? cmd.phone : null,
+        profileVersion: existing.profileVersion + 1,
+      };
+      profileUpdated = true;
+      return route.fulfill({
+        json: { ok: true, replayed: false, employeeId, profileVersion: existing.profileVersion },
+      });
+    }
     if (cmd.type === 'employee.create') {
       added = employee({
         id: addedId,
@@ -241,7 +269,7 @@ async function mock(
       return route.fulfill({ status: 200, json: { ok: false, code: 'payment_rejected' } });
     return route.fulfill({ json: { ok: true, replayed: false } });
   });
-  return { commands, changes, reauthCount: () => reauth };
+  return { commands, changes, staffRequests, reauthCount: () => reauth };
 }
 const employeeButton = (page: Page) => page.getByRole('button', { name: /Mona Ali/ });
 for (const viewport of premiumVisualViewports(
@@ -313,6 +341,43 @@ test('add employee is a single form, scoped to Maadi, composed with actual pay a
   });
   await expect(page).toHaveURL(new RegExp(`/staff/${addedId}$`));
 });
+test('slow network employee setup does not serialize list refreshes between write commands', async ({
+  page,
+}) => {
+  const delayMs = Number(process.env['TUX_LATENCY_MS'] ?? '450');
+  const f = await mock(page, { requestDelayMs: delayMs });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/staff');
+  await expect(employeeButton(page)).toBeVisible();
+  const form = await fillAdd(page);
+  f.staffRequests.length = 0;
+  const started = Date.now();
+  await form.getByRole('button', { name: 'Add Employee', exact: true }).click();
+  await expect(form.getByRole('button', { name: /Saving/ })).toBeDisabled({ timeout: 100 });
+  await expect(page.getByText('Employee added.')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/staff/${addedId}$`));
+  console.log(
+    `STAFF ${delayMs}ms fixture: click-to-confirmation ms`,
+    Date.now() - started,
+    'requests',
+    f.staffRequests,
+  );
+  const provisioning = f.staffRequests.indexOf('employee.provision-worker');
+  expect(f.staffRequests.slice(0, provisioning + 1)).toEqual([
+    'employee.create',
+    'compensation.set',
+    'employee.pin',
+    'detail',
+    'employee.provision-worker',
+  ]);
+  await expect(page.getByText('Ready', { exact: true })).toBeVisible();
+  expect(f.commands.map((command) => command.type)).toEqual([
+    'employee.create',
+    'compensation.set',
+    'employee.pin',
+    'employee.provision-worker',
+  ]);
+});
 test('partial setup retries pay and credential setup without creating a second employee', async ({
   page,
 }) => {
@@ -326,6 +391,42 @@ test('partial setup retries pay and credential setup without creating a second e
   expect(f.commands.filter((c) => c.type === 'employee.create')).toHaveLength(1);
   await expect(page).toHaveURL(new RegExp(`/staff/${addedId}$`));
   expect(f.commands.filter((c) => c.type === 'employee.provision-worker')).toHaveLength(1);
+});
+test('confirmed profile save renders the new value and revision without waiting for a slow readback', async ({
+  page,
+}) => {
+  let releaseRefresh!: () => void;
+  const refresh = new Promise<void>((resolve) => {
+    releaseRefresh = resolve;
+  });
+  const delayMs = Number(process.env['TUX_LATENCY_MS'] ?? '450');
+  const f = await mock(page, { requestDelayMs: delayMs, waitForProfileRefresh: () => refresh });
+  try {
+    await page.goto(`/staff/${employeeId}`);
+    await page.getByRole('button', { name: 'Edit details' }).click();
+    const form = page.getByRole('dialog', { name: 'Edit employee' });
+    await form.getByLabel('Name').fill('Mona Noor');
+    const started = Date.now();
+    await form.getByRole('button', { name: 'Save changes' }).click();
+    await expect(form.getByRole('button', { name: 'Saving…' })).toBeDisabled({ timeout: 100 });
+    await expect(page.getByText('Profile saved.')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Mona Noor' })).toBeVisible({
+      timeout: delayMs * 3 + 1000,
+    });
+    await expect(form).toHaveCount(0);
+    console.log(`STAFF ${delayMs}ms fixture: profile confirmation ms`, Date.now() - started);
+    await page.getByRole('button', { name: 'Edit details' }).click();
+    await form.getByLabel('Name').fill('Mona Final');
+    await form.getByRole('button', { name: 'Save changes' }).click();
+    await expect
+      .poll(() =>
+        f.commands.filter((c) => c.type === 'employee.update').map((c) => c.expectedVersion),
+      )
+      .toEqual([2, 3]);
+    await expect(page.getByRole('heading', { name: 'Mona Final' })).toBeVisible();
+  } finally {
+    releaseRefresh();
+  }
 });
 test('employee PIN reset needs only active owner session and never edits an owner', async ({
   page,
@@ -444,4 +545,32 @@ test('mobile long employee form uses full visible viewport and keeps dismiss and
   expect(box!.width).toBeLessThanOrEqual(560);
   expect(box!.x).toBeGreaterThan(250);
   await page.screenshot({ path: info.outputPath('employee-centered-desktop-1280.png') });
+});
+
+test('safe-area protects Add Employee fullscreen and resulting success notice', async ({
+  page,
+}, info) => {
+  const { emulateSafeArea, expectSafeSurface } = await import('./mobileSafeArea');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const verifyEnv = await emulateSafeArea(page, 59);
+  const fixture = await mock(page);
+  await page.goto('/staff');
+  await verifyEnv();
+  const form = await fillAdd(page);
+  const title = page.getByRole('dialog').getByRole('heading');
+  expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(63);
+  await page.screenshot({
+    path: info.outputPath('employee-form-inset-59.png'),
+    animations: 'disabled',
+  });
+  await form.getByRole('button', { name: 'Add Employee', exact: true }).click();
+  await expect.poll(() => fixture.commands.length).toBe(4);
+  const notice = page.getByText('Employee added.', { exact: true });
+  await expect(notice).toBeVisible();
+  expect((await notice.boundingBox())!.y).toBeGreaterThanOrEqual(63);
+  await expectSafeSurface(page, 59);
+  await page.screenshot({
+    path: info.outputPath('employee-added-inset-59.png'),
+    animations: 'disabled',
+  });
 });

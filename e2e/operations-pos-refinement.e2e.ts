@@ -516,3 +516,51 @@ test('enlarged POS text keeps quantity glyphs centered and Review and pay curren
     }
   }
 });
+
+test('mobile safe-area Operations protects active header and checkout at each phone inset', async ({
+  browser,
+  baseURL,
+}, info) => {
+  test.skip(info.project.name !== 'desktop-browser-fallback');
+  if (!baseURL) throw new Error('Configured local fixture origin required');
+  const { emulateSafeArea, expectSafeSurface } = await import('./mobileSafeArea');
+  for (const [width, inset] of [
+    [320, 47],
+    [360, 47],
+    [390, 59],
+    [430, 62],
+  ] as const) {
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    await blockExternal(context);
+    const page = await context.newPage();
+    try {
+      const verifyEnv = await emulateSafeArea(page, inset);
+      await setupOperations(page, baseURL);
+      await verifyEnv();
+      await expect(page.locator('.operations-header')).toBeVisible();
+      const brand = page.locator('.operations-header .operations-brand-slot');
+      expect((await brand.boundingBox())!.y).toBeGreaterThanOrEqual(inset + 4);
+      await page.screenshot({
+        path: info.outputPath(`operations-${width}-inset-${inset}.png`),
+        animations: 'disabled',
+      });
+      await expectSafeSurface(page, inset);
+      const card = page.locator('.product-card').first();
+      await card.getByRole('button', { name: /Add one/ }).click();
+      await page.locator('.mobile-cart-trigger').click();
+      const heading = page.locator('.mobile-cart-overlay .mobile-cart-bar');
+      await expect(heading).toBeVisible();
+      expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(inset);
+      await page.screenshot({
+        path: info.outputPath(`operations-checkout-${width}-inset-${inset}.png`),
+        animations: 'disabled',
+      });
+    } finally {
+      await context.close();
+    }
+  }
+});

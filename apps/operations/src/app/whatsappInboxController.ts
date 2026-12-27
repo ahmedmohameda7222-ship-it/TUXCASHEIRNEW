@@ -117,6 +117,7 @@ export class WhatsAppInboxController {
   #refreshPromise: Promise<void> | null = null;
   #refreshPending = false;
   #lastFullInboxAt: number | null = null;
+  #deferInitialConversationSelection: boolean;
 
   #selectionGeneration = 0;
   #readInFlight = new Set<string>();
@@ -133,10 +134,12 @@ export class WhatsAppInboxController {
     client: TuxWhatsAppApi,
     environment: WhatsAppInboxControllerEnvironment,
     mediaComposer: WhatsAppMediaComposer | null = null,
+    options: { readonly deferInitialConversationSelection?: boolean } = {},
   ) {
     this.#client = client;
     this.#environment = environment;
     this.#mediaComposer = mediaComposer;
+    this.#deferInitialConversationSelection = options.deferInitialConversationSelection ?? false;
     this.#state = {
       snapshot: null,
       visibleConversations: [],
@@ -240,8 +243,14 @@ export class WhatsAppInboxController {
   }
 
   onAreaSelected(): void {
+    const wasDeferred = this.#deferInitialConversationSelection;
+    this.#deferInitialConversationSelection = false;
     if (this.#environment.isOnline() || this.#state.snapshot === null) {
       void this.refresh();
+    } else if (wasDeferred) {
+      // The offline badge may already have loaded a cached conversation list.
+      // Entering the workspace must still make its cached detail available.
+      void this.#synchronizeSelection(this.#state.visibleConversations);
     }
   }
 
@@ -888,6 +897,11 @@ export class WhatsAppInboxController {
       lastRefreshedAt: this.#environment.nowMs(),
       errorMessage: null,
     });
+
+    // The global unread badge needs the inbox snapshot, not an unopened chat,
+    // draft, messaging target or order context. Defer that protected work until
+    // the operator first enters WhatsApp; subsequent polling is unchanged.
+    if (this.#deferInitialConversationSelection) return;
 
     const selected = this.#state.selectedConversationId;
     if (
