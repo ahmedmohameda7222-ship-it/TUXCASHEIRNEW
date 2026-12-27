@@ -310,12 +310,7 @@
       .admin-staff-master-detail[data-panel-mode='compact'][data-detail-active='true']
     )
     > .admin-page__header {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    display: none;
   }
   .admin-staff-page:has(
       .admin-staff-master-detail[data-panel-mode='compact'][data-detail-active='true']

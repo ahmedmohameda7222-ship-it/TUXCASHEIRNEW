@@ -1004,12 +1004,12 @@ test('unified menu edit persists one combined worker layout with keyboard and ro
   await expect(reorderCards.nth(sourceProductIndex)).toContainText(targetProductName);
   await expect(reorderCards.nth(targetProductIndex)).toContainText(sourceProductName);
 
-  expect(
-    await categories.nth(0).evaluate((node) => getComputedStyle(node).animationName),
-  ).toContain('menu-edit-jiggle');
-  expect(
-    await reorderCards.nth(0).evaluate((node) => getComputedStyle(node).animationName),
-  ).toContain('menu-edit-jiggle');
+  expect(await categories.nth(0).evaluate((node) => getComputedStyle(node).animationName)).toBe(
+    'none',
+  );
+  expect(await reorderCards.nth(0).evaluate((node) => getComputedStyle(node).animationName)).toBe(
+    'none',
+  );
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await categories.nth(0).evaluate((node) => getComputedStyle(node).animationName)).toBe(
     'none',
@@ -1308,7 +1308,19 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   await expect(cart.locator('.split-remainder')).toContainText('80.00');
   await expect(cart.getByLabel('Cash received A')).toHaveCount(0);
   await expect(cart.getByLabel('Cash received B')).toHaveCount(0);
-
+  const splitMethod = cart.getByRole('button', { name: 'Split payment', exact: true });
+  await expect(splitMethod).toHaveAttribute('aria-pressed', 'true');
+  await splitMethod.click();
+  await expect(cart.getByLabel('Amount A')).toHaveValue('320.00');
+  await cart.getByRole('button', { name: 'Instapay', exact: true }).click();
+  await expect(cart.locator('.split-editor')).toHaveCount(0);
+  await cart.getByRole('button', { name: 'Cash', exact: true }).click();
+  await expect(cart.getByLabel('Cash received')).toHaveValue('');
+  await splitMethod.click();
+  await expect(cart.getByLabel('Amount A')).toHaveValue('');
+  await cart.getByLabel('Amount A').fill('320');
+  await cart.getByLabel('Amount A').blur();
+  await expect(cart.locator('.split-remainder')).toContainText('80.00');
   await cart.getByRole('button', { name: 'Place Order' }).click();
   await expectOrderPlaced(page);
 });
@@ -1985,12 +1997,11 @@ test('final correction keeps mobile Review & pay unobstructed with integrated sp
   await expect(overlay.getByText('Cash received', { exact: true })).toHaveCount(0);
   await expect(overlay.getByText('Change', { exact: true })).toHaveCount(0);
 
-  const cancel = payment.getByRole('button', { name: 'Cancel split' });
-  const cancelBox = await cancel.boundingBox();
-  expect(cancelBox).not.toBeNull();
-  expect(Math.round(cancelBox!.height)).toBe(44);
-  expect(Math.abs(cancelBox!.width - (paymentBox!.width - paymentPadding))).toBeLessThanOrEqual(2);
-
+  await expect(cash).toBeVisible();
+  await expect(instapay).toBeVisible();
+  await expect(split).toHaveAttribute('aria-pressed', 'true');
+  await expect(payment.getByRole('button', { name: 'Cancel split' })).toHaveCount(0);
+  const cancel = payment.locator('.split-allocation-status');
   const scroll = overlay.locator('.cart-scroll');
   await scroll.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
@@ -3225,7 +3236,7 @@ test('mobile navigation and long checkout keep one reachable task action across 
   ]) {
     await page.setViewportSize(viewport);
     await expectNoHorizontalOverflow(page);
-    const cancelSplit = overlay.getByRole('button', { name: 'Cancel split' });
+    const cancelSplit = overlay.locator('.split-allocation-status');
     await cancelSplit.scrollIntoViewIfNeeded();
     const [field, bar] = await Promise.all([cancelSplit.boundingBox(), footer.boundingBox()]);
     expect(field!.y + field!.height).toBeLessThanOrEqual(bar!.y - 12);

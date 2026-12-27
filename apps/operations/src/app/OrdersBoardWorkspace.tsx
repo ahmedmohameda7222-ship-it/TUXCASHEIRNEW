@@ -738,7 +738,7 @@ export function OrdersBoardWorkspace({
   }
 
   return (
-    <main className="orders-board-shell">
+    <main className="orders-board-shell" aria-busy={busy}>
       <header className="orders-board-toolbar">
         <div>
           <p className="eyebrow">Current Business Day</p>

@@ -26,3 +26,5 @@ console.log(sql(readFileSync(resolve('scripts/operations-business-day-sync-postg
 console.log(sql(readFileSync(resolve("scripts/operations-sync-conflicts-postgres.sql"),"utf8"),"sync conflict RPC acceptance"));
 
 console.log(sql(readFileSync(resolve("scripts/offline-conflict-owner-review-postgres.sql"),"utf8"),"offline Owner review RPC acceptance"));
+
+console.log(sql(readFileSync(resolve("scripts/bulk-stock-capacity-postgres.sql"),"utf8"),"Bulk Stock capacity RPC acceptance"));

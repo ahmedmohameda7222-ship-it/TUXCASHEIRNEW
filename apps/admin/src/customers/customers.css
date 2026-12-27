@@ -347,3 +347,22 @@
     display: inline;
   }
 }
+
+.admin-customers-workspace {
+  gap: 16px;
+}
+.admin-customer-row__spend {
+  color: var(--tux-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.admin-customer-row__last strong {
+  font-weight: 650;
+}
+@media (max-width: 767px) {
+  .admin-page:has(
+      .admin-customers-master-detail[data-panel-mode='compact'][data-detail-active='true']
+    )
+    > .admin-page__header {
+    display: none;
+  }
+}

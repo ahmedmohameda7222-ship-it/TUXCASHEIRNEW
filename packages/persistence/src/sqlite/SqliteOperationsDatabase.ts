@@ -391,7 +391,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
               COALESCE(SUM(quantity_delta_micros), 0) AS on_hand_micros,
               COALESCE(SUM(reserved_delta_micros), 0) AS reserved_micros
             FROM inventory_movements
-            WHERE item_id = ?`,
+            WHERE item_id = ? AND json_extract(payload_json, '$.localRejectedAt') IS NULL`,
           )
           .get(itemId) as Record<string, unknown> | undefined;
         const onHandMicros = Number(row?.['on_hand_micros'] ?? 0);
@@ -467,6 +467,36 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
             movement.compensatesMovementId,
             serialize(movement),
           );
+      },
+      async rejectLocalBulkMovement(movement, rejectedAt) {
+        const original = parsePayload<InventoryMovement>(
+          database
+            .prepare('SELECT payload_json FROM inventory_movements WHERE id = ?')
+            .get(movement.id),
+        );
+        if (
+          original === null ||
+          original.shopId !== movement.shopId ||
+          original.itemId !== movement.itemId ||
+          original.movementType !== movement.movementType ||
+          original.idempotencyKey !== movement.idempotencyKey ||
+          original.quantityDeltaMicros !== movement.quantityDeltaMicros
+        )
+          throw new Error('Rejected Bulk Stock movement identity is missing or changed.');
+        const dependents = database
+          .prepare('SELECT payload_json FROM inventory_movements WHERE compensates_movement_id = ?')
+          .all(movement.id)
+          .map((row) => parsePayload<InventoryMovement>(row)!);
+        const update = database.prepare(
+          'UPDATE inventory_movements SET payload_json = ? WHERE id = ?',
+        );
+        update.run(serialize({ ...original, localRejectedAt: rejectedAt }), original.id);
+        for (const dependent of dependents) {
+          if (dependent.movementType !== 'UNDO_BULK_UNIT_FINISHED')
+            throw new Error('Unexpected dependent Bulk Stock movement.');
+          update.run(serialize({ ...dependent, localRejectedAt: rejectedAt }), dependent.id);
+        }
+        return dependents;
       },
       async getWeightedUnitCost(itemId) {
         const canonical = database
@@ -614,6 +644,15 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
     outbox: {
       async append(event: OutboxEvent) {
         appendSqliteOutbox(database, event);
+      },
+      async getPendingByIdempotencyKey(shopId, key) {
+        return parseOutboxPayload(
+          database
+            .prepare(
+              'SELECT payload_json, aggregate_revision FROM outbox_events WHERE shop_id = ? AND idempotency_key = ? AND delivered_at IS NULL AND quarantined_at IS NULL',
+            )
+            .get(shopId, key),
+        );
       },
       async listPending(now: Instant, limit: number, shopId?: ShopId) {
         if (!Number.isSafeInteger(limit) || limit <= 0) {

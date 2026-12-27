@@ -36,12 +36,12 @@ Colors are expressed through semantic tokens. Components must not scatter raw he
 
 ### Light theme
 
-- Canvas: `#F8FAF9`
+- Canvas: `#F0F3F5`
 - Surface primary: `#FFFFFF`
-- Surface secondary: `#F3F6F4`
-- Text primary: `#181A19`
-- Text secondary: `#6D7470`
-- Hairline border: `#E3E9E6`
+- Surface secondary: `#F5F7F9`
+- Text primary: `#17222A`
+- Text secondary: `#526371`
+- Hairline border: `#D8E0E5`
 - Action green: `#1F6B52`
 - Action green hover: `#195F48`
 - Action green pressed: `#14533F`
@@ -51,7 +51,7 @@ Colors are expressed through semantic tokens. Components must not scatter raw he
 - Warning: `#A86400`
 - Error/destructive: `#B42318`
 
-The canvas is intentionally near-white rather than pure white. Raised product/order surfaces use true white, creating depth without heavy shadow.
+The cool neutral canvas contrasts with true-white raised product/order surfaces and quiet shadows; no continuous decorative animation.
 
 ### Dark theme
 

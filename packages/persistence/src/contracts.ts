@@ -74,6 +74,11 @@ export interface InventoryRepository {
   }>;
   appendMovement(movement: InventoryMovement): Promise<void>;
   upsertCanonicalMovement(movement: InventoryMovement): Promise<void>;
+  /** Retain the rejected movement and any dependent local Undo as evidence, excluding them from balances. */
+  rejectLocalBulkMovement(
+    movement: InventoryMovement,
+    rejectedAt: Instant,
+  ): Promise<readonly InventoryMovement[]>;
   getWeightedUnitCost(itemId: InventoryItem['id']): Promise<number | undefined>;
   putWeightedUnitCost(
     shopId: ShopId,
@@ -116,6 +121,7 @@ export interface OfflineConflictReview {
 }
 export interface OutboxRepository {
   append(event: OutboxEvent): Promise<void>;
+  getPendingByIdempotencyKey(shopId: ShopId, key: string): Promise<OutboxEvent | null>;
   listOfflineConflictReviews?(shopId?: ShopId): Promise<readonly OfflineConflictReview[]>;
   markOwnerReviewResolved?(id: OutboxEventId, resolvedAt: Instant): Promise<void>;
   hasUnresolvedOwnerReview?(shopId: ShopId, orderId: OrderId): Promise<boolean>;

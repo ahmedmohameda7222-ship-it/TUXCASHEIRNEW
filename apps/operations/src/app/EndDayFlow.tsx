@@ -171,6 +171,7 @@ export function EndDayFlow({
         role="dialog"
         aria-modal="true"
         aria-labelledby="end-day-title"
+        aria-busy={busy}
       >
         <header className="end-day-heading">
           <div>

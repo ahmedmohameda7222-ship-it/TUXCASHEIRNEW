@@ -185,7 +185,7 @@ describe('unified menu edit entry point', () => {
     expect(ordersWorkspaceSource).toContain("type: 'CATEGORY_CHANGE'");
   });
 
-  it('keeps stable hit targets and the legacy jiggle cue', () => {
+  it('keeps stable hit targets with static edit affordance', () => {
     expect(menuEditStyles).toContain('.category-tab-reordering');
     expect(menuEditStyles).toContain('.menu-edit-product-card');
     expect(menuEditStyles).toContain('cursor: grab');
@@ -193,22 +193,17 @@ describe('unified menu edit entry point', () => {
     expect(menuEditStyles).toContain('.category-tab-dragging');
     expect(menuEditStyles).toContain('.menu-edit-product-card-dragging');
     expect(menuEditStyles).toContain('@media (prefers-reduced-motion: reduce)');
-    expect(menuEditStabilityStyles).toContain('@keyframes menu-edit-jiggle');
+    expect(menuEditStabilityStyles).not.toContain('@keyframes menu-edit-jiggle');
     expect(menuEditStabilityStyles).toContain(
       '.category-tab-reordering:not(.category-tab-dragging)',
     );
     expect(menuEditStabilityStyles).toContain(
       '.menu-edit-product-card:not(.menu-edit-product-card-dragging)',
     );
-    expect(menuEditStabilityStyles).not.toContain('animation: none');
+    expect(menuEditStabilityStyles).toContain('animation: none');
     expect(menuEditStabilityStyles).toContain('rotate: none');
     expect(menuEditStabilityStyles).toContain('translate: none');
     expect(menuEditStabilityStyles).toContain('scale: none');
-    const stableJiggleKeyframes =
-      menuEditStabilityStyles.match(/@keyframes menu-edit-jiggle\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
-    expect(stableJiggleKeyframes).toContain('box-shadow');
-    expect(stableJiggleKeyframes).not.toContain('rotate:');
-    expect(stableJiggleKeyframes).not.toContain('translate:');
-    expect(stableJiggleKeyframes).not.toContain('scale:');
+    expect(menuEditStabilityStyles).toContain('visibility: hidden');
   });
 });

@@ -4,8 +4,9 @@ import {
   convertInventoryMicros,
   type InventoryMovementId,
 } from '@tux/domain';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { OperationsBulkStockClient } from './sessionClient';
+import { syncStatusStore } from './syncStatus';
 
 interface UndoNotice {
   readonly movementId: InventoryMovementId;
@@ -159,6 +160,12 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
   const [error, setError] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [undo, setUndo] = useState<UndoNotice | null>(null);
+  const syncError = useSyncExternalStore(
+    syncStatusStore.subscribe,
+    () => syncStatusStore.getSnapshot().lastError,
+  );
+  const bulkRejection = syncError?.includes('Bulk Stock rejected:') ? syncError : null;
+  const bulkRejected = bulkRejection !== null;
 
   async function load(): Promise<void> {
     setLoading(true);
@@ -175,6 +182,23 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
   useEffect(() => {
     void load();
   }, [client]);
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await client.loadBoard();
+        if (active && result.ok) setBoard(result.value);
+      } catch {
+        /* retain readable board */
+      }
+    };
+    if (bulkRejection !== null) void refresh();
+    const timer = window.setInterval(() => void refresh(), 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [client, bulkRejection]);
 
   useEffect(() => {
     if (undo === null) return;
@@ -250,7 +274,13 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
           <p>Track whole units received or finished.</p>
         </div>
       </header>
-
+      {bulkRejected ? (
+        <p className="form-error bulk-stock-page-error" role="alert">
+          A stock action was rejected because available stock changed. Check the physical count
+          before recording it again. The rejected action was retained for review, not counted as
+          stock.
+        </p>
+      ) : null}
       {error === null ? null : (
         <p className="form-error bulk-stock-page-error" role="alert">
           {error}
@@ -272,16 +302,28 @@ export function BulkStockWorkspace({ client }: { readonly client: OperationsBulk
                 <h2>{item.name}</h2>
                 <strong
                   className="bulk-stock-balance"
+                  data-stock-state={
+                    item.currentWholeUnits < 0
+                      ? 'negative'
+                      : item.currentWholeUnits === 0
+                        ? 'empty'
+                        : 'available'
+                  }
                   aria-label={'Current stock: ' + item.currentWholeUnits + ' ' + unitText(item)}
                 >
                   {item.currentWholeUnits} <small>{unitText(item)}</small>
+                  {item.currentWholeUnits <= 0 ? (
+                    <small className="bulk-stock-state-label">
+                      {item.currentWholeUnits < 0 ? 'Check count' : 'Out of stock'}
+                    </small>
+                  ) : null}
                 </strong>
               </div>
               <div className="bulk-stock-card-actions">
                 <button
                   type="button"
                   className="bulk-stock-finished-action"
-                  disabled={busyItemId !== null}
+                  disabled={busyItemId !== null || item.currentWholeUnits < 1}
                   onClick={() => void finishOne(item)}
                 >
                   {busyItemId === item.id ? 'Saving…' : `Finished 1 ${unitText(item)}`}

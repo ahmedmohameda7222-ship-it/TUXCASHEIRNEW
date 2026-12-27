@@ -143,6 +143,11 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
     : undefined;
   const query = search.trim().toLocaleLowerCase();
   const allProducts = sortRows((workspace?.products ?? []).filter((p) => p.active));
+  const visibleGroups = groups.filter(
+    (g) =>
+      g.label.toLocaleLowerCase().includes(query) ||
+      allProducts.some((p) => belongs(p, g) && p.name.toLocaleLowerCase().includes(query)),
+  );
   const activeCategories = (workspace?.categories ?? []).filter((c) => c.active);
   const activeModifiers = catalog.modifiers.filter((m) => m.active);
   const visibleProducts = group
@@ -822,63 +827,66 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
         />
       ) : (
         <div className="admin-catalog-category-grid">
-          {groups
-            .filter(
-              (g) =>
-                g.label.toLocaleLowerCase().includes(query) ||
-                allProducts.some(
-                  (p) => belongs(p, g) && p.name.toLocaleLowerCase().includes(query),
-                ),
-            )
-            .map((g) => {
-              const n = allProducts.filter((p) => belongs(p, g) && p.active).length;
-              const i = sortRows(activeCategories).findIndex((c) => c.id === g.category.id);
-              return (
-                <div key={g.id} className="admin-catalog-category-wrap">
-                  <button
-                    type="button"
-                    className="admin-catalog-category"
-                    onClick={() => {
-                      setGroupId(g.id);
-                      setSearch('');
-                      setReordering(false);
-                    }}
-                  >
-                    <span className="admin-catalog-category__icon">
-                      <LayoutGrid size={24} aria-hidden="true" />
-                    </span>
-                    <span className="admin-catalog-category__text">
-                      <strong>{g.label}</strong>
-                      <small>
-                        {n} {n === 1 ? 'product' : 'products'}
-                      </small>
-                    </span>
-                    <ChevronRight size={18} aria-hidden="true" />
-                  </button>
-                  {reordering && (!g.family || g.family === 'TUX') ? (
-                    <div className="admin-catalog-reorder">
-                      <button
-                        className="admin-icon-button"
-                        disabled={i === 0 || pendingId !== null}
-                        aria-label={`Move up ${g.category.name}`}
-                        onClick={() => void reorder('categories', g.category.id, -1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        className="admin-icon-button"
-                        disabled={i === activeCategories.length - 1 || pendingId !== null}
-                        aria-label={`Move down ${g.category.name}`}
-                        onClick={() => void reorder('categories', g.category.id, 1)}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          {groups.length === 0 ? (
+          {visibleGroups.map((g) => {
+            const n = allProducts.filter((p) => belongs(p, g) && p.active).length;
+            const i = sortRows(activeCategories).findIndex((c) => c.id === g.category.id);
+            return (
+              <div key={g.id} className="admin-catalog-category-wrap">
+                <button
+                  type="button"
+                  className="admin-catalog-category"
+                  onClick={() => {
+                    setGroupId(g.id);
+                    setSearch('');
+                    setReordering(false);
+                  }}
+                >
+                  <span className="admin-catalog-category__icon">
+                    <LayoutGrid size={24} aria-hidden="true" />
+                  </span>
+                  <span className="admin-catalog-category__text">
+                    <strong>{g.label}</strong>
+                    <small>
+                      {n} {n === 1 ? 'product' : 'products'}
+                    </small>
+                  </span>
+                  <ChevronRight size={18} aria-hidden="true" />
+                </button>
+                {reordering && (!g.family || g.family === 'TUX') ? (
+                  <div className="admin-catalog-reorder">
+                    <button
+                      className="admin-icon-button"
+                      disabled={i === 0 || pendingId !== null}
+                      aria-label={`Move up ${g.category.name}`}
+                      onClick={() => void reorder('categories', g.category.id, -1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      className="admin-icon-button"
+                      disabled={i === activeCategories.length - 1 || pendingId !== null}
+                      aria-label={`Move down ${g.category.name}`}
+                      onClick={() => void reorder('categories', g.category.id, 1)}
+                    >
+                      ↓
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+          {visibleGroups.length === 0 && query ? (
+            <div className="admin-catalog-no-results" role="status">
+              <strong>No matching categories or products</strong>
+              <button
+                type="button"
+                className="admin-secondary-button"
+                onClick={() => setSearch('')}
+              >
+                Clear search
+              </button>
+            </div>
+          ) : groups.length === 0 ? (
             <p className="admin-catalog-empty-recipe">Add your first category to start the menu.</p>
           ) : null}
         </div>

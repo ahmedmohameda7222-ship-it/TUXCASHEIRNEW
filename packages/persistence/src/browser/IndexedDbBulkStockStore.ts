@@ -1,4 +1,5 @@
 import { appendIndexedDbOutbox } from './appendIndexedDbOutbox';
+import { DomainInvariantError } from '@tux/domain';
 import type {
   BusinessDay,
   InventoryItem,
@@ -205,6 +206,7 @@ export class IndexedDbBulkStockStore implements BulkStockStore {
         );
         if (
           original === null ||
+          original.localRejectedAt !== undefined ||
           original.shopId !== commit.expectedShopId ||
           original.businessDayId !== commit.expectedBusinessDayId ||
           original.itemId !== commit.movement.itemId ||
@@ -216,6 +218,26 @@ export class IndexedDbBulkStockStore implements BulkStockStore {
         }
       }
 
+      if (commit.movement.quantityDeltaMicros < 0) {
+        const history = (await requestResult(
+          movements
+            .index('itemCreatedAt')
+            .getAll(
+              IDBKeyRange.bound([commit.movement.itemId, ''], [commit.movement.itemId, '\uffff']),
+            ),
+        )) as InventoryMovement[];
+        const available = history.reduce(
+          (total, movement) =>
+            movement.localRejectedAt !== undefined
+              ? total
+              : total + movement.quantityDeltaMicros - (movement.reservedDeltaMicros ?? 0),
+          0,
+        );
+        if (available < -commit.movement.quantityDeltaMicros)
+          throw new DomainInvariantError(
+            'Not enough available stock for this movement. Check the current stock.',
+          );
+      }
       await requestResult(movements.add(commit.movement));
       await requestResult(transaction.objectStore('auditEvents').add(commit.audit));
       await appendIndexedDbOutbox(transaction.objectStore('outboxEvents'), commit.outbox);

@@ -2104,7 +2104,7 @@ export function OrdersWorkspace({
                       type="button"
                       className="category-search-clear"
                       aria-label="Clear search"
-                      title="Clear search"
+                      title="Clear and close search"
                       onClick={() => {
                         setSearch('');
                         setCategoryMode('IDLE');
@@ -2204,6 +2204,9 @@ export function OrdersWorkspace({
                     >
                       <div className="product-main">
                         <ProductCardPresentation product={activeDraggedProduct} showDescription />
+                      </div>
+                      <div className="menu-edit-product-hint" aria-hidden="true">
+                        <span className="menu-drag-handle">⠿</span> Drag to reorder
                       </div>
                     </article>
                   )}

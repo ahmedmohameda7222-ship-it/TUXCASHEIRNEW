@@ -391,6 +391,8 @@ export interface InventoryMovement {
   readonly orderId: OrderId | null;
   readonly createdAt: Instant;
   readonly compensatesMovementId: InventoryMovementId | null;
+  /** Local projection metadata only. Immutable event/receipt payloads do not include this. */
+  readonly localRejectedAt?: Instant;
 }
 
 export interface ReconciliationLine {

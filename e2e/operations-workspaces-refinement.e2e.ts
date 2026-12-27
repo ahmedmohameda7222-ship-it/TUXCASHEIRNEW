@@ -123,6 +123,26 @@ test('capture baseline and revised Orders Board, Expense form and Bulk Stock exa
   await shot(page, info, 'stock-390-after-undo');
   await noOverflow(page);
 });
+test('Bulk Stock disables Finished at zero, accepts one receipt and refuses an extra decrement', async ({
+  page,
+}, info) => {
+  await setup(page);
+  await go(page, 'Bulk Stock');
+  const card = page.locator('.bulk-stock-card').filter({ hasText: 'Fries Bulk Bag' });
+  const finish = card.getByRole('button', { name: 'Finished 1 bag' });
+  await expect(finish).toBeDisabled();
+  await card.getByRole('button', { name: 'Add Stock' }).click();
+  const dialogue = page.getByRole('dialog', { name: /Add Stock — Fries Bulk Bag/ });
+  await dialogue.getByLabel('Whole units received').fill('1');
+  await dialogue.getByRole('button', { name: 'Add Stock' }).click();
+  await expect(finish).toBeEnabled();
+  await finish.click();
+  await expect(card.locator('.bulk-stock-balance')).toContainText('0');
+  await expect(finish).toBeDisabled();
+  await expect(card.getByRole('button', { name: 'Add Stock' })).toBeEnabled();
+  await shot(page, info, 'bulk-stock-zero-guard');
+  await noOverflow(page);
+});
 test('compact inbox summary retains real retry and stock title is separate from product', async ({
   page,
 }, info) => {
@@ -411,4 +431,89 @@ test('Board at 320px dark and 200% root text keeps all status words and controls
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
   }
   await shot(page, info, 'board-320-dark-large-text-statuses');
+});
+
+test('strict long unbroken bilingual values remain fully reachable in Board card and detail and Expense row', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'desktop-browser-fallback');
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await setup(page);
+  await page.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
+  const cart = page.locator('.desktop-cart-wrap');
+  await cart.getByRole('button', { name: 'Cash', exact: true }).click();
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(page.getByRole('status').filter({ hasText: /Placed order #\d+/ })).toBeVisible();
+  const long = 'UnbrokenProductTitleVeryLong'.repeat(7) + 'عميلطويلالاسم'.repeat(6);
+  const note = 'KitchenNoteWithoutSpaces'.repeat(8);
+  await page.evaluate(
+    async ({ dbName, long, note }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const r = indexedDB.open(dbName);
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('orders', 'readwrite');
+        const store = tx.objectStore('orders');
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const order = req.result[0];
+          if (!order) {
+            reject(new Error('Fixture order absent'));
+            return;
+          }
+          store.put({
+            ...order,
+            orderNote: note,
+            items: order.items.map((item: { productName: string; itemNote: string | null }) => ({
+              ...item,
+              productName: long,
+              itemNote: note,
+            })),
+          });
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    },
+    { dbName: DATABASE, long, note },
+  );
+  await page.reload();
+  await waitForActiveShell(page);
+  await go(page, 'Expenses');
+  const expense = 'PackagingWithoutAnySpaces'.repeat(6);
+  await page.getByLabel('Description').fill(expense);
+  await page.getByLabel('Amount').fill('12345.67');
+  await page.getByLabel('Amount').blur();
+  await page.getByRole('button', { name: 'Add Expense', exact: true }).click();
+  await expect(page.getByText(expense, { exact: true })).toBeVisible();
+  for (const theme of ['light', 'dark'])
+    for (const width of [360, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: width < 500 ? 844 : 960 });
+      await page.evaluate(
+        (theme) => document.documentElement.setAttribute('data-theme', theme),
+        theme,
+      );
+      await go(page, 'Orders Board');
+      const card = page.locator('.active-order-card').filter({ hasText: long });
+      await expect(card).toBeVisible();
+      expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      await noOverflow(page);
+      await shot(page, info, `long-board-${width}-${theme}`);
+      await card.locator('.active-card-main').click();
+      const drawer = page.locator('.board-drawer');
+      await expect(drawer.getByText(long, { exact: true })).toBeVisible();
+      expect(await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      await shot(page, info, `long-drawer-${width}-${theme}`);
+      await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+      await go(page, 'Expenses');
+      const row = page.locator('.expense-row').filter({ hasText: expense });
+      await expect(row.getByText('EGP 12,345.67', { exact: true })).toBeVisible();
+      expect(await row.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      await noOverflow(page);
+      await shot(page, info, `long-expense-${width}-${theme}`);
+    }
 });

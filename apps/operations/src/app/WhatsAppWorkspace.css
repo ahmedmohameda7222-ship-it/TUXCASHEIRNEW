@@ -118,3 +118,8 @@
     grid-row: 2;
   }
 }
+
+.whatsapp-workspace [aria-current='true'][data-conversation-id] {
+  background: var(--tux-surface-selected);
+  box-shadow: inset 3px 0 var(--tux-accent);
+}

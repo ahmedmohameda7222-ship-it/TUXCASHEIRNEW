@@ -34,8 +34,8 @@
 .tux-report-nav button[aria-current='page'],
 .tux-report-presets button[aria-pressed='true'] {
   color: var(--tux-text-primary);
-  background: var(--tux-surface-raised);
-  box-shadow: 0 1px 3px #00000014;
+  background: var(--tux-surface-selected);
+  box-shadow: none;
 }
 .tux-report-period {
   display: flex;
@@ -424,5 +424,42 @@
 @media (max-width: 1100px) {
   .tux-report-nav {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.tux-report-card {
+  box-shadow: var(--tux-shadow-xs);
+}
+.tux-report-presets {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.tux-report-presets button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .tux-report-presets {
+    display: flex;
+  }
+  .tux-report-presets button {
+    flex: 1 1 auto;
+    white-space: normal;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 24rem) {
+  .tux-report-nav {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+  }
+}
+
+.tux-simple-reports > .admin-page__body {
+  container: reports-navigation / inline-size;
+}
+@container reports-navigation (max-width: 20rem) {
+  .tux-report-nav {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
   }
 }

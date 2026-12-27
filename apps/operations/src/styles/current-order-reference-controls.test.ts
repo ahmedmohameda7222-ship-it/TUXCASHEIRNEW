@@ -41,7 +41,7 @@ describe('Current Order approved reference controls', () => {
     const source = css('final-pos-corrections.css');
 
     expect(cart).toMatch(
-      /className="payment-methods payment-methods-inline"[\s\S]*?methods\.map[\s\S]*?className="split-payment-action"[\s\S]*?Split payment[\s\S]*?<\/div>/,
+      /className="payment-methods payment-methods-inline"[\s\S]*?methods\.map[\s\S]*?className=\{[\s\S]*?split-payment-action[\s\S]*?Split payment[\s\S]*?<\/div>/,
     );
     expect(cart).not.toMatch(/payment-methods-inline[\s\S]*?<[^>]+Icon/);
     expect(source).toMatch(

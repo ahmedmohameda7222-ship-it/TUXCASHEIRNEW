@@ -578,3 +578,24 @@
     justify-content: flex-start;
   }
 }
+
+.expenses-workspace,
+.expense-ledger,
+.expense-list,
+.expense-row,
+.expense-row-main,
+.expense-row-title,
+.expense-row-title > strong {
+  min-width: 0;
+}
+.expense-row-title > strong,
+.expense-row-main p {
+  overflow-wrap: anywhere;
+}
+.expense-row-title > strong {
+  max-width: 100%;
+}
+.expense-add-card,
+.expense-ledger {
+  box-shadow: var(--tux-shadow-xs);
+}

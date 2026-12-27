@@ -1362,3 +1362,41 @@ if (process.env['TUX_REFINEMENT_MATRIX'] === '1') {
       );
     });
 }
+
+test('visual recovery: purchase detail long grouped amounts and status survive enlarged text', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await mockDirect(page, { longAmounts: true });
+  await openPurchase(page);
+  await page.addStyleTag({ content: 'html {font-size:200% !important}' });
+  const detail = page.locator('.direct-purchase-detail');
+  await expect(detail).toBeVisible();
+  const result = await detail.evaluate((el) => {
+    const all = [
+      ...el.querySelectorAll(
+        '.direct-purchase-total strong,.direct-price-metrics dd,.direct-line-total strong',
+      ),
+    ];
+    const split = all.filter((n) => {
+      const text = n.firstChild;
+      if (!text?.textContent) return false;
+      const i = text.textContent.indexOf('EGP ');
+      if (i < 0) return false;
+      const r = new Range();
+      r.setStart(text, i + 4);
+      r.setEnd(text, text.textContent.length);
+      return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1;
+    });
+    return {
+      split: split.length,
+      checks: all.length,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  expect(result.checks).toBeGreaterThan(1);
+  expect(result.split).toBe(0);
+  expect(result.overflow).toBe(0);
+  await captureAdminSequence(page, info, 'purchase-detail-large-text');
+});

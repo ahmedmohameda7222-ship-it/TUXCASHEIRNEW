@@ -18,7 +18,7 @@
 /* Purchase history uses a compact comparison surface. Main KPIs use AdminMetricStrip. */
 .direct-purchasing-list {
   container: direct-purchases / inline-size;
-  gap: 0;
+  gap: 16px;
 }
 .direct-item-history {
   container: direct-price-history / inline-size;
@@ -217,7 +217,8 @@
   background: var(--tux-surface-subtle);
   color: var(--tux-text-secondary);
   max-width: 100%;
-  overflow-wrap: anywhere;
+  flex-shrink: 0;
+  overflow-wrap: normal;
 }
 .direct-status.is-paid {
   color: var(--tux-positive-text);
@@ -240,6 +241,7 @@
 }
 .direct-purchase-detail {
   --direct-panel-padding: var(--tux-space-4);
+  container: purchase-detail / inline-size;
   padding: var(--direct-panel-padding);
   align-content: start;
 }
@@ -309,7 +311,8 @@
 .direct-purchase-total strong {
   font-size: var(--tux-font-size-xl);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  word-break: normal;
   text-align: end;
 }
 .direct-history-row {
@@ -727,4 +730,55 @@
 }
 .direct-choice-options button svg {
   flex: none;
+}
+
+.direct-purchase-directory,
+.direct-history-list {
+  box-shadow: var(--tux-shadow-xs);
+}
+.direct-detail-header {
+  flex-wrap: wrap;
+}
+.direct-detail-header > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.direct-detail-header .direct-status {
+  flex: 0 0 auto;
+}
+.direct-price-metrics dd {
+  overflow-wrap: normal;
+  word-break: normal;
+  font-size: clamp(16px, 5vw, 1.35rem);
+}
+.direct-purchase-total {
+  flex-wrap: wrap;
+}
+.direct-purchase-total strong {
+  font-size: clamp(16px, 5vw, 1.375rem);
+}
+.direct-detail-facts > div,
+.direct-line-total {
+  flex-wrap: wrap;
+}
+.direct-line-total strong {
+  font-size: clamp(16px, 5vw, 1rem);
+  overflow-wrap: normal;
+}
+@container purchase-detail (max-width: 20rem) {
+  .direct-price-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .direct-price-metrics > div + div {
+    border-inline-start: 0;
+    border-top: 1px solid var(--tux-border-subtle);
+  }
+  .direct-purchase-total {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .direct-form-footer,
+  .direct-detail-actions {
+    position: static;
+  }
 }

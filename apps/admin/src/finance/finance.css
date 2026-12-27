@@ -119,8 +119,8 @@
 }
 .tux-finance-page .tux-finance-section-nav a[aria-current='page'] {
   color: var(--tux-text-primary);
-  background: var(--tux-surface-raised);
-  box-shadow: 0 1px 3px #0000000d;
+  background: var(--tux-surface-selected);
+  box-shadow: none;
 }
 .tux-finance-flow {
   display: grid;
@@ -183,9 +183,11 @@
   min-height: 100px;
   cursor: pointer;
 }
-.tux-finance-account-card[aria-current='true'],
-.tux-finance-account-card:hover {
-  background: var(--tux-surface-raised);
+.tux-finance-account-card[aria-current='true'] {
+  background: var(--tux-surface-selected);
+}
+.tux-finance-account-card:hover:not([aria-current='true']) {
+  background: var(--tux-surface-subtle);
 }
 .tux-finance-account-card__main {
   display: grid;
@@ -714,5 +716,34 @@
   .tux-finance-page .tux-finance-date-controls select {
     width: 100%;
     min-width: 0;
+  }
+}
+
+.tux-finance-balance,
+.tux-finance-account-card,
+.tux-finance-day {
+  box-shadow: var(--tux-shadow-xs);
+}
+.tux-finance-account-card__main b,
+.tux-finance-balance > strong[data-wide-money='true'] {
+  font-size: clamp(16px, 5vw, 1.35rem);
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.tux-finance-flow .tux-finance-ledger-list > li > strong {
+  max-width: 100%;
+  overflow-wrap: normal;
+  word-break: normal;
+  font-size: clamp(16px, 5vw, 1rem);
+}
+@media (max-width: 767px) {
+  .tux-finance-flow .tux-finance-ledger-list > li:has(> span[aria-hidden]) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+  .tux-finance-flow .tux-finance-ledger-list > li:has(> span[aria-hidden]) > strong {
+    grid-column: 2;
+    justify-self: start;
   }
 }

@@ -1,5 +1,6 @@
 import { appendSqliteOutbox } from './appendSqliteOutbox';
 import { DatabaseSync } from 'node:sqlite';
+import { DomainInvariantError } from '@tux/domain';
 import type {
   AuditEvent,
   InventoryItem,
@@ -89,6 +90,7 @@ export class SqliteBulkStockStore implements BulkStockStore {
       this.#assertContext(commit);
       this.#assertItem(commit);
       this.#assertCompensation(commit);
+      this.#assertAvailable(commit.movement);
       this.#insertMovement(commit.movement);
       this.#appendAudit(commit.audit);
       this.#appendOutbox(commit.outbox);
@@ -165,6 +167,7 @@ export class SqliteBulkStockStore implements BulkStockStore {
     );
     if (
       original === null ||
+      original.localRejectedAt !== undefined ||
       original.shopId !== commit.expectedShopId ||
       original.businessDayId !== commit.expectedBusinessDayId ||
       original.itemId !== commit.movement.itemId ||
@@ -181,6 +184,19 @@ export class SqliteBulkStockStore implements BulkStockStore {
     }
   }
 
+  #assertAvailable(movement: InventoryMovement): void {
+    if (movement.quantityDeltaMicros >= 0) return;
+    const balance = this.#database
+      .prepare(
+        `SELECT COALESCE(SUM(quantity_delta_micros - reserved_delta_micros), 0) AS available
+       FROM inventory_movements WHERE item_id = ? AND shop_id = ? AND json_extract(payload_json, '$.localRejectedAt') IS NULL`,
+      )
+      .get(movement.itemId, movement.shopId) as { available: number };
+    if (balance.available < -movement.quantityDeltaMicros)
+      throw new DomainInvariantError(
+        'Not enough available stock for this movement. Check the current stock.',
+      );
+  }
   #insertMovement(movement: InventoryMovement): void {
     this.#database
       .prepare(

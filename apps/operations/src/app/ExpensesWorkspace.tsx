@@ -393,7 +393,7 @@ export function ExpensesWorkspace({
   }
 
   return (
-    <main className="expenses-workspace">
+    <main className="expenses-workspace" aria-busy={busy}>
       <header className="expenses-heading">
         <div>
           <p className="eyebrow">Current Business Day</p>
