@@ -1,0 +1,119 @@
+name: Publish signed Windows release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tux-windows-public-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ahmedmohameda7222-ship-it/TUXCASHEIRNEW'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Verify release configuration and updater tests
+        run: |
+          node --test scripts/test-windows-public-release-workflow.mjs
+          npx vitest run apps/operations-desktop/src/main/startupUpdater.test.ts apps/operations-desktop/src/main/desktopPublicConfig.test.ts
+      - name: Build exact feed-enabled Windows package
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TUX_UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/ahmedmohameda7222-ship-it/TUXCASHEIRNEW/windows-updates/stable.json'
+          $env:TUX_UPDATE_PUBLIC_KEY = Get-Content deployments/windows-update-public.pem -Raw
+          $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+          npm run package:win
+          if ($LASTEXITCODE -ne 0) { throw 'Windows package failed' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $file = "release/windows/TUX-Operations-$version-x64.exe"
+          if (!(Test-Path $file)) { throw 'Exact installer missing' }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      - name: Verify actual installed package PIN screen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Resolve-Path "release/windows/TUX-Operations-${{ steps.package.outputs.version }}-x64.exe"
+          $target = Join-Path $env:RUNNER_TEMP 'tux-release-smoke'
+          $install = Start-Process -FilePath $file -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'NSIS installation failed' }
+          $env:TUX_WINDOWS_SMOKE_EXECUTABLE = Join-Path $target 'TUX Operations.exe'
+          New-Item -ItemType Directory -Force -Path test-results | Out-Null
+          node scripts/test-windows-installer-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Installed PIN smoke failed' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tux-feed-enabled-installer
+          path: release/windows/TUX-Operations-${{ steps.package.outputs.version }}-x64.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tux-feed-enabled-pin-evidence
+          path: test-results/windows-installed-pin.png
+          if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ahmedmohameda7222-ship-it/TUXCASHEIRNEW'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: windows-release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: tux-feed-enabled-installer
+          path: release-approved
+      - name: Sign, verify and publish exact release then manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TUX_WINDOWS_UPDATE_SIGNING_KEY: ${{ secrets.TUX_WINDOWS_UPDATE_SIGNING_KEY }}
+          APPROVED_VERSION: ${{ needs.build.outputs.version }}
+          APPROVED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: bash scripts/publish-windows-release.sh
+  public-update-acceptance:
+    needs: [build, publish]
+    if: github.ref == 'refs/heads/main' && github.repository == 'ahmedmohameda7222-ship-it/TUXCASHEIRNEW'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Verify real GitHub-hosted signed update on an isolated native Windows runner
+        env:
+          APPROVED_VERSION: ${{ needs.build.outputs.version }}
+          APPROVED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: node scripts/test-windows-public-update.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: tux-public-update-native-evidence
+          path: test-results/windows-public-update/
+          if-no-files-found: warn
