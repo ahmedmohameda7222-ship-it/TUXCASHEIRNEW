@@ -20,6 +20,17 @@ describe('public installer deployment configuration', () => {
       readDesktopPublicConfig({ ...env, TUX_OPERATIONS_API_ORIGIN: 'http://ops.example.com' }),
     ).toThrow();
   });
+  it('refuses private keys in the public installer configuration even when createPublicKey could derive them', () => {
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const pem = privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
+    expect(() =>
+      readDesktopPublicConfig({
+        ...env,
+        TUX_UPDATE_PUBLIC_KEY: pem,
+        TUX_UPDATE_MANIFEST_URL: 'https://updates.example.com/stable.json',
+      }),
+    ).toThrow('Invalid public update configuration');
+  });
   it('requires a valid Ed25519 public key and HTTPS feed together', () => {
     const publicKey = generateKeyPairSync('ed25519')
       .publicKey.export({ format: 'pem', type: 'spki' })

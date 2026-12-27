@@ -98,7 +98,7 @@ function persistenceError(message: string, cause: unknown): ApplicationError {
   return { code: 'LOCAL_PERSISTENCE_ERROR', message, cause };
 }
 
-function ownerReviewCompensatedConsumptionIds(
+function ownerReviewCompensatedMovementIds(
   movements: readonly InventoryMovement[],
 ): Set<InventoryMovementId> {
   const result = new Set<InventoryMovementId>();
@@ -113,7 +113,7 @@ function ownerReviewCompensatedConsumptionIds(
       (movement) => movement.id === compensation.compensatesMovementId,
     );
     if (
-      original?.movementType === 'ORDER_CONSUMPTION' &&
+      original !== undefined &&
       compensation.idempotencyKey.endsWith(':' + original.id) &&
       original.shopId === compensation.shopId &&
       original.orderId === compensation.orderId &&
@@ -320,10 +320,15 @@ export class OperationsOrdersBoardService {
       }
 
       const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
-      const reversedConsumptionIds = ownerReviewCompensatedConsumptionIds(existingMovements);
+      const ownerCompensatedIds = ownerReviewCompensatedMovementIds(existingMovements);
+      const reversedConsumptionIds = new Set(ownerCompensatedIds);
       for (const reversedId of new Set(
         existingMovements
-          .filter((movement) => movement.movementType === 'ORDER_CONSUMPTION_REVERSAL')
+          .filter(
+            (movement) =>
+              movement.movementType === 'ORDER_CONSUMPTION_REVERSAL' &&
+              !ownerCompensatedIds.has(movement.id),
+          )
           .map((movement) => movement.compensatesMovementId)
           .filter((movementId): movementId is InventoryMovementId => movementId !== null),
       ))
@@ -478,7 +483,7 @@ export class OperationsOrdersBoardService {
         }
       } else if (!input.foodPrepared) {
         // Compatibility for ACTIVE orders created before reservation-at-placement was introduced.
-        const compensated = ownerReviewCompensatedConsumptionIds(existingMovements);
+        const compensated = ownerReviewCompensatedMovementIds(existingMovements);
         for (const movement of existingMovements) {
           if (
             movement.movementType !== 'ORDER_CONSUMPTION' ||

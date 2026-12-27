@@ -1,5 +1,7 @@
 import { generateKeyPairSync, createHash, sign } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -116,5 +118,181 @@ describe('authenticated startup updates', () => {
     expect(f.result).toBe('CONTINUE');
     expect(f.launch).not.toHaveBeenCalled();
     expect(f.backup).not.toHaveBeenCalled();
+  });
+});
+
+describe('pinned GitHub public release feed (synthetic only)', () => {
+  const githubFeed = {
+    manifestUrl:
+      'https://raw.githubusercontent.com/fixture-owner/fixture-repo/windows-updates/stable.json',
+    publicKey,
+  };
+  const artifactUrl =
+    'https://github.com/fixture-owner/fixture-repo/releases/download/v1.2.3/TUX-Operations-1.2.3-x64.exe';
+  const cdn =
+    'https://release-assets.githubusercontent.com/github-production-release-asset-fixture/pkg?temporary=signed';
+  function signed(url: string) {
+    const data = { ...fields, url };
+    return {
+      ...data,
+      signature: sign(null, signedUpdatePayload(data), key.privateKey).toString('base64'),
+    };
+  }
+  async function githubFixture(
+    options: {
+      location?: string;
+      secondRedirect?: boolean;
+      manifestRedirect?: boolean;
+      corrupt?: boolean;
+    } = {},
+  ) {
+    const directory = await mkdtemp(join(tmpdir(), 'tux-github-update-'));
+    temp.push(directory);
+    const launch = vi.fn(async (installer: string) => {
+      expect(await readFile(installer)).toEqual(packageBytes);
+    });
+    const backup = vi.fn(async () => {});
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.credentials).toBe('omit');
+      expect(init?.headers).toBeUndefined();
+      if (String(url) === githubFeed.manifestUrl) {
+        expect(init?.redirect).toBe('error');
+        return options.manifestRedirect
+          ? new Response(null, { status: 302, headers: { location: cdn } })
+          : new Response(JSON.stringify(signed(artifactUrl)));
+      }
+      if (String(url) === artifactUrl) {
+        expect(init?.redirect).toBe('manual');
+        return new Response(null, {
+          status: 302,
+          headers: options.location === '' ? {} : { location: options.location ?? cdn },
+        });
+      }
+      expect(String(url)).toBe(cdn);
+      expect(init?.redirect).toBe('error');
+      if (options.secondRedirect)
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://evil.example/installer.exe' },
+        });
+      return new Response(Uint8Array.from(options.corrupt ? Buffer.from('bad') : packageBytes));
+    });
+    const result = await tryStartupUpdate({
+      currentVersion: '1.2.2',
+      feed: githubFeed,
+      directory,
+      isQuiet: async () => true,
+      backup,
+      launch,
+      progress: () => {},
+      fetcher,
+      now: () => now,
+    });
+    return { result, backup, launch, fetcher };
+  }
+  it('accepts only exact source repo, release tag and versioned filename, with no mutable/latest/extra query URL', () => {
+    expect(validateUpdateManifest(signed(artifactUrl), githubFeed, '1.2.2', now)).toMatchObject({
+      url: artifactUrl,
+    });
+    for (const url of [
+      artifactUrl.replace('fixture-repo', 'other-repo'),
+      artifactUrl.replace('v1.2.3', 'latest'),
+      artifactUrl.replace('v1.2.3', 'v1.2.4'),
+      artifactUrl.replace('x64.exe', 'arm64.exe'),
+      artifactUrl + '?auth=token',
+      artifactUrl.replace('github.com', 'someone@github.com'),
+      artifactUrl.replace('https:', 'http:'),
+      artifactUrl.replace('/download/', '/download/foo/../'),
+    ]) {
+      expect(() => validateUpdateManifest(signed(url), githubFeed, '1.2.2', now)).toThrow();
+    }
+  });
+  it('follows exactly one approved GitHub CDN redirect and verifies the actual downloaded bytes', async () => {
+    const f = await githubFixture();
+    expect(f.result).toBe('INSTALLING');
+    expect(f.fetcher.mock.calls.map((call) => String(call[0]))).toEqual([
+      githubFeed.manifestUrl,
+      artifactUrl,
+      cdn,
+    ]);
+    expect(f.backup).toHaveBeenCalledOnce();
+    expect(f.launch).toHaveBeenCalledOnce();
+  });
+  it.each([
+    'https://evil.example/installer.exe',
+    'https://release-assets.githubusercontent.com.evil.example/pkg',
+    'http://release-assets.githubusercontent.com/pkg',
+    'https://attacker@release-assets.githubusercontent.com/pkg',
+    'https://release-assets.githubusercontent.com:8443/pkg',
+    'https://release-assets.githubusercontent.com/pkg#fragment',
+    '',
+  ])('does not request unapproved/malformed redirect %s', async (location) => {
+    const f = await githubFixture({ location });
+    expect(f.result).toBe('CONTINUE');
+    expect(f.fetcher).toHaveBeenCalledTimes(2);
+    expect(f.backup).not.toHaveBeenCalled();
+    expect(f.launch).not.toHaveBeenCalled();
+  });
+  it.each([{ secondRedirect: true }, { manifestRedirect: true }, { corrupt: true }])(
+    'rejects second redirect, manifest redirect or invalid bytes %#',
+    async (options) => {
+      const f = await githubFixture(options);
+      expect(f.result).toBe('CONTINUE');
+      expect(f.backup).not.toHaveBeenCalled();
+      expect(f.launch).not.toHaveBeenCalled();
+      expect(f.fetcher.mock.calls.length).toBeLessThanOrEqual(3);
+    },
+  );
+  it('signs and verifies an exact local artifact with ephemeral key only; approved hash and public-key mismatch fail', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tux-release-preflight-'));
+    temp.push(directory);
+    const artifact = join(directory, 'TUX-Operations-1.2.3-x64.exe');
+    const publicPath = join(directory, 'public.pem');
+    const privatePath = join(directory, 'private.pem');
+    const manifestPath = join(directory, 'stable.json');
+    await writeFile(artifact, packageBytes);
+    await writeFile(publicPath, publicKey);
+    await writeFile(privatePath, key.privateKey.export({ format: 'pem', type: 'pkcs8' }), {
+      mode: 0o600,
+    });
+    const root = fileURLToPath(new URL('../../../../', import.meta.url));
+    const run = (script: string, args: string[]) =>
+      spawnSync(process.execPath, [join(root, 'scripts', script), ...args], { encoding: 'utf8' });
+    expect(
+      run('sign-windows-update.mjs', [
+        artifact,
+        artifactUrl,
+        '1.2.3',
+        privatePath,
+        manifestPath,
+        '30',
+      ]).status,
+    ).toBe(0);
+    const verify = (hash: string, pub = publicPath) =>
+      run('verify-windows-update.mjs', [
+        artifact,
+        manifestPath,
+        githubFeed.manifestUrl,
+        pub,
+        '1.2.3',
+        hash,
+      ]);
+    const verified = verify(fields.sha256);
+    expect(verified.status).toBe(0);
+    expect(JSON.parse(verified.stdout)).toMatchObject({
+      verified: true,
+      published: false,
+      sha256: fields.sha256,
+    });
+    expect(verify('f'.repeat(64)).status).not.toBe(0);
+    expect(verify(fields.sha256, privatePath).status).not.toBe(0);
+    await writeFile(
+      publicPath,
+      generateKeyPairSync('ed25519').publicKey.export({ format: 'pem', type: 'spki' }),
+    );
+    expect(verify(fields.sha256).status).not.toBe(0);
+    await writeFile(publicPath, publicKey);
+    await writeFile(artifact, Buffer.alloc(packageBytes.length));
+    expect(verify(fields.sha256).status).not.toBe(0);
   });
 });
