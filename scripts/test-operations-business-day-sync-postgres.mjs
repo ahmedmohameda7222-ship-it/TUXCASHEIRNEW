@@ -41,3 +41,4 @@ const concurrentFence = spawnSync(process.execPath, ['scripts/test-operations-en
 if (concurrentFence.status !== 0)
   throw new Error('native End Day concurrency acceptance: ' + concurrentFence.stderr + concurrentFence.stdout);
 console.log(concurrentFence.stdout);
+console.log(sql(readFileSync(resolve('scripts/tux-revision-probe-postgres.sql'),'utf8'),'revision probe acceptance'));

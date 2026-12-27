@@ -1,3 +1,4 @@
+import { subscribeCanonicalRefresh, createCanonicalRefreshGate } from './canonicalRefresh';
 import {
   parseOperationsPurchaseInput,
   purchaseLineTotalMinor,
@@ -193,6 +194,31 @@ export function PurchasesWorkspace({
   useEffect(() => {
     void reload();
   }, [client]);
+  const canonicalReady = !loading && !busy && !hasDraft && pending === null;
+  const readiness = useRef({ ready: canonicalReady, revision: 0 });
+  if (readiness.current.ready !== canonicalReady)
+    readiness.current = { ready: canonicalReady, revision: readiness.current.revision + 1 };
+  const gateRef = useRef<ReturnType<typeof createCanonicalRefreshGate> | null>(null);
+  useEffect(() => {
+    const gate = createCanonicalRefreshGate({
+      isReady: () => readiness.current.ready,
+      revision: () => readiness.current.revision,
+      read: () => client.loadWorkspace({ shopId, workerId }),
+      apply: setWorkspace,
+    });
+    gateRef.current = gate;
+    const off = subscribeCanonicalRefresh(shopId, 'PURCHASING', gate.request);
+    const offInventory = subscribeCanonicalRefresh(shopId, 'INVENTORY', gate.request);
+    return () => {
+      off();
+      offInventory();
+      gate.dispose();
+      gateRef.current = null;
+    };
+  }, [client, shopId, workerId]);
+  useEffect(() => {
+    gateRef.current?.resume();
+  }, [canonicalReady]);
   const edit = (id: string, fields: Partial<DraftLine>) => {
     setLines((current) => current.map((line) => (line.id === id ? { ...line, ...fields } : line)));
     setSuccess(null);

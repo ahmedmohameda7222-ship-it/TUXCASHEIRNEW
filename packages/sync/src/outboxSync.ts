@@ -20,6 +20,14 @@ import type {
   OfflineConflictReview,
 } from '@tux/persistence';
 
+export const isStickyOutboxConflict = (message: string | null | undefined) =>
+  Boolean(
+    message &&
+    ((message.startsWith('Canonical Business Day ') && message.includes(' remains OPEN.')) ||
+      message.startsWith('End Day financial snapshot changed') ||
+      message.startsWith('End Day purchase totals changed')),
+  );
+
 export type OutboxFailureKind = 'TRANSIENT' | 'PERMANENT';
 
 export class OutboxDeliveryError extends Error {
@@ -462,16 +470,9 @@ export class OutboxSyncService {
     // Once authority has rejected a conflicting day START, its original timestamp
     // must not replay automatically after the other day closes. Leave all events
     // pending for explicit recovery; ordinary network errors still retry normally.
-    const isStickyConflict = (message: string | null | undefined) =>
-      Boolean(
-        message &&
-        ((message.startsWith('Canonical Business Day ') && message.includes(' remains OPEN.')) ||
-          message.startsWith('End Day financial snapshot changed') ||
-          message.startsWith('End Day purchase totals changed')),
-      );
-    const conflict = isStickyConflict(status.lastError)
+    const conflict = isStickyOutboxConflict(status.lastError)
       ? status.lastError
-      : pending.find((e) => isStickyConflict(e.lastError))?.lastError;
+      : pending.find((e) => isStickyOutboxConflict(e.lastError))?.lastError;
     if (conflict)
       return {
         attempted: 0,

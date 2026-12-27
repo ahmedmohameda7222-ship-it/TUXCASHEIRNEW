@@ -1,3 +1,4 @@
+import { useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import type { AdminSessionPrincipal, OwnerProfile, StaffCommandResult } from '@tux/admin-contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
@@ -61,6 +62,7 @@ export function OwnerProfiles({
   const [repeatPin, setRepeatPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useUnsavedShopDraft(dialog !== null);
   const commandId = useRef('');
   const inFlight = useRef(false);
   const owners = query.data?.owners ?? [];

@@ -62,6 +62,7 @@ const IPC_SESSION_SUBMIT_PIN = 'tux:session:submit-pin';
 const IPC_SESSION_SIGN_OUT = 'tux:session:sign-out';
 const IPC_SYNC_GET_STATUS = 'tux:sync:get-status';
 const IPC_SYNC_STATUS_CHANGED = 'tux:sync:status-changed';
+const IPC_CANONICAL_CHANGE = 'tux:sync:canonical-change';
 const IPC_WORKER_MENU_LAYOUT_LOAD = 'tux:worker-menu-layout:load';
 const IPC_WORKER_MENU_LAYOUT_CHANGED = 'tux:worker-menu-layout:changed';
 const IPC_WORKER_MENU_LAYOUT_UPDATE = 'tux:worker-menu-layout:update';
@@ -150,6 +151,30 @@ const api: TuxDesktopApi = Object.freeze({
       assertSessionResult((await ipcRenderer.invoke(IPC_SESSION_SIGN_OUT)) as unknown),
   }),
   sync: Object.freeze({
+    subscribeCanonicalChange: (
+      listener: (change: {
+        shopId: string;
+        kind: 'ORDERS' | 'INVENTORY' | 'ONLINE_ORDERS' | 'PURCHASING' | 'WHATSAPP';
+      }) => void,
+    ) => {
+      const handler = (_event: IpcRendererEvent, value: unknown) => {
+        if (typeof value !== 'object' || value === null) return;
+        const row = value as Record<string, unknown>;
+        if (
+          typeof row.shopId !== 'string' ||
+          !/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(row.shopId) ||
+          (row.kind !== 'ORDERS' &&
+            row.kind !== 'INVENTORY' &&
+            row.kind !== 'ONLINE_ORDERS' &&
+            row.kind !== 'PURCHASING' &&
+            row.kind !== 'WHATSAPP')
+        )
+          return;
+        listener({ shopId: row.shopId, kind: row.kind });
+      };
+      ipcRenderer.on(IPC_CANONICAL_CHANGE, handler);
+      return () => ipcRenderer.removeListener(IPC_CANONICAL_CHANGE, handler);
+    },
     getStatus: async () =>
       assertSyncHealthSnapshot((await ipcRenderer.invoke(IPC_SYNC_GET_STATUS)) as unknown),
     subscribe: (listener: Parameters<TuxDesktopApi['sync']['subscribe']>[0]) => {

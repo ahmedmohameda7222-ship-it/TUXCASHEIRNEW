@@ -204,3 +204,52 @@ test('responsive delivery zones use the shared inspector, compact detail and saf
     await expect(page.getByText('Maadi Core')).toBeVisible();
   }
 });
+
+test('revision changes do not replace actively edited delivery form; refresh catches up after closing it', async ({
+  page,
+}) => {
+  await mockDelivery(page);
+  let revision = '0',
+    probes = 0,
+    reads = 0;
+  let zone = { id: zoneId, shopId, name: 'Maadi Core', feeMinor: 2500, active: true, version: 3 };
+  await page.route(/\/api\/admin\/session\?revisions=1$/, (route) => {
+    probes++;
+    return route.fulfill({
+      json: {
+        shopId,
+        scopes: {
+          configuration: revision,
+          orders: '0',
+          inventory: '0',
+          purchasing: '0',
+          finance: '0',
+          staff: '0',
+          customers: '0',
+          whatsapp: '0',
+        },
+      },
+    });
+  });
+  await page.route('**/api/admin/delivery**', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    reads++;
+    return route.fulfill({ json: { shopId, zones: [zone] } });
+  });
+  await page.goto('/delivery');
+  await expect(page.getByText('Maadi Core')).toBeVisible();
+  await expect.poll(() => probes, { timeout: 7_000 }).toBeGreaterThanOrEqual(2);
+  await page.getByRole('button', { name: /Maadi Core/ }).click();
+  await page.getByLabel('Zone name').fill('My unsaved edit');
+  const before = reads,
+    priorProbes = probes;
+  revision = '1';
+  zone = { ...zone, name: 'Updated elsewhere', version: 4 };
+  await page.waitForTimeout(5400);
+  await expect(page.getByLabel('Zone name')).toHaveValue('My unsaved edit');
+  expect(reads).toBe(before);
+  expect(probes).toBe(priorProbes);
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText('Updated elsewhere')).toBeVisible({ timeout: 7000 });
+});

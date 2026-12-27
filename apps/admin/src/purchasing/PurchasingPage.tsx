@@ -10,7 +10,7 @@ import { AdminTabs } from '../components/navigation/AdminTabs';
 import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { DirectPurchaseForm } from './DirectPurchaseForm';
 import { DirectPurchaseDetail } from './DirectPurchaseDetail';
 import { DirectItemPurchaseHistory } from './DirectItemPurchaseHistory';
@@ -75,6 +75,7 @@ export function PurchasingPage() {
   const filterCount = appliedPurchaseFilterCount({ status, supplier, item, from, to });
   const [dirty, setDirty] = useState(false);
   const { workspace, mutation } = useDirectPurchasing(shopId);
+  useUnsavedShopDraft(dirty || mutation.isPending);
   const data = workspace.data;
   const listedSelection = data?.purchases.find((p) => p.id === selectedId) ?? null;
   const needsExact =

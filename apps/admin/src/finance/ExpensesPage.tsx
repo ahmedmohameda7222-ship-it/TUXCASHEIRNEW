@@ -9,7 +9,7 @@ import {
 } from '../components/feedback/AdminStates';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { AdminDialog } from '../components/overlay/AdminDialog';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { formatEgp, parseEgpMinor } from './money';
 import { useFinance } from './useFinance';
 import { useFinanceOperations } from './useFinanceOperations';
@@ -33,6 +33,7 @@ export function ExpensesPage() {
     [category, setCategory] = useState(''),
     [account, setAccount] = useState(''),
     [error, setError] = useState<string | null>(null);
+  useUnsavedShopDraft(open);
   const [filter, setFilter] = useState<'ALL' | 'MANUAL' | 'EMPLOYEE_SALARY' | 'PURCHASE_PAYMENT'>(
     'ALL',
   );

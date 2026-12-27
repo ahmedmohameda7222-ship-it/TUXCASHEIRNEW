@@ -8,7 +8,7 @@ import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminDialog } from '../components/overlay/AdminDialog';
 import { AdminTabs } from '../components/navigation/AdminTabs';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { useAdminSession } from '../auth/useAdminSession';
 import { adminFetch } from '../lib/adminApi';
 import { isPendingApprovalResult } from '../lib/retainedCommandIds';
@@ -69,6 +69,7 @@ export function StaffPage() {
     [payDay, setPayDay] = useState('');
   const completed = { pin: useRef(false), pay: useRef(false), pinId: useRef(crypto.randomUUID()) };
   const inFlight = useRef(false);
+  useUnsavedShopDraft(createOpen || busy);
   useEffect(() => {
     setFilter('');
     setPendingId(pendingEmployee(search, shopId));

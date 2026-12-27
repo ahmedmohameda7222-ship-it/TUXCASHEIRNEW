@@ -74,8 +74,15 @@ export type TuxSyncHealthSnapshot = (
 ) &
   TuxSyncDiagnostics;
 
+export type TuxCanonicalChange = {
+  readonly shopId: string;
+  readonly kind: 'ORDERS' | 'INVENTORY' | 'ONLINE_ORDERS' | 'PURCHASING' | 'WHATSAPP';
+};
 export interface TuxSyncApi {
   readonly getStatus: () => Promise<TuxSyncHealthSnapshot>;
+  readonly subscribeCanonicalChange?: (
+    listener: (change: TuxCanonicalChange) => void,
+  ) => () => void;
   readonly subscribe: (listener: (snapshot: TuxSyncHealthSnapshot) => void) => () => void;
 }
 

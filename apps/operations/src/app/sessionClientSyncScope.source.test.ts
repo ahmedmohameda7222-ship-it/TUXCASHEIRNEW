@@ -7,7 +7,9 @@ describe('Operations shop-scoped background sync lifecycle', () => {
   it('stops the old shop sync and configuration poll before starting a newly authenticated shop', () => {
     expect(source).toContain('activeSyncShopId !== shopId');
     expect(source).toContain('automaticSyncHandle?.stop()');
-    expect(source).toContain('stopConfigurationRefresh?.()');
+    const sync = readFileSync(new URL('./automaticSync.ts', import.meta.url), 'utf8');
+    expect(sync).toContain('scopedProbe.stop()');
+    expect(sync).toContain("removeEventListener('visibilitychange', refreshVisible)");
     expect(source).toContain('activeSyncShopId = shopId;');
   });
 

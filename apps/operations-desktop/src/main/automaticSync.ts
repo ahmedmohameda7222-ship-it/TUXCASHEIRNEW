@@ -22,8 +22,12 @@ import {
   type WorkerId,
 } from '@tux/domain';
 import type { OperationsDatabase } from '@tux/persistence';
+import type { TuxCanonicalChange } from '@tux/platform-contracts';
 import {
   AutomaticOutboxScheduler,
+  createOperationsRevisionProbe,
+  readOperationsRevisions,
+  readDueOutboxWorkKey,
   HttpInventoryFeedTransport,
   HttpOrderLifecycleFeedTransport,
   HttpOutboxTransport,
@@ -35,7 +39,7 @@ import {
   type OutboxSyncSummary,
   type SupabaseDeviceSessionRecord,
 } from '@tux/sync';
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { desktopPublicConfig } from './desktopPublicConfig';
 import { ElectronSafeStorageDeviceSessionStore } from './secureDeviceSessionStore';
 
@@ -326,7 +330,9 @@ export function startDesktopAutomaticSync(input: {
   readonly database: OperationsDatabase;
   readonly now: () => Instant;
   readonly sessionManager?: SupabaseDeviceSessionManager;
+  readonly refreshConfiguration?: () => Promise<void>;
   readonly onConfigured?: () => void;
+  readonly onCanonicalChange?: (change: TuxCanonicalChange) => void;
   readonly onStart?: () => void;
   readonly onResult?: (result: OutboxSyncSummary | Error) => void;
 }): DesktopAutomaticSyncHandle | null {
@@ -372,10 +378,15 @@ export function startDesktopAutomaticSync(input: {
   const service = new OutboxSyncService(input.database, transport, { now: input.now });
   let lifecycleIssue: OrderLifecycleConflictError | null = null;
   const scheduler = new AutomaticOutboxScheduler(service, {
+    readDueLocalWorkKey: () => readDueOutboxWorkKey(input.database, input.now()),
     ...(input.onStart === undefined ? {} : { onStart: input.onStart }),
     onResult: (result) => input.onResult?.(lifecycleIssue ?? result),
   });
 
+  let scopedProbe: ReturnType<typeof createOperationsRevisionProbe> | null = null;
+  const refreshOnFocus = () => {
+    void scopedProbe?.tick(true);
+  };
   let inventoryTimer: ReturnType<typeof setInterval> | null = null;
   let lifecycleTimer: ReturnType<typeof setInterval> | null = null;
   let inventoryRunning = false;
@@ -395,11 +406,13 @@ export function startDesktopAutomaticSync(input: {
       try {
         const session = await ensureDesktopSupabaseDeviceSession(sessionManager);
         await convergence.syncShop(session.shopId);
+        input.onCanonicalChange?.({ shopId: session.shopId, kind: 'INVENTORY' });
       } catch (cause) {
         console.warn(
           'TUX canonical inventory feed is unavailable; using the last known-good local projection.',
           cause,
         );
+        if (input.refreshConfiguration) throw cause;
       } finally {
         inventoryRunning = false;
       }
@@ -417,7 +430,8 @@ export function startDesktopAutomaticSync(input: {
       lifecycleRunning = true;
       try {
         const session = await ensureDesktopSupabaseDeviceSession(sessionManager);
-        await lifecycleConvergence.syncShop(session.shopId);
+        const applied = await lifecycleConvergence.syncShop(session.shopId);
+        if (applied > 0) input.onCanonicalChange?.({ shopId: session.shopId, kind: 'ORDERS' });
         lifecycleIssue = null;
       } catch (cause) {
         if (cause instanceof OrderLifecycleConflictError) {
@@ -428,15 +442,65 @@ export function startDesktopAutomaticSync(input: {
           'TUX canonical order lifecycle feed is unavailable; using the last known-good local projection.',
           cause,
         );
+        if (input.refreshConfiguration) throw cause;
       } finally {
         lifecycleRunning = false;
       }
     };
 
-    void synchronizeInventory();
-    void synchronizeLifecycle();
-    inventoryTimer = setInterval(() => void synchronizeInventory(), INVENTORY_SYNC_INTERVAL_MS);
-    lifecycleTimer = setInterval(() => void synchronizeLifecycle(), INVENTORY_SYNC_INTERVAL_MS);
+    if (input.refreshConfiguration) {
+      let expectedShop: ShopId | null = null;
+      scopedProbe = createOperationsRevisionProbe({
+        isVisible: () =>
+          BrowserWindow.getAllWindows().some(
+            (window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
+          ),
+        read: async () => {
+          const session = await ensureDesktopSupabaseDeviceSession(sessionManager);
+          if (expectedShop !== null && expectedShop !== session.shopId) {
+            expectedShop = session.shopId;
+            throw new Error('Operations shop identity changed.');
+          }
+          expectedShop = session.shopId;
+          return readOperationsRevisions(
+            endpoint,
+            session.shopId,
+            sessionManager.authorizationHeadersFor(session),
+          );
+        },
+        refresh: async (scopes) => {
+          const session = await ensureDesktopSupabaseDeviceSession(sessionManager);
+          if (expectedShop !== null && session.shopId !== expectedShop)
+            throw new Error('Operations shop identity changed.');
+          const shopId = session.shopId;
+          const jobs: Promise<void>[] = [];
+          if (scopes.includes('configuration') || scopes.includes('staff'))
+            jobs.push(input.refreshConfiguration!());
+          if (scopes.includes('inventory') || scopes.includes('purchasing'))
+            jobs.push(synchronizeInventory());
+          if (scopes.includes('orders'))
+            jobs.push(
+              synchronizeLifecycle().then(() =>
+                input.onCanonicalChange?.({ shopId, kind: 'ONLINE_ORDERS' }),
+              ),
+            );
+          if (scopes.includes('whatsapp')) input.onCanonicalChange?.({ shopId, kind: 'WHATSAPP' });
+          if (scopes.includes('purchasing'))
+            input.onCanonicalChange?.({ shopId, kind: 'PURCHASING' });
+          const outcomes = await Promise.allSettled(jobs);
+          if (outcomes.some((result) => result.status === 'rejected'))
+            throw new Error('Scoped refresh incomplete.');
+        },
+      });
+      app.on('browser-window-focus', refreshOnFocus);
+      void scopedProbe.tick();
+      inventoryTimer = setInterval(() => void scopedProbe?.tick(), 5000);
+    } else {
+      void synchronizeInventory();
+      void synchronizeLifecycle();
+      inventoryTimer = setInterval(() => void synchronizeInventory(), INVENTORY_SYNC_INTERVAL_MS);
+      lifecycleTimer = setInterval(() => void synchronizeLifecycle(), INVENTORY_SYNC_INTERVAL_MS);
+    }
   }
 
   input.onConfigured?.();
@@ -454,6 +518,8 @@ export function startDesktopAutomaticSync(input: {
     },
     stop(): void {
       scheduler.stop();
+      scopedProbe?.stop();
+      if (scopedProbe) app.removeListener('browser-window-focus', refreshOnFocus);
       if (inventoryTimer !== null) clearInterval(inventoryTimer);
       if (lifecycleTimer !== null) clearInterval(lifecycleTimer);
       inventoryTimer = null;

@@ -27,7 +27,8 @@ const harness = vi.hoisted(() => ({
   recoverMissingBusinessDayStart: vi.fn(async () => 'RECONSTRUCTED' as const),
 }));
 
-vi.mock('@tux/sync', () => ({
+vi.mock('@tux/sync', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   AutomaticOutboxScheduler: class AutomaticOutboxScheduler {
     constructor(service: unknown, options?: AutomaticOutboxSchedulerOptions) {
       void service;
@@ -373,5 +374,65 @@ describe('startBrowserAutomaticSync', () => {
     expect(intervalCallbacks).toHaveLength(1);
     intervalCallbacks[0]?.();
     await vi.waitFor(() => expect(reconcileClaims).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('foreground revision integration', () => {
+  it('uses a single scoped GET; changing only inventory avoids config and order lifecycle reads', async () => {
+    const shopId = '14000000-0000-4000-8000-000000000001' as never;
+    const callbacks: (() => void)[] = [];
+    const listeners = new Map<string, () => void>();
+    const document = {
+      visibilityState: 'visible',
+      addEventListener: (name: string, fn: () => void) => listeners.set(name, fn),
+      removeEventListener: vi.fn(),
+    };
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal('window', {
+      location: { origin: 'https://operations.example.test' },
+      setInterval: (cb: () => void) => {
+        callbacks.push(cb);
+        return callbacks.length;
+      },
+      clearInterval: vi.fn(),
+      addEventListener: (name: string, fn: () => void) => listeners.set(name, fn),
+      removeEventListener: vi.fn(),
+    });
+    const scopes = {
+      configuration: '1',
+      orders: '1',
+      inventory: '1',
+      purchasing: '1',
+      staff: '1',
+      whatsapp: '1',
+    };
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ shopId, scopes })));
+    vi.stubGlobal('fetch', fetch);
+    const refreshConfiguration = vi.fn(async () => undefined);
+    const handle = startBrowserAutomaticSync({
+      database: {} as OperationsDatabase,
+      now: () => '2026-08-24T06:00:00.000Z' as Instant,
+      shopId,
+      refreshConfiguration,
+    });
+    await vi.waitFor(() => expect(harness.lifecycleSyncShop).toHaveBeenCalledTimes(1));
+    expect(refreshConfiguration).toHaveBeenCalledTimes(1);
+    expect(harness.inventorySyncShop).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    callbacks[0]?.();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(harness.inventorySyncShop).toHaveBeenCalledTimes(1);
+    scopes.inventory = '2';
+    callbacks[0]?.();
+    await vi.waitFor(() => expect(harness.inventorySyncShop).toHaveBeenCalledTimes(2));
+    expect(refreshConfiguration).toHaveBeenCalledTimes(1);
+    expect(harness.lifecycleSyncShop).toHaveBeenCalledTimes(1);
+    document.visibilityState = 'hidden';
+    callbacks[0]?.();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    handle.stop();
+    vi.unstubAllGlobals();
   });
 });

@@ -39,6 +39,10 @@ Deno.serve(async (request) => {
     return jsonResponse(405, { error: 'method_not_allowed' });
   }
 
+  if (new URL(request.url).searchParams.get('revisions') === '1' && request.method !== 'GET') {
+    return jsonResponse(405, { error: 'method_not_allowed' });
+  }
+
   const token = bearerToken(request);
   const deviceId = request.headers.get('x-tux-device-id')?.trim() ?? '';
   if (token === null || !UUID_PATTERN.test(deviceId)) {
@@ -65,6 +69,27 @@ Deno.serve(async (request) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
     const query = new URL(request.url).searchParams;
+    if (query.get('revisions') === '1') {
+      // Scope is derived from the verified JWT and active enrolled device in
+      // the same SQL read. No caller-supplied shop ID is trusted.
+      const { data, error } = await reader.rpc('read_tux_operations_revision_probe_v1', {
+        p_auth_user_id: userData.user.id,
+        p_device_id: deviceId,
+      });
+      if (error) return jsonResponse(503, { error: 'revision_probe_unavailable' });
+      if (!data) return jsonResponse(403, { error: 'device_not_authorized' });
+      const keys = ['configuration', 'orders', 'inventory', 'purchasing', 'staff', 'whatsapp'];
+      if (
+        typeof data.shopId !== 'string' ||
+        !data.scopes ||
+        keys.some((key) => typeof data.scopes[key] !== 'string' || !/^\d+$/.test(data.scopes[key]))
+      )
+        return jsonResponse(503, { error: 'revision_probe_unavailable' });
+      return jsonResponse(200, {
+        shopId: data.shopId,
+        scopes: Object.fromEntries(keys.map((key) => [key, data.scopes[key]])),
+      });
+    }
     const localDayId = query.get('localDayId');
     const includeSnapshot = query.get('snapshot') === '1';
     if (localDayId !== null && !UUID_PATTERN.test(localDayId)) {

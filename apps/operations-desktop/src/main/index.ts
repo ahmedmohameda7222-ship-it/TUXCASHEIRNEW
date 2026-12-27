@@ -102,6 +102,7 @@ const IPC_SESSION_SUBMIT_PIN = 'tux:session:submit-pin';
 const IPC_SESSION_SIGN_OUT = 'tux:session:sign-out';
 const IPC_SYNC_GET_STATUS = 'tux:sync:get-status';
 const IPC_SYNC_STATUS_CHANGED = 'tux:sync:status-changed';
+const IPC_CANONICAL_CHANGE = 'tux:sync:canonical-change';
 const IPC_CATALOG_VERSION_CHANGED = 'tux:catalog:version-changed';
 const IPC_ORDERS_LOAD_WORKSPACE = 'tux:orders:load-workspace';
 const IPC_ORDERS_START_FROM_PREFILL = 'tux:orders:start-from-prefill';
@@ -147,7 +148,6 @@ let workerMenuLayoutRetry: WorkerMenuLayoutRetryController | null = null;
 let workerUiPreferencesRetry: WorkerUiPreferencesRetryController | null = null;
 let activeWorkerMenuLayoutIdentity: WorkerMenuLayoutSyncIdentity | null = null;
 let activeWorkerUiPreferencesIdentity: WorkerUiPreferencesSyncIdentity | null = null;
-let configurationSyncTimer: ReturnType<typeof setInterval> | null = null;
 let syncHealthSnapshot = buildSyncHealth({ remoteConfigured: false }) as TuxSyncHealthSnapshot;
 let syncHasRun = false;
 let syncLastResult: OutboxSyncSummary | Error | null = null;
@@ -288,6 +288,7 @@ async function initializeOperationsServices(): Promise<void> {
   const remoteSessionManager = createDesktopSupabaseDeviceSessionManager();
   const deployment = desktopPublicConfig(app.isPackaged);
   const supabaseUrl = deployment?.projectUrl;
+  let synchronizeConfiguration: (() => Promise<void>) | undefined;
   let activateConfiguration: ((shopId: ShopId) => Promise<boolean>) | null = null;
   if (remoteSessionManager !== null && supabaseUrl) {
     const configurationService = new OperationsConfigurationSyncService(
@@ -305,7 +306,7 @@ async function initializeOperationsServices(): Promise<void> {
       );
     };
     let configurationInFlight = false;
-    const synchronizeConfiguration = async () => {
+    synchronizeConfiguration = async () => {
       if (configurationInFlight) return;
       configurationInFlight = true;
       try {
@@ -329,17 +330,18 @@ async function initializeOperationsServices(): Promise<void> {
         ) {
           console.error(`TUX remote configuration ${result.status}: ${result.message}`);
         }
+        if (result.status !== 'APPLIED' && result.status !== 'UP_TO_DATE')
+          throw new Error('Configuration refresh unavailable.');
       } catch (cause) {
         console.warn(
           'TUX remote configuration is unavailable; using the last known-good local snapshot.',
           cause,
         );
+        throw cause;
       } finally {
         configurationInFlight = false;
       }
     };
-    void synchronizeConfiguration();
-    configurationSyncTimer = setInterval(() => void synchronizeConfiguration(), 15_000);
   }
 
   const pinVerifier = new NodePbkdf2PinVerifier();
@@ -758,7 +760,12 @@ async function initializeOperationsServices(): Promise<void> {
     database: operationsDatabase,
     now: runtime.now,
     ...(remoteSessionManager === null ? {} : { sessionManager: remoteSessionManager }),
+    ...(synchronizeConfiguration ? { refreshConfiguration: synchronizeConfiguration } : {}),
     onConfigured: () => updateSyncHealth({ remoteConfigured: true }),
+    onCanonicalChange: (change) => {
+      for (const window of BrowserWindow.getAllWindows())
+        if (!window.isDestroyed()) window.webContents.send(IPC_CANONICAL_CHANGE, change);
+    },
     onStart: () =>
       updateSyncHealth({
         remoteConfigured: true,
@@ -1290,8 +1297,6 @@ else {
 }
 
 app.on('before-quit', () => {
-  if (configurationSyncTimer !== null) clearInterval(configurationSyncTimer);
-  configurationSyncTimer = null;
   whatsappNotificationFeed?.stop();
   whatsappNotificationFeed = null;
   whatsappNotificationFocusedConversationId = null;

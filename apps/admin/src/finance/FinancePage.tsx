@@ -20,7 +20,7 @@ import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDet
 import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminDialog } from '../components/overlay/AdminDialog';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { formatEgp, parseEgpMinor } from './money';
 import { useFinance } from './useFinance';
 import { MoneyMovementSheet } from './MoneyMovementSheet';
@@ -64,6 +64,7 @@ export function FinancePage() {
   const [validation, setValidation] = useState<string | null>(null);
   const [mappingId, setMappingId] = useState<string | null>(null);
   const [mappingAccount, setMappingAccount] = useState('');
+  useUnsavedShopDraft(add || movement || distribution || mappingId !== null);
   function openAdd() {
     setValidation(null);
     finance.command.reset();

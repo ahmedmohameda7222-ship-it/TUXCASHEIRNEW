@@ -1,3 +1,4 @@
+import { subscribeCanonicalRefresh } from './canonicalRefresh';
 import {
   type OperationsSessionState,
   type OrdersCustomerPrefill,
@@ -357,11 +358,15 @@ function ActiveShell({
     setWhatsAppState(whatsappController.getState());
     const unsubscribe = whatsappController.subscribe(setWhatsAppState);
     whatsappController.start();
+    const unsubscribeHints = subscribeCanonicalRefresh(session.shopId, 'WHATSAPP', () => {
+      if (!document.hidden && navigator.onLine) void whatsappController.refresh();
+    });
     return () => {
+      unsubscribeHints();
       unsubscribe();
       whatsappController.stop();
     };
-  }, [whatsappController]);
+  }, [whatsappController, session.shopId]);
 
   useEffect(() => {
     const update = window.tuxDesktop?.whatsapp.setNotificationViewState({
@@ -736,6 +741,7 @@ function ActiveShell({
         <div className="header-actions">
           <StockAlertsIndicator
             key={`${session.shopId}:${session.operator.id}`}
+            shopId={session.shopId}
             client={bulkStockClient}
           />
           <SyncStatusIndicator />
@@ -889,6 +895,7 @@ function ActiveShell({
       ) : area === 'ORDERS_BOARD' ? (
         <OrdersBoardWorkspace
           client={ordersBoardClient}
+          shopId={session.shopId}
           ordersClient={ordersClient}
           focusOrderId={pendingOrdersBoardFocusId}
           onFocusOrderHandled={() => setPendingOrdersBoardFocusId(null)}
@@ -937,7 +944,7 @@ function ActiveShell({
           onExitControllerChange={setPurchaseExitController}
         />
       ) : (
-        <BulkStockWorkspace client={bulkStockClient} />
+        <BulkStockWorkspace client={bulkStockClient} shopId={session.shopId} />
       )}
 
       {error === null ? null : (

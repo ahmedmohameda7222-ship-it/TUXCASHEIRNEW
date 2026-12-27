@@ -8,6 +8,7 @@ import { AdminShell } from '../components/shell/AdminShell';
 import { LoadingState } from '../components/feedback/AdminStates';
 import { ShopScopeProvider, initialShopScope } from '../shops/ShopScopeProvider';
 import { AdminRoutes } from './routes';
+import { AdminRevisionProbe } from './AdminRevisionProbeMount';
 
 function AdminAppContent() {
   const session = useAdminSession();
@@ -74,6 +75,7 @@ function AdminAppContent() {
     );
   return (
     <ShopScopeProvider principal={principal}>
+      <AdminRevisionProbe />
       <AdminShell
         principal={principal}
         onLogout={() => {

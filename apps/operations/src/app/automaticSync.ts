@@ -1,3 +1,4 @@
+import { publishCanonicalChange } from './canonicalRefresh';
 import {
   parseEntityId,
   type BusinessDayId,
@@ -8,6 +9,9 @@ import {
 import type { OperationsDatabase } from '@tux/persistence';
 import {
   AutomaticOutboxScheduler,
+  createOperationsRevisionProbe,
+  readOperationsRevisions,
+  readDueOutboxWorkKey,
   HttpInventoryFeedTransport,
   HttpOrderLifecycleFeedTransport,
   HttpOutboxTransport,
@@ -42,6 +46,7 @@ export function startBrowserAutomaticSync(input: {
   readonly now: () => Instant;
   readonly shopId?: ShopId;
   readonly rewardClaims?: BrowserRewardClaimReconciler;
+  readonly refreshConfiguration?: () => Promise<void>;
 }): BrowserAutomaticSyncHandle {
   const endpoint = new URL('/api/operations-sync', window.location.origin).toString();
   const service = new OutboxSyncService(
@@ -70,6 +75,7 @@ export function startBrowserAutomaticSync(input: {
   let lifecycleIssue: OrderLifecycleConflictError | null = null;
   let stopped = false;
   const scheduler = new AutomaticOutboxScheduler(service, {
+    readDueLocalWorkKey: () => readDueOutboxWorkKey(input.database, input.now(), input.shopId),
     onStart: () => {
       if (!stopped) browserSyncStatusStore.markSyncStarted();
     },
@@ -137,8 +143,10 @@ export function startBrowserAutomaticSync(input: {
         new HttpInventoryFeedTransport({ endpoint: inventoryEndpoint }),
       );
       await convergence.syncShop(input.shopId);
+      if (!stopped) publishCanonicalChange({ shopId: input.shopId, kind: 'INVENTORY' });
     } catch {
       // Operations remains usable from its last known-good local inventory projection.
+      if (input.refreshConfiguration) throw new Error('Inventory refresh unavailable.');
     } finally {
       inventoryRunning = false;
     }
@@ -156,7 +164,8 @@ export function startBrowserAutomaticSync(input: {
         input.database,
         new HttpOrderLifecycleFeedTransport({ endpoint: lifecycleEndpoint }),
       );
-      await convergence.syncShop(input.shopId);
+      const applied = await convergence.syncShop(input.shopId);
+      if (!stopped && applied > 0) publishCanonicalChange({ shopId: input.shopId, kind: 'ORDERS' });
       lifecycleIssue = null;
     } catch (cause) {
       if (cause instanceof OrderLifecycleConflictError && !stopped) {
@@ -164,32 +173,80 @@ export function startBrowserAutomaticSync(input: {
         browserSyncStatusStore.markSyncFinished(cause);
       }
       // Operations remains usable from its last known-good local lifecycle projection.
+      if (input.refreshConfiguration) throw cause;
     } finally {
       lifecycleRunning = false;
     }
   };
 
+  const scopedProbe =
+    input.shopId && input.refreshConfiguration
+      ? createOperationsRevisionProbe({
+          read: () => readOperationsRevisions(endpoint, input.shopId!),
+          isVisible: () => !stopped && document.visibilityState === 'visible' && navigator.onLine,
+          refresh: async (scopes) => {
+            if (stopped) return;
+            const shopId = input.shopId!;
+            const jobs: Promise<void>[] = [];
+            if (scopes.includes('configuration') || scopes.includes('staff'))
+              jobs.push(input.refreshConfiguration!());
+            if (scopes.includes('inventory') || scopes.includes('purchasing'))
+              jobs.push(synchronizeInventory());
+            if (scopes.includes('orders'))
+              jobs.push(
+                synchronizeLifecycle().then(() => {
+                  if (!stopped) publishCanonicalChange({ shopId, kind: 'ONLINE_ORDERS' });
+                }),
+              );
+            if (scopes.includes('whatsapp')) publishCanonicalChange({ shopId, kind: 'WHATSAPP' });
+            if (scopes.includes('purchasing'))
+              publishCanonicalChange({ shopId, kind: 'PURCHASING' });
+            const outcomes = await Promise.allSettled(jobs);
+            if (outcomes.some((result) => result.status === 'rejected'))
+              throw new Error('Scoped refresh incomplete.');
+          },
+        })
+      : null;
+  const refreshVisible = () => {
+    if (!stopped) void scopedProbe?.tick(true);
+  };
   browserSyncStatusStore.markRemoteConfigured();
   if (input.shopId !== undefined) {
     void synchronizeRewardClaims();
-    void synchronizeInventory();
-    void synchronizeLifecycle();
-    if (typeof window.setInterval === 'function') {
+    if (scopedProbe) {
+      void scopedProbe.tick();
       convergenceTimer = window.setInterval(() => {
-        void synchronizeRewardClaims();
-        void synchronizeInventory();
-        void synchronizeLifecycle();
-      }, INVENTORY_SYNC_INTERVAL_MS);
+        void scopedProbe.tick();
+      }, 5000);
+      window.addEventListener('focus', refreshVisible);
+      document.addEventListener('visibilitychange', refreshVisible);
+    } else {
+      void synchronizeInventory();
+      void synchronizeLifecycle();
+      if (typeof window.setInterval === 'function') {
+        convergenceTimer = window.setInterval(() => {
+          void synchronizeRewardClaims();
+          void synchronizeInventory();
+          void synchronizeLifecycle();
+        }, INVENTORY_SYNC_INTERVAL_MS);
+      }
     }
   }
+  // Existing reward-authority retry is independent of the revision feed.
+  const rewardTimer = scopedProbe
+    ? window.setInterval(() => void synchronizeRewardClaims(), INVENTORY_SYNC_INTERVAL_MS)
+    : null;
 
   const onOnline = (): void => {
     if (stopped) return;
     browserSyncStatusStore.setOnline(true);
     scheduler.trigger();
     void synchronizeRewardClaims();
-    void synchronizeInventory();
-    void synchronizeLifecycle();
+    if (scopedProbe) refreshVisible();
+    else {
+      void synchronizeInventory();
+      void synchronizeLifecycle();
+    }
   };
   const onOffline = (): void => {
     if (!stopped) browserSyncStatusStore.setOnline(false);
@@ -212,6 +269,12 @@ export function startBrowserAutomaticSync(input: {
       if (stopped) return;
       stopped = true;
       scheduler.stop();
+      if (scopedProbe) {
+        scopedProbe.stop();
+        window.removeEventListener('focus', refreshVisible);
+        document.removeEventListener('visibilitychange', refreshVisible);
+      }
+      if (rewardTimer !== null) window.clearInterval(rewardTimer);
       if (convergenceTimer !== null) {
         window.clearInterval(convergenceTimer);
         convergenceTimer = null;

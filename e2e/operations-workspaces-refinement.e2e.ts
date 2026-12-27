@@ -523,3 +523,111 @@ test('strict long unbroken bilingual values remain fully reachable in Board card
       await shot(page, info, `long-expense-${width}-${theme}`);
     }
 });
+
+test('delayed revision read cannot overwrite online review claim or clear payment input', async ({
+  page,
+}) => {
+  await setup(page);
+  const requestId = '33333333-3333-4333-8333-333333333338';
+  const orderId = '66666666-6666-4666-8666-666666666668';
+  const deviceId = '77777777-7777-4777-8777-777777777778';
+  const pending = {
+    requestId,
+    shopId: SHOP,
+    status: 'PENDING',
+    catalogRevision: 'a'.repeat(64),
+    fulfillmentPreference: 'PICKUP',
+    paymentPreference: 'CASH',
+    customerName: 'Race Fixture Customer',
+    normalizedPhone: '01012345678',
+    deliveryAddress: null,
+    requestedShopId: SHOP,
+    deliveryZoneId: null,
+    deliveryZoneName: null,
+    deliveryFeeMinor: null,
+    deliveryMinimumOrderMinor: null,
+    deliveryFallbackUsed: false,
+    trustedItems: [
+      {
+        productId: '40000000-0000-4000-8000-000000000001',
+        productName: 'Single Smashed Patty',
+        unitPriceMinor: 12000,
+        quantity: 1,
+        modifiers: [],
+        comboBeverage: null,
+        note: null,
+      },
+    ],
+    itemsSubtotalMinor: 12000,
+    orderNote: null,
+    createdAt: new Date().toISOString(),
+    processingOrderId: null,
+    processingStartedAt: null,
+    processingExpiresAt: null,
+    processingDeviceId: null,
+    reservationOriginDeviceId: null,
+  };
+  const processing = {
+    ...pending,
+    status: 'PROCESSING',
+    processingOrderId: orderId,
+    processingStartedAt: new Date().toISOString(),
+    processingExpiresAt: '2099-12-31T00:00:00.000Z',
+    processingDeviceId: deviceId,
+    reservationOriginDeviceId: deviceId,
+  };
+  let claims = 0,
+    reads = 0,
+    releaseDelayed!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    releaseDelayed = resolve;
+  });
+  let delayedStarted = false;
+  await page.route('**/api/online-order-operations*', async (route) => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ action: 'CLAIM', requestId });
+      claims++;
+      return route.fulfill({ json: { schemaVersion: 1, ...processing } });
+    }
+    reads++;
+    if (reads === 2) {
+      delayedStarted = true;
+      await delayed;
+      return route.fulfill({ json: { schemaVersion: 1, requests: [pending] } });
+    }
+    return route.fulfill({ json: { schemaVersion: 1, requests: [claims ? processing : pending] } });
+  });
+  await go(page, 'Orders Board');
+  const inbox = page.getByRole('region', { name: 'Incoming web orders' });
+  await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
+  await inbox.getByRole('button', { name: 'Review inbox' }).click();
+  await page.evaluate(
+    (shopId) =>
+      window.dispatchEvent(
+        new CustomEvent('tux:canonical-projection-changed', {
+          detail: { shopId, kind: 'ONLINE_ORDERS' },
+        }),
+      ),
+    SHOP,
+  );
+  await expect.poll(() => delayedStarted).toBe(true);
+  await inbox.getByRole('button', { name: 'Review', exact: true }).click();
+  await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
+  const fulfillment = inbox.getByLabel('Fulfillment type');
+  await fulfillment.selectOption({ label: 'Take Away' });
+  await inbox.getByLabel('Payment method').selectOption({ label: 'Cash' });
+  await inbox.getByLabel('Cash received').fill('140');
+  const delayedResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/online-order-operations?') && response.status() === 200,
+  );
+  releaseDelayed();
+  await delayedResponse;
+  // Check again after the stale response has been consumed.
+  await expect(inbox.getByLabel('Cash received')).toHaveValue('140');
+  await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
+  await expect(inbox.getByRole('button', { name: 'Accept in POS' })).toBeEnabled();
+  await inbox.getByRole('button', { name: 'Accept in POS' }).click();
+  await expect(inbox.getByText('Canonical order placed locally')).toBeVisible();
+  expect(claims).toBe(1);
+});

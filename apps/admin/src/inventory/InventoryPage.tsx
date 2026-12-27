@@ -9,7 +9,7 @@ import { ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminApiError } from '../lib/adminApi';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { AdjustStockSheet } from './AdjustStockSheet';
 import { formatInventoryCost, formatInventoryMicros, InventoryItemPage } from './InventoryItemPage';
 import { InventoryDefinitionEditor } from './InventoryDefinitionEditor';
@@ -96,6 +96,13 @@ export function InventoryPage() {
   const [definitionItemId, setDefinitionItemId] = useState<string | null>(null);
   const [definitionOpen, setDefinitionOpen] = useState(false);
   const [definitionDirty, setDefinitionDirty] = useState(false);
+  useUnsavedShopDraft(
+    definitionDirty ||
+      definitionOpen ||
+      itemAction !== null ||
+      mode === 'stocktake' ||
+      inventory.manageDefinition.isPending,
+  );
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<InventoryFilter>('all');
   const [sort, setSort] = useState<InventorySort>('name');

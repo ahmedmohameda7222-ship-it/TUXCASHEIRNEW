@@ -588,3 +588,37 @@ test('refinement Home large exact money and names do not split digits', async ({
   expect(lines).toBe(1);
   await captureAdminSequence(page, info, 'home-large-text-dark');
 });
+
+test('foreground revision probe refreshes real Home values before legacy polling, unchanged scopes stay quiet', async ({
+  page,
+}) => {
+  const data = structuredClone(snapshot);
+  const reads = await mockHome(page, 'OWNER', data);
+  let flags = {
+    configuration: '0',
+    orders: '0',
+    inventory: '0',
+    purchasing: '0',
+    finance: '0',
+    staff: '0',
+    customers: '0',
+    whatsapp: '0',
+  };
+  let probes = 0;
+  await page.route(/\/api\/admin\/session\?revisions=1$/, (route) => {
+    probes++;
+    return route.fulfill({ json: { shopId, scopes: flags } });
+  });
+  await page.goto('/');
+  const sales = page.getByRole('region', { name: 'Sales today' });
+  await expect(sales.getByText('EGP 1,550.00')).toBeVisible();
+  await expect.poll(() => probes, { timeout: 7_000 }).toBeGreaterThanOrEqual(2);
+  const previous = reads.length;
+  const before = probes;
+  await expect.poll(() => probes, { timeout: 7_000 }).toBeGreaterThan(before);
+  expect(reads.length).toBe(previous);
+  Object.assign(data, { netSalesMinor: 166600 });
+  flags = { ...flags, orders: '1' };
+  await expect(sales.getByText('EGP 1,666.00')).toBeVisible({ timeout: 7_000 });
+  expect(reads.length).toBe(previous + 1);
+});

@@ -1,4 +1,3 @@
-import { startCatalogRefreshLifecycle } from './catalogRefreshLifecycle';
 import {
   ApplicationCommandCoordinator,
   CoordinatedOperationsSessionService,
@@ -245,7 +244,6 @@ async function browserRuntime(): Promise<BrowserRuntime> {
       );
       let activeSyncShopId: ShopId | null = null;
       let automaticSyncHandle: ReturnType<typeof startBrowserAutomaticSync> | null = null;
-      let stopConfigurationRefresh: (() => void) | null = null;
       let sessionLeaseTimer: number | null = null;
       let sessionLeaseHeartbeat: (() => Promise<void>) | null = null;
       let preferenceRetryStarted = false;
@@ -280,8 +278,6 @@ async function browserRuntime(): Promise<BrowserRuntime> {
       const stopRemoteRuntime = (): void => {
         automaticSyncHandle?.stop();
         automaticSyncHandle = null;
-        stopConfigurationRefresh?.();
-        stopConfigurationRefresh = null;
         if (sessionLeaseTimer !== null) {
           window.clearInterval(sessionLeaseTimer);
           sessionLeaseTimer = null;
@@ -302,28 +298,26 @@ async function browserRuntime(): Promise<BrowserRuntime> {
       };
 
       const refreshShopMenu = async (shopId: ShopId): Promise<void> => {
-        try {
-          const refreshed = await configurationService.sync(shopId);
-          if (
-            (refreshed.status === 'APPLIED' ||
-              (refreshed.status === 'UP_TO_DATE' && refreshed.version !== null)) &&
-            activeSyncShopId === shopId
-          ) {
-            window.dispatchEvent(
-              new CustomEvent('tux:operations-menu-ready', {
-                detail: { shopId, version: refreshed.version },
-              }),
-            );
-          }
-          if (
-            refreshed.status === 'INVALID_REMOTE_CONFIGURATION' ||
-            refreshed.status === 'LOCAL_PERSISTENCE_ERROR'
-          ) {
-            console.warn('[Operations] Menu data refresh failed:', refreshed.status);
-          }
-        } catch {
-          // Login remains valid; the next automatic refresh can recover menu data.
+        const refreshed = await configurationService.sync(shopId);
+        if (
+          (refreshed.status === 'APPLIED' ||
+            (refreshed.status === 'UP_TO_DATE' && refreshed.version !== null)) &&
+          activeSyncShopId === shopId
+        ) {
+          window.dispatchEvent(
+            new CustomEvent('tux:operations-menu-ready', {
+              detail: { shopId, version: refreshed.version },
+            }),
+          );
         }
+        if (
+          refreshed.status === 'INVALID_REMOTE_CONFIGURATION' ||
+          refreshed.status === 'LOCAL_PERSISTENCE_ERROR'
+        ) {
+          console.warn('[Operations] Menu data refresh failed:', refreshed.status);
+        }
+        if (refreshed.status !== 'APPLIED' && refreshed.status !== 'UP_TO_DATE')
+          throw new Error('Configuration refresh unavailable.');
       };
 
       const startRemoteRuntime = (shopId: ShopId): void => {
@@ -331,11 +325,13 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         // outbox, inventory or configuration polls active under Shop B's cookie.
         if (activeSyncShopId !== shopId) {
           stopRemoteRuntime();
+          activeSyncShopId = shopId;
           automaticSyncHandle = startBrowserAutomaticSync({
             database,
             now: runtime.now,
             shopId,
             rewardClaims: rewardAuthority,
+            refreshConfiguration: () => refreshShopMenu(shopId),
           });
           const heartbeat = async (): Promise<void> => {
             try {
@@ -382,10 +378,6 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           window.addEventListener('focus', refreshSessionLease);
           window.addEventListener('online', refreshSessionLease);
           document.addEventListener('visibilitychange', refreshVisibleSessionLease);
-          activeSyncShopId = shopId;
-          stopConfigurationRefresh = startCatalogRefreshLifecycle(window, document, () =>
-            refreshShopMenu(shopId),
-          );
         }
         if (!preferenceRetryStarted) {
           preferencesRetry.start();

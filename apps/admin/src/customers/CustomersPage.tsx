@@ -17,7 +17,7 @@ import { useRecordPanelTabs } from '../components/layout/recordPanelTabs';
 import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { adminFetch } from '../lib/adminApi';
 import { createRetainedCommandIds } from '../lib/retainedCommandIds';
-import { useShopScope } from '../shops/ShopScopeProvider';
+import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { CustomerDirectory } from './CustomerDirectory';
 import { CustomerDetailPage } from './CustomerDetailPage';
 import { CustomerMergeDialog } from './CustomerMergeDialog';
@@ -47,6 +47,7 @@ export function CustomersPage() {
   const [query, setQuery] = useState(''),
     [mergeOpen, setMergeOpen] = useState(false),
     [mergeSearch, setMergeSearch] = useState('');
+  useUnsavedShopDraft(mergeOpen);
   const search = useDebouncedQuery(query),
     mergeQuery = useDebouncedQuery(mergeSearch);
   useEffect(() => {
