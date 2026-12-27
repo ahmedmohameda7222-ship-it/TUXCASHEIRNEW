@@ -1,3 +1,4 @@
+import { expectPendingFixtureEndDay } from './end-day-fixture-ack';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -192,8 +193,12 @@ test('End Day count hides expected, variance rows require reason, and close rema
   await expect(dialog.getByRole('button', { name: 'Close Business Day' })).toBeInViewport();
   await shot(page, info, 'endday-320-confirmation');
   await noOverflow(page);
+  await page.route('**/api/operations-sync', (route) =>
+    route.fulfill({ status: 503, json: { error: 'fixture_offline' } }),
+  );
   await dialog.getByRole('button', { name: 'Close Business Day' }).click();
-  await expect(page.getByText('No active Business Day')).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'End Day saved on this device' })).toBeVisible();
+  await expectPendingFixtureEndDay(page);
 });
 
 test('saved populated inbox expands, collapses and survives retry without losing pending authority', async ({

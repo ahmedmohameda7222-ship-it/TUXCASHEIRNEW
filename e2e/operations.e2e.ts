@@ -1,3 +1,4 @@
+import { installFixtureEndDayReceipts, expectFixtureEndDayReceipts } from './end-day-fixture-ack';
 import { pbkdf2Sync } from 'node:crypto';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
@@ -808,7 +809,9 @@ async function closeBusinessDay(page: Page, testInfo: TestInfo): Promise<void> {
   const count = await reasons.count();
   for (let index = 0; index < count; index += 1)
     await reasons.nth(index).fill('E2E count variance');
+  const acceptedEndDayEvents = await installFixtureEndDayReceipts(page);
   await dialog.getByRole('button', { name: 'Close Business Day' }).click();
+  await expectFixtureEndDayReceipts(acceptedEndDayEvents);
   await expect(page.getByText('No active Business Day')).toBeVisible();
 }
 

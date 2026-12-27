@@ -160,13 +160,23 @@ function stable(value: unknown): string {
     return (
       '{' +
       Object.entries(value)
-        .filter(([_, v]) => v !== undefined)
+        .filter(([, v]) => v !== undefined)
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([k, v]) => JSON.stringify(k) + ':' + stable(v))
         .join(',') +
       '}'
     );
   return JSON.stringify(value) ?? 'null';
+}
+function historicalWorkerSession(session: WorkerSession): WorkerSession {
+  return {
+    id: session.id,
+    shopId: session.shopId,
+    businessDayId: session.businessDayId,
+    workerId: session.workerId,
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+  };
 }
 function sameRecords<T extends { id: string }>(local: readonly T[], remote: readonly T[]): boolean {
   return (
@@ -253,8 +263,8 @@ export async function reconcileCanonicalDayRecovery(input: {
           !sameRecords(parsedLocal.orders, snapshot.orders) ||
           !sameRecords(parsedLocal.expenses, snapshot.expenses) ||
           !sameRecords(
-            parsedLocal.sessions.map(({ deviceId: _, ...session }) => session),
-            snapshot.sessions.map(({ deviceId: _, ...session }) => session),
+            parsedLocal.sessions.map(historicalWorkerSession),
+            snapshot.sessions.map(historicalWorkerSession),
           )
         )
           throw new Error(
@@ -305,8 +315,7 @@ export async function reconcileCanonicalDayRecovery(input: {
       }
       await tx.businessDays.put(remote);
       for (const session of snapshot.sessions) {
-        const { deviceId: _deviceId, ...historical } = session;
-        await tx.workerSessions.put(historical);
+        await tx.workerSessions.put(historicalWorkerSession(session));
       }
       for (const order of snapshot.orders) await tx.orders.insert(order);
       for (const expense of snapshot.expenses) {

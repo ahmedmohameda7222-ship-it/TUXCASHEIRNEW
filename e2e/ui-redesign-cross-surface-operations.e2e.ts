@@ -1,3 +1,4 @@
+import { installFixtureEndDayReceipts, expectFixtureEndDayReceipts } from './end-day-fixture-ack';
 import { expect, test, type Page } from '@playwright/test';
 import type {
   Expense,
@@ -361,7 +362,9 @@ test('phone checkout, split debit, deferred delivery and closing retain exactly 
     path: testInfo.outputPath('reconciliation-summary-375.png'),
     animations: 'disabled',
   });
+  const acceptedEndDayEvents = await installFixtureEndDayReceipts(page);
   await endDay.getByRole('button', { name: 'Close Business Day' }).click();
+  await expectFixtureEndDayReceipts(acceptedEndDayEvents);
   await expect(page.getByText('No active Business Day')).toBeVisible();
   facts = await persisted(page);
   expect(facts.days).toMatchObject([{ status: 'CLOSED' }]);

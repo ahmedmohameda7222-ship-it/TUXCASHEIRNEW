@@ -14,7 +14,6 @@ import {
   type CanonicalBusinessDayRecoveryState,
 } from '@tux/application';
 import {
-  instant,
   parseEntityId,
   parseWorkerMenuLayout,
   parseWorkerUiPreferences,

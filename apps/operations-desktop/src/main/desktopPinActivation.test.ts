@@ -74,7 +74,7 @@ function fixture(
     installShop: vi.fn(async () => {
       calls.push('install');
     }),
-    verifyDayBeforeResume: vi.fn(async (_shopId: ShopId, _offline: boolean) => false),
+    verifyDayBeforeResume: vi.fn(async () => false),
     syncConfiguration: vi.fn(async () => {
       calls.push('config');
       return params.configuration ?? true;
