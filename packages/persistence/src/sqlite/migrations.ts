@@ -581,6 +581,24 @@ WHERE delivered_at IS NULL AND last_error IS NOT NULL;
 ALTER TABLE outbox_events ADD COLUMN recovery_before_rowid INTEGER;
 `,
   },
+  {
+    version: 17,
+    name: 'canonical_inventory_cost_revisions',
+    sql: `
+-- Separate revision/tombstone state from the legacy numeric-only projection.
+CREATE TABLE inventory_cost_revisions (
+  item_id TEXT PRIMARY KEY REFERENCES inventory_items(id),
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  version INTEGER NOT NULL CHECK (version >= 0),
+  weighted_unit_cost_minor REAL CHECK (weighted_unit_cost_minor IS NULL OR weighted_unit_cost_minor >= 0)
+);
+`,
+  },
+  {
+    version: 18,
+    name: 'owner_review_resolution_evidence',
+    sql: `ALTER TABLE outbox_events ADD COLUMN owner_review_resolved_at TEXT;`,
+  },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

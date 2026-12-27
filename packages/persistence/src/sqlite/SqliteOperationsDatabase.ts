@@ -469,6 +469,15 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           );
       },
       async getWeightedUnitCost(itemId) {
+        const canonical = database
+          .prepare(
+            'SELECT weighted_unit_cost_minor FROM inventory_cost_revisions WHERE item_id = ?',
+          )
+          .get(itemId);
+        if (canonical !== undefined)
+          return canonical['weighted_unit_cost_minor'] == null
+            ? undefined
+            : Number(canonical['weighted_unit_cost_minor']);
         const row = database
           .prepare('SELECT weighted_unit_cost_minor FROM inventory_cost_state WHERE item_id = ?')
           .get(itemId) as { weighted_unit_cost_minor?: unknown } | undefined;
@@ -480,16 +489,50 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         if (!Number.isFinite(unitCostMinor) || unitCostMinor < 0) {
           throw new Error('Inventory weighted cost must be a non-negative finite number.');
         }
-        database
+        const result = database
           .prepare(
             `INSERT INTO inventory_cost_state(item_id, shop_id, weighted_unit_cost_minor, updated_at)
              VALUES (?, ?, ?, ?)
              ON CONFLICT(item_id) DO UPDATE SET
                shop_id = excluded.shop_id,
                weighted_unit_cost_minor = excluded.weighted_unit_cost_minor,
-               updated_at = excluded.updated_at`,
+               updated_at = excluded.updated_at
+             WHERE inventory_cost_state.shop_id = excluded.shop_id`,
           )
           .run(itemId, shopId, unitCostMinor, new Date().toISOString());
+        if (result.changes !== 1) throw new Error('Inventory cost item scope mismatch.');
+      },
+      async clearWeightedUnitCost(shopId, itemId) {
+        database
+          .prepare('DELETE FROM inventory_cost_state WHERE shop_id = ? AND item_id = ?')
+          .run(shopId, itemId);
+      },
+      async getWeightedUnitCostRevision(shopId, itemId) {
+        const row = database
+          .prepare(
+            'SELECT version, weighted_unit_cost_minor FROM inventory_cost_revisions WHERE shop_id = ? AND item_id = ?',
+          )
+          .get(shopId, itemId);
+        return row === undefined
+          ? null
+          : {
+              version: Number(row['version']),
+              weightedUnitCostMinor:
+                row['weighted_unit_cost_minor'] == null
+                  ? null
+                  : Number(row['weighted_unit_cost_minor']),
+            };
+      },
+      async putWeightedUnitCostRevision(shopId, itemId, version, weightedUnitCostMinor) {
+        const result = database
+          .prepare(
+            `INSERT INTO inventory_cost_revisions(item_id, shop_id, version, weighted_unit_cost_minor) VALUES (?, ?, ?, ?)
+          ON CONFLICT(item_id) DO UPDATE SET version = excluded.version, weighted_unit_cost_minor = excluded.weighted_unit_cost_minor
+          WHERE inventory_cost_revisions.shop_id = excluded.shop_id AND inventory_cost_revisions.version <= excluded.version`,
+          )
+          .run(itemId, shopId, version, weightedUnitCostMinor);
+        if (result.changes !== 1)
+          throw new Error('Inventory cost revision scope or version mismatch.');
       },
       async getInventorySyncCursor(shopId) {
         const row = database
@@ -620,6 +663,52 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           .map((row) => parseOutboxPayload(row))
           .filter((event): event is OutboxEvent => event !== null);
       },
+      async listOfflineConflictReviews(shopId?: ShopId) {
+        const scope = shopId === undefined ? '' : ' AND shop_id = ?';
+        const params = shopId === undefined ? [] : [shopId];
+        const origins = database
+          .prepare(
+            `SELECT id, shop_id, aggregate_id, aggregate_revision FROM outbox_events WHERE delivered_at IS NULL
+           AND quarantined_at IS NOT NULL AND owner_review_resolved_at IS NULL AND blocked_by_event_id IS NULL
+           AND last_error LIKE 'OWNER_REVIEW:%'${scope} ORDER BY created_at,id LIMIT 10`,
+          )
+          .all(...params) as {
+          id: OutboxEventId;
+          shop_id: ShopId;
+          aggregate_id: string;
+          aggregate_revision: number;
+        }[];
+        return origins.map((origin) => ({
+          conflictId: origin.id,
+          events: database
+            .prepare(
+              `SELECT payload_json, aggregate_revision FROM outbox_events WHERE shop_id=?
+             AND aggregate_type='ORDER' AND aggregate_id=? AND aggregate_revision>=? AND owner_review_resolved_at IS NULL ORDER BY aggregate_revision,rowid`,
+            )
+            .all(origin.shop_id, origin.aggregate_id, origin.aggregate_revision)
+            .map((row) => parseOutboxPayload(row))
+            .filter((event): event is OutboxEvent => event !== null),
+        }));
+      },
+      async hasUnresolvedOwnerReview(shopId: ShopId, orderId: OrderId) {
+        return (
+          database
+            .prepare(
+              `SELECT 1 FROM outbox_events WHERE shop_id=? AND aggregate_type='ORDER' AND aggregate_id=? AND delivered_at IS NULL
+          AND quarantined_at IS NOT NULL AND owner_review_resolved_at IS NULL AND last_error LIKE 'OWNER_REVIEW:%' LIMIT 1`,
+            )
+            .get(shopId, orderId) !== undefined
+        );
+      },
+      async markOwnerReviewResolved(id: OutboxEventId, resolvedAt: Instant) {
+        const result = database
+          .prepare(
+            'UPDATE outbox_events SET owner_review_resolved_at=? WHERE id=? AND delivered_at IS NULL AND quarantined_at IS NOT NULL',
+          )
+          .run(resolvedAt, id);
+        if (result.changes !== 1)
+          throw new Error('Owner review can resolve only an exact quarantined local event.');
+      },
       async getDeliveryStatus(shopId?: ShopId) {
         const whereShop = shopId === undefined ? '' : ' AND shop_id = ?';
         const parameters = shopId === undefined ? [] : [shopId];
@@ -629,7 +718,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                (SELECT COUNT(*) FROM outbox_events WHERE delivered_at IS NULL
                  AND quarantined_at IS NULL${whereShop}) AS pending_count,
                (SELECT COUNT(*) FROM outbox_events WHERE delivered_at IS NULL
-                 AND quarantined_at IS NOT NULL${whereShop}) AS quarantined_count,
+                 AND quarantined_at IS NOT NULL AND owner_review_resolved_at IS NULL${whereShop}) AS quarantined_count,
                (SELECT MIN(next_attempt_at) FROM outbox_events WHERE delivered_at IS NULL
                  AND quarantined_at IS NULL${whereShop}) AS next_attempt_at,
                (SELECT MAX(delivered_at) FROM outbox_events WHERE delivered_at IS NOT NULL
@@ -647,7 +736,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           .prepare(
             `SELECT id, event_type, business_day_id, quarantined_at, last_error
              FROM outbox_events
-             WHERE delivered_at IS NULL
+             WHERE delivered_at IS NULL AND owner_review_resolved_at IS NULL
                AND last_error IS NOT NULL${whereShop}
              ORDER BY created_at DESC
              LIMIT 1`,

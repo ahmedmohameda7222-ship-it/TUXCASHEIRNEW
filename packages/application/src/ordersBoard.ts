@@ -98,6 +98,38 @@ function persistenceError(message: string, cause: unknown): ApplicationError {
   return { code: 'LOCAL_PERSISTENCE_ERROR', message, cause };
 }
 
+function ownerReviewCompensatedConsumptionIds(
+  movements: readonly InventoryMovement[],
+): Set<InventoryMovementId> {
+  const result = new Set<InventoryMovementId>();
+  for (const compensation of movements) {
+    if (
+      compensation.movementType !== 'ADMIN_ADJUSTMENT' ||
+      !compensation.idempotencyKey.startsWith('owner-review-local-compensation:') ||
+      compensation.compensatesMovementId === null
+    )
+      continue;
+    const original = movements.find(
+      (movement) => movement.id === compensation.compensatesMovementId,
+    );
+    if (
+      original?.movementType === 'ORDER_CONSUMPTION' &&
+      compensation.idempotencyKey.endsWith(':' + original.id) &&
+      original.shopId === compensation.shopId &&
+      original.orderId === compensation.orderId &&
+      original.itemId === compensation.itemId &&
+      original.quantityDeltaMicros === -compensation.quantityDeltaMicros &&
+      (original.reservedDeltaMicros ?? 0) === -(compensation.reservedDeltaMicros ?? 0)
+    ) {
+      result.add(original.id);
+    }
+  }
+  return result;
+}
+function reviewKey(order: OrderSnapshot, key: string): string {
+  const generation = orderLifecycle(order).ownerReviewGeneration;
+  return generation === undefined ? key : `${key}:owner-review:${generation}`;
+}
 function transitionError(cause: unknown): ApplicationError {
   if (cause instanceof DomainInvariantError) {
     return { code: 'CONFLICT_ERROR', message: cause.message, cause };
@@ -244,7 +276,10 @@ export class OperationsOrdersBoardService {
           movementType: 'ORDER_CONSUMPTION',
           quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
           reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
-          idempotencyKey: `order-consumption:${order.id}:${orderLifecycle(order).revision + 1}:${itemId}`,
+          idempotencyKey: reviewKey(
+            order,
+            `order-consumption:${order.id}:${orderLifecycle(order).revision + 1}:${itemId}`,
+          ),
           workerId: context.operator.id,
           ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
           orderId: order.id,
@@ -285,12 +320,14 @@ export class OperationsOrdersBoardService {
       }
 
       const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
-      const reversedConsumptionIds = new Set(
+      const reversedConsumptionIds = ownerReviewCompensatedConsumptionIds(existingMovements);
+      for (const reversedId of new Set(
         existingMovements
           .filter((movement) => movement.movementType === 'ORDER_CONSUMPTION_REVERSAL')
           .map((movement) => movement.compensatesMovementId)
           .filter((movementId): movementId is InventoryMovementId => movementId !== null),
-      );
+      ))
+        reversedConsumptionIds.add(reversedId);
       const inventoryMovements: InventoryMovement[] = [];
       for (const movement of existingMovements) {
         if (
@@ -310,7 +347,7 @@ export class OperationsOrdersBoardService {
           movementType: 'ORDER_CONSUMPTION_REVERSAL',
           quantityDeltaMicros: stockQuantityMicros(reversedQuantity),
           reservedDeltaMicros: stockQuantityMicros(restoredReservation),
-          idempotencyKey: `order-consumption-reversal:${order.id}:${movement.id}`,
+          idempotencyKey: reviewKey(order, `order-consumption-reversal:${order.id}:${movement.id}`),
           workerId: context.operator.id,
           ...(movement.unitCostMinor === undefined
             ? {}
@@ -412,7 +449,10 @@ export class OperationsOrdersBoardService {
                 movementType: 'ORDER_CONSUMPTION',
                 quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
                 reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
-                idempotencyKey: `cancel-prepared-consumption:${order.id}:${itemId}`,
+                idempotencyKey: reviewKey(
+                  order,
+                  `cancel-prepared-consumption:${order.id}:${itemId}`,
+                ),
                 workerId: context.operator.id,
                 ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
                 orderId: order.id,
@@ -427,7 +467,7 @@ export class OperationsOrdersBoardService {
                 movementType: 'ORDER_RESERVATION_RELEASE',
                 quantityDeltaMicros: stockQuantityMicros(0),
                 reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
-                idempotencyKey: `order-reservation-release:${order.id}:${itemId}`,
+                idempotencyKey: reviewKey(order, `order-reservation-release:${order.id}:${itemId}`),
                 workerId: context.operator.id,
                 orderId: order.id,
                 createdAt: now,
@@ -438,10 +478,12 @@ export class OperationsOrdersBoardService {
         }
       } else if (!input.foodPrepared) {
         // Compatibility for ACTIVE orders created before reservation-at-placement was introduced.
+        const compensated = ownerReviewCompensatedConsumptionIds(existingMovements);
         for (const movement of existingMovements) {
           if (
             movement.movementType !== 'ORDER_CONSUMPTION' ||
-            (movement.reservedDeltaMicros ?? 0) !== 0
+            (movement.reservedDeltaMicros ?? 0) !== 0 ||
+            compensated.has(movement.id)
           ) {
             continue;
           }
@@ -456,7 +498,7 @@ export class OperationsOrdersBoardService {
             movementType: 'CANCEL_RESTOCK',
             quantityDeltaMicros: stockQuantityMicros(-movement.quantityDeltaMicros),
             reservedDeltaMicros: stockQuantityMicros(0),
-            idempotencyKey: `cancel-restock:${order.id}:${movement.id}`,
+            idempotencyKey: reviewKey(order, `cancel-restock:${order.id}:${movement.id}`),
             workerId: context.operator.id,
             orderId: order.id,
             createdAt: now,
@@ -558,7 +600,10 @@ export class OperationsOrdersBoardService {
             movementType: 'ORDER_CONSUMPTION',
             quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
             reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
-            idempotencyKey: `delivery-failed-consumption:${order.id}:${orderLifecycle(updated).revision}:${itemId}`,
+            idempotencyKey: reviewKey(
+              order,
+              `delivery-failed-consumption:${order.id}:${orderLifecycle(updated).revision}:${itemId}`,
+            ),
             workerId: context.operator.id,
             ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
             orderId: order.id,
@@ -686,6 +731,11 @@ export class OperationsOrdersBoardService {
     if (order === null || order.shopId !== context.shopId || order.businessDayId !== day.id) {
       throw new DomainInvariantError('The order is not part of the current Business Day.');
     }
+    if (await transaction.outbox.hasUnresolvedOwnerReview?.(context.shopId, orderId)) {
+      throw new DomainInvariantError(
+        'This order needs Owner reconciliation before recording another action.',
+      );
+    }
     return order;
   }
 
@@ -772,7 +822,7 @@ export class OperationsOrdersBoardService {
       aggregateId: order.id,
       aggregateRevision: revision,
       eventType,
-      idempotencyKey: `order-operational:${order.id}:${revision}:${eventType}`,
+      idempotencyKey: reviewKey(order, `order-operational:${order.id}:${revision}:${eventType}`),
       payloadVersion: 1,
       payload: operationsSyncPayloadJson(payload),
       createdAt,

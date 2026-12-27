@@ -588,6 +588,8 @@ for (const fixture of [
   'admin_delivery_zones_v2.sql',
   'admin_direct_purchases.sql',
   'admin_finance_unknown_consumption_cost.sql',
+  'admin_inventory_opening_stock.sql',
+  'admin_inventory_stocktake_unknown_cost.sql',
   'admin_inventory_delete.sql',
   'admin_catalog_delete.sql',
   'admin_owner_profiles.sql',

@@ -473,3 +473,38 @@
     margin-inline-end: auto;
   }
 }
+
+/* Late offline sales are a read-only supplement to the original physical close. */
+.tux-finance-adjustment-card {
+  border-bottom: 1px solid var(--tux-border-subtle);
+  border-radius: 0;
+}
+.tux-finance-adjustment-card small,
+.tux-finance-adjustment-note {
+  color: var(--tux-text-secondary);
+  font-size: 0.85rem;
+}
+.tux-finance-adjustment-card small {
+  display: block;
+}
+.tux-finance-late-adjustments {
+  padding-top: 12px;
+  border-top: 1px solid var(--tux-border-subtle);
+}
+.tux-finance-adjustment-note {
+  margin: 0;
+  line-height: 1.5;
+}
+.tux-finance-adjustment-list a > span:first-child {
+  overflow-wrap: anywhere;
+}
+.tux-finance-adjustment-list a > strong {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tux-finance-late-adjustments .tux-finance-cash-detail dd {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

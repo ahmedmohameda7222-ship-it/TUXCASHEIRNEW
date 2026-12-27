@@ -1,4 +1,5 @@
 import { authorizeHomeSnapshot } from './homeSnapshot.js';
+import { handleOfflineConflictResolution, readOfflineConflicts } from './offlineConflictApi.js';
 import { z } from 'zod';
 import { AdminAuthError, loadAdminSession, requireSessionCsrf } from '../adminAuthService.js';
 import { AdminAuthorizationError, requirePermission } from '../authorization.js';
@@ -115,16 +116,30 @@ export async function handleReportsRequest(
       }
       const shopId = uuid.parse(query.get('shopId'));
       requirePermission(principal, 'reports.view', shopId);
+      if (query.get('view') === 'offline-conflicts') {
+        sendJson(response, 200, await readOfflineConflicts(client, principal, shopId));
+        return;
+      }
       if (query.get('view') === 'home') {
-        const result = await client.rpc<Record<string, unknown>>('read_admin_home_v1', {
-          p_actor_employee_id: principal.employeeId,
-          p_shop_id: shopId,
-        });
+        const [result, conflicts] = await Promise.all([
+          client.rpc<Record<string, unknown>>('read_admin_home_v1', {
+            p_actor_employee_id: principal.employeeId,
+            p_shop_id: shopId,
+          }),
+          principal.role === 'OWNER'
+            ? readOfflineConflicts(client, principal, shopId)
+                .then((value) => value.conflicts)
+                .catch(() => null)
+            : Promise.resolve(undefined),
+        ]);
         if (result['ok'] !== true) {
           rpcFailure(response, result);
           return;
         }
-        sendJson(response, 200, authorizeHomeSnapshot(principal, shopId, result));
+        sendJson(response, 200, {
+          ...authorizeHomeSnapshot(principal, shopId, result),
+          ...(conflicts === undefined ? {} : { offlineConflicts: conflicts }),
+        });
         return;
       }
       if (query.get('view') === 'configuration') {
@@ -419,6 +434,11 @@ export async function handleReportsRequest(
     }
     if (!requireSameOrigin(request, response)) return;
     const body = await readJsonObject(request);
+    if (body['view'] === 'resolve-offline-conflict') {
+      requireSessionCsrf(context, firstHeader(request.headers['x-tux-admin-csrf']).trim());
+      await handleOfflineConflictResolution(client, principal, body, response);
+      return;
+    }
     if (body['view'] === 'simple-pdf') {
       requireSessionCsrf(context, firstHeader(request.headers['x-tux-admin-csrf']).trim());
       await handleSimpleReportPdf(client, principal, body, response);

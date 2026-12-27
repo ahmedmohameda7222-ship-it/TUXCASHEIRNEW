@@ -4,6 +4,7 @@ export type StoredOutboxEvent = OutboxEvent & {
   readonly appendOrdinal?: number;
   readonly recoveryRequested?: boolean;
   readonly outstandingAt?: Instant | null;
+  readonly ownerReviewResolvedAt?: Instant;
   readonly quarantinedAt: Instant | null;
   readonly permanentFailureReason: string | null;
   readonly blockedByEventId: OutboxEventId | null;
@@ -22,10 +23,18 @@ function requestResult<Result>(request: IDBRequest<Result>): Promise<Result> {
 
 // Null keys are omitted from IndexedDB indexes. This index projection never
 // changes delivery authority or the immutable event payload.
-export function withOutboxReadIndex<Event extends Pick<OutboxEvent, 'deliveredAt' | 'createdAt'>>(
-  event: Event,
-): Event & { outstandingAt: Instant | null } {
-  return { ...event, outstandingAt: event.deliveredAt === null ? event.createdAt : null };
+export function withOutboxReadIndex<
+  Event extends Pick<OutboxEvent, 'deliveredAt' | 'createdAt'> & {
+    ownerReviewResolvedAt?: Instant;
+  },
+>(event: Event): Event & { outstandingAt: Instant | null } {
+  return {
+    ...event,
+    outstandingAt:
+      event.deliveredAt === null && event.ownerReviewResolvedAt === undefined
+        ? event.createdAt
+        : null,
+  };
 }
 
 export async function appendIndexedDbOutbox(
@@ -48,7 +57,10 @@ export async function appendIndexedDbOutbox(
         ),
     )) as StoredOutboxEvent[];
     const predecessor = predecessors
-      .filter((candidate) => candidate.quarantinedAt != null)
+      .filter(
+        (candidate) =>
+          candidate.quarantinedAt != null && candidate.ownerReviewResolvedAt === undefined,
+      )
       .sort((left, right) => (right.aggregateRevision ?? -1) - (left.aggregateRevision ?? -1))[0];
     if (predecessor !== undefined) {
       blockedByEventId = predecessor.id;

@@ -1,6 +1,7 @@
 import { capturePremiumScreenshot, premiumVisualViewports } from './premiumVisualEvidence';
 import { expect, test, type Page } from '@playwright/test';
 import { contrast, resolvedColor } from './worker-system-color-assertions';
+import type { DailyCloseLateAdjustmentState } from '@tux/admin-contracts';
 
 const fixtureDate = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Africa/Cairo',
@@ -101,6 +102,7 @@ async function mockFinance(
     retryTransfer?: boolean;
     cashVarianceMinor?: number;
     digitalVarianceMinor?: number;
+    lateAdjustmentState?: DailyCloseLateAdjustmentState;
   } = {},
 ) {
   const postedCommands: Array<Record<string, unknown>> = [];
@@ -353,6 +355,15 @@ async function mockFinance(
                   }
                 : null,
             financialFinalized: false,
+            ...(dayStatus === 'CLOSED'
+              ? {
+                  lateOfflineAdjustments: options.lateAdjustmentState ?? {
+                    status: 'available',
+                    totalMinor: 0,
+                    adjustments: [],
+                  },
+                }
+              : {}),
           },
         ],
         variance: { lifetime: variance, selectedRange: variance, today: variance, week: variance },
@@ -760,4 +771,92 @@ test('Home deep link selects exact business date and payment even across month b
   expect(url.searchParams.get('startDate')).toBe('2026-11-30');
   expect(url.searchParams.get('endDate')).toBe('2026-11-30');
   await expect(page.getByRole('link', { name: /Order #42/ })).toBeVisible();
+});
+
+const lateAdjustmentFixture: DailyCloseLateAdjustmentState = {
+  status: 'available',
+  totalMinor: 27000,
+  adjustments: [
+    {
+      conflictId: 'b0000000-0000-4000-8000-000000000001',
+      orderId: 'e0000000-0000-4000-8000-000000000003',
+      orderNo: 44,
+      totalMinor: 27000,
+      recordedAt: new Date(Date.parse(fixtureDate + 'T20:00:00Z') + 86400000).toISOString(),
+      ownerEmployeeId: session.principal.employeeId,
+      ownerDisplayName: 'Ahmed',
+    },
+  ],
+};
+for (const width of [390, 1440]) {
+  test(`Daily Close shows read-only late offline adjustment without double-counting at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    const posts = await mockFinance(page, 'CLOSED', { lateAdjustmentState: lateAdjustmentFixture });
+    await page.goto('/finance/reconciliation');
+    const card = page.locator('.tux-finance-day');
+    await expect(card.getByText('Current net sales', { exact: true })).toBeVisible();
+    await expect(card.getByText('EGP 1,200.00', { exact: true })).toBeVisible();
+    const adjustmentLink = card.getByRole('button', { name: /Late offline adjustments/ });
+    await expect(adjustmentLink).toContainText('EGP 270.00');
+    await expect(adjustmentLink).toContainText('already included');
+    await expect(card.getByText('EGP 1,470.00', { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await adjustmentLink.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    const adjustmentBox = await adjustmentLink.boundingBox();
+    expect(adjustmentBox).not.toBeNull();
+    if (width === 390) {
+      const nav = await page.locator('.admin-mobile-tabs').boundingBox();
+      if (nav) expect(adjustmentBox!.y + adjustmentBox!.height).toBeLessThanOrEqual(nav.y);
+    }
+    await page.screenshot({
+      path: info.outputPath(`late-adjustment-list-${width}.png`),
+      animations: 'disabled',
+    });
+    await adjustmentLink.click();
+    const region = page.getByRole('region', { name: 'Late offline adjustments' });
+    await expect(region).toBeVisible();
+    await expect(region).toContainText('already reflected in current sales totals');
+    await expect(region).toContainText('Recorded by Ahmed');
+    await expect(region).toContainText('Cairo');
+    await expect(region.getByRole('link', { name: /Original order #44/ })).toHaveAttribute(
+      'href',
+      '/orders/e0000000-0000-4000-8000-000000000003',
+    );
+    const facts = page.locator('.tux-finance-cash-detail');
+    await expect(facts.getByText('EGP 730.00', { exact: true }).first()).toBeVisible();
+    await expect(facts.getByText('EGP 725.00', { exact: true }).first()).toBeVisible();
+    await expect(facts.locator('[data-variance="negative"]').first()).toHaveText('EGP -5.00');
+    await expect(page.getByRole('button', { name: 'Close Business Day' })).toHaveCount(0);
+    expect(posts).toHaveLength(0);
+    await region.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: info.outputPath(`late-adjustment-detail-${width}.png`),
+      animations: 'disabled',
+    });
+  });
+}
+
+test('Daily Close unavailable late adjustments remains explicit and recovers on read retry', async ({
+  page,
+}) => {
+  const options: { lateAdjustmentState: DailyCloseLateAdjustmentState } = {
+    lateAdjustmentState: { status: 'unavailable' },
+  };
+  const posts = await mockFinance(page, 'CLOSED', options);
+  await page.goto('/finance/reconciliation');
+  const card = page.locator('.tux-finance-day');
+  const adjustmentLink = card.getByRole('button', { name: /Late offline adjustments/ });
+  await expect(adjustmentLink).toContainText('Unavailable');
+  await expect(adjustmentLink).not.toContainText('EGP 0.00');
+  await adjustmentLink.click();
+  const region = page.getByRole('region', { name: 'Late offline adjustments' });
+  await expect(region).toContainText('This does not mean no adjustments were recorded');
+  options.lateAdjustmentState = { status: 'available', totalMinor: 0, adjustments: [] };
+  await region.getByRole('button', { name: 'Retry adjustment details' }).click();
+  await expect(region).toContainText('No late offline adjustments recorded.');
+  expect(posts).toHaveLength(0);
 });

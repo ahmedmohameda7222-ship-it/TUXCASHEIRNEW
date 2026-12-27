@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { AdminHomeSnapshot } from '@tux/admin-contracts';
+import type { AdminHomeSnapshot, AdminOfflineConflict } from '@tux/admin-contracts';
 
 const shopId = '11111111-1111-4111-8111-111111111111';
 const employeeId = '22222222-2222-4222-8222-222222222222';
@@ -103,6 +103,9 @@ async function mockHome(
     return route.fulfill({
       json: {
         ...data,
+        ...(role === 'OWNER' && data.offlineConflicts === undefined
+          ? { offlineConflicts: [] }
+          : {}),
         shopId: url.searchParams.get('shopId') ?? shopId,
         ...(url.searchParams.get('shopId') === otherShop
           ? { netSalesMinor: 123000, staff: [] }
@@ -315,4 +318,202 @@ test('failed refresh keeps previously confirmed figures and labels them stale', 
   await expect(page.getByText('Could not refresh. Showing last confirmed data.')).toBeVisible();
   await expect(page.getByText('EGP 1,550.00')).toBeVisible();
   await expect(page.getByText(/Update failed · last known/)).toBeVisible();
+});
+
+const offlineConflict: AdminOfflineConflict = {
+  id: 'ace00000-0000-4000-8000-000000000001',
+  kind: 'STOCK_SHORTAGE',
+  status: 'UNRESOLVED',
+  orderId: 'ace00000-0000-4000-8000-000000000002',
+  businessDayId: dayId,
+  businessDayDate: '2026-12-25',
+  displayOrderNo: 42,
+  localRevision: 2,
+  localStatus: 'DONE',
+  canonicalStatus: null,
+  totalMinor: 16500,
+  detectedAt: '2026-12-26T14:00:00Z',
+  dayClosed: true,
+  availableDecisions: ['CONFIRM_LOCAL_SALE_FROM_COUNT'],
+  reason: 'The original sale was not recorded after an offline stock discrepancy.',
+  resolvedAt: null,
+  inventoryRequirements: [
+    {
+      inventoryItemId: 'ace00000-0000-4000-8000-000000000003',
+      itemName: 'Beef',
+      unitLabel: 'kg',
+      requiredMicros: 150000,
+      candidates: [
+        {
+          movementId: 'ace00000-0000-4000-8000-000000000004',
+          createdAt: '2026-12-26T13:00:00Z',
+          remainingMicros: 200000,
+          note: 'Verified physical count',
+        },
+      ],
+    },
+  ],
+};
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1440, height: 960 },
+]) {
+  test(`Owner reviews offline sale and attributes real count on ${viewport.width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const data = { ...snapshot, offlineConflicts: [offlineConflict] };
+    const reads = await mockHome(page, 'OWNER', data);
+    const requests: Record<string, unknown>[] = [];
+    await page.route('**/api/admin/reports', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      const input = route.request().postDataJSON() as Record<string, unknown>;
+      requests.push(input);
+      if (requests.length === 1)
+        return route.fulfill({ status: 409, json: { error: 'count_allocation_conflict' } });
+      data.offlineConflicts = [];
+      return route.fulfill({ json: { ok: true, conflictId: offlineConflict.id } });
+    });
+    await page.goto('/');
+    const row = page.getByRole('button', { name: /Offline conflicts awaiting review/ });
+    await expect(row).toBeVisible();
+    expect(reads).toEqual(['home']);
+    await row.click();
+    const detail = page.getByRole('region', { name: 'Conflict details' });
+    await expect(detail).toBeVisible();
+    await expect(detail).toContainText('Order #42');
+    await expect(detail).toContainText('25 Dec 2026');
+    await expect(detail).toContainText('Closed');
+    await expect(detail).toContainText('Original local outcome');
+    await expect(detail).toContainText('Canonical outcome');
+    await expect(detail).toContainText('EGP 165.00');
+    await page.screenshot({ path: `test-results/offline-conflict-${viewport.width}-top.png` });
+
+    await expect(detail.getByRole('radio', { name: /Confirm canonical record/ })).toHaveCount(0);
+    await detail.getByRole('radio', { name: /Confirm sale using an existing stock count/ }).check();
+    const quantity = detail.getByRole('textbox', { name: /Beef count .* quantity/ });
+    await expect(quantity).toHaveValue('');
+    await expect(detail.getByText('Verified physical count')).toBeVisible();
+    await quantity.fill('0.149');
+    await detail
+      .getByRole('textbox', { name: /Resolution note/ })
+      .fill('Verified tender and exact existing count.');
+    await detail.getByRole('checkbox', { name: /I verified the physical sale/ }).check();
+    await expect(detail.getByRole('button', { name: 'Review and confirm' })).toBeDisabled();
+    await quantity.fill('0.15');
+    await detail.getByRole('checkbox', { name: /I verified the physical sale/ }).check();
+    await expect(detail.getByRole('button', { name: 'Review and confirm' })).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await detail.getByRole('button', { name: 'Review and confirm' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `test-results/offline-conflict-${viewport.width}-actions.png` });
+    await detail.getByRole('button', { name: 'Review and confirm' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm resolution' }).click();
+    await expect(detail.getByRole('alert')).toContainText('already been attributed');
+    await detail.getByRole('checkbox', { name: /I verified the physical sale/ }).check();
+    await detail.getByRole('button', { name: 'Review and confirm' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm resolution' }).click();
+    await expect(page.getByText('Resolution confirmed.')).toBeVisible();
+    await expect(page.getByText('No offline conflicts awaiting review.')).toBeVisible();
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toMatchObject({
+      view: 'resolve-offline-conflict',
+      shopId,
+      conflictId: offlineConflict.id,
+      decision: 'CONFIRM_LOCAL_SALE_FROM_COUNT',
+      expectedLocalRevision: 2,
+      note: 'Verified tender and exact existing count.',
+      countAllocations: [
+        {
+          movementId: offlineConflict.inventoryRequirements[0]!.candidates[0]!.movementId,
+          quantityMicros: 150000,
+        },
+      ],
+    });
+    expect(requests[1]).toEqual(requests[0]);
+    expect(requests[0]).not.toHaveProperty('totalMinor');
+    if (viewport.width === 390) await page.getByRole('link', { name: /Back to home/i }).click();
+    else await page.getByRole('button', { name: /Close offline conflicts/i }).click();
+    await expect(row).toHaveCount(0);
+  });
+}
+test('Awaiting evidence and nonowners see no resolution actions', async ({ page }) => {
+  await mockHome(page, 'OWNER', {
+    ...snapshot,
+    offlineConflicts: [{ ...offlineConflict, status: 'AWAITING_EVIDENCE', availableDecisions: [] }],
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: /Offline conflicts awaiting review/ }).click();
+  await expect(page.getByText(/Waiting for the terminal's original outcome/)).toBeVisible();
+  await expect(page.getByRole('radio')).toHaveCount(0);
+});
+test('Manager does not see owner-only offline conflict even in malformed fixture', async ({
+  page,
+}) => {
+  await mockHome(page, 'MANAGER', { ...snapshot, offlineConflicts: [offlineConflict] });
+  await page.goto('/');
+  await expect(page.getByRole('region', { name: 'Needs attention' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Offline conflicts awaiting review/ })).toHaveCount(
+    0,
+  );
+});
+test('Changed terminal revision requires renewed owner evidence confirmation in dark mobile view', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const data = {
+    ...snapshot,
+    offlineConflicts: [
+      {
+        ...offlineConflict,
+        kind: 'LIFECYCLE_CONFLICT' as const,
+        availableDecisions: ['CONFIRM_CANONICAL' as const],
+        inventoryRequirements: [],
+        canonicalStatus: 'CANCELLED',
+      },
+    ],
+  };
+  await mockHome(page, 'OWNER', data);
+  const requests: Record<string, unknown>[] = [];
+  await page.route('**/api/admin/reports', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    requests.push(route.request().postDataJSON() as Record<string, unknown>);
+    if (requests.length === 1) {
+      data.offlineConflicts = [
+        { ...data.offlineConflicts[0]!, localRevision: 3, localStatus: 'RETURNED' },
+      ];
+      return route.fulfill({ status: 409, json: { error: 'evidence_changed' } });
+    }
+    data.offlineConflicts = [];
+    return route.fulfill({ json: { ok: true, conflictId: offlineConflict.id } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: /Offline conflicts awaiting review/ }).click();
+  const detail = page.getByRole('region', { name: 'Conflict details' });
+  await detail.getByRole('radio', { name: /Confirm canonical record/ }).check();
+  await detail
+    .getByRole('textbox', { name: /Resolution note/ })
+    .fill('Verified actual restaurant outcome.');
+  await detail.getByRole('checkbox', { name: /I verified that the canonical outcome/ }).check();
+  await detail.getByRole('button', { name: 'Review and confirm' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm resolution' }).click();
+  await expect(detail.getByRole('alert')).toContainText('New terminal evidence');
+  await expect(detail.getByText('Returned', { exact: true })).toBeVisible();
+  await expect(
+    detail.getByRole('checkbox', { name: /I verified that the canonical outcome/ }),
+  ).not.toBeChecked();
+  await expect(detail.getByRole('button', { name: 'Review and confirm' })).toBeDisabled();
+  await expect(detail.getByRole('textbox', { name: /Resolution note/ })).toHaveValue(
+    'Verified actual restaurant outcome.',
+  );
+  await page.screenshot({ path: 'test-results/offline-conflict-390-dark.png' });
+  await detail.getByRole('checkbox', { name: /I verified that the canonical outcome/ }).check();
+  await detail.getByRole('button', { name: 'Review and confirm' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm resolution' }).click();
+  await expect(page.getByText('Resolution confirmed.')).toBeVisible();
+  expect(requests[0]).toMatchObject({ expectedLocalRevision: 2, countAllocations: [] });
+  expect(requests[1]).toMatchObject({ expectedLocalRevision: 3, countAllocations: [] });
+  expect(requests[0]?.['commandId']).not.toEqual(requests[1]?.['commandId']);
 });

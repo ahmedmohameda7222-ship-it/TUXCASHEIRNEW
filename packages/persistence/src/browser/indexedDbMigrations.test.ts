@@ -125,9 +125,9 @@ afterEach(async () => {
 describe('IndexedDB migration registry', () => {
   it('declares a contiguous production migration chain', () => {
     expect(indexedDbMigrationVersions()).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
     ]);
-    expect(INDEXED_DB_VERSION).toBe(15);
+    expect(INDEXED_DB_VERSION).toBe(16);
   });
 
   it('retries legacy quarantined order lifecycle events once on v10 while preserving evidence', async () => {

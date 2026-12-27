@@ -1,4 +1,4 @@
-export const INDEXED_DB_VERSION = 15;
+export const INDEXED_DB_VERSION = 16;
 
 export const INDEXED_DB_STORES = [
   'shops',
@@ -15,6 +15,7 @@ export const INDEXED_DB_STORES = [
   'inventoryItems',
   'inventoryMovements',
   'inventoryCostState',
+  'inventoryCostRevisions',
   'inventorySyncCursor',
   'orderLifecycleSyncCursor',
   'reconciliations',
@@ -546,6 +547,13 @@ const MIGRATIONS: readonly IndexedDbMigration[] = [
       // Backfill runs in the first open transaction after all prior migration
       // cursor updates have committed, avoiding races on multi-version upgrades.
       database.createObjectStore('outboxReadIndexMetadata', { keyPath: 'id' });
+    },
+  },
+  {
+    version: 16,
+    name: 'canonical_inventory_cost_revisions',
+    apply(database) {
+      database.createObjectStore('inventoryCostRevisions', { keyPath: 'itemId' });
     },
   },
 ];

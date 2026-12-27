@@ -132,6 +132,25 @@ export type DailyCloseMethod = {
   readonly netMinor: number;
 };
 
+export type DailyCloseLateAdjustment = {
+  readonly conflictId: string;
+  readonly orderId: string;
+  readonly totalMinor: number;
+  readonly recordedAt: string;
+  readonly ownerEmployeeId: string;
+  readonly ownerDisplayName?: string | null;
+  readonly orderNo?: number | null;
+};
+
+export type DailyCloseLateAdjustmentState =
+  | {
+      readonly status: 'available';
+      readonly totalMinor: number;
+      readonly adjustments: readonly DailyCloseLateAdjustment[];
+    }
+  | { readonly status: 'unavailable' }
+  | { readonly status: 'restricted' };
+
 export type DailyCloseDay = {
   readonly businessDayId: string;
   readonly businessDayStatus: BusinessDayFinanceStatus;
@@ -149,6 +168,7 @@ export type DailyCloseDay = {
   readonly cashActualMinor: number | null;
   readonly cashVarianceMinor: number | null;
   readonly financialFinalized: boolean;
+  readonly lateOfflineAdjustments?: DailyCloseLateAdjustmentState;
 };
 
 export type DailyCloseResponse = {

@@ -110,6 +110,78 @@ export function DailyCashFacts({ day }: { day: DailyCloseDay }) {
   );
 }
 
+const adjustmentDate = (value: string) =>
+  new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Africa/Cairo',
+  }).format(new Date(value));
+
+function LateOfflineAdjustments({ day, onRetry }: { day: DailyCloseDay; onRetry(): void }) {
+  if (day.businessDayStatus !== 'CLOSED') return null;
+  const state = day.lateOfflineAdjustments;
+  return (
+    <section
+      className="tux-finance-flow tux-finance-late-adjustments"
+      aria-labelledby="late-offline-adjustments-heading"
+    >
+      <h2 id="late-offline-adjustments-heading">Late offline adjustments</h2>
+      {!state || state.status === 'unavailable' ? (
+        <>
+          <p className="tux-finance-empty-row" role="status">
+            Adjustment details unavailable. This does not mean no adjustments were recorded.
+          </p>
+          <button type="button" className="admin-secondary-button" onClick={onRetry}>
+            Retry adjustment details
+          </button>
+        </>
+      ) : state.status === 'restricted' ? (
+        <p className="tux-finance-empty-row">
+          Adjustment details are available to business owners only.
+        </p>
+      ) : state.adjustments.length === 0 ? (
+        <p className="tux-finance-empty-row">No late offline adjustments recorded.</p>
+      ) : (
+        <>
+          <dl className="tux-finance-cash-detail">
+            <div>
+              <dt>Recognized late payments (all methods)</dt>
+              <dd>{formatEgp(state.totalMinor)}</dd>
+            </div>
+          </dl>
+          <p className="tux-finance-adjustment-note">
+            These payments were recorded after the original close and are already reflected in
+            current sales totals. The recorded expected, counted and variance amounts remain
+            unchanged.
+          </p>
+          <ul className="tux-finance-order-list tux-finance-adjustment-list">
+            {state.adjustments.map((adjustment) => (
+              <li key={adjustment.conflictId}>
+                <Link href={'/orders/' + encodeURIComponent(adjustment.orderId)}>
+                  <span>
+                    <strong>
+                      {adjustment.orderNo != null
+                        ? `Original order #${adjustment.orderNo}`
+                        : 'Original order'}
+                    </strong>
+                    <small>Recorded {adjustmentDate(adjustment.recordedAt)} · Cairo</small>
+                    <small>
+                      Recorded by{' '}
+                      {adjustment.ownerDisplayName || `Owner ${adjustment.ownerEmployeeId}`}
+                    </small>
+                  </span>
+                  <strong>{formatEgp(adjustment.totalMinor)}</strong>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function FinanceReconciliationPage() {
   const { scope, principal } = useShopScope(),
     shopId = scope.kind === 'shop' ? scope.shopId : undefined;
@@ -190,6 +262,10 @@ export function FinanceReconciliationPage() {
     );
   }
   function dayCard(day: DailyCloseDay) {
+    const adjustmentState = day.lateOfflineAdjustments;
+    const showAdjustment =
+      day.businessDayStatus === 'CLOSED' &&
+      (adjustmentState?.status !== 'available' || adjustmentState.adjustments.length > 0);
     return (
       <article key={day.businessDayId} className="tux-finance-day">
         <button className="tux-finance-day-heading" onClick={() => open(day.businessDayId)}>
@@ -204,7 +280,7 @@ export function FinanceReconciliationPage() {
             {day.businessDayStatus === 'OPEN' ? 'Open' : 'Closed'}
           </span>
           <span className="tux-finance-day-total">
-            <small>Net sales</small>
+            <small>{day.businessDayStatus === 'CLOSED' ? 'Current net sales' : 'Net sales'}</small>
             <b>{formatEgp(day.netSalesMinor)}</b>
           </span>
           <ChevronRight size={18} />
@@ -225,6 +301,32 @@ export function FinanceReconciliationPage() {
             </button>
           ))}
         </div>
+        {showAdjustment ? (
+          <button
+            className="tux-finance-method tux-finance-adjustment-card"
+            type="button"
+            onClick={() => open(day.businessDayId)}
+          >
+            <span>
+              <strong>Late offline adjustments</strong>
+              {adjustmentState?.status === 'available' ? (
+                <small>
+                  {adjustmentState.adjustments.length}{' '}
+                  {adjustmentState.adjustments.length === 1 ? 'adjustment' : 'adjustments'} ·
+                  already included
+                </small>
+              ) : null}
+            </span>
+            <b>
+              {adjustmentState?.status === 'available'
+                ? formatEgp(adjustmentState.totalMinor)
+                : adjustmentState?.status === 'restricted'
+                  ? 'Owner only'
+                  : 'Unavailable'}
+            </b>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        ) : null}
         <div className="tux-finance-cash">
           <span>Cash variance</span>
           <strong>
@@ -347,6 +449,9 @@ export function FinanceReconciliationPage() {
             <section className="tux-finance-flow tux-finance-daily-detail">
               <div className="tux-finance-balance">
                 <span>{day ? dateLabel(day.localDate) : 'Business day'}</span>
+                {day?.businessDayStatus === 'CLOSED' ? (
+                  <small>{method ? 'Current payment total' : 'Current net sales'}</small>
+                ) : null}
                 <strong>
                   {method
                     ? formatEgp(method.netMinor)
@@ -361,6 +466,7 @@ export function FinanceReconciliationPage() {
               {day ? (
                 <>
                   <DailyCashFacts day={day} />
+                  <LateOfflineAdjustments day={day} onRetry={() => void query.refetch()} />
                   <div className="tux-finance-filter">
                     <button
                       className="admin-secondary-button"

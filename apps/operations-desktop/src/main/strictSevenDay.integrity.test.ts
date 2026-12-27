@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +26,7 @@ import {
   toOperationsSyncEnvelopeV1,
   stockQuantityMicros,
   type ShopId,
+  type OrderId,
   type WorkerId,
   type MenuCategoryId,
   type ProductId,
@@ -460,10 +461,97 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
       const receipts = new Map<string, string>();
       const attempts: string[] = [];
       const lostEventId = pending.find((event) => event.eventType === 'ORDER_PLACED')!.id;
+      const conflictEvent = pending.filter((event) => event.eventType === 'ORDER_PLACED')[1]!;
+      const conflictEvents = pending.filter(
+        (event) =>
+          event.aggregateId === conflictEvent.aggregateId && event.aggregateType === 'ORDER',
+      );
+      const lifecycleEvent = pending.filter((event) => event.eventType === 'ORDER_MARKED_DONE')[2]!;
+      const lifecycleEvents = pending.filter(
+        (event) =>
+          event.aggregateId === lifecycleEvent.aggregateId &&
+          event.aggregateRevision !== null &&
+          event.aggregateRevision >= lifecycleEvent.aggregateRevision!,
+      );
+      const lifecycleOrderId = parseEntityId<OrderId>(lifecycleEvent.aggregateId);
+      const lifecycleEnvelope = toOperationsSyncEnvelopeV1(lifecycleEvent);
+      if (!('inventoryMovements' in lifecycleEnvelope.payload))
+        throw new Error('Missing local consumed stock evidence.');
+      const rejectedMovement = lifecycleEnvelope.payload.inventoryMovements[0]!;
+      const ownerId = randomUUID();
+      let ownerResolved = false;
+      let reportCalls = 0;
+      const stableJson = (value: unknown): string => {
+        if (value === null || typeof value !== 'object') return JSON.stringify(value);
+        if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+        const object = value as Record<string, unknown>;
+        return (
+          '{' +
+          Object.keys(object)
+            .sort()
+            .map((key) => JSON.stringify(key) + ':' + stableJson(object[key]))
+            .join(',') +
+          '}'
+        );
+      };
+
       const transport = new HttpOutboxTransport({
         endpoint: 'https://sync.example.test/events',
         fetcher: (async (_url, init) => {
           const body = String(init?.body);
+          const request = JSON.parse(body);
+          if (request.action === 'REPORT_OFFLINE_CONFLICT_V1') {
+            reportCalls += 1;
+            const canonicalReview = request.conflictId === lifecycleEvent.id;
+            expect(request.conflictId).toBe(canonicalReview ? lifecycleEvent.id : conflictEvent.id);
+            expect(request.events.map((event: { eventId: string }) => event.eventId)).toEqual(
+              (canonicalReview ? lifecycleEvents : conflictEvents).map((event) => event.id),
+            );
+            const acks = request.events.map((env: { eventId: string }) => {
+              const payloadSha256 = createHash('sha256').update(stableJson(env)).digest('hex');
+              if (ownerResolved && !canonicalReview) receipts.set(env.eventId, JSON.stringify(env));
+              return {
+                eventId: env.eventId,
+                payloadSha256,
+                accepted: ownerResolved && !canonicalReview,
+                canonicalMovementIds: [],
+              };
+            });
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                conflictId: request.conflictId,
+                status: ownerResolved ? 'RESOLVED' : 'UNRESOLVED',
+                decision: ownerResolved
+                  ? canonicalReview
+                    ? 'CONFIRM_CANONICAL'
+                    : 'CONFIRM_LOCAL_SALE_FROM_COUNT'
+                  : null,
+                ownerEmployeeId: ownerResolved ? ownerId : null,
+                resolvedAt: ownerResolved ? now : null,
+                canonicalResolution:
+                  canonicalReview && ownerResolved
+                    ? {
+                        status: 'CANCELLED',
+                        revision: lifecycleEvent.aggregateRevision,
+                        dispatchedAt: null,
+                        doneAt: null,
+                        cancellation: {
+                          at: lifecycleEvent.createdAt,
+                          workerId: null,
+                          workerName: 'Owner',
+                          adminEmployeeId: ownerId,
+                          foodPrepared: false,
+                          stockRestored: true,
+                          reason: 'Verified cancellation',
+                        },
+                        returned: null,
+                      }
+                    : null,
+                events: acks,
+              }),
+            );
+          }
           const plan = buildRemoteMaterializationPlanV1(JSON.parse(body));
           attempts.push(plan.eventId);
           const previous = receipts.get(plan.eventId);
@@ -471,6 +559,24 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
             expect(body).toBe(previous);
             return new Response(JSON.stringify({ status: 'REPLAY' }));
           }
+          if (plan.eventId === conflictEvent.id)
+            return new Response(
+              JSON.stringify({
+                error: 'inventory_reservation_rejected',
+                conflictId: conflictEvent.id,
+              }),
+              { status: 422 },
+            );
+          if (plan.eventId === lifecycleEvent.id)
+            return new Response(
+              JSON.stringify({
+                error: 'stale_operational_revision',
+                canonicalStatus: 'CANCELLED',
+                canonicalOperationalRevision: lifecycleEvent.aggregateRevision,
+                conflictId: lifecycleEvent.id,
+              }),
+              { status: 409 },
+            );
           receipts.set(plan.eventId, body);
           // Receiver committed but sender never saw a response.
           if (plan.eventId === lostEventId) throw new TypeError('connection reset after commit');
@@ -492,13 +598,98 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
       expect((await syncing().syncOnce(500)).attempted).toBe(0);
       now = instant('2026-12-27T06:00:00Z');
       const secondPass = await syncing().syncOnce(500);
-      expect(secondPass).toMatchObject({ failed: 0, quarantined: 0, pendingCount: 0 });
+      expect(secondPass).toMatchObject({
+        failed: 0,
+        quarantined: 2,
+        pendingCount: 0,
+        quarantinedCount: conflictEvents.length + lifecycleEvents.length,
+      });
+      expect(reportCalls).toBe(2);
+      expect(receipts.size).toBe(pending.length - conflictEvents.length - lifecycleEvents.length);
+      // Exact conflict stream survives reopening; owner decision appears on next
+      // report, without retransmitting stale placement or inventing stock.
+      await db.close();
+      db = new SqliteOperationsDatabase(file);
+      await db.initialize();
+      expect(
+        (await db.transaction((tx) => tx.outbox.listOfflineConflictReviews!(shopId)))
+          .find((review) => review.conflictId === conflictEvent.id)
+          ?.events.map((event) => event.id),
+      ).toEqual(conflictEvents.map((event) => event.id));
+      expect(
+        await db.transaction((tx) => tx.outbox.hasUnresolvedOwnerReview!(shopId, lifecycleOrderId)),
+      ).toBe(true);
+      // Canonical cancellation feed releases the reservation; local DONE consumption
+      // already consumed it. Subsequent Owner decision must reverse only the exact
+      // rejected local movement, leaving canonical release and original facts.
+      await db.transaction((tx) =>
+        tx.inventory.upsertCanonicalMovement({
+          ...rejectedMovement,
+          id: parseEntityId<InventoryMovementId>(randomUUID()),
+          movementType: 'ORDER_RESERVATION_RELEASE',
+          quantityDeltaMicros: stockQuantityMicros(0),
+          reservedDeltaMicros: stockQuantityMicros(rejectedMovement.reservedDeltaMicros ?? 0),
+          idempotencyKey: 'fixture-canonical-cancel-release',
+          compensatesMovementId: null,
+        }),
+      );
+      // A corrupted/different local movement with the same quantities must not
+      // be reversed or acknowledged merely because its ID matches.
+      await db.transaction((tx) =>
+        tx.inventory.upsertCanonicalMovement({
+          ...rejectedMovement,
+          movementType: 'ADMIN_ADJUSTMENT',
+        }),
+      );
+      ownerResolved = true;
+      const thirdPass = await syncing().syncOnce(500);
+      expect(thirdPass.quarantinedCount).toBe(lifecycleEvents.length);
+      expect(
+        await db.transaction((tx) => tx.outbox.hasUnresolvedOwnerReview!(shopId, lifecycleOrderId)),
+      ).toBe(true);
+      expect((await db.transaction((tx) => tx.orders.getById(lifecycleOrderId)))?.status).toBe(
+        'DONE',
+      );
+      expect(
+        scalar(
+          file,
+          'SELECT COUNT(*) AS value FROM outbox_events WHERE owner_review_resolved_at IS NOT NULL',
+        ),
+      ).toBe(0);
+      // Restore fixture's exact evidence and retry the same verified Owner decision.
+      await db.transaction((tx) => tx.inventory.upsertCanonicalMovement(rejectedMovement));
+      const fourthPass = await syncing().syncOnce(500);
+      expect(fourthPass).toMatchObject({
+        failed: 0,
+        quarantined: 0,
+        pendingCount: 0,
+        quarantinedCount: 0,
+      });
+      expect(reportCalls).toBe(5);
       expect(attempts.filter((id) => id === lostEventId)).toHaveLength(2);
-      expect(receipts.size).toBe(pending.length);
-      expect(attempts).toHaveLength(pending.length + 1);
+      expect(attempts.filter((id) => id === conflictEvent.id)).toHaveLength(1);
+      expect(receipts.size).toBe(pending.length - lifecycleEvents.length);
       expect(
         scalar(file, 'SELECT COUNT(*) AS value FROM outbox_events WHERE delivered_at IS NOT NULL'),
-      ).toBe(pending.length);
+      ).toBe(pending.length - lifecycleEvents.length);
+      expect(
+        scalar(
+          file,
+          'SELECT COUNT(*) AS value FROM outbox_events WHERE owner_review_resolved_at IS NOT NULL AND delivered_at IS NULL',
+        ),
+      ).toBe(lifecycleEvents.length);
+      const reviewedOrder = await db.transaction((tx) => tx.orders.getById(lifecycleOrderId));
+      expect(reviewedOrder?.status).toBe('CANCELLED');
+      expect(reviewedOrder?.lifecycle?.ownerReviewGeneration).toBe(lifecycleEvent.id);
+      expect(
+        await db.transaction((tx) => tx.outbox.hasUnresolvedOwnerReview!(shopId, lifecycleOrderId)),
+      ).toBe(false);
+      expect(
+        scalar(file, 'SELECT sum(quantity_delta_micros) AS value FROM inventory_movements'),
+      ).toBe(90000000);
+      expect(
+        scalar(file, 'SELECT sum(reserved_delta_micros) AS value FROM inventory_movements'),
+      ).toBe(0);
       expect(scalar(file, 'SELECT SUM(total_minor) AS value FROM orders')).toBe(339500);
     } finally {
       await reader.close();

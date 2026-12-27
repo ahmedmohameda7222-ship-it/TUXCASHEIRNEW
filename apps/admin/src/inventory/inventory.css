@@ -685,3 +685,15 @@
 .admin-inventory-threshold-fields:has(> label:only-of-type) {
   grid-template-columns: 1fr;
 }
+
+/* Optional opening inventory is one section of the existing definition form. */
+.admin-inventory-opening-stock {
+  min-width: 0;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--tux-border-subtle);
+}
+.admin-inventory-opening-stock h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+}

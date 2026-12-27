@@ -19,6 +19,7 @@ import { executeFinanceSnapshotCommand } from './financeSnapshotRoute.js';
 import { executeOwnerWithdrawalCommand } from './financeOwnerWithdrawalRoute.js';
 import { executeCashierReconciliationCommand } from './financeCashierReconciliationRoute.js';
 import { readOperationsPhysicalReconciliation } from './operationsPhysicalReconciliation.js';
+import { readDailyCloseWithLateAdjustments } from './lateOfflineAdjustments.js';
 
 const uuid = z.guid();
 const commandId = uuid;
@@ -317,12 +318,13 @@ export async function handleAdvancedFinance(
       const view = query.get('view');
       requirePermission(principal, 'finance.view', shopId);
       if (view === 'daily-close') {
-        const result = await client.rpc<Record<string, unknown>>('finance_daily_close_v1', {
-          p_actor_employee_id: principal.employeeId,
-          p_shop_id: shopId,
-          p_start_date: query.has('startDate') ? day.parse(query.get('startDate')) : null,
-          p_end_date: query.has('endDate') ? day.parse(query.get('endDate')) : null,
-        });
+        const result = await readDailyCloseWithLateAdjustments(
+          client,
+          principal,
+          shopId,
+          query.has('startDate') ? day.parse(query.get('startDate')) : null,
+          query.has('endDate') ? day.parse(query.get('endDate')) : null,
+        );
         sendCommandResponse(response, result);
         return;
       }

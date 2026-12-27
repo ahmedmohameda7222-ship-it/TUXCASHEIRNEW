@@ -49,6 +49,8 @@ export interface AdminInventoryItem extends InventoryBalance {
   readonly lowStockThresholdMicros: number | null;
   readonly conversions: readonly AdminInventoryUnitConversion[];
   readonly weightedUnitCostMinor: number | null;
+  /** Optional for older servers; only true enables one-time opening entry. */
+  readonly openingStockEligible?: boolean;
   readonly history: readonly AdminInventoryMovement[];
 }
 
@@ -63,6 +65,7 @@ export interface AdminInventoryUnitConversion {
 
 export type InventoryDefinitionAction =
   | 'item.create'
+  | 'item.opening-stock'
   | 'item.update'
   | 'item.delete'
   | 'item.archive'
@@ -168,7 +171,7 @@ export interface AdminStocktakeSnapshotLine {
   readonly inventoryItemId: string;
   readonly snapshotOnHandMicros: number;
   readonly snapshotReservedMicros: number;
-  readonly unitCostMinor: number;
+  readonly unitCostMinor: number | null;
 }
 
 export interface AdminStocktakeSnapshot {

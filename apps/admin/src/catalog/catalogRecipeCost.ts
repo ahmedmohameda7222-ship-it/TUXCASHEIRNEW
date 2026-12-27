@@ -7,8 +7,8 @@ export function estimateRecipeCostMinor(
   try {
     for (const row of rows) {
       const cost = row.weightedUnitCostMinor;
-      // Zero is also the inventory ledger's uninitialized default, so do not imply a known free ingredient.
-      if (typeof cost !== 'number' || !Number.isFinite(cost) || cost <= 0) return null;
+      // An absent value is unknown; an explicitly recorded zero is valid.
+      if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) return null;
       total += (parseQuantityToMicros(row.quantity) / 1_000_000) * cost;
     }
   } catch {

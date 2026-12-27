@@ -287,6 +287,10 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         await requestResult(store('inventoryMovements').put(movement));
       },
       async getWeightedUnitCost(itemId) {
+        const canonical = await recordOrNull<{ weightedUnitCostMinor: number | null }>(
+          store('inventoryCostRevisions').get(itemId),
+        );
+        if (canonical !== null) return canonical.weightedUnitCostMinor ?? undefined;
         const row = await recordOrNull<{ itemId: string; weightedUnitCostMinor: number }>(
           store('inventoryCostState').get(itemId),
         );
@@ -296,13 +300,41 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         if (!Number.isFinite(unitCostMinor) || unitCostMinor < 0) {
           throw new Error('Inventory weighted cost must be a non-negative finite number.');
         }
+        const costs = store('inventoryCostState');
+        const prior = await recordOrNull<{ shopId: string }>(costs.get(itemId));
+        if (prior !== null && prior.shopId !== shopId)
+          throw new Error('Inventory cost item scope mismatch.');
         await requestResult(
-          store('inventoryCostState').put({
+          costs.put({
             itemId,
             shopId,
             weightedUnitCostMinor: unitCostMinor,
           }),
         );
+      },
+      async clearWeightedUnitCost(shopId, itemId) {
+        const costs = store('inventoryCostState');
+        const row = await recordOrNull<{ shopId: string }>(costs.get(itemId));
+        if (row?.shopId === shopId) await requestResult(costs.delete(itemId));
+      },
+      async getWeightedUnitCostRevision(shopId, itemId) {
+        const row = await recordOrNull<{
+          shopId: string;
+          version: number;
+          weightedUnitCostMinor: number | null;
+        }>(store('inventoryCostRevisions').get(itemId));
+        return row?.shopId === shopId
+          ? { version: row.version, weightedUnitCostMinor: row.weightedUnitCostMinor }
+          : null;
+      },
+      async putWeightedUnitCostRevision(shopId, itemId, version, weightedUnitCostMinor) {
+        const revisions = store('inventoryCostRevisions');
+        const prior = await recordOrNull<{ shopId: string; version: number }>(
+          revisions.get(itemId),
+        );
+        if (prior !== null && (prior.shopId !== shopId || prior.version > version))
+          throw new Error('Inventory cost revision scope or version mismatch.');
+        await requestResult(revisions.put({ itemId, shopId, version, weightedUnitCostMinor }));
       },
       async getInventorySyncCursor(shopId) {
         const row = await recordOrNull<{ shopId: string; cursor: string }>(
@@ -433,6 +465,67 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
             return true;
           })
           .slice(0, limit);
+      },
+      async listOfflineConflictReviews(shopId?: ShopId) {
+        const objectStore = store('outboxEvents');
+        const outstanding = await readOutstandingOutbox(objectStore, shopId);
+        const origins = outstanding
+          .filter(
+            (event) =>
+              event.deliveredAt === null &&
+              event.quarantinedAt != null &&
+              event.ownerReviewResolvedAt === undefined &&
+              event.blockedByEventId == null &&
+              event.lastError?.startsWith('OWNER_REVIEW:'),
+          )
+          .slice(0, 10);
+        return Promise.all(
+          origins.map(async (origin) => ({
+            conflictId: origin.id,
+            events: (
+              (await requestResult(
+                objectStore
+                  .index('aggregateStream')
+                  .getAll(
+                    IDBKeyRange.bound(
+                      [origin.shopId, 'ORDER', origin.aggregateId, origin.aggregateRevision ?? 0],
+                      [origin.shopId, 'ORDER', origin.aggregateId, Number.MAX_SAFE_INTEGER],
+                    ),
+                  ),
+              )) as StoredOutboxEvent[]
+            )
+              .filter((event) => event.ownerReviewResolvedAt === undefined)
+              .sort((a, b) => (a.aggregateRevision ?? 0) - (b.aggregateRevision ?? 0)),
+          })),
+        );
+      },
+      async hasUnresolvedOwnerReview(shopId: ShopId, orderId: OrderId) {
+        const events = (await requestResult(
+          store('outboxEvents')
+            .index('aggregateStream')
+            .getAll(
+              IDBKeyRange.bound(
+                [shopId, 'ORDER', orderId, 0],
+                [shopId, 'ORDER', orderId, Number.MAX_SAFE_INTEGER],
+              ),
+            ),
+        )) as StoredOutboxEvent[];
+        return events.some(
+          (event) =>
+            event.deliveredAt === null &&
+            event.quarantinedAt != null &&
+            event.ownerReviewResolvedAt === undefined &&
+            event.lastError?.startsWith('OWNER_REVIEW:'),
+        );
+      },
+      async markOwnerReviewResolved(id: OutboxEventId, resolvedAt: Instant) {
+        const outbox = store('outboxEvents');
+        const event = await recordOrNull<StoredOutboxEvent>(outbox.get(id));
+        if (event === null || event.deliveredAt !== null || event.quarantinedAt == null)
+          throw new Error('Owner review can resolve only an exact quarantined local event.');
+        await requestResult(
+          outbox.put(withOutboxReadIndex({ ...event, ownerReviewResolvedAt: resolvedAt })),
+        );
       },
       async getDeliveryStatus(shopId?: ShopId) {
         const all = await readOutstandingOutbox(store('outboxEvents'), shopId);

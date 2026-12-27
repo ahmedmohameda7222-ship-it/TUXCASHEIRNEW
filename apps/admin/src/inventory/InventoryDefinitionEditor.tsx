@@ -8,18 +8,18 @@ import {
   convertInventoryMicros,
   convertBaseToInventoryMicros,
 } from '@tux/domain';
-import { formatPurchaseMicros, parsePurchaseDecimalMicros } from '../purchasing/purchaseQuantity';
+import { formatPurchaseMicros } from '../purchasing/purchaseQuantity';
+import { OpeningStockFields } from './OpeningStockFields';
+import {
+  emptyOpeningStock,
+  parseOpeningStockDraft,
+  parseOptionalNonnegativeMicros as thresholdMicros,
+} from './openingStock';
 
 type DefinitionInput = Pick<
   AdminInventoryDefinitionCommand,
   'type' | 'entityId' | 'expectedVersion' | 'payload'
 >;
-
-function thresholdMicros(value: string): number | null | undefined {
-  if (!value.trim()) return null;
-  if (/^0(?:\.0{1,6})?$/.test(value.trim())) return 0;
-  return parsePurchaseDecimalMicros(value) ?? undefined;
-}
 
 export function InventoryDefinitionEditor({
   item,
@@ -30,6 +30,7 @@ export function InventoryDefinitionEditor({
   closeLabel = 'Close',
   existingItems = [],
   onDirtyChange,
+  allowOpeningStock = false,
 }: {
   item: AdminInventoryItem | null;
   pending: boolean;
@@ -39,6 +40,7 @@ export function InventoryDefinitionEditor({
   closeLabel?: string;
   existingItems?: readonly Pick<AdminInventoryItem, 'id' | 'name'>[];
   onDirtyChange?(dirty: boolean): void;
+  allowOpeningStock?: boolean;
 }) {
   const [name, setName] = useState(item?.name ?? '');
   const [unitLabel, setUnitLabel] = useState(item?.unitLabel ?? '');
@@ -51,11 +53,19 @@ export function InventoryDefinitionEditor({
       : formatPurchaseMicros(item.lowStockThresholdMicros),
   );
   const [thresholdUnit, setThresholdUnit] = useState(item?.unitLabel ?? '');
+  const [opening, setOpening] = useState(emptyOpeningStock);
   const thresholdOptions = inventoryUnitOptions(unitLabel, item?.conversions);
   const selectedThresholdUnit =
     thresholdOptions.find((option) => option.label === thresholdUnit) ?? thresholdOptions[0];
   const [error, setError] = useState<string | null>(null);
-  const formState = JSON.stringify([name, unitLabel, trackingMode, threshold, thresholdUnit]);
+  const formState = JSON.stringify([
+    name,
+    unitLabel,
+    trackingMode,
+    threshold,
+    thresholdUnit,
+    opening,
+  ]);
   const [savedFormState, setSavedFormState] = useState(formState);
   useEffect(() => {
     onDirtyChange?.(formState !== savedFormState);
@@ -102,6 +112,14 @@ export function InventoryDefinitionEditor({
       setError('An inventory item with this name already exists. Select the existing item.');
       return;
     }
+    const openingResult =
+      item || !allowOpeningStock
+        ? { ok: true as const, payload: null }
+        : parseOpeningStockDraft(opening, unitLabel, undefined, true);
+    if (!openingResult.ok) {
+      setError(openingResult.error);
+      return;
+    }
     setError(null);
     onCommand(
       {
@@ -113,6 +131,7 @@ export function InventoryDefinitionEditor({
           unitLabel: unitLabel.trim(),
           trackingMode,
           lowStockThresholdMicros: micros,
+          ...(openingResult.payload ?? {}),
         },
       },
       (entityId, version) => {
@@ -176,6 +195,13 @@ export function InventoryDefinitionEditor({
               disabled={pending}
               onChange={(event) => {
                 const selected = event.currentTarget.value;
+                if (
+                  (opening.quantity.trim() || opening.cost.trim()) &&
+                  !window.confirm(
+                    'Changing the inventory unit clears the opening quantity and cost. Continue?',
+                  )
+                )
+                  return;
                 setCustomBase(selected === '__custom');
                 const bundle = selected === 'dozen' || selected === 'half dozen' ? selected : null;
                 setCountBundle(bundle);
@@ -184,6 +210,8 @@ export function InventoryDefinitionEditor({
                 setUnitLabel(selected === '__custom' ? '' : bundle ? 'piece' : selected);
                 setThreshold('');
                 setThresholdUnit(selected === '__custom' ? '' : selected);
+                setOpening(emptyOpeningStock(selected === '__custom' ? '' : selected));
+                setError(null);
               }}
             >
               <option value="">Choose unit</option>
@@ -298,6 +326,17 @@ export function InventoryDefinitionEditor({
             Alerts at or below the limit. Zero available means out of stock.
           </small>
         </div>
+        {!item && allowOpeningStock ? (
+          <OpeningStockFields
+            baseUnit={unitLabel}
+            draft={opening}
+            onChange={setOpening}
+            onError={setError}
+            pending={pending}
+            optional
+          />
+        ) : null}
+        {error ? <p role="alert">{error}</p> : null}
         <div className="admin-inventory-item-save">
           <button
             className="admin-primary-button"
@@ -308,7 +347,6 @@ export function InventoryDefinitionEditor({
           </button>
         </div>
       </form>
-      {error ? <p role="alert">{error}</p> : null}
     </section>
   );
 }

@@ -10,7 +10,7 @@ export function appendSqliteOutbox(database: DatabaseSync, event: OutboxEvent): 
       .prepare(
         `SELECT id, permanent_failure_reason FROM outbox_events
          WHERE shop_id = ? AND aggregate_type = ? AND aggregate_id = ?
-           AND quarantined_at IS NOT NULL
+           AND quarantined_at IS NOT NULL AND owner_review_resolved_at IS NULL
            AND aggregate_revision IS NOT NULL AND aggregate_revision < ?
          ORDER BY aggregate_revision DESC, created_at DESC LIMIT 1`,
       )

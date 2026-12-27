@@ -21,3 +21,4 @@ export * from './whatsapp.js';
 export * from './simpleReports';
 
 export * from './home';
+export * from './offlineConflicts';

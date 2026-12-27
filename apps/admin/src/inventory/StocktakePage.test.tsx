@@ -4,6 +4,47 @@ import { describe, expect, it } from 'vitest';
 import { StocktakePage } from './StocktakePage';
 
 describe('StocktakePage', () => {
+  it('shows no estimated currency amount for a counted difference with unknown unit cost', () => {
+    const html = renderToStaticMarkup(
+      <StocktakePage
+        items={[
+          {
+            id: 'unknown',
+            name: 'Unknown',
+            unitLabel: 'kg',
+            trackingMode: 'RECIPE_TRACKED',
+            definitionVersion: 1,
+            lowStockThresholdMicros: null,
+            conversions: [],
+            active: true,
+            onHandMicros: 1000000,
+            reservedMicros: 0,
+            availableMicros: 1000000,
+            weightedUnitCostMinor: null,
+            history: [],
+          },
+        ]}
+        snapshot={{
+          stocktakeId: 'stocktake',
+          lines: [
+            {
+              inventoryItemId: 'unknown',
+              snapshotOnHandMicros: 1000000,
+              snapshotReservedMicros: 0,
+              unitCostMinor: null,
+            },
+          ],
+        }}
+        initialActualByItem={{ unknown: 1500000 }}
+        pending={false}
+        onBack={() => undefined}
+        onSubmit={() => undefined}
+      />,
+    );
+    expect(html).toContain('Estimated value difference');
+    expect(html).not.toContain('0 EGP');
+    expect(html).toContain('0.5 kg');
+  });
   it('does not present the frozen snapshot delta as the final posted adjustment', () => {
     const html = renderToStaticMarkup(
       <StocktakePage

@@ -320,7 +320,9 @@ export function StocktakePage({
           if (!item) return null;
           const variance = actualMicros === null ? null : actualMicros - line.snapshotOnHandMicros;
           const valueVariance =
-            variance === null ? null : (variance / 1_000_000) * line.unitCostMinor;
+            variance === null || line.unitCostMinor == null
+              ? null
+              : (variance / 1_000_000) * line.unitCostMinor;
           return (
             <article className="admin-inventory-stocktake-row" key={line.inventoryItemId}>
               <div className="admin-inventory-stocktake-row__title">
