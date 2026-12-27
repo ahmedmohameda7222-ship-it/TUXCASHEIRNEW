@@ -41,13 +41,27 @@ class AndroidUpdater(context:Context, private val config:ReleaseConfig,
     private var ready:Pair<UpdateManifest,File>?=null
     private fun report(stage:UpdateStage, bytes:Long=0,total:Long=0)=emit(UpdateStatus(stage,bytes,total))
     fun cancel(){ cancelled.set(true) }
+    /** GitHub release assets use temporary HTTPS redirects. Every hop is pinned and there are no auth headers. */
     private fun connect(url:URI):HttpsURLConnection {
-        val conn=policy.checkUrl(url).toURL().openConnection() as HttpsURLConnection
-        conn.instanceFollowRedirects=false
-        conn.connectTimeout=5000; conn.readTimeout=8000
-        conn.useCaches=false
-        try { require(conn.responseCode == 200); return conn }
-        catch(e:Exception){ conn.disconnect(); throw e }
+        var current=policy.checkUrl(url)
+        val seen=mutableSetOf<URI>()
+        repeat(5) {
+            require(seen.add(current)) {"Redirect loop"}
+            val conn=current.toURL().openConnection() as HttpsURLConnection
+            conn.instanceFollowRedirects=false
+            conn.connectTimeout=5000; conn.readTimeout=8000
+            conn.useCaches=false
+            try {
+                check(!cancelled.get())
+                val status=conn.responseCode
+                if(status==200)return conn
+                require(status in setOf(301,302,303,307,308))
+                val next=requireNotNull(conn.getHeaderField("Location"))
+                current=policy.checkUrl(current.resolve(next))
+                conn.disconnect()
+            } catch(e:Exception){conn.disconnect();throw e}
+        }
+        error("Too many redirects")
     }
     private fun ownInfo():PackageInfo = app.packageManager.getPackageInfo(app.packageName, flags())
     private fun version(info:PackageInfo):Long =

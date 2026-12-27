@@ -1,7 +1,10 @@
 package com.tux.admin
 
 import androidx.compose.ui.test.*
-import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import android.graphics.Bitmap
@@ -47,13 +50,13 @@ class NativeAdminUiTest {
     private fun capture(name:String){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val directory=File(context.filesDir,"native-qa").apply{mkdirs()}
-        File(directory,name+".png").outputStream().use{out->compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG,100,out)}
+        File(directory,name+".png").outputStream().use{out->requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()).compress(Bitmap.CompressFormat.PNG,100,out)}
     }
     @Test fun loginAndOpenRealNativeWorkspaces(){
         val client=api()
         compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
         compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
-        compose.onNodeWithText("PIN").performTextInput("1234")
+        compose.onNode(hasSetTextAction()).performTextInput("1234")
         compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
         compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Sales today").assertIsDisplayed()
@@ -74,7 +77,7 @@ class NativeAdminUiTest {
     }
     @Test fun actualNativeHomeDarkMode(){
         val home=Json.parseToJsonElement("""{"netSalesMinor":90000,"activeOrderCount":1,"paidOrderCount":2,"pendingOnlineCount":0,"lowStockCount":0,"outOfStockCount":0,"staff":[],"day":{"status":"OPEN"}}""").jsonObject
-        compose.setContent{TuxTheme(true){HomeContent(home,{_,_->})}}
+        compose.setContent{TuxTheme(true){Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){HomeContent(home,{_,_->})}}}
         compose.onNodeWithText("Sales today").assertIsDisplayed()
         compose.onNodeWithText("EGP 900.00").assertExists();capture("06-home-dark")
     }

@@ -5,6 +5,15 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+fun cairoOrderRange(from:String?,to:String?):Map<String,String>{
+    if(from==null||to==null)return emptyMap()
+    val start=LocalDate.parse(from);val end=LocalDate.parse(to)
+    require(!end.isBefore(start)){"Choose a valid date range"}
+    val zone=ZoneId.of("Africa/Cairo")
+    return mapOf("from" to start.atStartOfDay(zone).toInstant().toString(),
+        "to" to end.plusDays(1).atStartOfDay(zone).toInstant().minusNanos(1000).toString())
+}
+
 enum class Destination(val label: String, val permission: String?, val glyph: String) {
     HOME("Home", null, "⌂"),
     ORDERS("Orders", "orders.view", "▤"),
@@ -25,7 +34,9 @@ class AdminRepository(val api: NativeAdminClient) {
     private fun scope(extra: Map<String, String> = emptyMap()): Map<String, String> =
         mapOf("shopId" to requireNotNull(api.session).shopId) + extra
     private suspend fun call(name: String, extra: Map<String, String> = emptyMap()): JsonObject =
-        api.read("/api/admin/$name", scope(extra))
+        api.read("/api/admin/$name", scope(extra)).also{result->
+            result.string("shopId")?.let{require(it==api.session?.shopId){"Restaurant scope mismatch"}}
+        }
     suspend fun home(): JsonObject = call("reports", mapOf("view" to "home"))
     suspend fun workspace(destination: Destination, query: String = "", cursor: String? = null,
         offset: Long? = null, status: String? = null, tab: String? = null, from:String?=null, to:String?=null): Workspace {
@@ -38,7 +49,7 @@ class AdminRepository(val api: NativeAdminClient) {
         when(destination) {
             Destination.HOME -> { data=home(); rows=emptyList() }
             Destination.ORDERS -> {
-                data=call("orders", mapOf("limit" to "50") + (if(tab=="Online orders")mapOf("view" to "online-requests")else search) + continuation +
+                data=call("orders", mapOf("limit" to "50") + (if(tab=="Online orders")mapOf("view" to "online-requests")else search) + continuation + cairoOrderRange(from,to) +
                     if(status == null) emptyMap() else mapOf("status" to status))
                 rows=data.rows("rows")
             }
@@ -120,7 +131,7 @@ class AdminRepository(val api: NativeAdminClient) {
         require(report.bool("ok")==true&&report.string("area")==area&&report.string("shopId")==api.session?.shopId&&report.string("fromDate")==from&&report.string("toDate")==to){"Report scope mismatch"}
         return report
     }
-    suspend fun orderKpis(): JsonObject = call("orders",mapOf("view" to "kpis"))
+    suspend fun orderKpis(from:String?=null,to:String?=null): JsonObject = call("orders",mapOf("view" to "kpis")+cairoOrderRange(from,to))
     suspend fun detail(destination: Destination,id:String): JsonObject = when(destination) {
         Destination.ORDERS -> call("orders",mapOf("orderId" to id))
         Destination.INVENTORY -> {

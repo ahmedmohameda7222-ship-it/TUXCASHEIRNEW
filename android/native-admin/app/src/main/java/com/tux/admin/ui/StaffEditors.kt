@@ -164,3 +164,19 @@ import java.util.UUID
         }catch(e:Exception){error=readableError(e)}finally{busy=false}
     }}){Text(if(busy)"Saving…" else "Save")}},dismissButton={TextButton(onClick=onClose,enabled=!busy){Text("Cancel")}})
 }
+
+@Composable fun StaffAccessAction(repo:AdminRepository,employee:JsonObject,removeOwner:Boolean,onClose:()->Unit,onSaved:()->Unit){
+    val active=employee.bool("active")==true
+    var error by remember{mutableStateOf<String?>(null)};var busy by remember{mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
+    val verb=if(removeOwner)"Remove owner access" else if(active)"Suspend employee" else "Reactivate employee"
+    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("$verb?")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text(employee.string("displayName")?:"Employee")
+        Text(if(removeOwner)"Past activity is retained. The final owner and your own owner account cannot be removed here." else "This changes Operations access without rewriting past attendance or orders.")
+        error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+    }},confirmButton={TextButton(enabled=!busy,onClick={busy=true;scope.launch{
+        try{repo.api.command("/api/admin/staff",if(removeOwner)"owner.remove" else if(active)"employee.suspend" else "employee.reactivate",buildJsonObject{
+            put("employeeId",requireNotNull(employee.string(if(removeOwner)"employeeId" else "id")));put("expectedVersion",requireNotNull(employee.long("profileVersion")))
+        });onSaved()}catch(e:Exception){error=readableError(e)}finally{busy=false}
+    }}){Text(if(busy)"Saving…" else verb,color=if(active)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)}},dismissButton={TextButton(onClick=onClose,enabled=!busy){Text("Cancel")}})
+}

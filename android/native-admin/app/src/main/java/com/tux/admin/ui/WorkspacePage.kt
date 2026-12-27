@@ -32,6 +32,10 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
     var searchTerm by remember{mutableStateOf("")}
     var stateFilter by rememberSaveable{mutableStateOf<String?>(null)}
     val today=remember{java.time.LocalDate.now(java.time.ZoneId.of("Africa/Cairo"))}
+    var orderPeriod by rememberSaveable{mutableStateOf("Today")}
+    var orderFrom by rememberSaveable{mutableStateOf(today.toString())}
+    var orderTo by rememberSaveable{mutableStateOf(today.toString())}
+    val orderValid=orderPeriod=="All"||runCatching{!java.time.LocalDate.parse(orderTo).isBefore(java.time.LocalDate.parse(orderFrom))}.getOrDefault(false)
     var financePeriod by rememberSaveable{mutableStateOf("Week")}
     var financeFrom by rememberSaveable{mutableStateOf(today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.SUNDAY)).toString())}
     var financeTo by rememberSaveable{mutableStateOf(today.toString())}
@@ -41,12 +45,16 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
     var restaurantEditor by remember{mutableStateOf(false)}
     var financeEditor by remember{mutableStateOf(false)}
     var newStaff by remember{mutableStateOf(false)}
+    var removeOwner by remember{mutableStateOf<JsonObject?>(null)}
     var newPurchase by remember{mutableStateOf(false)}
     var newSupplier by remember{mutableStateOf(false)}
     var supplierEditor by remember{mutableStateOf<JsonObject?>(null)}
     var newInventory by remember{mutableStateOf(false)}
     var catalogEditor by remember{mutableStateOf<JsonObject?>(null)}
     var newCatalog by remember{mutableStateOf(false)}
+    var modifierBundle by remember{mutableStateOf<JsonObject?>(null)}
+    var selectedModifier by remember{mutableStateOf<JsonObject?>(null)}
+    var createModifier by remember{mutableStateOf(false)}
     var editCategory by remember{mutableStateOf(false)}
     var newZone by remember{mutableStateOf(false)}
     var chosenCategory by rememberSaveable{mutableStateOf<String?>(null)}
@@ -56,13 +64,22 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
     val scope=rememberCoroutineScope()
     val hasSearch=destination in listOf(Destination.ORDERS,Destination.CATALOG,Destination.INVENTORY,Destination.CUSTOMERS,Destination.STAFF,Destination.PURCHASING,Destination.DELIVERY)
     LaunchedEffect(query){delay(280);searchTerm=query}
-    LaunchedEffect(destination,tab,searchTerm,stateFilter,reload,financeFrom,financeTo) {
+    val fromArg=if(destination==Destination.ORDERS){if(orderPeriod=="All")null else orderFrom}else financeFrom
+    val toArg=if(destination==Destination.ORDERS){if(orderPeriod=="All")null else orderTo}else financeTo
+    LaunchedEffect(destination,tab,searchTerm,stateFilter,reload,fromArg,toArg) {
+        if(destination==Destination.ORDERS&&!orderValid)return@LaunchedEffect
         if(destination==Destination.FINANCE&&tab in listOf("Daily Close","Expenses")&&!financeRangeValid)return@LaunchedEffect
         loading=true;error=null
         try {
-            data=repo.workspace(destination,searchTerm,status=stateFilter,tab=tab,from=financeFrom,to=financeTo)
-            if(destination==Destination.ORDERS) kpis=runCatching{repo.orderKpis()}.getOrNull()
+            data=repo.workspace(destination,searchTerm,status=stateFilter,tab=tab,from=fromArg,to=toArg)
+            if(destination==Destination.ORDERS) kpis=runCatching{repo.orderKpis(fromArg,toArg)}.getOrNull()
         }catch(e:Exception){error=readableError(e)}finally{loading=false}
+    }
+    LaunchedEffect(chosenCategory,data?.summary?.long("currentPublishVersion")){
+        if(destination==Destination.CATALOG&&chosenCategory=="__extras"){
+            modifierBundle=null
+            try{modifierBundle=repo.catalogAdvanced(requireNotNull(data?.summary?.long("currentPublishVersion")))}catch(e:Exception){error=readableError(e)}
+        }
     }
     val tabs=when(destination){
         Destination.ORDERS->listOf("Order history","Online orders")
@@ -73,18 +90,19 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         else->emptyList()
     }
     val rows=data?.let{w->
-        if(destination==Destination.CATALOG && chosenCategory!=null)
+        if(destination==Destination.CATALOG && chosenCategory=="__extras")modifierBundle?.obj("snapshot")?.rows("modifiers").orEmpty()
+        else if(destination==Destination.CATALOG && chosenCategory!=null)
             w.summary.rows("products").filter{it.string("categoryId")==chosenCategory}
         else w.rows
     }.orEmpty().filter{
-        destination in setOf(Destination.ORDERS,Destination.CUSTOMERS) || searchTerm.isBlank() ||
-            listOf(it.string("name"),it.string("displayName"),it.string("supplierName"),it.string("normalizedPhone"),it.string("id")).filterNotNull().any{s->s.contains(searchTerm,true)}
+        (destination==Destination.ORDERS&&tab!="Online orders"||destination==Destination.CUSTOMERS) || searchTerm.isBlank() ||
+            listOf(it.string("name"),it.string("displayName"),it.string("supplierName"),it.string("customerName"),it.string("normalizedPhone"),it.string("id")).filterNotNull().any{s->s.contains(searchTerm,true)}
     }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         item {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text(if(destination==Destination.CATALOG&&chosenCategory!=null)
-                    data?.summary?.rows("categories")?.find{it.string("id")==chosenCategory}?.string("name")?:destination.label else destination.label,
+                    if(chosenCategory=="__extras")"Extras" else data?.summary?.rows("categories")?.find{it.string("id")==chosenCategory}?.string("name")?:destination.label else destination.label,
                     style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
                 IconButton(onClick={reload++}){Icon(Icons.Default.Refresh,"Refresh")}
                 if(destination==Destination.DELIVERY&&session.permits("delivery.manage"))
@@ -93,16 +111,17 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                 if(destination==Destination.STAFF&&session.permits("staff.manage")&&(tab!="Owners"||session.isOwner))Button(onClick={newStaff=true}){Text(if(tab=="Owners")"Add owner" else "Add employee")}
                 if(destination==Destination.PURCHASING&&session.permits("purchasing.manage")&&data!=null)Button(onClick={if(tab=="Contacts")newSupplier=true else newPurchase=true}){Text(if(tab=="Contacts")"Add contact" else "Record purchase")}
                 if(destination==Destination.INVENTORY&&session.permits("purchasing.manage"))Button(onClick={newInventory=true}){Text("Add item")}
-                if(destination==Destination.CATALOG&&session.permits("catalog.edit")&&session.permits("catalog.publish")&&data!=null)Button(onClick={editCategory=false;newCatalog=true}){Text(if(chosenCategory==null)"Add category" else "Add product")}
+                if(destination==Destination.CATALOG&&session.permits("catalog.edit")&&session.permits("catalog.publish")&&data!=null)Button(onClick={if(chosenCategory=="__extras")createModifier=true else{editCategory=false;newCatalog=true}},enabled=chosenCategory!="__extras"||modifierBundle!=null){Text(if(chosenCategory==null)"Add category" else if(chosenCategory=="__extras")"Add extra" else "Add product")}
             }
         }
         if(destination==Destination.CATALOG&&chosenCategory!=null)item{
             Row(horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()){
                 TextButton(onClick={chosenCategory=null}){Text("‹ Categories")}
-                if(session.permits("catalog.edit")&&session.permits("catalog.publish"))
+                if(chosenCategory!="__extras"&&session.permits("catalog.edit")&&session.permits("catalog.publish"))
                     TextButton(onClick={editCategory=true;catalogEditor=data?.summary?.rows("categories")?.find{it.string("id")==chosenCategory}}){Text("Edit category")}
             }
         }
+        if(destination==Destination.CATALOG&&chosenCategory==null)item{ListRow("Extras",onClick={chosenCategory="__extras"})}
         if(tabs.isNotEmpty())item {
             androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 items(tabs){label->FilterChip(selected=(tab?:tabs[0])==label,onClick={onTab(label)},label={Text(label)})}
@@ -145,11 +164,26 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
             TuxCard{Text("Top customer",style=MaterialTheme.typography.titleMedium);ListRow(top.string("displayName")?:top.string("normalizedPhone")?:"Customer",amount=money(top.long("lifetimeSpendMinor")),onClick={top.string("id")?.let(onDetail)})}
         }
         if(destination==Destination.ORDERS)item{
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+              androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(listOf("Today","Yesterday","Week","Month","All","Custom")){p->
+                FilterChip(selected=orderPeriod==p,onClick={
+                    orderPeriod=p
+                    if(p !in listOf("All","Custom")){
+                        orderTo=(if(p=="Yesterday")today.minusDays(1)else today).toString()
+                        orderFrom=when(p){"Yesterday"->today.minusDays(1);"Week"->today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.SUNDAY));"Month"->today.withDayOfMonth(1);else->today}.toString()
+                    }
+                },label={Text(p)})
+              }}
+              if(orderPeriod=="Custom"){Input(orderFrom,"From (YYYY-MM-DD)",{orderFrom=it.take(10)},true);Input(orderTo,"To (YYYY-MM-DD)",{orderTo=it.take(10)},true)}
+              if(!orderValid)Text("Choose a valid date range.",color=MaterialTheme.colorScheme.error)
+            }
+        }
+        if(destination==Destination.ORDERS)item{
             kpis?.let{
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         MetricTile("Total orders",it.long("orderCount")?.toString()?:"—",Modifier.weight(1f)){stateFilter=null}
-                        MetricTile("Active orders",it.long("activeOrderCount")?.toString()?:"—",Modifier.weight(1f)){if(tab=="Online orders")onTab("Order history");stateFilter="ACTIVE"}
+                        MetricTile("Active orders",it.long("activeOrderCount")?.toString()?:"—",Modifier.weight(1f)){if(tab=="Online orders")onTab("Order history");stateFilter="ACTIVE";orderPeriod="All"}
                     }
                     MetricTile("Net revenue",money(it.long("netSalesMinor")))
                 }
@@ -185,9 +219,8 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                             Destination.CATALOG->if(chosenCategory==null)
                                 ListRow(row.string("name")?:"Category",
                                     "${data!!.summary.rows("products").count{it.string("categoryId")==row.string("id")}} products",onClick={chosenCategory=row.string("id")})
-                                else ListRow(row.string("name")?:"Product",row.string("description"),money(row.long("priceMinor")),
-                                    if(row.bool("soldOut")==true)"Sold out" else if(row.bool("active")==true)"Available" else "Inactive",
-                                    row.bool("active")==true&&row.bool("soldOut")!=true,onClick=if(session.permits("catalog.edit")&&session.permits("catalog.publish")){{editCategory=false;catalogEditor=row}}else null)
+                                else if(chosenCategory=="__extras")ListRow(row.string("name")?:"Extra",amount=money(row.long("priceMinor")),status=if(row.bool("active")==true)"Available" else "Inactive",onClick=if(session.permits("catalog.edit")&&session.permits("catalog.publish")&&session.permits("catalog.pricing")){{selectedModifier=row}}else null)
+                                else ProductRow(repo,row,if(session.permits("catalog.edit")&&session.permits("catalog.publish")){{editCategory=false;catalogEditor=row}}else null)
                             Destination.ORDERS->if(tab=="Online orders")ListRow(row.string("customerName")?:"Online order",row.string("createdAt"),money(row.long("itemsSubtotalMinor")),humanize(row.string("status")),onClick=row.string("acceptedOrderId")?.let{oid->{onDetail(oid)}})else ListRow(row.string("displayOrderLabel")?:("#"+(row.long("displayOrderNo")?:"—")),
                                 listOfNotNull(row.string("customerName"),row.string("orderTypeLabel"),row.string("operatorName")).joinToString(" · "),
                                 money(row.long("totalMinor")),humanize(row.string("status")),row.string("status")=="DONE",onClick={row.string("id")?.let(onDetail)})
@@ -200,8 +233,12 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                                     row.string("status")?.let(::humanize),onClick={row.string("id")?.let(onDetail)})
                             Destination.CUSTOMERS->ListRow(row.string("displayName")?:row.string("normalizedPhone")?:"Customer",row.string("normalizedPhone"),
                                 money(row.long("lifetimeSpendMinor")),"${row.long("orderCount")?:0} orders",onClick={row.string("id")?.let(onDetail)})
-                            Destination.STAFF->ListRow(row.string("displayName")?:row.string("name")?:"Employee",row.string("role")?.let(::humanize),
-                                status=if(row.bool("active")==false)"Inactive" else null,onClick=if(tab=="Owners")null else {{row.string("id")?.let(onDetail)}})
+                            Destination.STAFF->if(tab=="Owners")TuxCard{
+                                Text(row.string("displayName")?:"Owner",style=MaterialTheme.typography.titleMedium)
+                                StatusPill(if(row.bool("active")==true&&row.bool("loginConfigured")==true)"Active" else "Inactive",row.bool("active")==true&&row.bool("loginConfigured")==true)
+                                if(session.isOwner&&row.bool("active")==true&&row.string("employeeId")!=session.employeeId&&rows.any{it.string("employeeId")!=row.string("employeeId")&&it.bool("active")==true&&it.bool("loginConfigured")==true})
+                                    TextButton(onClick={removeOwner=row}){Text("Remove access",color=MaterialTheme.colorScheme.error)}
+                            }else ListRow(row.string("displayName")?:row.string("name")?:"Employee",row.string("role")?.let(::humanize),status=if(row.bool("active")==false)"Inactive" else if(row.bool("pinConfigured")==false)"PIN required" else null,onClick={row.string("id")?.let(onDetail)})
                             Destination.FINANCE->if(tab=="Daily Close")DayCloseCard(row,onDetail) else if(tab=="Distributions")TuxCard{
                                 Text(row.string("date")?:"Distribution",style=MaterialTheme.typography.titleMedium)
                                 Text(money(row.long("totalMinor")),fontWeight=FontWeight.Bold)
@@ -216,7 +253,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                     }
                     if(data!!.nextCursor!=null||data!!.nextOffset!=null)item{
                         OutlinedButton(enabled=!moreBusy,onClick={moreBusy=true;scope.launch{
-                            try{val prev=data!!;val next=repo.workspace(destination,searchTerm,prev.nextCursor,prev.nextOffset,stateFilter,tab,financeFrom,financeTo);data=next.copy(rows=(prev.rows+next.rows).distinctBy{it.string("id")?:it.toString()})}
+                            try{val prev=data!!;val next=repo.workspace(destination,searchTerm,prev.nextCursor,prev.nextOffset,stateFilter,tab,fromArg,toArg);data=next.copy(rows=(prev.rows+next.rows).distinctBy{it.string("id")?:it.toString()})}
                             catch(e:Exception){error=readableError(e)}finally{moreBusy=false}
                         }}){Text(if(moreBusy)"Loading…" else "Load more")}
                     }
@@ -227,10 +264,12 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
     }
     if(restaurantEditor)RestaurantEditor(repo,{restaurantEditor=false},{restaurantEditor=false;reload++})
     if(financeEditor)FinanceEditor(repo,tab?:"Overview",{financeEditor=false},{financeEditor=false;reload++})
+    removeOwner?.let{owner->StaffAccessAction(repo,owner,true,{removeOwner=null},{removeOwner=null;reload++})}
     if(newStaff)StaffEditor(repo,null,tab=="Owners",{newStaff=false},{newStaff=false;reload++})
     if(newPurchase&&data!=null)PurchaseEditor(repo,data!!.summary,{newPurchase=false},{newPurchase=false;reload++})
     if(newSupplier||supplierEditor!=null)SupplierEditor(repo,supplierEditor,{newSupplier=false;supplierEditor=null},{newSupplier=false;supplierEditor=null;reload++})
     if(newInventory)InventoryEditor(repo,null,{newInventory=false},{newInventory=false;reload++})
+    if((createModifier||selectedModifier!=null)&&modifierBundle!=null)ModifierEditor(repo,requireNotNull(modifierBundle!!.long("currentPublishVersion")),selectedModifier,{createModifier=false;selectedModifier=null},{createModifier=false;selectedModifier=null;reload++})
     if((newCatalog||catalogEditor!=null)&&data!=null)CatalogEditor(repo,data!!.summary,catalogEditor,if(editCategory)null else chosenCategory,
         {newCatalog=false;catalogEditor=null;editCategory=false},{newCatalog=false;catalogEditor=null;editCategory=false;reload++})
     if(newZone||zoneEditor!=null) ZoneDialog(repo,zoneEditor,onClose={newZone=false;zoneEditor=null},onSaved={newZone=false;zoneEditor=null;reload++})
@@ -293,6 +332,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
 }
 
 @Composable fun DetailPage(repo:AdminRepository,destination:Destination,id:String,onBack:()->Unit,onOrder:(String)->Unit={}) {
+    var openingStock by remember{mutableStateOf(false)};var staffAccess by remember{mutableStateOf(false)}
     var purchaseAction by remember{mutableStateOf<String?>(null)}
     var staffEditor by remember{mutableStateOf(false)};var resumeStaff by remember{mutableStateOf(false)};var resetPin by remember{mutableStateOf(false)}
     var inventoryEditor by remember{mutableStateOf(false)};var adjustment by remember{mutableStateOf(false)}
@@ -330,6 +370,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
                         Text("Available  "+quantity(item.long("availableMicros"))+" "+(item.string("unitLabel")?:""),style=MaterialTheme.typography.titleLarge)
                         Text("Low stock threshold  "+quantity(item.long("lowStockThresholdMicros")))
                         if(repo.api.session?.permits("purchasing.manage")==true)OutlinedButton(onClick={inventoryEditor=true}){Text("Edit item")}
+                        if(repo.api.session?.isOwner==true&&item.bool("openingStockEligible")==true)OutlinedButton(onClick={openingStock=true}){Text("Record opening stock")}
                         if(repo.api.session?.permits("inventory.adjust")==true)OutlinedButton(onClick={adjustment=true}){Text("Adjust stock")}
                     }
                     Text("Purchase history",style=MaterialTheme.typography.titleLarge)
@@ -358,6 +399,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
                         if(repo.api.session?.permits("staff.manage")==true&&employee.string("role")!="OWNER"){
                             OutlinedButton(onClick={staffEditor=true}){Text("Edit employee")}
                             OutlinedButton(onClick={resetPin=true}){Text("Reset employee PIN")}
+                            OutlinedButton(onClick={staffAccess=true}){Text(if(employee.bool("active")==true)"Suspend employee" else "Reactivate employee")}
                             if(employee.bool("pinConfigured")!=true||employee.rows("operationsIdentities").any{it.string("kind")=="SETUP_REQUIRED"})
                                 OutlinedButton(onClick={resumeStaff=true}){Text("Finish setup")}
                         }
@@ -381,11 +423,13 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
         if(purchase!=null&&purchaseAction!=null)PurchaseAction(repo,purchase,purchaseAction!!,{purchaseAction=null},{purchaseAction=null;attempt++})
     }
     data?.obj("employee")?.let{employee->
+        if(staffAccess)StaffAccessAction(repo,employee,false,{staffAccess=false},{staffAccess=false;attempt++})
         if(staffEditor)StaffEditor(repo,employee,false,{staffEditor=false},{staffEditor=false;attempt++})
         if(resumeStaff)StaffEditor(repo,employee,false,{resumeStaff=false},{resumeStaff=false;attempt++},resumeSetup=true)
         if(resetPin)EmployeePinEditor(repo,employee,{resetPin=false},{resetPin=false;attempt++})
     }
     data?.obj("item")?.let{item->
+        if(openingStock)OpeningStockEditor(repo,item,{openingStock=false},{openingStock=false;attempt++})
         if(inventoryEditor)InventoryEditor(repo,item,{inventoryEditor=false},{inventoryEditor=false;attempt++})
         if(adjustment)StockAdjustment(repo,item,{adjustment=false},{adjustment=false;attempt++})
     }

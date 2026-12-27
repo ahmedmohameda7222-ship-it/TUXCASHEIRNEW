@@ -32,24 +32,38 @@ import java.math.BigDecimal
     val owner=requireNotNull(repo.api.session).isOwner
     var name by remember{mutableStateOf(item?.string("name")?:"")}
     var unit by remember{mutableStateOf(item?.string("unitLabel")?:"")}
+    var selectedUnit by remember{mutableStateOf(item?.string("unitLabel")?:"")}
+    var customUnit by remember{mutableStateOf(false)}
+    var enteredUnit by remember{mutableStateOf(item?.string("unitLabel")?:"")}
     var threshold by remember{mutableStateOf(item?.long("lowStockThresholdMicros")?.let(::quantity)?:"")}
     var bulk by remember{mutableStateOf(item?.string("trackingMode")=="BULK_MANUAL")}
     var opening by remember{mutableStateOf("")};var cost by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)}
     var deletion by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
-    val thresholdMicros=microsFromText(threshold);val openingMicros=microsFromText(opening);val openingCost=minorFromText(cost)
+    val multiplier=inventoryUnitFactor(unit,enteredUnit.ifBlank{unit})
+    val thresholdMicros=microsFromText(threshold)?.let{value->multiplier?.let{convertToBaseMicros(value,it)}}
+    val openingMicros=microsFromText(opening)?.let{value->multiplier?.let{convertToBaseMicros(value,it)}}
+    val openingCost=minorFromText(cost)
     val valid=name.isNotBlank()&&unit.isNotBlank()&&(threshold.isBlank()||thresholdMicros!=null)&&
         (opening.isBlank()||openingMicros!=null)&&(cost.isBlank()||(openingMicros?:0)>0&&openingCost!=null)
     AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text(if(item==null)"Add inventory item" else "Edit item")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Input(name,"Item name",{name=it.take(160)},!busy)
-        Input(unit,"Unit (kg, g, L, ml, piece…)",{unit=it.take(80)},!busy&&item==null)
-        Input(threshold,"Low-stock limit", {threshold=it},!busy,true)
+        if(item==null){
+            SelectChoice("Inventory unit",restaurantBaseUnits.map{u->u to when(u){"dozen"->"dozen (12 pieces)";"half dozen"->"half dozen (6 pieces)";else->u}}+("__custom" to "Custom unit"),selectedUnit,{selection->
+                selectedUnit=selection;customUnit=selection=="__custom";unit=if(selection in listOf("dozen","half dozen"))"piece" else if(customUnit)"" else selection
+                enteredUnit=if(customUnit)"" else selection;threshold="";opening="";cost=""
+            },!busy)
+            if(customUnit)Input(unit,"Custom unit name",{unit=it.take(80);enteredUnit=unit},!busy)
+        }else Text("Inventory unit: $unit")
+        val options=inventoryUnitChoices(unit)
+        if(options.size>1)SelectChoice("Quantity unit",options.map{it.label to it.label},enteredUnit,{selection->enteredUnit=selection;threshold="";opening="";cost=""},!busy)
+        Input(threshold,"Low-stock limit ("+enteredUnit.ifBlank{unit}+")", {threshold=it},!busy,true)
         LabelSwitch("Bulk / manually tracked",bulk,!busy){bulk=it}
         if(item==null&&owner){
             Text("Opening stock",style=MaterialTheme.typography.titleMedium)
-            Input(opening,"Existing quantity (optional)",{opening=it},!busy,true)
-            Input(cost,"Unit cost (optional)",{cost=it},!busy,true)
+            Input(opening,"Existing quantity ("+enteredUnit.ifBlank{unit}+")",{opening=it},!busy,true)
+            Input(cost,"Cost per "+unit+" (optional)",{cost=it},!busy,true)
             Text("Leave the cost blank if it is unknown.",style=MaterialTheme.typography.bodySmall)
         }
         if(item!=null&&owner)TextButton(onClick={deletion=true},enabled=!busy){Text("Delete item",color=MaterialTheme.colorScheme.error)}
@@ -184,4 +198,43 @@ import java.math.BigDecimal
     if(deletion&&entity!=null)AlertDialog(onDismissRequest={if(!busy)deletion=false},title={Text("Delete "+(if(isProduct)"product" else "category")+"?")},text={Text("This change publishes to Menu and Operations. Existing historical orders are retained.")},
         confirmButton={TextButton(enabled=!busy,onClick={busy=true;scope.launch{try{repo.deleteCatalogEntity(workspace,requireNotNull(entity.string("id")),isProduct);onSaved()}catch(e:Exception){error=readableError(e);deletion=false}finally{busy=false}}}){Text("Delete and publish",color=MaterialTheme.colorScheme.error)}},
         dismissButton={TextButton(enabled=!busy,onClick={deletion=false}){Text("Cancel")}})
+}
+
+@Composable fun OpeningStockEditor(repo:AdminRepository,item:JsonObject,onClose:()->Unit,onSaved:()->Unit){
+    var qty by remember{mutableStateOf("")};var cost by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)}
+    val scope=rememberCoroutineScope()
+    val q=microsFromText(qty);val c=minorFromText(cost)
+    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("Record opening stock")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Record stock already owned before using TUX. This is not a purchase.")
+        Input(qty,"Quantity ("+(item.string("unitLabel")?:"units")+")",{qty=it},!busy,true)
+        Input(cost,"Unit cost (leave blank if unknown)",{cost=it},!busy,true)
+        error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+    }},confirmButton={TextButton(enabled=!busy&&q!=null&&q>0&&(cost.isBlank()||c!=null),onClick={busy=true;scope.launch{
+        try{repo.inventoryDefinition("item.opening-stock",item,buildJsonObject{put("openingQuantityMicros",requireNotNull(q));put("openingUnitCostMinor",c?.let(::JsonPrimitive)?:JsonNull)});onSaved()}catch(e:Exception){error=readableError(e)}finally{busy=false}
+    }}){Text(if(busy)"Recording…" else "Record stock")}},dismissButton={TextButton(onClick=onClose,enabled=!busy){Text("Cancel")}})
+}
+
+@Composable fun ModifierEditor(repo:AdminRepository,version:Long,existing:JsonObject?,onClose:()->Unit,onSaved:()->Unit){
+    var name by remember{mutableStateOf(existing?.string("name")?:"")}
+    var price by remember{mutableStateOf(existing?.long("priceMinor")?.let{BigDecimal.valueOf(it,2).toPlainString()}?:"")}
+    var active by remember{mutableStateOf(existing?.bool("active")?:true)}
+    var error by remember{mutableStateOf<String?>(null)};var busy by remember{mutableStateOf(false)};var deleting by remember{mutableStateOf(false)}
+    val scope=rememberCoroutineScope();val id=remember{existing?.string("id")?:UUID.randomUUID().toString()}
+    val p=minorFromText(price)
+    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text(if(existing==null)"Add extra" else "Edit extra")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Input(name,"Extra name",{name=it.take(160)},!busy)
+        Input(price,"Price (EGP)",{price=it},!busy,true)
+        LabelSwitch("Available",active,!busy){active=it}
+        if(existing!=null)TextButton(onClick={deleting=true},enabled=!busy){Text("Delete extra",color=MaterialTheme.colorScheme.error)}
+        error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+    }},confirmButton={TextButton(enabled=!busy&&name.isNotBlank()&&p!=null,onClick={busy=true;scope.launch{
+        try{
+            repo.publishCatalog(version,buildJsonObject{put("kind","modifier");put("create",existing==null);put("definition",buildJsonObject{
+                put("id",id);put("shopId",requireNotNull(repo.api.session).shopId);put("name",name.trim());put("priceMinor",requireNotNull(p));put("active",active);put("sortOrder",existing?.long("sortOrder")?:0)
+            })});onSaved()
+        }catch(e:Exception){error=readableError(e)}finally{busy=false}
+    }}){Text(if(busy)"Publishing…" else "Publish")}},dismissButton={TextButton(enabled=!busy,onClick=onClose){Text("Cancel")}})
+    if(deleting)AlertDialog(onDismissRequest={if(!busy)deleting=false},title={Text("Delete extra?")},text={Text("Existing order history remains intact. Linked products are checked by the server.")},confirmButton={TextButton(enabled=!busy,onClick={busy=true;scope.launch{
+        try{repo.publishCatalog(version,buildJsonObject{put("kind","delete");put("entity","modifier");put("id",id)});onSaved()}catch(e:Exception){error=readableError(e);deleting=false}finally{busy=false}
+    }}){Text("Delete and publish",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(enabled=!busy,onClick={deleting=false}){Text("Keep extra")}})
 }

@@ -35,20 +35,31 @@ private fun trustedConfig(): ReleaseConfig? = runCatching {
 @Composable
 fun StartupUpdateGate(activity:ComponentActivity,content:@Composable ()->Unit){
     val config=remember{trustedConfig()}
-    if(config==null) { content();return }
+    if(config==null) {
+        if(BuildConfig.DEBUG)content()
+        else Surface(Modifier.fillMaxSize()){Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),contentAlignment=Alignment.Center){
+            TuxCard{Text("Update configuration unavailable",style=MaterialTheme.typography.titleLarge);Text("Contact TUX support for a correctly signed installer.")}
+        }}
+        return
+    }
     var finished by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf(UpdateStatus(UpdateStage.CHECKING))}
     var held by remember{mutableStateOf(false)}
+    var sessionId by remember{mutableStateOf<Int?>(null)}
     val scope=rememberCoroutineScope()
     val updater=remember(config){AndroidUpdater(activity,config){next->activity.runOnUiThread{status=next}}}
     DisposableEffect(updater){
         // No background confirmation. The startup gate is the only permitted installer surface.
-        UpdateInstallReceiver.listener={_,stage,intent->
+        UpdateInstallReceiver.listener={id,stage,intent->
             activity.runOnUiThread {
                 status=UpdateStatus(stage)
+                sessionId=id.takeIf{it>=0}
                 if(stage==UpdateStage.CONFIRM && intent!=null && held && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)){
                     runCatching { activity.startActivity(intent) }.onFailure { held=false;status=UpdateStatus(UpdateStage.FAILED) }
-                } else if(stage in setOf(UpdateStage.FAILED,UpdateStage.INSTALLED)) held=false
+                } else if(stage==UpdateStage.CONFIRM&&intent!=null){
+                    runCatching{activity.packageManager.packageInstaller.abandonSession(id)}
+                    held=false;status=UpdateStatus(UpdateStage.FAILED)
+                } else if(stage in setOf(UpdateStage.FAILED,UpdateStage.INSTALLED)) {held=false;sessionId=null}
             }
         }
         onDispose{UpdateInstallReceiver.listener=null;updater.cancel()}
@@ -84,7 +95,7 @@ fun StartupUpdateGate(activity:ComponentActivity,content:@Composable ()->Unit){
                             held=true
                             scope.launch{
                                 val id=withContext(Dispatchers.IO){updater.install{activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)}}
-                                if(id==null)held=false
+                                if(id==null)held=false else sessionId=id
                             }
                         }
                     },modifier=Modifier.fillMaxWidth()){Text(if(status.stage==UpdateStage.PERMISSION)"Open Android settings" else "Install update")}
@@ -92,7 +103,14 @@ fun StartupUpdateGate(activity:ComponentActivity,content:@Composable ()->Unit){
                 if(status.stage in setOf(UpdateStage.UNAVAILABLE,UpdateStage.FAILED,UpdateStage.CANCELLED)){
                     OutlinedButton(onClick={scope.launch{withContext(Dispatchers.IO){updater.checkAndDownload()}}},modifier=Modifier.fillMaxWidth()){Text("Retry update")}
                 }
-                if(!held&&status.stage !in setOf(UpdateStage.CURRENT,UpdateStage.INSTALLED,UpdateStage.CONFIRM)){
+                if(held&&status.stage==UpdateStage.CONFIRM){
+                    TextButton(onClick={
+                        updater.cancel()
+                        sessionId?.let{id->runCatching{activity.packageManager.packageInstaller.abandonSession(id)}}
+                        held=false;sessionId=null;status=UpdateStatus(UpdateStage.CANCELLED)
+                    }){Text("Cancel installation")}
+                }
+                if(!held&&status.stage !in setOf(UpdateStage.CURRENT,UpdateStage.INSTALLED)){
                     TextButton(onClick={updater.cancel();finished=true}){Text(if(working)"Continue without waiting" else "Continue to sign in")}
                 }
             }
