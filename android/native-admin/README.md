@@ -9,3 +9,5 @@ This is Kotlin/Jetpack Compose, not a WebView. It consumes the existing authenti
 
 ## Direct-distribution release prerequisites
 Set protected environment variables `TUX_ANDROID_KEYSTORE`, `TUX_ANDROID_STORE_PASSWORD`, `TUX_ANDROID_KEY_ALIAS`, `TUX_ANDROID_KEY_PASSWORD`. Supply Gradle properties `TUX_ADMIN_ORIGIN`, `TUX_UPDATE_MANIFEST_URL`, `TUX_UPDATE_PUBLIC_KEY` (RSA SPKI DER base64), `TUX_UPDATE_HOSTS` (comma-separated HTTPS allowlist), `TUX_VERSION_NAME`, `TUX_VERSION_CODE`. The app uses OS PackageInstaller; it cannot silently bypass Android's install confirmation. Keep the APK certificate and package identity stable. Do not publish without approval and actual native update installation verification. Never store private keys or PINs in source. Key generation, signing, production origin/feed configuration and release publication remain separate release gates.
+
+QA branch is explicitly separated from main. Debug APK uses the .nativeqa application ID; release signing secrets are never available in the QA job.
