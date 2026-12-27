@@ -40,33 +40,97 @@ jobs:
           sdkmanager --version
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          adb version
+          "$ANDROID_HOME/platform-tools/adb" version
       - name: Build native APK and instrumentation APK (no production keys)
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Upload compiled QA APKs before emulator
+        uses: actions/upload-artifact@v4
+        with:
+          name: tux-native-android-build
+          path: |
+            android/native-admin/app/build/outputs/apk/debug/*.apk
+            android/native-admin/app/build/outputs/apk/androidTest/debug/*.apk
+            android/native-admin/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
+          retention-days: 7
       - name: Prepare Android 35 emulator
+        timeout-minutes: 12
         run: |
-          test -c /dev/kvm
-          sudo chmod 666 /dev/kvm
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-35" "emulator" "system-images;android-35;google_apis;x86_64"
-          echo no | avdmanager create avd --force -n tux-native-qa -k "system-images;android-35;google_apis;x86_64" -d pixel_6
-          emulator -avd tux-native-qa -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2048 > emulator.log 2>&1 &
-          timeout 120 adb wait-for-device || { cat emulator.log; exit 1; }
-          timeout 420 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -q "^1$"; do sleep 3; done' || { cat emulator.log; adb devices; exit 1; }
-          adb shell input keyevent 82
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put global transition_animation_scale 0
-          adb shell settings put global animator_duration_scale 0
+          set -euo pipefail
+          export ANDROID_SERIAL=emulator-5554
+          echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle --timeout=10
+          ls -l /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          timeout -k 5s 240s sdkmanager "platform-tools" "platforms;android-35" "emulator" "system-images;android-35;google_apis;x86_64"
+          timeout -k 5s 20s "$ANDROID_HOME/emulator/emulator" -accel-check
+          printf 'no\n' | timeout -k 5s 45s avdmanager create avd --force -n tux-native-qa -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+          timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" start-server
+          "$ANDROID_HOME/emulator/emulator" -avd tux-native-qa -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2048 > emulator.log 2>&1 &
+          emu=$!
+          echo "$emu" > emulator.pid
+          deadline=$((SECONDS+420))
+          booted=false
+          while ((SECONDS < deadline)); do
+              if ! kill -0 "$emu" 2>/dev/null; then
+                  echo "Emulator exited before Android boot"
+                  tail -n 150 emulator.log
+                  exit 1
+              fi
+              if timeout -k 2s 8s "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then
+                  if timeout -k 2s 8s "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" shell pm path android | grep -q '^package:'; then
+                      booted=true
+                      break
+                  fi
+              fi
+              sleep 3
+          done
+          if [[ $booted != true ]]; then
+              tail -n 150 emulator.log
+              timeout -k 2s 8s "$ANDROID_HOME/platform-tools/adb" devices -l || true
+              exit 1
+          fi
+          timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" shell input keyevent 82
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+              timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" shell settings put global "$scale" 0
+          done
       - name: Render actual native Compose fixture screens
+        timeout-minutes: 12
         run: ./gradlew --no-daemon :app:connectedDebugAndroidTest
       - name: Collect native screenshots and device logs
         if: always()
+        timeout-minutes: 3
         run: |
+          set -eu
           mkdir -p native-evidence
-          adb logcat -d > native-evidence/logcat.txt || true
-          for name in $(adb shell run-as com.tux.admin.nativeqa ls files/native-qa 2>/dev/null | tr -d '\r'); do
-            adb exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name" > "native-evidence/$name"
-          done
+          adb_bin="${ANDROID_HOME:-$RUNNER_TEMP/tux-android-sdk}/platform-tools/adb"
+          if [[ ! -x "$adb_bin" ]]; then exit 0; fi
+          timeout -k 2s 8s "$adb_bin" devices -l > native-evidence/adb-devices.txt 2>&1 || true
+          serial=emulator-5554
+          state="$(timeout -k 2s 8s "$adb_bin" -s "$serial" get-state 2>/dev/null || true)"
+          if [[ "$state" != device ]]; then
+            echo "Emulator not online; no screenshots or logcat available." > native-evidence/device-unavailable.txt
+            exit 0
+          fi
+          timeout -k 3s 30s "$adb_bin" -s "$serial" logcat -d > native-evidence/logcat.txt 2>&1 || true
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell run-as com.tux.admin.nativeqa ls files/native-qa > native-evidence/screenshots-list.txt 2>/dev/null || true
+          while IFS= read -r name; do
+            name="${name%$'\r'}"
+            [[ "$name" =~ ^[A-Za-z0-9._-]+[.]png$ ]] || continue
+            if ! timeout -k 2s 15s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name" > "native-evidence/$name.partial"; then
+              rm -f "native-evidence/$name.partial"
+              continue
+            fi
+            if python3 -c 'import sys; assert open(sys.argv[1],"rb").read(8)==b"\x89PNG\r\n\x1a\n"' "native-evidence/$name.partial"; then
+              mv "native-evidence/$name.partial" "native-evidence/$name"
+            else
+              rm -f "native-evidence/$name.partial"
+            fi
+          done < native-evidence/screenshots-list.txt
       - name: Upload QA only artifacts
         uses: actions/upload-artifact@v4
         if: always()
