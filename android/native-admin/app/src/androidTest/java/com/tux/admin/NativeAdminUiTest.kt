@@ -8,8 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.view.MotionEvent
-import android.os.SystemClock
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.tux.admin.data.*
@@ -78,9 +77,14 @@ class NativeAdminUiTest {
             }?.let{window->Rect().also(window::getBoundsInScreen)}
             visible!=null
         }
-        val bounds=checkNotNull(visible){"Actual software keyboard not visible for $label"}
-        android.util.Log.i("TUX_NATIVE_QA","real IME visible: $label $bounds")
+        // Compose idleness cannot observe an IME layout transition. Wait for the OS
+        // accessibility event stream to settle, then re-read the real IME rectangle.
+        automation.waitForIdle(400,8000)
         compose.waitForIdle()
+        val bounds=automation.windows.firstOrNull{it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD}
+            ?.let{window->Rect().also(window::getBoundsInScreen)}
+        check(bounds!=null&&!bounds.isEmpty&&bounds.height()>40){"Actual software keyboard disappeared for $label"}
+        android.util.Log.i("TUX_NATIVE_QA","real IME visible: $label $bounds")
         return bounds
     }
     // Compare the actual Compose layout's screen coordinates with the OS IME rectangle.
@@ -121,12 +125,14 @@ class NativeAdminUiTest {
     }
     private fun tapScreen(bounds:Rect){
         val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
-        val now=SystemClock.uptimeMillis()
-        for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
-            val event=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,bounds.exactCenterX(),bounds.exactCenterY(),0)
-            event.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
-            try{check(automation.injectInputEvent(event,true)){"Actual screen tap failed"}}finally{event.recycle()}
-        }
+        val x=bounds.centerX();val y=bounds.centerY()
+        // The Android input command produces an actual touch stream in screen coordinates,
+        // including the display override. It does not invoke Compose semantics.
+        val command="input tap $x $y"
+        val output=ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+            .bufferedReader().use{it.readText()}
+        check(output.isBlank()){"Actual screen tap error: $output"}
+        android.util.Log.i("TUX_NATIVE_QA","real screen tap: $x,$y")
     }
     private fun capture(name:String){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
@@ -170,7 +176,9 @@ class NativeAdminUiTest {
         try{block()}catch(failure:Throwable){
             val context=InstrumentationRegistry.getInstrumentation().targetContext
             val dir=File(context.filesDir,"native-qa").apply{mkdirs()}
-            runCatching { File(dir,"failure-$name.txt").writeText(failure.stackTraceToString()+"\n"+compose.onRoot().printToString()) }
+            // Multiple dialog roots must not prevent the original failure stack being saved.
+            val semantics=runCatching{compose.onRoot().printToString()}.getOrElse{"Semantics unavailable: "+it.message}
+            runCatching { File(dir,"failure-$name.txt").writeText(failure.stackTraceToString()+"\n"+semantics) }
             runCatching { capture("failure-$name") }
             throw failure
         }
@@ -185,7 +193,8 @@ class NativeAdminUiTest {
         compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Sales today").assertIsDisplayed()
         compose.onNodeWithTag("tux-brand-logo").assertIsDisplayed()
-        capture("01-home-light")
+        capturePopulatedWorkspace("01-home-light")
+        compose.onNodeWithText("Sales today").assertIsDisplayed()
         compose.onNodeWithText("Orders").performClick()
         scrollToLoadedWorkspace(Destination.ORDERS,"#12")
         compose.onNodeWithText("#12").assertIsDisplayed()
@@ -226,8 +235,11 @@ class NativeAdminUiTest {
         val cancelBounds=footerBoundsAboveIme("Cancel",lowerIme)
         val saveBounds=footerBoundsAboveIme("Save",lowerIme)
         captureImeFooter("05-inventory-keyboard-lower",cancelBounds,saveBounds)
-        tapScreen(cancelBounds)
-        compose.waitForIdle()
+        val beforeTapIme=awaitVisibleIme("inventory cancel tap")
+        val physicalCancel=footerBoundsAboveIme("Cancel",beforeTapIme)
+        tapScreen(physicalCancel)
+        // UiAutomation injection returns before the Compose dialog has necessarily left composition.
+        compose.waitUntil(5000){compose.onAllNodesWithText("Add inventory item").fetchSemanticsNodes().isEmpty()}
         compose.onAllNodesWithText("Add inventory item").assertCountEquals(0)
     }
     @Test fun actualNativeHomeDarkMode()=withDiagnostics("dark"){

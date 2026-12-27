@@ -137,6 +137,23 @@ jobs:
           timeout -k 2s 10s "$adb_bin" -s "$serial" shell ime list -s >> native-evidence/ime-configuration.txt
           # Each fixture method starts from a fresh QA package process/data state.
           # Save its exact screenshots immediately before clearing for the next method.
+          # Wait for the emulator transport to recover, but never accept a truncated PNG.
+          # The complete IEND chunk is required in addition to the file signature.
+          pull_png() {
+            local name="$1" prefix="$2" attempt dest
+            dest="native-evidence/$prefix$name.png"
+            for attempt in 1 2 3; do
+              if timeout -k 2s 10s "$adb_bin" -s "$serial" wait-for-device &&
+                 timeout -k 2s 15s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name.png" > "$dest.partial" &&
+                 python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); assert len(b)>80 and b[:8]==bytes.fromhex("89504e470d0a1a0a") and b[-12:]==bytes.fromhex("0000000049454e44ae426082")' "$dest.partial"; then
+                mv "$dest.partial" "$dest"
+                return 0
+              fi
+              rm -f "$dest.partial"
+              sleep 1
+            done
+            return 1
+          }
           run_case() {
             local method="$1"; shift
             local prefix="${qa_prefix:-}"
@@ -148,18 +165,18 @@ jobs:
             if ! tr -d '\r' < "native-evidence/$prefix$method-instrumentation.txt" | grep -Eq '^OK \(1 test\)$'; then rc=1; fi
             if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS_CODE: -[12]' "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
             for name in "$@"; do
-              if timeout -k 2s 15s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name.png" > "native-evidence/$prefix$name.png.partial" &&
-                 python3 -c 'import sys; assert open(sys.argv[1],"rb").read(8)==b"\x89PNG\r\n\x1a\n"' "native-evidence/$prefix$name.png.partial"; then
-                mv "native-evidence/$prefix$name.png.partial" "native-evidence/$prefix$name.png"
-              else
-                rm -f "native-evidence/$prefix$name.png.partial"
-                rc=1
-              fi
+              pull_png "$name" "$prefix" || rc=1
             done
             if ((rc!=0)); then
               local diag
               for diag in failure-light.txt failure-dark.txt failure-light.png failure-dark.png failure-extended.txt failure-extended.png; do
-                timeout -k 2s 10s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$diag" > "native-evidence/$prefix$diag" 2>/dev/null || rm -f "native-evidence/$prefix$diag"
+                if [[ "$diag" == *.png ]]; then
+                  pull_png "${diag%.png}" "$prefix" || true
+                else
+                  timeout -k 2s 10s "$adb_bin" -s "$serial" wait-for-device &&
+                    timeout -k 2s 10s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$diag" > "native-evidence/$prefix$diag" 2>/dev/null || rm -f "native-evidence/$prefix$diag"
+                  if [[ -f "native-evidence/$prefix$diag" ]] && grep -q "^cat:" "native-evidence/$prefix$diag"; then rm -f "native-evidence/$prefix$diag"; fi
+                fi
               done
             fi
             timeout -k 2s 15s "$adb_bin" -s "$serial" logcat -d > "native-evidence/$prefix$method-logcat.txt" 2>&1 || true
@@ -211,7 +228,7 @@ jobs:
               rm -f "native-evidence/$name.partial"
               continue
             fi
-            if python3 -c 'import sys; assert open(sys.argv[1],"rb").read(8)==b"\x89PNG\r\n\x1a\n"' "native-evidence/$name.partial"; then
+            if python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); assert len(b)>80 and b[:8]==bytes.fromhex("89504e470d0a1a0a") and b[-12:]==bytes.fromhex("0000000049454e44ae426082")' "native-evidence/$name.partial"; then
               mv "native-evidence/$name.partial" "native-evidence/$name"
             else
               rm -f "native-evidence/$name.partial"
