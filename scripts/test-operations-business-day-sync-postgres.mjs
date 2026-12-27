@@ -42,3 +42,5 @@ if (concurrentFence.status !== 0)
   throw new Error('native End Day concurrency acceptance: ' + concurrentFence.stderr + concurrentFence.stdout);
 console.log(concurrentFence.stdout);
 console.log(sql(readFileSync(resolve('scripts/tux-revision-probe-postgres.sql'),'utf8'),'revision probe acceptance'));
+
+console.log(sql(readFileSync(resolve("scripts/operations-canonical-day-wire-postgres.sql"),"utf8"),"canonical snapshot exact UTC wire acceptance"));
