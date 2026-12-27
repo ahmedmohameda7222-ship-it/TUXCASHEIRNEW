@@ -356,10 +356,13 @@ try {
     'New installed version did not automatically restart and confirm initialization',
     180_000,
   );
+  // Windows PE version resources have four numeric components; Electron's
+  // package and app.getVersion() retain the exact three-component version.
   assert.equal(
     powershell('(Get-Item -LiteralPath $env:TUX_FIXTURE_EXE).VersionInfo.ProductVersion'),
-    newVersion,
+    `${newVersion}.0`,
   );
+  verifyFixtureAsar(join(installed, 'resources', 'app.asar'), newVersion);
   assert.deepEqual(persisted(database), before);
   const backupDirectory = join(metadata.userData, 'update-backups');
   const backups = (await readdir(backupDirectory)).filter((name) => name.endsWith('.backup'));
