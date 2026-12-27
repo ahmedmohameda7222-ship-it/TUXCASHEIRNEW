@@ -152,7 +152,7 @@ jobs:
             done
             if ((rc!=0)); then
               local diag
-              for diag in failure-light.txt failure-dark.txt failure-light.png failure-dark.png; do
+              for diag in failure-light.txt failure-dark.txt failure-light.png failure-dark.png failure-extended.txt failure-extended.png; do
                 timeout -k 2s 10s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$diag" > "native-evidence/$diag" 2>/dev/null || rm -f "native-evidence/$diag"
               done
             fi
@@ -162,7 +162,8 @@ jobs:
           result=0
           run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 03-catalog 04-inventory 05-inventory-form || result=1
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
-          cat native-evidence/loginAndOpenRealNativeWorkspaces-instrumentation.txt native-evidence/actualNativeHomeDarkMode-instrumentation.txt > native-evidence/instrumentation.txt
+          run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 13-whatsapp || result=1
+          cat native-evidence/loginAndOpenRealNativeWorkspaces-instrumentation.txt native-evidence/actualNativeHomeDarkMode-instrumentation.txt native-evidence/remainingNativeWorkspaces-instrumentation.txt > native-evidence/instrumentation.txt
           test "$result" = 0
           touch native-evidence/instrumentation-passed
       - name: Collect native screenshots and device logs
@@ -196,7 +197,7 @@ jobs:
             fi
           done < native-evidence/screenshots-list.txt
           if [[ -f native-evidence/instrumentation-passed ]]; then
-            for name in 01-home-light 02-orders 03-catalog 04-inventory 05-inventory-form 06-home-dark; do
+            for name in 01-home-light 02-orders 03-catalog 04-inventory 05-inventory-form 06-home-dark 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 13-whatsapp; do
               test -s "native-evidence/$name.png"
             done
           fi

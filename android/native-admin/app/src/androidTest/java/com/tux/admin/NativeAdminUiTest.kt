@@ -30,12 +30,19 @@ class NativeAdminUiTest {
             android.util.Log.i("TUX_NATIVE_QA","fixture request: ${uri.path}")
             val result=when(uri.path){
                 "/api/admin/login","/api/admin/session"->session
-                "/api/admin/reports"->if(uri.query.contains("view=home"))"""{"ok":true,"shopId":"qa-shop","netSalesMinor":${homeSalesMinor},"paidOrderCount":4,"activeOrderCount":2,"pendingOnlineCount":1,"lowStockCount":1,"outOfStockCount":0,"staff":[{"id":"worker","name":"QA Worker"}],"paymentMethods":[],"day":{"status":"OPEN"}}"""else """{"reports":[]}"""
+                "/api/admin/reports"->if(uri.query.contains("view=home"))"""{"ok":true,"shopId":"qa-shop","netSalesMinor":${homeSalesMinor},"paidOrderCount":4,"activeOrderCount":2,"pendingOnlineCount":1,"lowStockCount":1,"outOfStockCount":0,"staff":[{"id":"worker","name":"QA Worker"}],"paymentMethods":[],"day":{"status":"OPEN"}}"""else if(uri.query.contains("view=simple")){
+                    val query=uri.query.split("&").associate{it.substringBefore("=") to it.substringAfter("=")}
+                    buildJsonObject {
+                        put("ok",true);put("area",requireNotNull(query["area"]));put("shopId","qa-shop")
+                        put("fromDate",requireNotNull(query["from"]));put("toDate",requireNotNull(query["to"]))
+                        put("netSalesMinor",125000);put("paidOrderCount",4);put("totalOrderCount",4);put("averageOrderMinor",31250)
+                    }.toString()
+                }else """{"reports":[]}"""
                 "/api/admin/orders"->if(uri.query.contains("kpis"))"""{"orderCount":4,"activeOrderCount":2,"netSalesMinor":125000}"""else """{"rows":[{"id":"order","displayOrderLabel":"#12","customerName":"QA Customer","totalMinor":12500,"status":"ACTIVE"}]}"""
                 "/api/admin/inventory"->"""{"items":[{"id":"item","name":"QA Beef","unitLabel":"kg","trackingMode":"RECIPE_TRACKED","availableMicros":1250000,"lowStockThresholdMicros":1000000,"definitionVersion":1}]}"""
                 "/api/admin/catalog"->"""{"currentPublishVersion":1,"categories":[{"id":"cat","name":"Burgers"}],"products":[{"id":"product","name":"QA Smash","categoryId":"cat","priceMinor":9500,"active":true,"soldOut":false}]}"""
                 "/api/admin/customers"->"""{"customers":[{"id":"customer","displayName":"QA Customer","normalizedPhone":"01000000000","orderCount":1,"lifetimeSpendMinor":12500}],"matchingCustomers":1}"""
-                "/api/admin/purchasing"->"""{"purchases":[],"suppliers":[],"inventoryItems":[]}"""
+                "/api/admin/purchasing"->"""{"purchases":[{"id":"purchase","supplierName":"QA Supplier","totalMinor":25000,"status":"RECORDED"}],"suppliers":[],"inventoryItems":[]}"""
                 "/api/admin/finance"->"""{"accounts":[{"id":"cash","name":"Cash","balanceMinor":125000}],"moneyPosition":{"totalTrackedMoneyMinor":125000}}"""
                 "/api/admin/staff"->"""{"employees":{"rows":[{"id":"employee","displayName":"QA Worker","role":"STAFF","active":true}]}}"""
                 "/api/admin/delivery"->"""{"zones":[{"id":"zone","name":"QA Zone","feeMinor":2500,"active":true}]}"""
@@ -122,5 +129,67 @@ class NativeAdminUiTest {
         compose.onNodeWithText("Sales today").assertIsDisplayed()
         compose.onNodeWithText("EGP 900.00").assertIsDisplayed()
         captureDarkHome()
+    }
+    @OptIn(ExperimentalTestApi::class)
+    private fun capturePopulatedWorkspace(name:String){
+        compose.waitForIdle()
+        val bitmap=compose.onRoot().captureToImage().asAndroidBitmap()
+        var dark=0;var light=0;var samples=0
+        val colors=mutableSetOf<Int>()
+        for(y in 0 until bitmap.height step 3)for(x in 0 until bitmap.width step 3){
+            val color=bitmap.getPixel(x,y)
+            val luminance=(android.graphics.Color.red(color)*299+android.graphics.Color.green(color)*587+android.graphics.Color.blue(color)*114)/1000
+            samples++;colors.add(color)
+            if(luminance<85)dark++
+            if(luminance>180)light++
+        }
+        check(colors.size>=20&&light>samples*0.45&&dark>samples*0.002){"Workspace screenshot is blank or not light"}
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.filesDir,"native-qa").apply{mkdirs()}
+        File(dir,name+".png").outputStream().use{out->check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out))}
+    }
+    private fun openMoreWorkspace(destination:Destination){
+        compose.onNodeWithText("More").performClick()
+        compose.onNodeWithText(destination.label).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(destination.label).performClick()
+    }
+    @Test fun remainingNativeWorkspaces()=withDiagnostics("extended"){
+        val client=api()
+        compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNode(hasSetTextAction()).performTextInput("1234")
+        compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Sales today").assertIsDisplayed()
+        openMoreWorkspace(Destination.PURCHASING)
+        scrollToLoadedWorkspace(Destination.PURCHASING,"QA Supplier")
+        compose.onNodeWithText("QA Supplier").assertIsDisplayed()
+        capturePopulatedWorkspace("07-purchasing")
+        openMoreWorkspace(Destination.CUSTOMERS)
+        scrollToLoadedWorkspace(Destination.CUSTOMERS,"QA Customer")
+        compose.onNodeWithText("QA Customer").assertIsDisplayed()
+        capturePopulatedWorkspace("08-customers")
+        openMoreWorkspace(Destination.STAFF)
+        scrollToLoadedWorkspace(Destination.STAFF,"QA Worker")
+        compose.onNodeWithText("QA Worker").assertIsDisplayed()
+        capturePopulatedWorkspace("09-staff")
+        openMoreWorkspace(Destination.DELIVERY)
+        scrollToLoadedWorkspace(Destination.DELIVERY,"QA Zone")
+        compose.onNodeWithText("QA Zone").assertIsDisplayed()
+        capturePopulatedWorkspace("10-delivery")
+        openMoreWorkspace(Destination.FINANCE)
+        scrollToLoadedWorkspace(Destination.FINANCE,"Cash")
+        compose.onNodeWithText("Cash").assertIsDisplayed()
+        capturePopulatedWorkspace("11-finance")
+        openMoreWorkspace(Destination.REPORTS)
+        compose.waitUntil(10000){compose.onAllNodesWithText("Net sales").fetchSemanticsNodes().isNotEmpty()}
+        scrollToLoadedWorkspace(Destination.REPORTS,"Net sales")
+        compose.onNodeWithText("Net sales").assertIsDisplayed()
+        capturePopulatedWorkspace("12-reports")
+        openMoreWorkspace(Destination.WHATSAPP)
+        compose.waitUntil(10000){compose.onAllNodesWithText("Not connected").fetchSemanticsNodes().isNotEmpty()}
+        scrollToLoadedWorkspace(Destination.WHATSAPP,"Not connected")
+        compose.onNodeWithText("Not connected").assertIsDisplayed()
+        capturePopulatedWorkspace("13-whatsapp")
     }
 }
