@@ -9,7 +9,15 @@ import {
   type OrderId,
   type SystemAccentColor,
 } from '@tux/domain';
-import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { PurchasesWorkspace } from './PurchasesWorkspace';
 import { BulkStockWorkspace } from './BulkStockWorkspace';
 import { EndDayFlow } from './EndDayFlow';
@@ -43,7 +51,7 @@ import {
   type OperationsOrdersBoardClient,
   type OperationsOrdersClient,
 } from './sessionClient';
-import { connectDesktopSyncStatus } from './syncStatus';
+import { connectDesktopSyncStatus, syncStatusStore } from './syncStatus';
 import { UserIcon, MessageIcon, OrdersNavIcon, BoardNavIcon, MoreNavIcon } from './icons';
 import { SyncStatusIndicator } from './SyncStatusIndicator';
 import { StockAlertsIndicator } from './StockAlertsIndicator';
@@ -61,7 +69,12 @@ type ActiveSession = Extract<OperationsSessionState, { status: 'ACTIVE' }>;
 
 type ScreenState =
   | { readonly kind: 'LOADING' }
-  | { readonly kind: 'SESSION'; readonly session: OperationsSessionState }
+  | {
+      readonly kind: 'SESSION';
+      readonly session: OperationsSessionState;
+      readonly openEndDay?: boolean;
+    }
+  | { readonly kind: 'DAY_CHOICE'; readonly session: ActiveSession }
   | {
       readonly kind: 'GREETING';
       readonly session: ActiveSession;
@@ -233,6 +246,7 @@ function ActiveShell({
   onSwitch,
   onSignOut,
   onBusinessDayClosed,
+  openEndDay = false,
 }: {
   readonly session: Extract<OperationsSessionState, { status: 'ACTIVE' }>;
   readonly ordersClient: OperationsOrdersClient;
@@ -246,13 +260,14 @@ function ActiveShell({
   readonly onSwitch: (pin: string) => Promise<boolean>;
   readonly onSignOut: () => Promise<'END_DAY_REQUIRED' | 'DONE'>;
   readonly onBusinessDayClosed: () => Promise<void>;
+  readonly openEndDay?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const [switchOpen, setSwitchOpen] = useState(false);
-  const [endDayOpen, setEndDayOpen] = useState(false);
+  const [endDayOpen, setEndDayOpen] = useState(openEndDay || session.recoveryOnly === true);
   const [recoveryRequired, setRecoveryRequired] = useState(() =>
     businessDayRequiresRecovery(session.businessDayStartedAt, new Date().toISOString()),
   );
@@ -838,7 +853,7 @@ function ActiveShell({
       </header>
       <SyncStatusIndicator compactReviewOnly />
 
-      {recoveryRequired ? (
+      {recoveryRequired || session.recoveryOnly ? (
         <section
           className="business-day-recovery"
           role="status"
@@ -1078,14 +1093,32 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
   const previousWelcomeCopy = useRef<WelcomeCopy | null>(initialGreeting?.copy ?? null);
   const [screen, setScreen] = useState<ScreenState>(
     () =>
-      initialGreeting ??
+      (initialAuthenticatedSession?.existingDay
+        ? { kind: 'DAY_CHOICE', session: initialAuthenticatedSession }
+        : initialGreeting) ??
       (initialResumedSession
-        ? { kind: 'SESSION', session: initialResumedSession }
+        ? { kind: 'DAY_CHOICE', session: initialResumedSession }
         : { kind: 'LOADING' }),
   );
   const [busy, setBusy] = useState(false);
   const sessionActionInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const syncSnapshot = useSyncExternalStore(
+    syncStatusStore.subscribe,
+    syncStatusStore.getSnapshot,
+    syncStatusStore.getSnapshot,
+  );
+  useEffect(() => {
+    const conflict = syncSnapshot.lastError;
+    if (
+      (conflict?.startsWith('Canonical Business Day ') && conflict.includes(' remains OPEN.')) ||
+      conflict?.startsWith('End Day financial snapshot changed') ||
+      conflict?.startsWith('End Day purchase totals changed')
+    ) {
+      setError(conflict);
+      setScreen({ kind: 'LOADING' });
+    }
+  }, [syncSnapshot.lastError]);
 
   useEffect(() => {
     const desktopSync = window.tuxDesktop?.sync;
@@ -1098,7 +1131,12 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
     let cancelled = false;
     void client.getState().then((result) => {
       if (cancelled) return;
-      if (result.ok) setScreen({ kind: 'SESSION', session: result.value });
+      if (result.ok)
+        setScreen(
+          result.value.status === 'ACTIVE'
+            ? { kind: 'DAY_CHOICE', session: result.value }
+            : { kind: 'SESSION', session: result.value },
+        );
       else setError(result.error.message);
     });
     return () => {
@@ -1119,6 +1157,10 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
       }
       if (result.value.status === 'ACTIVE') {
         const active = result.value;
+        if (active.existingDay && screen.kind === 'SESSION' && screen.session.status !== 'ACTIVE') {
+          setScreen({ kind: 'DAY_CHOICE', session: active });
+          return true;
+        }
         const copy = chooseWelcomeCopy({
           previousLine: previousWelcomeCopy.current?.line ?? null,
           previousButton: previousWelcomeCopy.current?.button ?? null,
@@ -1177,7 +1219,75 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
   }
 
   if (screen.kind === 'LOADING')
-    return <main className="loading-shell" aria-label="Loading TUX Operations" />;
+    return error === null ? (
+      <main className="loading-shell" aria-label="Loading TUX Operations" />
+    ) : (
+      <main className="entry-shell">
+        <section className="entry-card">
+          <Brand />
+          <h1>Business Day needs attention</h1>
+          <p role="alert" className="form-error">
+            {error}
+          </p>
+          <p>Local orders and pending events have been preserved.</p>
+          <button type="button" className="primary-action" onClick={() => window.location.reload()}>
+            Retry connection
+          </button>
+        </section>
+      </main>
+    );
+  if (screen.kind === 'DAY_CHOICE') {
+    const active = screen.session;
+    const overdue = businessDayRequiresRecovery(
+      active.businessDayStartedAt,
+      new Date().toISOString(),
+    );
+    return (
+      <main className="entry-shell">
+        <section className="entry-card">
+          <Brand />
+          <h1>Business Day is open</h1>
+          <p>
+            Started{' '}
+            {new Intl.DateTimeFormat(undefined, {
+              timeZone: 'Africa/Cairo',
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            }).format(new Date(active.businessDayStartedAt))}{' '}
+            (Cairo)
+          </p>
+          {active.recoveryOnly ? (
+            <p role="status">
+              Recovered history is available for reconciliation only. Close this day before
+              recording new activity.
+            </p>
+          ) : null}
+          {overdue ? (
+            <p role="status">
+              This day is overdue. You can finish its existing orders and reconcile it, but cannot
+              record new orders.
+            </p>
+          ) : null}
+          <button
+            className="primary-action"
+            type="button"
+            disabled={active.recoveryOnly === true}
+            onClick={() => setScreen({ kind: 'SESSION', session: active })}
+          >
+            {overdue ? 'Review existing day' : 'Continue existing day'}
+          </button>
+          <button
+            className="primary-action"
+            type="button"
+            onClick={() => setScreen({ kind: 'SESSION', session: active, openEndDay: true })}
+          >
+            Create new day
+          </button>
+          <p>The existing day must be reconciled and closed before a new one can start.</p>
+        </section>
+      </main>
+    );
+  }
   if (screen.kind === 'GREETING') {
     const active = screen.session;
     return (
@@ -1253,6 +1363,7 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
       onSwitch={applyPin}
       onSignOut={signOut}
       onBusinessDayClosed={refreshAfterEndDay}
+      openEndDay={screen.openEndDay ?? false}
     />
   );
 }

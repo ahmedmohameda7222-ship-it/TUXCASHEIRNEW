@@ -482,6 +482,7 @@ test('strict long unbroken bilingual values remain fully reachable in Board card
     { dbName: DATABASE, long, note },
   );
   await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   await waitForActiveShell(page);
   await go(page, 'Expenses');
   const expense = 'PackagingWithoutAnySpaces'.repeat(6);

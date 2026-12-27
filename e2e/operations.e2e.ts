@@ -1038,6 +1038,7 @@ test('unified menu edit persists one combined worker layout with keyboard and ro
   await expect(menuCards.nth(sourceProductIndex)).toContainText(targetProductName);
 
   await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   await waitForActiveShell(page);
   persistedCategories = page.getByLabel('Menu categories').locator('.category-tab');
   await expect(persistedCategories.nth(0)).toHaveText('Combo');
@@ -1376,6 +1377,7 @@ test('resize Current Order rail persists device-local width', async ({ page }, t
   expect(Number(persisted)).toBeCloseTo(resizedCart!.width, 0);
 
   await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   await waitForActiveShell(page);
   const reloadedCart = page.locator('.desktop-cart-wrap');
   await expect
@@ -2563,6 +2565,7 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
     database.close();
   }, DATABASE);
   await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   await waitForActiveShell(page);
   await openOperationsArea(page, 'Bulk Stock');
   await expect(page.locator('.bulk-stock-card')).toHaveCount(0);

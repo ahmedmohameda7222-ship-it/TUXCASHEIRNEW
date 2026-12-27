@@ -22,7 +22,7 @@ import type {
   WorkerId,
   WorkerSession,
 } from '@tux/domain';
-import type { Instant } from '@tux/domain';
+import { moneyMinor, toExpenseLedgerRecord, type Instant } from '@tux/domain';
 import type { OperationsDatabase, OperationsTransaction } from '../contracts';
 import { applySqliteMigrations } from './migrations';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
@@ -114,6 +114,13 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
       },
     },
     workerSessions: {
+      async listByBusinessDay(id) {
+        return database
+          .prepare('SELECT payload_json FROM worker_sessions WHERE business_day_id=?')
+          .all(id)
+          .map((row) => parsePayload<WorkerSession>(row))
+          .filter((v): v is WorkerSession => v !== null);
+      },
       async put(session: WorkerSession) {
         database
           .prepare(
@@ -184,6 +191,42 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
       },
     },
     businessDays: {
+      async getCanonicalPurchaseProjection(id) {
+        const row = database
+          .prepare(
+            'SELECT purchase_total_minor,purchase_cash_minor FROM canonical_day_verifications WHERE business_day_id=?',
+          )
+          .get(id);
+        return typeof row?.purchase_total_minor === 'number' &&
+          typeof row?.purchase_cash_minor === 'number'
+          ? {
+              totalMinor: moneyMinor(row.purchase_total_minor),
+              cashMinor: moneyMinor(row.purchase_cash_minor),
+            }
+          : null;
+      },
+      async putCanonicalPurchaseProjection(id, projection) {
+        const r = database
+          .prepare(
+            'UPDATE canonical_day_verifications SET purchase_total_minor=?,purchase_cash_minor=? WHERE business_day_id=?',
+          )
+          .run(projection.totalMinor, projection.cashMinor, id);
+        if (r.changes !== 1)
+          throw new Error('Cannot cache purchase payments for an unverified Business Day.');
+      },
+      async getCanonicalVerification(id) {
+        const row = database
+          .prepare('SELECT fingerprint FROM canonical_day_verifications WHERE business_day_id=?')
+          .get(id);
+        return typeof row?.fingerprint === 'string' ? row.fingerprint : null;
+      },
+      async putCanonicalVerification(id, fingerprint) {
+        database
+          .prepare(
+            'INSERT INTO canonical_day_verifications(business_day_id,fingerprint) VALUES(?,?) ON CONFLICT(business_day_id) DO UPDATE SET fingerprint=excluded.fingerprint',
+          )
+          .run(id, fingerprint);
+      },
       async getById(id: BusinessDayId) {
         return parsePayload<BusinessDay>(
           database.prepare('SELECT payload_json FROM business_days WHERE id = ?').get(id),
@@ -301,6 +344,20 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
       },
     },
     expenses: {
+      async getById(id) {
+        const row = parsePayload<Expense>(
+          database.prepare('SELECT payload_json FROM expenses WHERE id=?').get(id),
+        );
+        return row === null ? null : toExpenseLedgerRecord(row);
+      },
+      async listByBusinessDay(id: BusinessDayId) {
+        return database
+          .prepare('SELECT payload_json FROM expenses WHERE business_day_id = ?')
+          .all(id)
+          .map((row) => parsePayload<Expense>(row))
+          .filter((expense): expense is Expense => expense !== null)
+          .map(toExpenseLedgerRecord);
+      },
       async put(expense: Expense) {
         database
           .prepare(
@@ -777,7 +834,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
              FROM outbox_events
              WHERE delivered_at IS NULL AND owner_review_resolved_at IS NULL
                AND last_error IS NOT NULL${whereShop}
-             ORDER BY created_at DESC
+             ORDER BY CASE WHEN last_error LIKE 'Canonical Business Day % remains OPEN.%' OR last_error LIKE 'End Day financial snapshot changed%' OR last_error LIKE 'End Day purchase totals changed%' THEN 0 ELSE 1 END, created_at DESC
              LIMIT 1`,
           )
           .get(...parameters) as
@@ -840,6 +897,19 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
             'UPDATE outbox_events SET attempt_count = ?, next_attempt_at = ?, last_error = ?, payload_json = ? WHERE id = ?',
           )
           .run(attemptCount, nextAttemptAt, lastError, serialize(updated), id);
+        if (
+          existing.businessDayId !== null &&
+          ((lastError.startsWith('Canonical Business Day ') &&
+            lastError.includes(' remains OPEN.')) ||
+            lastError.startsWith('End Day financial snapshot changed') ||
+            lastError.startsWith('End Day purchase totals changed'))
+        ) {
+          database
+            .prepare(
+              "INSERT INTO canonical_day_verifications(business_day_id,fingerprint) SELECT id,'CONFLICT' FROM business_days WHERE id=? ON CONFLICT(business_day_id) DO UPDATE SET fingerprint=CASE WHEN canonical_day_verifications.fingerprint LIKE 'RECOVERY_ONLY%' THEN 'RECOVERY_ONLY_CONFLICT' ELSE 'CONFLICT' END",
+            )
+            .run(existing.businessDayId);
+        }
       },
       async quarantine(id: OutboxEventId, quarantinedAt: Instant, reason: string) {
         const existing = parseOutboxPayload(

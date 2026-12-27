@@ -599,6 +599,16 @@ CREATE TABLE inventory_cost_revisions (
     name: 'owner_review_resolution_evidence',
     sql: `ALTER TABLE outbox_events ADD COLUMN owner_review_resolved_at TEXT;`,
   },
+  {
+    version: 19,
+    name: 'canonical_business_day_verification',
+    sql: 'CREATE TABLE canonical_day_verifications (business_day_id TEXT PRIMARY KEY REFERENCES business_days(id), fingerprint TEXT NOT NULL);',
+  },
+  {
+    version: 20,
+    name: 'canonical_day_purchase_projection',
+    sql: 'ALTER TABLE canonical_day_verifications ADD COLUMN purchase_total_minor INTEGER; ALTER TABLE canonical_day_verifications ADD COLUMN purchase_cash_minor INTEGER;',
+  },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

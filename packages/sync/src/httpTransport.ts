@@ -359,10 +359,17 @@ export class HttpOutboxTransport implements OutboxTransport {
           };
           try {
             const body = (await response.json()) as Record<string, unknown>;
+            if (body['error'] === 'canonical_end_day_financial_mismatch') {
+              throw new OutboxDeliveryError(
+                'End Day financial snapshot changed on another device. Business Day is closed locally but not accepted remotely. Preserve the outbox and ask an owner to reconcile the original day before continuing.',
+                'TRANSIENT',
+                response.status,
+              );
+            }
             if (body['error'] === 'business_day_purchase_projection_stale') {
               throw new OutboxDeliveryError(
                 'End Day purchase totals changed on another device. Business Day is closed locally but not accepted remotely. Preserve the outbox and ask an owner to reconcile the original day before continuing.',
-                'PERMANENT',
+                'TRANSIENT',
                 response.status,
               );
             }

@@ -18,6 +18,10 @@ import {
   WorkerUiPreferencesService,
   err,
   workerMenuLayoutUpdateFromFlatProductOrder,
+  assertSafeOfflineDay,
+  CanonicalTransportUnavailableError,
+  cacheVerifiedPurchaseProjection,
+  reconcileCanonicalDayRecovery,
   type OperationsSessionResult,
   type WorkerCredentialStore,
   type WorkerMenuLayoutSyncIdentity,
@@ -57,10 +61,6 @@ import type {
 } from '@tux/platform-contracts';
 import { startBrowserAutomaticSync } from './automaticSync';
 import { recoverMissingBusinessDayStart } from './businessDayStartRecovery';
-import {
-  assertCanonicalDayNotLocallyClosed,
-  reconcileCanonicalBusinessDay,
-} from './businessDayPreflight';
 import { VercelBrowserRemoteGateway, WorkerSessionLeaseLostError } from './browserRemote';
 import { activateBrowserRestaurant } from './browserShopScope';
 import { fenceStaleBrowserSession } from './browserSessionScope';
@@ -92,16 +92,28 @@ export async function closeBrowserDayAndFlush(input: {
   readonly closeDay: TuxEndDayApi['closeDay'];
   readonly flushShopOutbox: (shopId: ShopId) => Promise<void>;
   readonly getSyncIssue?: () => Promise<string | null>;
+  readonly getPendingCount?: () => Promise<number>;
 }): ReturnType<TuxEndDayApi['closeDay']> {
   const result = await input.closeDay(input.input);
   if (!result.ok) return result;
   try {
     await input.flushShopOutbox(input.shopId);
     const issue = await input.getSyncIssue?.();
-    if (issue?.includes('End Day purchase totals changed'))
+    if (
+      issue?.includes('End Day purchase totals changed') ||
+      issue?.includes('End Day financial snapshot changed')
+    )
       return { ok: true, value: { ...result.value, syncIssue: issue } };
   } catch {
     // The local close and immutable outbox remain authoritative for the next reconnect.
+  }
+  if (input.getPendingCount) {
+    try {
+      if ((await input.getPendingCount()) === 0) return result;
+    } catch {
+      /* cannot claim remote closure without confirmed status */
+    }
+    return { ok: true, value: { ...result.value, syncPending: true } };
   }
   return result;
 }
@@ -388,6 +400,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         }
       };
 
+      let refreshPurchaseCache: ((result: OperationsSessionResult) => Promise<void>) | null = null;
       const trackWorkerIdentity = (result: OperationsSessionResult): void => {
         if (!result.ok || result.value.status !== 'ACTIVE') {
           activePreferenceIdentity = null;
@@ -402,6 +415,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         activeMenuLayoutIdentity = identity;
         if (preferenceRetryStarted) retryPreferences();
         if (menuLayoutRetryStarted) retryMenuLayout();
+        void refreshPurchaseCache?.(result);
       };
 
       const pinVerifier = new BrowserPbkdf2PinVerifier();
@@ -595,69 +609,38 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         }
       };
 
-      const checkDayBeforeLogin = async (shopId: ShopId): Promise<void> => {
-        await reconcileCanonicalBusinessDay({
+      const reconcileOnlineDay = async (shopId: ShopId) =>
+        reconcileCanonicalDayRecovery({
+          database,
           shopId,
           drainLocalOutbox: () => flushShopOutbox(shopId),
-          getLocalOpenDay: async () => {
-            const day = await database.transaction((tx) => tx.businessDays.getOpenForShop(shopId));
-            return day?.status === 'OPEN' ? day : null;
-          },
-          getCanonicalState: (scope, localDayId) =>
-            remoteGateway.readCanonicalOpenBusinessDay(scope, localDayId),
-          adoptCanonicalDay: async (canonical, oldLocal) => {
-            const previousSession =
-              oldLocal === null ? null : await readModel.getOpenWorkerSession(oldLocal.id);
-            await database.transaction(async (tx) => {
-              const current = await tx.businessDays.getOpenForShop(shopId);
-              if (canonical !== null) {
-                assertCanonicalDayNotLocallyClosed(await tx.businessDays.getById(canonical.id));
-              }
-              if ((current?.id ?? null) !== (oldLocal?.id ?? null)) {
-                throw new Error('Local Business Day changed during canonical recovery.');
-              }
-              if (oldLocal !== null && (canonical === null || oldLocal.id !== canonical.id)) {
-                const closedAt = instant(
-                  new Date(Math.max(Date.parse(oldLocal.startedAt), Date.now())),
-                );
-                // Mock-only mismatch: preserve every old event as quarantined,
-                // never erase local storage or manufacture a remote End Day.
-                const pending = await tx.outbox.listPending(
-                  instant('9999-12-31T23:59:59Z'),
-                  100000,
-                  shopId,
-                );
-                for (const event of pending) {
-                  if (event.businessDayId === oldLocal.id) {
-                    await tx.outbox.quarantine(
-                      event.id,
-                      closedAt,
-                      'DEVELOPMENT_CANONICAL_DAY_RECOVERY',
-                    );
-                  }
-                }
-                if (previousSession?.endedAt === null) {
-                  await tx.workerSessions.put({ ...previousSession, endedAt: closedAt });
-                }
-                await tx.businessDays.put({
-                  ...oldLocal,
-                  status: 'CLOSED',
-                  endedAt: closedAt,
-                  endedByWorkerId: oldLocal.startedByWorkerId,
-                });
-              }
-              if (canonical !== null) {
-                await tx.businessDays.put({
-                  ...canonical,
-                  lastAllocatedDisplayOrderNo: Math.max(
-                    canonical.lastAllocatedDisplayOrderNo,
-                    current?.id === canonical.id ? current.lastAllocatedDisplayOrderNo : 0,
-                  ),
-                });
-              }
-            });
-          },
+          readCanonicalState: (localDayId) =>
+            remoteGateway.readCanonicalOpenBusinessDay(shopId, localDayId),
         });
+      const checkDayBeforeLogin = async (shopId: ShopId): Promise<boolean> => {
+        try {
+          return (await reconcileOnlineDay(shopId)).existingDay;
+        } catch (cause) {
+          if (cause instanceof CanonicalTransportUnavailableError) {
+            await assertSafeOfflineDay(database, shopId);
+            return true;
+          }
+          throw cause;
+        }
+      };
+      const verifyEndDayAuthority = async (shopId: ShopId): Promise<'ONLINE' | 'OFFLINE'> => {
+        try {
+          if (!navigator.onLine) throw new CanonicalTransportUnavailableError('Offline');
+          if (!(await reconcileOnlineDay(shopId)).existingDay)
+            throw new Error('The active Business Day is not canonical.');
+          return 'ONLINE';
+        } catch (cause) {
+          if (cause instanceof CanonicalTransportUnavailableError) {
+            await assertSafeOfflineDay(database, shopId);
+            return 'OFFLINE';
+          }
+          throw cause;
+        }
       };
 
       const bootstrapWithPin = async (pin: string): Promise<OperationsSessionResult> => {
@@ -665,14 +648,18 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           const bootstrap = await remoteGateway.bootstrap(pin);
           if (activeSyncShopId !== bootstrap.shopId) stopRemoteRuntime();
           await activateBrowserRestaurant(database, readModel, bootstrap.shop, bootstrap.worker);
-          await checkDayBeforeLogin(bootstrap.shopId);
+          const existingDay = await checkDayBeforeLogin(bootstrap.shopId);
           const signedIn = await session.submitAuthenticatedWorker(pin, bootstrap.worker);
+          if (signedIn.ok && signedIn.value.status === 'ACTIVE' && !existingDay)
+            await checkDayBeforeLogin(bootstrap.shopId);
           // The remote cookie and the local PIN result must both be valid before
           // background sync is permitted to run under this shop.
           if (signedIn.ok && signedIn.value.status === 'ACTIVE') {
             startRemoteRuntime(signedIn.value.shopId);
           }
-          return signedIn;
+          return signedIn.ok && signedIn.value.status === 'ACTIVE' && existingDay
+            ? { ok: true, value: { ...signedIn.value, existingDay: true } }
+            : signedIn;
         } catch (cause) {
           return err({
             code: 'REMOTE_SYNC_ERROR',
@@ -703,6 +690,8 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           return result;
         }
 
+        const shopId = state.value.shopId;
+        let existingDay = false;
         let deviceSessionMissing = false;
         const workerAuthentication = new OperationsWorkerAuthenticationService(
           session,
@@ -710,9 +699,14 @@ async function browserRuntime(): Promise<BrowserRuntime> {
             authenticate: async () => {
               const verified = await remoteGateway.authenticateWorker(pin);
               deviceSessionMissing = verified.status === 'DEVICE_SESSION_MISSING';
-              if (verified.status === 'AUTHENTICATED') {
+              if (verified.status === 'AUTHENTICATED' || verified.status === 'UNAVAILABLE') {
                 try {
-                  await checkDayBeforeLogin(verified.worker.shopId);
+                  if (verified.status === 'AUTHENTICATED')
+                    existingDay = await checkDayBeforeLogin(verified.worker.shopId);
+                  else {
+                    await assertSafeOfflineDay(database, shopId);
+                    existingDay = true;
+                  }
                 } catch (cause) {
                   return {
                     status: 'SERVER_ERROR',
@@ -732,27 +726,74 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         // Missing cookie is distinct from an explicitly rejected device. Only the former
         // may restore a browser session by verifying the real PIN with bootstrap authority.
         const result = deviceSessionMissing ? await bootstrapWithPin(pin) : authenticated;
+        if (
+          result.ok &&
+          result.value.status === 'ACTIVE' &&
+          !existingDay &&
+          !deviceSessionMissing
+        ) {
+          try {
+            await checkDayBeforeLogin(result.value.shopId);
+          } catch (cause) {
+            return err({
+              code: 'REMOTE_SYNC_ERROR',
+              message: cause instanceof Error ? cause.message : 'Business Day recovery required.',
+            });
+          }
+        }
         if (result.ok && result.value.status === 'ACTIVE') startRemoteRuntime(result.value.shopId);
         trackWorkerIdentity(result);
-        return result;
+        return result.ok && result.value.status === 'ACTIVE' && existingDay
+          ? { ok: true, value: { ...result.value, existingDay: true } }
+          : result;
       };
 
+      const retryPendingClose = () => {
+        void getState();
+      };
       const getState = async (): Promise<OperationsSessionResult> => {
         if (LEGACY_BROWSER_E2E) {
           const result = await session.getState();
           trackWorkerIdentity(result);
           return result;
         }
+        const localState = await session.getState();
         const result = await fenceStaleBrowserSession(
-          await session.getState(),
+          localState,
           async () => (await remoteGateway.currentSession())?.shopId ?? null,
           () => session.signOut(),
         );
         if (result.ok && result.value.status === 'ACTIVE') {
+          try {
+            if (navigator.onLine) await checkDayBeforeLogin(result.value.shopId);
+            else await assertSafeOfflineDay(database, result.value.shopId);
+          } catch (cause) {
+            stopRemoteRuntime();
+            return err({
+              code: 'REMOTE_SYNC_ERROR',
+              message: cause instanceof Error ? cause.message : 'Business Day recovery required.',
+            });
+          }
           startRemoteRuntime(result.value.shopId);
-        } else {
+        } else if (localState.ok && localState.value.status === 'ACTIVE') {
+          // A stale/revoked active session was fenced, not a local End Day close.
           stopRemoteRuntime();
-        }
+        } else if (result.ok && result.value.status !== 'CONFIGURATION_REQUIRED') {
+          const scope = result.value.shopId;
+          const pending = await database.transaction((tx) => tx.outbox.getDeliveryStatus(scope));
+          if (pending.pendingCount > 0 && activeSyncShopId === scope) {
+            // Device authority was established before local close; retain its scoped scheduler.
+          } else if (pending.pendingCount > 0) {
+            try {
+              const verified = await remoteGateway.currentSession();
+              if (verified?.shopId === scope) startRemoteRuntime(scope);
+              else stopRemoteRuntime();
+            } catch {
+              stopRemoteRuntime();
+              window.addEventListener('online', retryPendingClose, { once: true });
+            }
+          } else stopRemoteRuntime();
+        } else stopRemoteRuntime();
         trackWorkerIdentity(result);
         return result;
       };
@@ -797,6 +838,14 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           const state = await session.getState();
           if (!state.ok || state.value.status !== 'ACTIVE')
             throw new Error('Sign in before recording purchases.');
+          const businessDayId = state.value.businessDayId;
+          const marker = await database.transaction((tx) =>
+            tx.businessDays.getCanonicalVerification(businessDayId),
+          );
+          if (marker === 'CONFLICT' || marker?.startsWith('RECOVERY_ONLY'))
+            throw new Error(
+              'Business Day recovery required; reconcile and close before recording purchases.',
+            );
           const workerSession = await readModel.getOpenWorkerSession(state.value.businessDayId);
           if (!workerSession || workerSession.workerId !== state.value.operator.id)
             throw new Error('Worker session is unavailable.');
@@ -825,6 +874,28 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           return response.json();
         },
       );
+      refreshPurchaseCache = async (result) => {
+        if (LEGACY_BROWSER_E2E || !result.ok || result.value.status !== 'ACTIVE') return;
+        try {
+          const state = result.value;
+          const marker = await database.transaction((tx) =>
+            tx.businessDays.getCanonicalVerification(state.businessDayId),
+          );
+          if (!marker || !/^(RECOVERY_ONLY:)?[a-f0-9]{64}$/i.test(marker)) return;
+          await flushShopOutbox(state.shopId);
+          const workerSession = await readModel.getOpenWorkerSession(state.businessDayId);
+          if (!workerSession || workerSession.workerId !== state.operator.id) return;
+          const projection = await purchases.paymentProjection({
+            shopId: state.shopId,
+            businessDayId: state.businessDayId,
+            workerId: state.operator.id,
+            sessionId: workerSession.id,
+          });
+          await cacheVerifiedPurchaseProjection(database, state.businessDayId, projection);
+        } catch {
+          /* no purchase-payment baseline is fabricated */
+        }
+      };
       const endDay = new OperationsEndDayService(
         database,
         readModel,
@@ -833,6 +904,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         runtime,
         coordinator,
         LEGACY_BROWSER_E2E ? undefined : (identity) => purchases.paymentProjection(identity),
+        LEGACY_BROWSER_E2E ? undefined : verifyEndDayAuthority,
       );
       const closeDay: BrowserRuntime['closeDay'] = async (input) => {
         const before = await session.getState();
@@ -845,6 +917,8 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           flushShopOutbox,
           getSyncIssue: async () =>
             (await database.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).lastError,
+          getPendingCount: async () =>
+            (await database.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).pendingCount,
         });
       };
 
@@ -1085,7 +1159,11 @@ export function createOperationsPurchasesClient(): OperationsPurchasesClient {
   if (desktop !== undefined) return desktop.purchases;
   return {
     loadWorkspace: async (scope) => (await browserRuntime()).purchases.loadWorkspace(scope),
-    recordPurchase: async (input, scope) =>
-      (await browserRuntime()).purchases.recordPurchase(input, scope),
+    recordPurchase: async (input, scope) => {
+      const runtime = await browserRuntime();
+      const result = await runtime.purchases.recordPurchase(input, scope);
+      void runtime.getState();
+      return result;
+    },
   };
 }

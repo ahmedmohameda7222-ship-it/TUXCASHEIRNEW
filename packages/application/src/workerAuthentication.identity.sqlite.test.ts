@@ -259,6 +259,7 @@ describe('authoritative worker identity transition', () => {
           work({
             ...transaction,
             workerSessions: {
+              ...transaction.workerSessions,
               async put() {
                 throw new Error('fixture worker session persistence failed');
               },

@@ -20,7 +20,7 @@ export type {
   InboundConfigurationProvider,
 } from './configurationSync';
 export { CoordinatedOperationsSessionService } from './coordinatedSession';
-export { OperationsEndDayService } from './endDay';
+export { OperationsEndDayService, cacheVerifiedPurchaseProjection } from './endDay';
 export type {
   EndDayCloseResult,
   EndDayCloseResultValue,
@@ -33,6 +33,7 @@ export type {
   EndDayPreviewResult,
   EndDayRuntime,
   EndDayPurchasePaymentsProvider,
+  EndDayCanonicalVerifier,
   EndDayPurchaseProjection,
   EndDayVarianceInput,
 } from './endDay';
@@ -172,3 +173,14 @@ export type {
 export { resolveWhatsAppCustomerOrderContext } from './whatsappOrderContext';
 
 export * from './operationsPurchases';
+
+export {
+  assertSafeOfflineDay,
+  CanonicalTransportUnavailableError,
+  CanonicalPendingEventsError,
+  fetchCanonicalResponse,
+  parseCanonicalDayState,
+  reconcileCanonicalDayRecovery,
+  type CanonicalBusinessDayRecoveryState,
+  type CanonicalDayRecoverySnapshot,
+} from './canonicalDayRecovery';

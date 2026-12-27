@@ -4,6 +4,12 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   ApplicationCommandCoordinator,
+  assertSafeOfflineDay,
+  fetchCanonicalResponse,
+  CanonicalTransportUnavailableError,
+  cacheVerifiedPurchaseProjection,
+  parseCanonicalDayState,
+  reconcileCanonicalDayRecovery,
   CoordinatedOperationsSessionService,
   OperationsConfigurationSyncService,
   OperationsOnlineOrderAcceptanceService,
@@ -162,6 +168,35 @@ function updateSyncHealth(input: Parameters<typeof buildSyncHealth>[0]): void {
   }
 }
 
+async function refreshActivePurchaseCache(result: OperationsSessionResult): Promise<void> {
+  if (
+    !result.ok ||
+    result.value.status !== 'ACTIVE' ||
+    !purchasesService ||
+    !operationsDatabase ||
+    !operatorReadModel
+  )
+    return;
+  try {
+    const state = result.value;
+    const marker = await operationsDatabase.transaction((tx) =>
+      tx.businessDays.getCanonicalVerification(state.businessDayId),
+    );
+    if (!marker || !/^(RECOVERY_ONLY:)?[a-f0-9]{64}$/i.test(marker)) return;
+    await automaticSyncScheduler?.flush();
+    const session = await operatorReadModel.getOpenWorkerSession(state.businessDayId);
+    if (!session || session.workerId !== state.operator.id) return;
+    const projection = await purchasesService.paymentProjection({
+      shopId: state.shopId,
+      businessDayId: state.businessDayId,
+      workerId: state.operator.id,
+      sessionId: session.id,
+    });
+    await cacheVerifiedPurchaseProjection(operationsDatabase, state.businessDayId, projection);
+  } catch {
+    /* no fabricated purchase totals; verified prior baseline remains available */
+  }
+}
 function trackWorkerPersistenceIdentity(result: OperationsSessionResult): void {
   whatsappNotificationSessionActive = result.ok && result.value.status === 'ACTIVE';
   if (!whatsappNotificationSessionActive) whatsappNotificationFocusedConversationId = null;
@@ -178,6 +213,7 @@ function trackWorkerPersistenceIdentity(result: OperationsSessionResult): void {
   activeWorkerUiPreferencesIdentity = identity;
   void workerMenuLayoutRetry?.syncActive();
   void workerUiPreferencesRetry?.syncActive();
+  void refreshActivePurchaseCache(result);
 }
 
 function unavailableWorkerMenuLayoutGateway(): WorkerMenuLayoutRemoteGateway {
@@ -345,9 +381,92 @@ async function initializeOperationsServices(): Promise<void> {
             message: 'Worker authentication backend is not configured.',
           }),
         };
+  const reconcileOnlineDay = async (shopId: ShopId) => {
+    if (!remoteSessionManager || !supabaseUrl)
+      throw new Error('Business Day authority is not configured.');
+    return reconcileCanonicalDayRecovery({
+      database: operationsDatabase!,
+      shopId,
+      drainLocalOutbox: async () => {
+        await automaticSyncScheduler?.flush();
+      },
+      readCanonicalState: async (localDayId) => {
+        const resolution = await remoteSessionManager.resolveSession();
+        if (resolution.status === 'TRANSPORT_UNAVAILABLE')
+          throw new CanonicalTransportUnavailableError(resolution.message);
+        if (resolution.status !== 'VALID')
+          throw new Error('Canonical device authority is not valid.');
+        const headers = remoteSessionManager.authorizationHeadersFor(resolution.session);
+        const url = new URL('/functions/v1/operations-sync', supabaseUrl);
+        url.searchParams.set('snapshot', '1');
+        if (localDayId !== null) url.searchParams.set('localDayId', localDayId);
+        const response = await fetchCanonicalResponse(() =>
+          fetch(url, {
+            headers: { ...headers, accept: 'application/json' },
+            cache: 'no-store',
+            signal: AbortSignal.timeout(10000),
+          }),
+        );
+        return parseCanonicalDayState(await response.json(), shopId);
+      },
+    });
+  };
+  const verifyDayBeforeResume = async (shopId: ShopId, offline: boolean) => {
+    if (offline) {
+      await assertSafeOfflineDay(operationsDatabase!, shopId);
+      return true;
+    }
+    return coordinator.runExclusive(async () => {
+      try {
+        return (await reconcileOnlineDay(shopId)).existingDay;
+      } catch (cause) {
+        if (cause instanceof CanonicalTransportUnavailableError) {
+          await assertSafeOfflineDay(operationsDatabase!, shopId);
+          return true;
+        }
+        throw cause;
+      }
+    });
+  };
+  const verifyEndDayAuthority = async (shopId: ShopId): Promise<'ONLINE' | 'OFFLINE'> => {
+    try {
+      if (!(await reconcileOnlineDay(shopId)).existingDay)
+        throw new Error('The active Business Day is not canonical.');
+      return 'ONLINE';
+    } catch (cause) {
+      if (cause instanceof CanonicalTransportUnavailableError) {
+        await assertSafeOfflineDay(operationsDatabase!, shopId);
+        return 'OFFLINE';
+      }
+      throw cause;
+    }
+  };
+  let resumedExistingDay = false;
+  const guardedAuthenticator = {
+    authenticate: async (pin: string) => {
+      const result = await workerAuthenticator.authenticate(pin);
+      if (result.status === 'AUTHENTICATED' || result.status === 'UNAVAILABLE') {
+        try {
+          const state = await sessionService!.getState();
+          if (!state.ok || state.value.status === 'CONFIGURATION_REQUIRED')
+            throw new Error('Restaurant configuration unavailable.');
+          resumedExistingDay = await verifyDayBeforeResume(
+            state.value.shopId,
+            result.status === 'UNAVAILABLE',
+          );
+        } catch (cause) {
+          return {
+            status: 'SERVER_ERROR' as const,
+            message: cause instanceof Error ? cause.message : 'Business Day recovery required.',
+          };
+        }
+      }
+      return result;
+    },
+  };
   workerAuthenticationService = new OperationsWorkerAuthenticationService(
     sessionService,
-    workerAuthenticator,
+    guardedAuthenticator,
     workerCredentialStore,
   );
 
@@ -355,7 +474,27 @@ async function initializeOperationsServices(): Promise<void> {
     remoteSessionManager && deployment && activateConfiguration
       ? new DesktopPinActivation({
           session: sessionService,
-          authenticateActivated: (pin) => currentWorkerAuthenticationService().submitPin(pin),
+          authenticateActivated: async (pin) => {
+            resumedExistingDay = false;
+            const result = await currentWorkerAuthenticationService().submitPin(pin);
+            if (result.ok && result.value.status === 'ACTIVE' && !resumedExistingDay) {
+              try {
+                await verifyDayBeforeResume(result.value.shopId, false);
+              } catch (cause) {
+                return {
+                  ok: false,
+                  error: {
+                    code: 'REMOTE_SYNC_ERROR',
+                    message:
+                      cause instanceof Error ? cause.message : 'Business Day recovery required.',
+                  },
+                };
+              }
+            }
+            return result.ok && result.value.status === 'ACTIVE' && resumedExistingDay
+              ? { ok: true, value: { ...result.value, existingDay: true } }
+              : result;
+          },
           closeLocalSession: () => currentSessionService().signOut(),
           authenticator: workerAuthenticator,
           resolveDevice: () => remoteSessionManager.resolveSession(),
@@ -379,6 +518,7 @@ async function initializeOperationsServices(): Promise<void> {
             });
           },
           syncConfiguration: activateConfiguration,
+          verifyDayBeforeResume,
           listActiveShops: () => operatorReadModel!.listActiveShops(),
         })
       : null;
@@ -543,6 +683,14 @@ async function initializeOperationsServices(): Promise<void> {
       const state = await currentSessionService().getState();
       if (!state.ok || state.value.status !== 'ACTIVE')
         throw new Error('Sign in before recording purchases.');
+      const businessDayId = state.value.businessDayId;
+      const marker = await operationsDatabase!.transaction((tx) =>
+        tx.businessDays.getCanonicalVerification(businessDayId),
+      );
+      if (marker === 'CONFLICT' || marker?.startsWith('RECOVERY_ONLY'))
+        throw new Error(
+          'Business Day recovery required; reconcile and close before recording purchases.',
+        );
       const workerSession = await operatorReadModel?.getOpenWorkerSession(
         state.value.businessDayId,
       );
@@ -581,7 +729,13 @@ async function initializeOperationsServices(): Promise<void> {
   );
   endDayIpcRuntime = await EndDayIpcRuntime.create({
     ...(remoteSessionManager && supabaseUrl
-      ? { afterClose: async () => (await automaticSyncScheduler?.flush()) ?? null }
+      ? {
+          afterClose: async () => (await automaticSyncScheduler?.flush()) ?? null,
+          pendingAfterClose: async () =>
+            operationsDatabase!.transaction(
+              async (tx) => (await tx.outbox.getDeliveryStatus()).pendingCount > 0,
+            ),
+        }
       : {}),
     databasePath,
     database: operationsDatabase,
@@ -590,7 +744,10 @@ async function initializeOperationsServices(): Promise<void> {
     runtime,
     coordinator,
     ...(remoteSessionManager && supabaseUrl
-      ? { purchasePaymentsProvider: (identity) => purchasesService!.paymentProjection(identity) }
+      ? {
+          purchasePaymentsProvider: (identity) => purchasesService!.paymentProjection(identity),
+          verifyCanonicalDay: verifyEndDayAuthority,
+        }
       : {}),
   });
 
@@ -698,7 +855,9 @@ function registerIpcHandlers(window: BrowserWindow): void {
     async (event, input: unknown, scope: OperationsPurchaseScope) => {
       assertTrustedIpcSender(event, window.webContents.id);
       if (!purchasesService) throw new Error('Purchases unavailable.');
-      return purchasesService.recordPurchase(input, scope);
+      const recorded = await purchasesService.recordPurchase(input, scope);
+      void currentSessionService().getState().then(refreshActivePurchaseCache);
+      return recorded;
     },
   );
   ipcMain.handle(IPC_GET_APP_VERSION, (event) => {

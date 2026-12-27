@@ -283,6 +283,7 @@ test('phone checkout, split debit, deferred delivery and closing retain exactly 
   await closeCart(page);
   await context.setOffline(false);
   await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   await waitForActiveShell(page);
   expect((await persisted(page)).orders).toEqual([split]);
 

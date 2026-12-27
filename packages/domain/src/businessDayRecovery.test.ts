@@ -16,3 +16,9 @@ describe('forgotten business day recovery boundary (Cairo)', () => {
     expect(businessDayRequiresRecovery('2026-08-20T10:00:00Z', '2026-08-21T03:00:00Z')).toBe(true);
   });
 });
+
+it('keeps 15:00 to 03:00 Cairo shift valid; prevents forgotten close at 06:00 or following day', () => {
+  expect(businessDayRequiresRecovery('2026-12-27T13:00:00Z', '2026-12-28T01:00:00Z')).toBe(false);
+  expect(businessDayRequiresRecovery('2026-12-27T13:00:00Z', '2026-12-28T04:00:00Z')).toBe(true);
+  expect(businessDayRequiresRecovery('2026-12-27T13:00:00Z', '2026-12-28T13:00:00Z')).toBe(true);
+});

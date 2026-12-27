@@ -118,6 +118,7 @@ export interface EndDayCloseResultValue {
   readonly closedAt: Instant;
   readonly replayed: boolean;
   readonly syncIssue?: string;
+  readonly syncPending?: boolean;
 }
 
 export type EndDayGateResult = Result<EndDayGate, ApplicationError>;
@@ -163,6 +164,40 @@ export type EndDayPurchasePaymentsProvider = (
   identity: OperationsPurchaseIdentity,
 ) => Promise<{ totalMinor: MoneyMinor; cashMinor: MoneyMinor }>;
 
+export type EndDayCanonicalVerifier = (
+  shopId: ShopId,
+  dayId: BusinessDayId,
+) => Promise<'ONLINE' | 'OFFLINE'>;
+export async function cacheVerifiedPurchaseProjection(
+  database: OperationsDatabase,
+  dayId: BusinessDayId,
+  projection: EndDayPurchaseProjection,
+): Promise<void> {
+  if (
+    !Number.isSafeInteger(projection.totalMinor) ||
+    !Number.isSafeInteger(projection.cashMinor) ||
+    projection.totalMinor < 0 ||
+    projection.cashMinor < 0 ||
+    projection.cashMinor > projection.totalMinor
+  )
+    throw new Error('Invalid canonical purchase-payment projection.');
+  await database.transaction(async (tx) => {
+    const marker = await tx.businessDays.getCanonicalVerification?.(dayId);
+    if (marker && /^(RECOVERY_ONLY:)?[a-f0-9]{64}$/i.test(marker))
+      await tx.businessDays.putCanonicalPurchaseProjection?.(dayId, projection);
+  });
+}
+function expectedFinancialPreview(preview: EndDayPreview): string {
+  return JSON.stringify({
+    day: preview.businessDayId,
+    sales: preview.recognizedSalesMinor,
+    expenses: preview.totalExpensesMinor,
+    purchase: preview.purchaseProjection,
+    lines: [...preview.lines]
+      .map((x) => [x.paymentMethod.id, x.expectedMinor])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  });
+}
 export class OperationsEndDayService {
   readonly #database: OperationsDatabase;
   readonly #readModel: OperatorSessionReadModel;
@@ -170,6 +205,7 @@ export class OperationsEndDayService {
   readonly #expenseStore: ExpenseLedgerStore;
   readonly #runtime: EndDayRuntime;
   readonly #coordinator: ApplicationCommandCoordinator;
+  #lastVerifiedPreview: string | null = null;
 
   constructor(
     database: OperationsDatabase,
@@ -179,6 +215,7 @@ export class OperationsEndDayService {
     runtime: EndDayRuntime,
     coordinator = new ApplicationCommandCoordinator(),
     private readonly purchasePaymentsProvider?: EndDayPurchasePaymentsProvider,
+    private readonly verifyCanonicalDay?: EndDayCanonicalVerifier,
   ) {
     this.#database = database;
     this.#readModel = readModel;
@@ -231,7 +268,23 @@ export class OperationsEndDayService {
         if (!context.ok) return context;
         const gate = await this.#gate(context.value, normalizedDraftScopeId(input.draftScopeId));
         if (gate.kind !== 'READY') return err(this.#gateError(gate));
-        return ok(await this.#preview(context.value, input.actualPayments, [], false));
+        let mode: 'ONLINE' | 'OFFLINE' = 'ONLINE';
+        try {
+          mode =
+            (await this.verifyCanonicalDay?.(context.value.shopId, context.value.day.id)) ??
+            'ONLINE';
+        } catch (cause) {
+          return err({
+            code: 'REMOTE_SYNC_ERROR',
+            message:
+              cause instanceof Error
+                ? cause.message
+                : 'Canonical Business Day verification failed.',
+          });
+        }
+        const preview = await this.#preview(context.value, input.actualPayments, [], false, mode);
+        if (this.verifyCanonicalDay) this.#lastVerifiedPreview = expectedFinancialPreview(preview);
+        return ok(preview);
       } catch (cause) {
         return this.#validationOrPersistence(
           cause,
@@ -270,12 +323,34 @@ export class OperationsEndDayService {
         const gate = await this.#gate(context.value, draftScopeId);
         if (gate.kind !== 'READY') return err(this.#gateError(gate));
 
+        let mode: 'ONLINE' | 'OFFLINE' = 'ONLINE';
+        try {
+          mode =
+            (await this.verifyCanonicalDay?.(context.value.shopId, context.value.day.id)) ??
+            'ONLINE';
+        } catch (cause) {
+          return err({
+            code: 'REMOTE_SYNC_ERROR',
+            message:
+              cause instanceof Error
+                ? cause.message
+                : 'Canonical Business Day verification failed.',
+          });
+        }
         const preview = await this.#preview(
           context.value,
           input.actualPayments,
           input.varianceReasons,
           true,
+          mode,
         );
+        if (
+          this.verifyCanonicalDay &&
+          this.#lastVerifiedPreview !== expectedFinancialPreview(preview)
+        )
+          throw new DomainInvariantError(
+            'Business Day totals changed or were not reviewed. Preview reconciliation again before closing.',
+          );
         if (
           preview.purchaseProjection &&
           (!input.purchaseProjection ||
@@ -396,6 +471,7 @@ export class OperationsEndDayService {
     actualPayments: readonly EndDayActualPayment[],
     varianceReasons: readonly EndDayVarianceInput[],
     requireReasons: boolean,
+    authorityMode: 'ONLINE' | 'OFFLINE' = 'ONLINE',
   ): Promise<EndDayPreview> {
     const [orders, expenses] = await Promise.all([
       this.#database.transaction((transaction) =>
@@ -408,12 +484,23 @@ export class OperationsEndDayService {
     }
     let purchasePayments;
     try {
-      purchasePayments = await this.purchasePaymentsProvider?.({
-        shopId: context.shopId,
-        businessDayId: context.day.id,
-        sessionId: context.session.id,
-        workerId: context.operator.id,
-      });
+      if (authorityMode === 'OFFLINE' && this.purchasePaymentsProvider) {
+        purchasePayments = await this.#database.transaction(
+          (tx) =>
+            tx.businessDays.getCanonicalPurchaseProjection?.(context.day.id) ??
+            Promise.resolve(null),
+        );
+        if (purchasePayments === null) throw new Error('No verified purchase-payment baseline.');
+      } else {
+        purchasePayments = await this.purchasePaymentsProvider?.({
+          shopId: context.shopId,
+          businessDayId: context.day.id,
+          sessionId: context.session.id,
+          workerId: context.operator.id,
+        });
+        if (purchasePayments && this.verifyCanonicalDay)
+          await cacheVerifiedPurchaseProjection(this.#database, context.day.id, purchasePayments);
+      }
     } catch {
       throw new DomainInvariantError(
         'Purchase payments could not be verified. Reconnect before ending the day.',
@@ -574,6 +661,17 @@ export class OperationsEndDayService {
   }
 
   async #contextForOpenDay(day: OpenBusinessDay): Promise<Result<EndDayContext, ApplicationError>> {
+    if (
+      (
+        await this.#database.transaction(
+          (tx) => tx.businessDays.getCanonicalVerification?.(day.id) ?? Promise.resolve(null),
+        )
+      )?.match(/^(CONFLICT|RECOVERY_ONLY_CONFLICT)$/)
+    )
+      return err({
+        code: 'CONFLICT_ERROR',
+        message: 'Business Day recovery required; local events have been preserved.',
+      });
     const [configuration, session] = await Promise.all([
       this.#database.transaction((transaction) => transaction.configuration.getForShop(day.shopId)),
       this.#readModel.getOpenWorkerSession(day.id),

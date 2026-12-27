@@ -74,6 +74,7 @@ function fixture(
     installShop: vi.fn(async () => {
       calls.push('install');
     }),
+    verifyDayBeforeResume: vi.fn(async (_shopId: ShopId, _offline: boolean) => false),
     syncConfiguration: vi.fn(async () => {
       calls.push('config');
       return params.configuration ?? true;
@@ -82,6 +83,28 @@ function fixture(
   return { service: new DesktopPinActivation(input), input, calls };
 }
 describe('plug-and-play first login', () => {
+  it('does not create a local day when canonical verification fails during bootstrap', async () => {
+    const f = fixture();
+    f.input.verifyDayBeforeResume.mockRejectedValue(new Error('Canonical conflict'));
+    expect(await f.service.submitPin('1234')).toMatchObject({
+      ok: false,
+      error: { message: 'Canonical conflict' },
+    });
+    expect(f.input.session.submitAuthenticatedWorker).not.toHaveBeenCalled();
+  });
+  it('does not resume cached ACTIVE if its canonical day is unsafe', async () => {
+    const f = fixture({
+      state: active,
+      shops: [shop],
+      resolution: { status: 'VALID', session: remote },
+    });
+    f.input.verifyDayBeforeResume.mockRejectedValue(new Error('Canonical conflict'));
+    expect(await f.service.getState()).toMatchObject({
+      ok: false,
+      error: { message: 'Canonical conflict' },
+    });
+    expect(f.input.closeLocalSession).not.toHaveBeenCalled();
+  });
   it('resumes cached active work offline but fences a missing or rejected verified device', async () => {
     const offline = fixture({
       state: active,

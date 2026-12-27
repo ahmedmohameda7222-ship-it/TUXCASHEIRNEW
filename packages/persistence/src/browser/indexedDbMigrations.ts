@@ -1,4 +1,4 @@
-export const INDEXED_DB_VERSION = 16;
+export const INDEXED_DB_VERSION = 17;
 
 export const INDEXED_DB_STORES = [
   'shops',
@@ -10,6 +10,7 @@ export const INDEXED_DB_STORES = [
   'configurationSnapshots',
   'customerContacts',
   'businessDays',
+  'canonicalDayVerifications',
   'orders',
   'expenses',
   'inventoryItems',
@@ -554,6 +555,13 @@ const MIGRATIONS: readonly IndexedDbMigration[] = [
     name: 'canonical_inventory_cost_revisions',
     apply(database) {
       database.createObjectStore('inventoryCostRevisions', { keyPath: 'itemId' });
+    },
+  },
+  {
+    version: 17,
+    name: 'canonical_business_day_verification',
+    apply(database) {
+      database.createObjectStore('canonicalDayVerifications', { keyPath: 'dayId' });
     },
   },
 ];

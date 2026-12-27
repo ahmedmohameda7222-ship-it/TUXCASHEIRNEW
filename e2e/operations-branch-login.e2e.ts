@@ -107,19 +107,61 @@ test('a verified PIN opens Operations even when the server menu payload is inval
       },
     });
   });
+  let canonicalDay: Record<string, unknown> | null = null;
+  const canonicalSessions = new Map<string, Record<string, unknown>>();
+  const accepted = new Set<string>();
   await page.route('**/api/operations-sync*', async (route) => {
-    canonicalChecks++;
     await delay();
+    if (route.request().method() === 'POST') {
+      const envelope = route.request().postDataJSON();
+      const p = envelope.payload;
+      const eventId = String(envelope.eventId ?? envelope.id);
+      if (accepted.has(eventId)) return route.fulfill({ json: { status: 'REPLAY' } });
+      const active = canonicalDay as Record<string, unknown> | null;
+      if (active !== null && p.session && p.session.businessDayId !== active.id)
+        return route.fulfill({
+          status: 423,
+          json: { error: 'business_day_open_conflict', canonicalDayId: active.id },
+        });
+      if (p.eventType === 'BUSINESS_DAY_STARTED') canonicalDay = p.businessDay;
+      if (p.session)
+        canonicalSessions.set(p.session.id, { ...p.session, deviceId: signedInDeviceId });
+      if (p.previousSession)
+        canonicalSessions.set(p.previousSession.id, {
+          ...p.previousSession,
+          deviceId: signedInDeviceId,
+        });
+      accepted.add(eventId);
+      return route.fulfill({ json: { status: 'APPLIED' } });
+    }
+    canonicalChecks++;
+    const openDay = canonicalDay as Record<string, unknown> | null;
+    const localDay = new URL(route.request().url()).searchParams.get('localDayId');
+    const sessions = [...canonicalSessions.values()].filter(
+      (session) => session.businessDayId === openDay?.id,
+    );
     return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
+      json: {
         shopId: A,
-        openDayId: null,
-        openDay: null,
-        openWorkerCount: 0,
-        localDayStatus: null,
-      }),
+        openDayId: openDay?.id ?? null,
+        openDay,
+        openWorkerCount: sessions.filter((session) => session.endedAt === null).length,
+        localDayStatus: localDay !== null && localDay === openDay?.id ? 'OPEN' : null,
+        snapshot:
+          openDay === null
+            ? null
+            : {
+                version: 1,
+                dayId: openDay.id,
+                revision: '1',
+                fingerprint: 'a'.repeat(64),
+                orders: [],
+                expenses: [],
+                sessions,
+                workers: [],
+                reconciliation: null,
+              },
+      },
     });
   });
   await page.route('**/api/operations-config*', (route) => {
@@ -171,6 +213,13 @@ test('a verified PIN opens Operations even when the server menu payload is inval
   deviceChecks = 0;
   started = Date.now();
   await page.reload();
+  await expect(page.getByRole('heading', { name: 'Business Day is open' })).toBeVisible();
+  await page.getByRole('button', { name: 'Create new day' }).click();
+  await expect(page.getByRole('dialog', { name: /End Day/ })).toBeVisible();
+  await page
+    .getByRole('dialog', { name: /End Day/ })
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .click();
   await expect(page.getByRole('heading', { name: 'Orders unavailable' })).toBeVisible();
   console.log(
     `OPS ${delayMs}ms fixture: active reload ms`,
@@ -225,9 +274,36 @@ test('a verified PIN opens Operations even when the server menu payload is inval
   await page.reload();
   await page.getByLabel('Enter PIN to Sign In').fill('1234');
   await page.getByRole('button', { name: 'Sign In' }).click();
-  await expect(page.locator('.welcome-action')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business Day is open' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
   expect(bootstrapDevices).toHaveLength(2);
   expect(workerAuthAttempts).toEqual(['9999', '5678', '1234']);
   expect(bootstrapDevices[0]).toBe(bootstrapDevices[1]);
   await expect(page.getByRole('combobox', { name: 'Branch' })).toHaveCount(0);
+  const originalDay = canonicalDay as Record<string, unknown> | null;
+  expect(originalDay).not.toBeNull();
+  canonicalDay = { ...originalDay, id: '40000000-0000-4000-8000-000000000099' };
+  canonicalSessions.clear();
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('different canonical Business Day');
+  await expect(page.getByRole('navigation', { name: 'Operations' })).toHaveCount(0);
+  const localDays = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('tux-operations-v2');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      const tx = db.transaction('businessDays', 'readonly');
+      return await new Promise<Record<string, unknown>[]>((resolve, reject) => {
+        const req = tx.objectStore('businessDays').getAll();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+  expect(localDays.some((day) => day.id === originalDay!.id && day.status === 'OPEN')).toBe(true);
+  expect(localDays.some((day) => day.id === canonicalDay!.id)).toBe(false);
 });

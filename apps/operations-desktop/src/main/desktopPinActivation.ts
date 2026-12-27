@@ -26,14 +26,30 @@ export class DesktopPinActivation {
       listActiveShops: () => Promise<readonly Shop[]>;
       installShop: (shop: Shop) => Promise<void>;
       syncConfiguration: (shopId: ShopId) => Promise<boolean>;
+      verifyDayBeforeResume?: (shopId: ShopId, offline: boolean) => Promise<boolean>;
     },
   ) {}
   async getState(): Promise<OperationsSessionResult> {
     const state = await this.input.session.getState();
     if (!state.ok || state.value.status !== 'ACTIVE') return state;
     const remote = await this.input.resolveDevice();
-    if (remote.status === 'TRANSPORT_UNAVAILABLE') return state;
-    if (remote.status === 'VALID' && remote.session.shopId === state.value.shopId) return state;
+    if (
+      remote.status === 'TRANSPORT_UNAVAILABLE' ||
+      (remote.status === 'VALID' && remote.session.shopId === state.value.shopId)
+    ) {
+      try {
+        await this.input.verifyDayBeforeResume?.(
+          state.value.shopId,
+          remote.status === 'TRANSPORT_UNAVAILABLE',
+        );
+        return state;
+      } catch (cause) {
+        return err({
+          code: 'REMOTE_SYNC_ERROR',
+          message: cause instanceof Error ? cause.message : 'Business Day recovery is required.',
+        });
+      }
+    }
     if (
       remote.status === 'VALID' ||
       remote.status === 'NOT_ENROLLED' ||
@@ -108,10 +124,15 @@ export class DesktopPinActivation {
         throw new Error(
           'Could not load restaurant configuration. Check the connection and sign in again.',
         );
+      const existingDay = await this.input.verifyDayBeforeResume?.(worker.shopId, false);
       const signedIn = await this.input.session.submitAuthenticatedWorker(pin, worker);
+      if (signedIn.ok && signedIn.value.status === 'ACTIVE' && existingDay === false)
+        await this.input.verifyDayBeforeResume?.(worker.shopId, false);
       if (signedIn.ok && signedIn.value.status !== 'ACTIVE')
         throw new Error('Could not activate the restaurant. Sign in again.');
-      return signedIn;
+      return signedIn.ok && signedIn.value.status === 'ACTIVE' && existingDay
+        ? { ok: true, value: { ...signedIn.value, existingDay: true } }
+        : signedIn;
     } catch (cause) {
       return err({
         code: 'REMOTE_SYNC_ERROR',

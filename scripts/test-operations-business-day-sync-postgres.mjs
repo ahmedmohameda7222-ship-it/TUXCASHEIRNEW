@@ -28,3 +28,16 @@ console.log(sql(readFileSync(resolve("scripts/operations-sync-conflicts-postgres
 console.log(sql(readFileSync(resolve("scripts/offline-conflict-owner-review-postgres.sql"),"utf8"),"offline Owner review RPC acceptance"));
 
 console.log(sql(readFileSync(resolve("scripts/bulk-stock-capacity-postgres.sql"),"utf8"),"Bulk Stock capacity RPC acceptance"));
+
+console.log(sql(readFileSync(resolve("scripts/operations-canonical-day-snapshot-postgres.sql"),"utf8"),"canonical OPEN day snapshot acceptance"));
+
+console.log(sql(readFileSync(resolve("scripts/operations-end-day-financial-fence-postgres.sql"),"utf8"),"End Day financial fence acceptance"));
+
+const concurrentFence = spawnSync(process.execPath, ['scripts/test-operations-end-day-financial-concurrency.mjs'], {
+  encoding: 'utf8',
+  env: process.env,
+  timeout: 60_000,
+});
+if (concurrentFence.status !== 0)
+  throw new Error('native End Day concurrency acceptance: ' + concurrentFence.stderr + concurrentFence.stdout);
+console.log(concurrentFence.stdout);

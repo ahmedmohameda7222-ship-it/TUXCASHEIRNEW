@@ -51,6 +51,8 @@ export type OperationsSessionState =
       readonly businessDayId: BusinessDayId;
       readonly businessDayStartedAt: Instant;
       readonly operator: OperatorSummary;
+      readonly existingDay?: boolean;
+      readonly recoveryOnly?: boolean;
     };
 
 export type OperationsSessionResult = Result<OperationsSessionState, ApplicationError>;
@@ -349,7 +351,14 @@ export class OperationsSessionService {
           : null;
 
       if (openExistingSession?.workerId === worker.id) {
-        return this.#activeState(shop, day, worker);
+        return this.#activeState(
+          shop,
+          day,
+          worker,
+          (await transaction.businessDays.getCanonicalVerification?.(day.id))?.startsWith(
+            'RECOVERY_ONLY:',
+          ) ?? false,
+        );
       }
 
       const closedPreviousSession: WorkerSession | null =
@@ -385,7 +394,14 @@ export class OperationsSessionService {
         }),
       );
 
-      return this.#activeState(shop, day, worker);
+      return this.#activeState(
+        shop,
+        day,
+        worker,
+        (await transaction.businessDays.getCanonicalVerification?.(day.id))?.startsWith(
+          'RECOVERY_ONLY:',
+        ) ?? false,
+      );
     });
   }
 
@@ -424,7 +440,12 @@ export class OperationsSessionService {
       if (worker === null || !worker.active || worker.shopId !== shop.id) {
         return ok(configurationState('The active worker session cannot be resolved safely.'));
       }
-      return ok(this.#activeState(shop, day, worker));
+      const marker = await this.#database.transaction(
+        (tx) => tx.businessDays.getCanonicalVerification?.(day.id) ?? Promise.resolve(null),
+      );
+      return ok(
+        this.#activeState(shop, day, worker, marker?.startsWith('RECOVERY_ONLY:') ?? false),
+      );
     } catch (cause) {
       return err(localPersistenceError('Could not read the local operator session.', cause));
     }
@@ -442,13 +463,19 @@ export class OperationsSessionService {
     return snapshot !== null && snapshot.shopId === shopId && snapshot.version > 0;
   }
 
-  #activeState(shop: Shop, day: OpenBusinessDay, worker: Worker): OperationsSessionState {
+  #activeState(
+    shop: Shop,
+    day: OpenBusinessDay,
+    worker: Worker,
+    recoveryOnly = false,
+  ): OperationsSessionState {
     return {
       status: 'ACTIVE',
       shopId: shop.id,
       businessDayId: day.id,
       businessDayStartedAt: day.startedAt,
       operator: { id: worker.id, displayName: worker.displayName },
+      ...(recoveryOnly ? { recoveryOnly: true } : {}),
     };
   }
 

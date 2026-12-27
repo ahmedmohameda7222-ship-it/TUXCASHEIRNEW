@@ -453,9 +453,39 @@ export class OutboxSyncService {
 
   async #syncUnlocked(limit: number): Promise<OutboxSyncSummary> {
     const now = this.#runtime.now();
-    const pending = await this.#database.transaction((transaction) =>
-      transaction.outbox.listPending(now, limit, this.#shopId),
-    );
+    const preflight = await this.#database.transaction(async (transaction) => {
+      const status = await transaction.outbox.getDeliveryStatus(this.#shopId);
+      const pending = await transaction.outbox.listPending(now, limit, this.#shopId);
+      return { status, pending };
+    });
+    const { pending, status } = preflight;
+    // Once authority has rejected a conflicting day START, its original timestamp
+    // must not replay automatically after the other day closes. Leave all events
+    // pending for explicit recovery; ordinary network errors still retry normally.
+    const isStickyConflict = (message: string | null | undefined) =>
+      Boolean(
+        message &&
+        ((message.startsWith('Canonical Business Day ') && message.includes(' remains OPEN.')) ||
+          message.startsWith('End Day financial snapshot changed') ||
+          message.startsWith('End Day purchase totals changed')),
+      );
+    const conflict = isStickyConflict(status.lastError)
+      ? status.lastError
+      : pending.find((e) => isStickyConflict(e.lastError))?.lastError;
+    if (conflict)
+      return {
+        attempted: 0,
+        delivered: 0,
+        failed: 1,
+        quarantined: 0,
+        dependencyBlocked: 0,
+        blockedUntil: null,
+        lastError: conflict,
+        pendingCount: status.pendingCount,
+        quarantinedCount: status.quarantinedCount,
+        nextRetryAt: null,
+        lastSuccessfulDeliveryAt: status.lastSuccessfulDeliveryAt,
+      };
     let delivered = 0;
     let quarantined = 0;
     let dependencyBlocked = 0;

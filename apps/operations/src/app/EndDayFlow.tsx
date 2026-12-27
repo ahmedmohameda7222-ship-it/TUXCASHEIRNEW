@@ -15,6 +15,7 @@ type FlowStage =
   | { readonly kind: 'GATE'; readonly gate: EndDayGate }
   | { readonly kind: 'COUNT'; readonly gate: Extract<EndDayGate, { kind: 'READY' }> }
   | { readonly kind: 'SUMMARY'; readonly preview: EndDayPreview }
+  | { readonly kind: 'SYNC_PENDING' }
   | { readonly kind: 'REMOTE_CONFLICT'; readonly message: string };
 
 function actualPayments(
@@ -161,6 +162,10 @@ export function EndDayFlow({
       setStage({ kind: 'REMOTE_CONFLICT', message: result.value.syncIssue });
       return;
     }
+    if (result.value.syncPending) {
+      setStage({ kind: 'SYNC_PENDING' });
+      return;
+    }
     await onClosed();
   }
 
@@ -178,13 +183,25 @@ export function EndDayFlow({
             <p className="eyebrow">Business Day close</p>
             <h2 id="end-day-title">End Day</h2>
           </div>
-          {stage.kind !== 'REMOTE_CONFLICT' && (
+          {stage.kind !== 'REMOTE_CONFLICT' && stage.kind !== 'SYNC_PENDING' && (
             <button type="button" className="quiet-action" disabled={busy} onClick={onCancel}>
               Cancel
             </button>
           )}
         </header>
 
+        {stage.kind === 'SYNC_PENDING' && (
+          <div className="end-day-blocked" role="status">
+            <h3>End Day saved on this device</h3>
+            <p>
+              Your reconciliation and sales are safely saved, waiting for synchronization. A new
+              Business Day cannot start until the server confirms the close.
+            </p>
+            <button type="button" className="primary-action" onClick={() => void onClosed()}>
+              Return to sign-in
+            </button>
+          </div>
+        )}
         {stage.kind === 'REMOTE_CONFLICT' && (
           <div className="end-day-blocked" role="alert">
             <h3>Owner reconciliation required</h3>

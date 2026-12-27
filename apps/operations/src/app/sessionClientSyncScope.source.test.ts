@@ -28,6 +28,8 @@ describe('Operations shop-scoped background sync lifecycle', () => {
   it('stops the background sync at sign out and when a stale server session is fenced', () => {
     expect(source).toContain('const stopRemoteRuntime = (): void => {');
     expect(source).toContain('stopRemoteRuntime();');
-    expect(source).toContain('} else {\n          stopRemoteRuntime();\n        }');
+    expect(source).toContain('A stale/revoked active session was fenced');
+    expect(source).toContain('pending.pendingCount > 0 && activeSyncShopId === scope');
+    expect(source).toContain('if (verified?.shopId === scope) startRemoteRuntime(scope);');
   });
 });

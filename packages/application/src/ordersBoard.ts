@@ -710,6 +710,18 @@ export class OperationsOrdersBoardService {
     if (day === null || day.status !== 'OPEN') {
       return err({ code: 'CONFLICT_ERROR', message: 'No active Business Day.' });
     }
+    if (
+      (
+        await this.#database.transaction(
+          (tx) => tx.businessDays.getCanonicalVerification?.(day.id) ?? Promise.resolve(null),
+        )
+      )?.match(/^(CONFLICT|RECOVERY_ONLY)/)
+    )
+      return err({
+        code: 'CONFLICT_ERROR',
+        message:
+          'Business Day recovery required; reconcile and close the recovered day before new activity. Local events have been preserved.',
+      });
     const session = await this.#readModel.getOpenWorkerSession(day.id);
     if (session === null || session.endedAt !== null) {
       return err({ code: 'CONFLICT_ERROR', message: 'A Current Operator is required.' });

@@ -148,6 +148,68 @@ class MemoryDatabase implements OperationsDatabase {
 }
 
 describe('OutboxSyncService', () => {
+  it('never sends close or sign-out after stale financial reconciliation is retained', async () => {
+    const db = new MemoryDatabase();
+    const rec = {
+      ...outbox('21000000-0000-4000-8000-000000000034', '2026-08-18T10:00:00Z'),
+      eventType: 'RECONCILIATION_RECORDED',
+    };
+    const close = {
+      ...outbox('21000000-0000-4000-8000-000000000035', '2026-08-18T10:00:01Z'),
+      eventType: 'BUSINESS_DAY_CLOSED',
+    };
+    const signOut = {
+      ...outbox('21000000-0000-4000-8000-000000000036', '2026-08-18T10:00:02Z'),
+      eventType: 'WORKER_SIGNED_OUT',
+    };
+    for (const ev of [rec, close, signOut]) db.events.set(ev.id, ev);
+    const attempted: string[] = [];
+    let now = instant('2026-08-18T11:00:00Z');
+    const sync = new OutboxSyncService(
+      db,
+      {
+        deliver: async (ev) => {
+          attempted.push(ev.id);
+          throw new OutboxDeliveryError(
+            'End Day financial snapshot changed; preserve all events.',
+            'TRANSIENT',
+            409,
+          );
+        },
+      },
+      { now: () => now },
+      SHOP_ID,
+    );
+    expect(await sync.syncOnce()).toMatchObject({ attempted: 1, pendingCount: 3, failed: 1 });
+    now = instant('2026-08-18T13:00:00Z');
+    expect(await sync.syncOnce()).toMatchObject({ attempted: 0, pendingCount: 3, failed: 1 });
+    expect(attempted).toEqual([rec.id]);
+    expect(db.events.get(close.id)).toEqual(close);
+    expect(db.events.get(signOut.id)).toEqual(signOut);
+  });
+  it('preserves a conflicting day queue even if subsequent transport would accept it', async () => {
+    const database = new MemoryDatabase();
+    const event = {
+      ...outbox('21000000-0000-4000-8000-000000000033', '2026-08-18T10:00:00.000Z'),
+      eventType: 'BUSINESS_DAY_STARTED',
+      lastError: 'Canonical Business Day canonical remains OPEN. Do not clear local events.',
+    };
+    database.events.set(event.id, event);
+    let deliveries = 0;
+    const service = new OutboxSyncService(
+      database,
+      {
+        deliver: async () => {
+          deliveries++;
+        },
+      },
+      { now: () => instant('2026-08-18T11:00:00Z') },
+      SHOP_ID,
+    );
+    expect(await service.syncOnce()).toMatchObject({ attempted: 0, pendingCount: 1, failed: 1 });
+    expect(deliveries).toBe(0);
+    expect(database.events.get(event.id)).toEqual(event);
+  });
   it("only syncs the active branch and leaves another branch's outbox untouched", async () => {
     const database = new MemoryDatabase();
     const otherShop = parseEntityId<ShopId>('11000000-0000-4000-8000-000000000002');
