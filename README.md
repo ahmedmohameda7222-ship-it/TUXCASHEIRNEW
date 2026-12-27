@@ -1,0 +1,1 @@
+TUX Operations signed public update manifest only. Updates are signed by the protected release workflow.
