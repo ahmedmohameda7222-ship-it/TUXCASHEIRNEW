@@ -41,6 +41,7 @@ import java.math.BigDecimal
     var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)}
     var deletion by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
+    val quantitySuffix=enteredUnit.ifBlank{unit}.takeIf{it.isNotBlank()}?.let{" ($it)"}.orEmpty()
     val multiplier=inventoryUnitFactor(unit,enteredUnit.ifBlank{unit})
     val thresholdMicros=microsFromText(threshold)?.let{value->multiplier?.let{convertToBaseMicros(value,it)}}
     val openingMicros=microsFromText(opening)?.let{value->multiplier?.let{convertToBaseMicros(value,it)}}
@@ -58,12 +59,12 @@ import java.math.BigDecimal
         }else Text("Inventory unit: $unit")
         val options=inventoryUnitChoices(unit)
         if(options.size>1)SelectChoice("Quantity unit",options.map{it.label to it.label},enteredUnit,{selection->enteredUnit=selection;threshold="";opening="";cost=""},!busy)
-        Input(threshold,"Low-stock limit ("+enteredUnit.ifBlank{unit}+")", {threshold=it},!busy,true)
+        Input(threshold,"Low-stock limit"+quantitySuffix, {threshold=it},!busy,true)
         LabelSwitch("Bulk / manually tracked",bulk,!busy){bulk=it}
         if(item==null&&owner){
             Text("Opening stock",style=MaterialTheme.typography.titleMedium)
-            Input(opening,"Existing quantity ("+enteredUnit.ifBlank{unit}+")",{opening=it},!busy,true)
-            Input(cost,"Cost per "+unit+" (optional)",{cost=it},!busy,true)
+            Input(opening,"Existing quantity"+quantitySuffix,{opening=it},!busy,true)
+            Input(cost,if(unit.isBlank())"Unit cost (optional)" else "Cost per $unit (optional)",{cost=it},!busy,true)
             Text("Leave the cost blank if it is unknown.",style=MaterialTheme.typography.bodySmall)
         }
         if(item!=null&&owner)TextButton(onClick={deletion=true},enabled=!busy){Text("Delete item",color=MaterialTheme.colorScheme.error)}

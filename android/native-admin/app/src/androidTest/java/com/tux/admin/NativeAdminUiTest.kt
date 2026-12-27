@@ -1,10 +1,7 @@
 package com.tux.admin
 
 import androidx.compose.ui.test.*
-import androidx.compose.material3.Surface
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import android.graphics.Bitmap
@@ -22,7 +19,7 @@ import org.junit.runner.RunWith
 class NativeAdminUiTest {
     @get:Rule val compose=createComposeRule()
     private val session="""{"principal":{"employeeId":"qa-owner","businessId":"qa-business","displayName":"QA Owner","role":"OWNER","permissions":["orders.view","catalog.view","inventory.view","purchasing.view","purchasing.manage","staff.view","finance.view","reports.view","customers.view","delivery.view","whatsapp.view"],"shopIds":["qa-shop"]},"csrfToken":"qa"}"""
-    private fun api():NativeAdminClient{
+    private fun api(homeSalesMinor:Long=125000L):NativeAdminClient{
         val storage=object:TokenStorage{
             private var value:String?=null
             override fun read()=value
@@ -32,7 +29,7 @@ class NativeAdminUiTest {
         return NativeAdminClient(AdminOrigin("https://native-fixture.invalid"),storage,NativeTransport{uri,_,_,_->
             val result=when(uri.path){
                 "/api/admin/login","/api/admin/session"->session
-                "/api/admin/reports"->if(uri.query.contains("view=home"))"""{"ok":true,"shopId":"qa-shop","netSalesMinor":125000,"paidOrderCount":4,"activeOrderCount":2,"pendingOnlineCount":1,"lowStockCount":1,"outOfStockCount":0,"staff":[{"id":"worker","name":"QA Worker"}],"paymentMethods":[],"day":{"status":"OPEN"}}"""else """{"reports":[]}"""
+                "/api/admin/reports"->if(uri.query.contains("view=home"))"""{"ok":true,"shopId":"qa-shop","netSalesMinor":${homeSalesMinor},"paidOrderCount":4,"activeOrderCount":2,"pendingOnlineCount":1,"lowStockCount":1,"outOfStockCount":0,"staff":[{"id":"worker","name":"QA Worker"}],"paymentMethods":[],"day":{"status":"OPEN"}}"""else """{"reports":[]}"""
                 "/api/admin/orders"->if(uri.query.contains("kpis"))"""{"orderCount":4,"activeOrderCount":2,"netSalesMinor":125000}"""else """{"rows":[{"id":"order","displayOrderLabel":"#12","customerName":"QA Customer","totalMinor":12500,"status":"ACTIVE"}]}"""
                 "/api/admin/inventory"->"""{"items":[{"id":"item","name":"QA Beef","unitLabel":"kg","trackingMode":"RECIPE_TRACKED","availableMicros":1250000,"lowStockThresholdMicros":1000000,"definitionVersion":1}]}"""
                 "/api/admin/catalog"->"""{"currentPublishVersion":1,"categories":[{"id":"cat","name":"Burgers"}],"products":[{"id":"product","name":"QA Smash","categoryId":"cat","priceMinor":9500,"active":true,"soldOut":false}]}"""
@@ -59,6 +56,25 @@ class NativeAdminUiTest {
         val directory=File(context.filesDir,"native-qa").apply{mkdirs()}
         File(directory,name+".png").outputStream().use{out->check(requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()).compress(Bitmap.CompressFormat.PNG,100,out))}
     }
+    @OptIn(ExperimentalTestApi::class)
+    private fun captureDarkHome(){
+        // Compose captureToImage synchronizes with actual rendered output, not merely semantics.
+        compose.waitForIdle()
+        val bitmap=compose.onRoot().captureToImage().asAndroidBitmap()
+        var dark=0;var light=0;var samples=0
+        val colors=mutableSetOf<Int>()
+        for(y in 0 until bitmap.height step 3)for(x in 0 until bitmap.width step 3){
+            val color=bitmap.getPixel(x,y)
+            val luminance=(android.graphics.Color.red(color)*299+android.graphics.Color.green(color)*587+android.graphics.Color.blue(color)*114)/1000
+            samples++;colors.add(color)
+            if(luminance<85)dark++
+            if(luminance>180)light++
+        }
+        check(colors.size>=20&&dark>samples*0.45&&light>samples*0.002){"Dark Home screenshot is blank or not dark"}
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.filesDir,"native-qa").apply{mkdirs()}
+        File(dir,"06-home-dark.png").outputStream().use{out->check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out))}
+    }
     @Test fun loginAndOpenRealNativeWorkspaces(){
         val client=api()
         compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
@@ -80,13 +96,21 @@ class NativeAdminUiTest {
         compose.onNodeWithText("QA Beef").assertIsDisplayed();capture("04-inventory")
         scrollToLoadedWorkspace(Destination.INVENTORY,"Add item")
         compose.onNodeWithText("Add item").performClick()
-        compose.onNodeWithText("Add inventory item").assertIsDisplayed();capture("05-inventory-form")
+        compose.onNodeWithText("Add inventory item").assertIsDisplayed()
+        compose.onNodeWithText("Low-stock limit").assertIsDisplayed()
+        compose.onAllNodesWithText("Low-stock limit ()").assertCountEquals(0)
+        capture("05-inventory-form")
         compose.onNodeWithText("Cancel").performClick()
     }
     @Test fun actualNativeHomeDarkMode(){
-        val home=Json.parseToJsonElement("""{"netSalesMinor":90000,"activeOrderCount":1,"paidOrderCount":2,"pendingOnlineCount":0,"lowStockCount":0,"outOfStockCount":0,"staff":[],"day":{"status":"OPEN"}}""").jsonObject
-        compose.setContent{TuxTheme(true){Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){HomeContent(home,{_,_->})}}}
+        val client=api(90000L)
+        compose.setContent{TuxTheme(true){NativeAdminRoot(client,true){}}}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNode(hasSetTextAction()).performTextInput("1234")
+        compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Sales today").assertIsDisplayed()
-        compose.onNodeWithText("EGP 900.00").assertExists();capture("06-home-dark")
+        compose.onNodeWithText("EGP 900.00").assertIsDisplayed()
+        captureDarkHome()
     }
 }
