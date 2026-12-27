@@ -28,7 +28,7 @@ import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAd
 
 const POSTGRES_INTEGER_MAX = 2_147_483_647;
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 const expectedRowVersionSchema = z.number().int().positive().nullable();
 const expectedSettingsVersionSchema = z.number().int().nonnegative();
 const expectedEditVersionSchema = z.number().int().positive();

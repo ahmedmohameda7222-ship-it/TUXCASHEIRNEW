@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WhatsAppRemoteError } from './whatsappRemote';
 import {
+  loadWhatsAppInboxPages,
   parseWhatsAppInboxSnapshot,
   parseWhatsAppMessage,
   parseWhatsAppMessagingTarget,
@@ -53,6 +54,17 @@ describe('WhatsApp wire codec', () => {
     ).toHaveLength(1);
   });
 
+  it('rejects repeated pagination continuations rather than looping forever or dropping history', async () => {
+    const page = {
+      conversations: [],
+      messages: [inboundMessage],
+      quickReplies: [],
+      orderLinks: [],
+      nextCursor: null,
+      nextPage: 'repeat',
+    };
+    await expect(loadWhatsAppInboxPages(async () => page)).rejects.toThrow('did not advance');
+  });
   it('parses only safe durable media/location descriptors and rejects signed/provider fields', () => {
     const mediaMessage = {
       ...inboundMessage,

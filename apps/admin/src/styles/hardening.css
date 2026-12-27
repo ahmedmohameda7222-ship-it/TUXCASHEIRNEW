@@ -247,6 +247,21 @@
   }
 }
 
+/* Arrival feedback only; native dialog focus/hit testing is never delayed. */
+@media (prefers-reduced-motion: no-preference) {
+  .admin-dialog[open] .admin-dialog__surface {
+    animation: tux-dialog-arrive 200ms ease-out;
+  }
+  @keyframes tux-dialog-arrive {
+    from {
+      opacity: 0.6;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .admin-state__skeleton {
     animation: none;

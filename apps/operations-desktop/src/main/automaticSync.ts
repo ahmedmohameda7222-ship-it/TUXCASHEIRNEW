@@ -7,8 +7,11 @@ import {
   type WorkerUiPreferencesRemoteGateway,
 } from '@tux/application';
 import {
+  parseEntityId,
   parseWorkerMenuLayout,
   parseWorkerUiPreferences,
+  type BusinessDayId,
+  type OrderId,
   type CategoryAlignment,
   type Instant,
   type MenuCategoryId,
@@ -26,6 +29,7 @@ import {
   HttpOutboxTransport,
   InventoryConvergenceService,
   OrderLifecycleConvergenceService,
+  OrderLifecycleConflictError,
   OutboxSyncService,
   SupabaseDeviceSessionManager,
   type OutboxSyncSummary,
@@ -349,11 +353,27 @@ export function startDesktopAutomaticSync(input: {
     return enrollmentInFlight;
   };
 
-  const transport = new HttpOutboxTransport({ endpoint, headerProvider });
+  const transport = new HttpOutboxTransport({
+    endpoint,
+    headerProvider,
+    onDependencyMissing: async (_event, missingDayId) => {
+      const businessDayId = parseEntityId<BusinessDayId>(missingDayId);
+      await input.database.transaction((transaction) =>
+        transaction.outbox.recoverMissingBusinessDayStart(businessDayId),
+      );
+    },
+    onOrderDependencyMissing: async (_event, missingOrderId) => {
+      const orderId = parseEntityId<OrderId>(missingOrderId);
+      await input.database.transaction((transaction) =>
+        transaction.outbox.recoverMissingOrderPlacement(orderId),
+      );
+    },
+  });
   const service = new OutboxSyncService(input.database, transport, { now: input.now });
+  let lifecycleIssue: OrderLifecycleConflictError | null = null;
   const scheduler = new AutomaticOutboxScheduler(service, {
     ...(input.onStart === undefined ? {} : { onStart: input.onStart }),
-    ...(input.onResult === undefined ? {} : { onResult: input.onResult }),
+    onResult: (result) => input.onResult?.(lifecycleIssue ?? result),
   });
 
   let inventoryTimer: ReturnType<typeof setInterval> | null = null;
@@ -398,7 +418,12 @@ export function startDesktopAutomaticSync(input: {
       try {
         const session = await ensureDesktopSupabaseDeviceSession(sessionManager);
         await lifecycleConvergence.syncShop(session.shopId);
+        lifecycleIssue = null;
       } catch (cause) {
+        if (cause instanceof OrderLifecycleConflictError) {
+          lifecycleIssue = cause;
+          input.onResult?.(cause);
+        }
         console.warn(
           'TUX canonical order lifecycle feed is unavailable; using the last known-good local projection.',
           cause,

@@ -6,7 +6,8 @@ const shopId = '11111111-1111-4111-8111-111111111111',
   accountId = '33333333-3333-4333-8333-333333333333',
   ownerId = '44444444-4444-4444-8444-444444444444',
   peerId = '55555555-5555-4555-8555-555555555555',
-  addedId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  addedId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  addedWorkerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const csrfToken = 'w'.repeat(64),
   session = {
     principal: {
@@ -194,6 +195,7 @@ async function mock(
         displayName: String(cmd.displayName),
         phone: null,
         pinConfigured: false,
+        operationsIdentities: [{ kind: 'SETUP_REQUIRED', shopId }],
         compensation: [],
         attendanceEvents: [],
         attendanceSummaries: [],
@@ -218,6 +220,23 @@ async function mock(
         ],
       };
     if (cmd.type === 'employee.pin' && added) added = { ...added, pinConfigured: true };
+    if (cmd.type === 'employee.provision-worker' && added) {
+      expect(added.pinConfigured).toBe(true);
+      added = {
+        ...added,
+        operationsIdentities: [
+          {
+            kind: 'LINKED',
+            shopId,
+            workerId: addedWorkerId,
+            workerName: added.displayName,
+            workerActive: true,
+            credentialVersion: 1,
+          },
+        ],
+      };
+      return route.fulfill({ json: { ok: true, workerId: addedWorkerId, shopId } });
+    }
     if (cmd.type === 'payment.record' && opts.failPay)
       return route.fulfill({ status: 200, json: { ok: false, code: 'payment_rejected' } });
     return route.fulfill({ json: { ok: true, replayed: false } });
@@ -273,7 +292,7 @@ test('add employee is a single form, scoped to Maadi, composed with actual pay a
   const form = await fillAdd(page);
   expect(await form.getByRole('button', { name: 'Next', exact: true }).count()).toBe(0);
   await form.getByRole('button', { name: 'Add Employee', exact: true }).click();
-  await expect.poll(() => f.commands.length).toBe(3);
+  await expect.poll(() => f.commands.length).toBe(4);
   expect(f.commands[0]).toMatchObject({
     type: 'employee.create',
     role: 'STAFF',
@@ -287,6 +306,11 @@ test('add employee is a single form, scoped to Maadi, composed with actual pay a
     paydayOfMonth: 25,
   });
   expect(f.commands[2]).toMatchObject({ type: 'employee.pin', employeeId: addedId });
+  expect(f.commands[3]).toMatchObject({
+    type: 'employee.provision-worker',
+    employeeId: addedId,
+    shopId,
+  });
   await expect(page).toHaveURL(new RegExp(`/staff/${addedId}$`));
 });
 test('partial setup retries pay and credential setup without creating a second employee', async ({
@@ -300,6 +324,8 @@ test('partial setup retries pay and credential setup without creating a second e
   await form.getByRole('button', { name: 'Complete setup' }).click();
   await expect.poll(() => f.commands.filter((c) => c.type === 'employee.pin').length).toBe(1);
   expect(f.commands.filter((c) => c.type === 'employee.create')).toHaveLength(1);
+  await expect(page).toHaveURL(new RegExp(`/staff/${addedId}$`));
+  expect(f.commands.filter((c) => c.type === 'employee.provision-worker')).toHaveLength(1);
 });
 test('employee PIN reset needs only active owner session and never edits an owner', async ({
   page,

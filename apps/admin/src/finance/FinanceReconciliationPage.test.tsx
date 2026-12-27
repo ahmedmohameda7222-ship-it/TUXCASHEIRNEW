@@ -50,6 +50,41 @@ describe('read-only Daily Close', () => {
       expect(html).toContain(value);
     expect(html).not.toContain('<button');
   });
+  it('distinguishes a shortage, surplus and balanced count in the recorded facts', () => {
+    for (const [variance, tone, expected] of [
+      [-350, 'negative', 'EGP -3.50'],
+      [350, 'positive', 'EGP +3.50'],
+      [0, 'neutral', 'EGP 0.00'],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <DailyCashFacts
+          day={{
+            ...day,
+            cashActualMinor: 12000 + variance,
+            cashVarianceMinor: variance,
+            reconciliation: {
+              ...day.reconciliation!,
+              lines: [
+                {
+                  ...day.reconciliation!.lines[0]!,
+                  actualMinor: 12000 + variance,
+                  varianceMinor: variance,
+                },
+              ],
+            },
+          }}
+        />,
+      );
+      expect(html.match(new RegExp(`data-variance="${tone}"`, 'g'))).toHaveLength(2);
+      expect(html).toContain(expected);
+    }
+  });
+  it('formats the positive magnitude of a shortfall as negative, a surplus as positive', () => {
+    const aggregate = { count: 1, signedMinor: -150, shortfallMinor: 500, surplusMinor: 350 };
+    expect(varianceValue(aggregate, 'shortfallMinor')).toBe('EGP -5.00');
+    expect(varianceValue(aggregate, 'surplusMinor')).toBe('EGP +3.50');
+    expect(varianceValue(aggregate, 'signedMinor')).toBe('EGP -1.50');
+  });
   it('keeps missing cash figures unavailable, not zero', () => {
     const html = renderToStaticMarkup(
       <DailyCashFacts

@@ -25,7 +25,7 @@ import { readAdminSessionToken } from '../session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 import { adminRequestOperation } from '../observability.js';
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const commandId = uuid;
 const accountType = z.enum(['CASH', 'BANK', 'WALLET', 'PENDING_SETTLEMENT']);
 const commandSchema = z.discriminatedUnion('type', [

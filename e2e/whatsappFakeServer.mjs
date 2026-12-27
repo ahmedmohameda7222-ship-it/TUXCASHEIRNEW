@@ -174,7 +174,22 @@ async function handleControl(request, response, url) {
 
 async function handleApi(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/whatsapp') {
-    writeJson(response, 200, snapshot());
+    const full = snapshot();
+    if (url.searchParams.get('paged') === '1') {
+      const page = Number(url.searchParams.get('pageAfter') ?? '0');
+      if (!Number.isSafeInteger(page) || page < 0 || page > full.messages.length) {
+        writeJson(response, 400, { error: 'invalid_whatsapp_e2e_page' });
+        return true;
+      }
+      // Deliberately tiny pages exercise the actual browser's page assembly
+      // after a worker reply without depending on the live Meta provider.
+      writeJson(response, 200, {
+        ...full,
+        conversations: page === 0 ? full.conversations : [],
+        messages: full.messages.slice(page, page + 1),
+        nextPage: page + 1 < full.messages.length ? String(page + 1) : null,
+      });
+    } else writeJson(response, 200, full);
     return true;
   }
   if (request.method === 'GET' && url.pathname === '/__tux_whatsapp_assertions__') {

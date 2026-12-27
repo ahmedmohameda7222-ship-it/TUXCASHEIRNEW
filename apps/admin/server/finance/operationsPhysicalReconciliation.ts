@@ -1,18 +1,19 @@
 import type { OperationsPhysicalReconciliation } from '@tux/admin-contracts';
 import { z } from 'zod';
+import { adminIsoTimestamp } from '../adminValidation.js';
 import { AdminSupabaseError, type AdminSupabaseClient } from '../supabaseAdmin.js';
 
 const headerSchema = z.object({
-  id: z.string().uuid(),
-  shop_id: z.string().uuid(),
-  business_day_id: z.string().uuid(),
-  created_at: z.string().datetime({ offset: true }),
+  id: z.guid(),
+  shop_id: z.guid(),
+  business_day_id: z.guid(),
+  created_at: adminIsoTimestamp(true),
 });
 const exactMinor = z.number().int().safe();
 const lineSchema = z.object({
-  reconciliation_id: z.string().uuid(),
-  shop_id: z.string().uuid(),
-  payment_method_id: z.string().uuid(),
+  reconciliation_id: z.guid(),
+  shop_id: z.guid(),
+  payment_method_id: z.guid(),
   payment_method_label_snapshot: z.string().trim().min(1),
   logic_type_snapshot: z.enum(['CASH', 'CARD', 'DIGITAL', 'OTHER']),
   expected_minor: exactMinor,

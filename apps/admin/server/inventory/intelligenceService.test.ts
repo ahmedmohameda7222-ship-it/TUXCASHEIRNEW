@@ -421,6 +421,26 @@ describe('inventory intelligence purchasing integration', () => {
     expect(lineQueries.length).toBeGreaterThan(12);
   });
 
+  it('never estimates a margin from only the known subset of an incomplete recipe', async () => {
+    const select = vi.fn(async (table: string, query?: URLSearchParams) => {
+      if (Number(query?.get('offset') ?? '0') > 0) return [];
+      if (table === 'recipe_lines')
+        return [
+          { product_id: 'product-1', inventory_item_id: item.id, quantity_micros: 1_000_000 },
+          { product_id: 'product-1', inventory_item_id: 'uncosted', quantity_micros: 1_000_000 },
+        ];
+      if (table === 'products')
+        return [{ id: 'product-1', name: 'Burger', price_minor: 1000, active: true }];
+      return [];
+    });
+    const result = await loadInventoryIntelligence(
+      { select } as unknown as AdminSupabaseClient,
+      'shop-a',
+      [item, { ...item, id: 'uncosted', weightedUnitCostMinor: null }],
+      Date.parse('2026-09-19T06:00:00.000Z'),
+    );
+    expect(result.marginAlerts).toHaveLength(0);
+  });
   it('pages every recipe line before computing food-cost margin alerts', async () => {
     const recipeLines = Array.from({ length: 1_250 }, () => ({
       product_id: 'product-1',

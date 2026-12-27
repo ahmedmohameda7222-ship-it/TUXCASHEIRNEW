@@ -30,7 +30,7 @@ import {
   type WhatsAppAdminReadInput,
 } from './whatsappAdminService.js';
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const querySchema = z
   .object({
     view: z.enum([

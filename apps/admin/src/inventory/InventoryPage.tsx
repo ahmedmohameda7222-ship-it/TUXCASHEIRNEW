@@ -11,8 +11,9 @@ import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminApiError } from '../lib/adminApi';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { AdjustStockSheet } from './AdjustStockSheet';
-import { formatInventoryMicros, InventoryItemPage } from './InventoryItemPage';
+import { formatInventoryCost, formatInventoryMicros, InventoryItemPage } from './InventoryItemPage';
 import { InventoryDefinitionEditor } from './InventoryDefinitionEditor';
+import { OpeningStockSheet } from './OpeningStockSheet';
 import {
   inventoryCounts,
   inventoryDisplayRows,
@@ -52,6 +53,11 @@ function mutationErrorMessage(error: unknown): string | null {
     return 'Finish or cancel incoming orders or stock transfers before deleting this item.';
   if (code.includes('inventory_delete_owner_required'))
     return 'Only a business owner may delete inventory items.';
+  if (
+    code.includes('opening_stock') &&
+    (code.includes('conflict') || code.includes('eligible') || code.includes('recorded'))
+  )
+    return 'Opening stock has already been recorded or this item is no longer eligible. Reload the current item before another action.';
   if (code.includes('inventory_item_deleted')) return 'This item has already been deleted.';
   if (code.includes('inventory_name_conflict'))
     return 'An inventory item with this name already exists. Use a different name.';
@@ -73,7 +79,7 @@ function mutationErrorMessage(error: unknown): string | null {
 }
 
 type WorkspaceMode = 'detail' | 'stocktake-select' | 'stocktake-history' | 'stocktake';
-type ItemAction = 'adjust' | 'waste' | 'delete' | null;
+type ItemAction = 'adjust' | 'waste' | 'delete' | 'opening-stock' | null;
 
 export function InventoryPage() {
   const { scope, principal } = useShopScope();
@@ -285,6 +291,7 @@ export function InventoryPage() {
           : null;
   const canManageDefinitions = principal.permissions.includes('purchasing.manage');
   const canDeleteItem = canManageDefinitions && principal.role === 'OWNER';
+  const canRecordOpeningStock = canManageDefinitions && principal.role === 'OWNER';
 
   if (inventory.workspaceQuery.isLoading) {
     return (
@@ -811,13 +818,7 @@ export function InventoryPage() {
                           ? '—'
                           : formatted(item.lowStockThresholdMicros)}
                       </span>
-                      <span>
-                        {new Intl.NumberFormat('en-EG', {
-                          style: 'currency',
-                          currency: 'EGP',
-                          maximumFractionDigits: 6,
-                        }).format(item.weightedUnitCostMinor / 100)}
-                      </span>
+                      <span>{formatInventoryCost(item.weightedUnitCostMinor)}</span>
                       <span
                         className={`admin-inventory-status admin-inventory-status--${status.toLowerCase()}`}
                       >
@@ -876,6 +877,7 @@ export function InventoryPage() {
                 <InventoryDefinitionEditor
                   key={definitionItemId ?? 'new'}
                   existingItems={items}
+                  allowOpeningStock={canRecordOpeningStock}
                   item={items.find((item) => item.id === definitionItemId) ?? null}
                   pending={inventory.manageDefinition.isPending}
                   onClose={closeDefinition}
@@ -916,6 +918,21 @@ export function InventoryPage() {
                             }}
                           >
                             Edit item
+                          </button>
+                        ) : null}
+                        {canRecordOpeningStock &&
+                        selectedItem.active &&
+                        selectedItem.openingStockEligible === true ? (
+                          <button
+                            className="admin-secondary-button"
+                            type="button"
+                            disabled={inventory.manageDefinition.isPending}
+                            onClick={() => {
+                              inventory.manageDefinition.reset();
+                              setItemAction('opening-stock');
+                            }}
+                          >
+                            Opening stock
                           </button>
                         ) : null}
                         {canAdjust && selectedItem.active ? (
@@ -981,6 +998,26 @@ export function InventoryPage() {
                         },
                       );
                     }}
+                  />
+                ) : null}
+                {itemAction === 'opening-stock' && canRecordOpeningStock ? (
+                  <OpeningStockSheet
+                    key={selectedItem.id}
+                    item={selectedItem}
+                    pending={inventory.manageDefinition.isPending}
+                    error={mutationErrorMessage(inventory.manageDefinition.error)}
+                    onCancel={() => setItemAction(null)}
+                    onSubmit={(payload, expectedVersion) =>
+                      inventory.manageDefinition.mutate(
+                        {
+                          type: 'item.opening-stock',
+                          entityId: selectedItem.id,
+                          expectedVersion,
+                          payload,
+                        },
+                        { onSuccess: () => setItemAction(null) },
+                      )
+                    }
                   />
                 ) : null}
                 {itemAction === 'adjust' && selectedItem.active ? (

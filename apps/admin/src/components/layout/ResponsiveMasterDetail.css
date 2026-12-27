@@ -312,3 +312,21 @@
     overflow: visible;
   }
 }
+
+/* Do not animate dock width or resize geometry while the pointer is moving. */
+@media (prefers-reduced-motion: no-preference) {
+  .admin-detail-panel__content:not([hidden]) {
+    animation: tux-detail-arrive 180ms ease-out;
+  }
+  @keyframes tux-detail-arrive {
+    from {
+      opacity: 0.65;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .admin-detail-panel__tab {
+    transition: background-color 120ms ease-out;
+  }
+}

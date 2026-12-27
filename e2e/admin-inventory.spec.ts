@@ -55,12 +55,16 @@ async function mockInventory(
     noReasonCodes?: boolean;
     role?: 'OWNER' | 'ADMIN';
     emptyStock?: boolean;
+    openingStockEligible?: boolean;
   } = {},
 ) {
   const commands: InventoryCommand[] = [];
   let onHandMicros = options.emptyStock ? 0 : 3_200_000;
   const reservedMicros = options.emptyStock ? 0 : 1_100_000;
   let deleted = false;
+  let openingStockEligible = options.openingStockEligible;
+  let openingCost: number | null = openingStockEligible ? null : 12000;
+  let definitionVersion = 1;
 
   await page.route('**/api/admin/session', async (route) => {
     await route.fulfill({
@@ -123,10 +127,11 @@ async function mockInventory(
             onHandMicros,
             reservedMicros,
             availableMicros: onHandMicros - reservedMicros,
-            weightedUnitCostMinor: 12000,
+            weightedUnitCostMinor: openingCost,
+            openingStockEligible,
             history: [],
             lowStockThresholdMicros: options.exactThresholdMicros ?? 1_000_000,
-            definitionVersion: 1,
+            definitionVersion,
             ...(options.includePurchaseConversion
               ? {
                   definitionVersion: 7,
@@ -268,6 +273,25 @@ async function mockInventory(
       return;
     }
 
+    if (command.type === 'item.opening-stock') {
+      if (!openingStockEligible) {
+        await route.fulfill({ status: 409, json: { error: 'inventory_opening_stock_conflict' } });
+        return;
+      }
+      const payload = command.payload as {
+        openingQuantityMicros: number;
+        openingUnitCostMinor: number | null;
+      };
+      onHandMicros = payload.openingQuantityMicros;
+      openingCost = payload.openingUnitCostMinor;
+      openingStockEligible = false;
+      definitionVersion += 1;
+      await route.fulfill({
+        status: 200,
+        json: { ok: true, entityId: itemId, version: definitionVersion },
+      });
+      return;
+    }
     if (command.type === 'item.delete') {
       if (onHandMicros !== 0 || reservedMicros !== 0) {
         await route.fulfill({ status: 409, json: { error: 'inventory_delete_stock_conflict' } });
@@ -1610,4 +1634,171 @@ test('admin with purchasing permission cannot access Inventory delete', async ({
     .click();
   await expect(page.getByRole('button', { name: 'Edit item' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Delete item' })).toHaveCount(0);
+});
+
+for (const width of [390, 1440]) {
+  test(`create opening stock with exact quantity and known cost at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    const { commands } = await mockInventory(page);
+    await page.goto('/inventory');
+    await page.getByRole('button', { name: 'Add item', exact: true }).click();
+    const editor = page.getByRole('region', { name: 'Add inventory item' });
+    await editor.getByLabel('Item name').fill('Opening beef');
+    await editor.getByLabel('Inventory unit', { exact: true }).selectOption('kg');
+    await expect(editor.getByLabel(/Opening quantity/)).toHaveValue('');
+    await expect(editor.getByLabel(/Opening unit cost/)).toHaveValue('');
+    await editor.getByLabel('Opening stock unit', { exact: true }).selectOption('g');
+    await editor.getByLabel(/Opening quantity/).fill('1250');
+    await editor.getByLabel(/Opening unit cost/).fill('120.50');
+    await expect(
+      editor.getByText('Opening stock is not a purchase and does not create a cash expense.'),
+    ).toBeVisible();
+    await page.screenshot({
+      path: info.outputPath(`opening-stock-create-${width}.png`),
+      animations: 'disabled',
+      fullPage: true,
+    });
+    await expect(editor.getByRole('button', { name: 'Create inventory item' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await editor.getByRole('button', { name: 'Create inventory item' }).click();
+    await expect.poll(() => commands.length).toBe(1);
+    expect(commands[0]).toMatchObject({
+      type: 'item.create',
+      payload: { openingQuantityMicros: 1_250_000, openingUnitCostMinor: 12050 },
+    });
+  });
+  test(`existing eligible opening stock records once on the same item at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    const { commands } = await mockInventory(page, {
+      emptyStock: true,
+      openingStockEligible: true,
+    });
+    await page.goto('/inventory');
+    await page.getByRole('button', { name: /Beef/ }).click();
+    await page.getByRole('button', { name: 'Opening stock', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Opening stock' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel(/Opening quantity/)).toHaveValue('');
+    await expect(dialog.getByLabel(/Opening unit cost/)).toHaveValue('');
+    await dialog.getByRole('button', { name: 'Record opening stock' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('positive opening quantity');
+    expect(commands).toHaveLength(0);
+    await dialog.getByLabel('Opening stock unit').selectOption('g');
+    await dialog.getByLabel(/Opening quantity/).fill('2500');
+    await dialog.getByLabel(/Opening unit cost/).fill('0');
+    await page.screenshot({
+      path: info.outputPath(`opening-stock-existing-${width}.png`),
+      animations: 'disabled',
+    });
+    await dialog.getByRole('button', { name: 'Record opening stock' }).click();
+    await expect.poll(() => commands.length).toBe(1);
+    expect(commands[0]).toMatchObject({
+      type: 'item.opening-stock',
+      entityId: itemId,
+      expectedVersion: 1,
+      payload: { openingQuantityMicros: 2_500_000, openingUnitCostMinor: 0 },
+    });
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Opening stock', exact: true })).toHaveCount(0);
+    const detail = page.getByRole('complementary', { name: 'Inventory item detail' });
+    await expect(detail.getByText('2.5 kg', { exact: true }).first()).toBeVisible();
+    await expect(detail.getByText(/EGP\s*0(?:\.00)?/)).toBeVisible();
+    await page.screenshot({
+      path: info.outputPath(`opening-stock-recorded-${width}.png`),
+      animations: 'disabled',
+    });
+  });
+}
+
+for (const role of ['OWNER', 'ADMIN'] as const) {
+  test(`opening stock eligibility and optional omission follow ${role} authority`, async ({
+    page,
+  }) => {
+    const { commands } = await mockInventory(page, {
+      role,
+      emptyStock: true,
+      openingStockEligible: role === 'ADMIN',
+    });
+    await page.goto('/inventory');
+    await page.getByRole('button', { name: /Beef/ }).click();
+    await expect(page.getByRole('button', { name: 'Opening stock', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add item', exact: true }).click();
+    const editor = page.getByRole('region', { name: 'Add inventory item' });
+    await editor.getByLabel('Item name').fill('Opening omitted');
+    await editor.getByLabel('Inventory unit', { exact: true }).selectOption('kg');
+    await expect(editor.getByLabel(/Opening quantity/)).toHaveCount(role === 'OWNER' ? 1 : 0);
+    await editor.getByRole('button', { name: 'Create inventory item' }).click();
+    await expect.poll(() => commands.length).toBe(1);
+    expect(commands[0]?.payload).not.toHaveProperty('openingQuantityMicros');
+    expect(commands[0]?.payload).not.toHaveProperty('openingUnitCostMinor');
+  });
+}
+
+test('opening stock handles exact bundles, blank unknown cost and zero cost distinctly', async ({
+  page,
+}) => {
+  const { commands } = await mockInventory(page);
+  await page.goto('/inventory');
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Add inventory item' });
+  await editor.getByLabel('Item name').fill('Opening eggs');
+  await editor.getByLabel('Inventory unit', { exact: true }).selectOption('dozen');
+  await editor.getByLabel(/Opening quantity/).fill('2');
+  await expect(editor.getByLabel(/Opening unit cost/)).toHaveValue('');
+  await editor.getByRole('button', { name: 'Create inventory item' }).click();
+  await expect.poll(() => commands.length).toBe(1);
+  expect(commands[0]).toMatchObject({
+    type: 'item.create',
+    payload: { unitLabel: 'piece', openingQuantityMicros: 24_000_000, openingUnitCostMinor: null },
+  });
+  await editor.getByLabel(/Opening unit cost/).fill('0');
+  await editor.getByRole('button', { name: 'Create inventory item' }).click();
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[1]).toMatchObject({
+    type: 'item.create',
+    payload: { openingQuantityMicros: 24_000_000, openingUnitCostMinor: 0 },
+  });
+});
+
+test('opening stock rejects negative or fractional micros and sub-minor costs, or known cost with zero quantity', async ({
+  page,
+}) => {
+  const { commands } = await mockInventory(page);
+  await page.goto('/inventory');
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Add inventory item' });
+  await editor.getByLabel('Item name').fill('Opening chicken');
+  await editor.getByLabel('Inventory unit', { exact: true }).selectOption('kg');
+  const qty = editor.getByLabel(/Opening quantity/);
+  const cost = editor.getByLabel(/Opening unit cost/);
+  const save = editor.getByRole('button', { name: 'Create inventory item' });
+  await qty.fill('-1');
+  await save.click();
+  await expect(editor.getByRole('alert')).toContainText('opening quantity');
+  await qty.fill('0.0000001');
+  await save.click();
+  await expect(editor.getByRole('alert')).toContainText('opening quantity');
+  await qty.fill('0');
+  await cost.fill('1');
+  await save.click();
+  await expect(editor.getByRole('alert')).toContainText('positive opening quantity');
+  await qty.fill('1');
+  await cost.fill('0.001');
+  await save.click();
+  await expect(editor.getByRole('alert')).toContainText('unit cost');
+  expect(commands).toHaveLength(0);
+  await cost.fill('');
+  await qty.fill('0');
+  await save.click();
+  await expect.poll(() => commands.length).toBe(1);
+  expect(commands[0]).toMatchObject({
+    type: 'item.create',
+    payload: { openingQuantityMicros: 0, openingUnitCostMinor: null },
+  });
 });

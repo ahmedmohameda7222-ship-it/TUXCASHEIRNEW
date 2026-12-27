@@ -207,31 +207,26 @@ export async function loadAdminSession(
   includeShopSummaries = false,
 ): Promise<AdminSessionContext> {
   const tokenHash = sha256Hex(token);
-  const sessions = await client.select<AdminSessionRow[]>(
-    'admin_sessions',
-    query({
-      select:
-        'id,business_id,employee_id,csrf_token_hash,expires_at,revoked_at,reauthenticated_at,credential_version',
-      token_hash: `eq.${tokenHash}`,
-      limit: '1',
-    }),
-  );
-  const session = sessions[0];
+  const row = await client.rpc<{
+    session: AdminSessionRow;
+    employee: AdminEmployeeRow | null;
+    scope: ReadonlyArray<{
+      shop_id: string;
+      name: string | null;
+      active: boolean;
+      lifecycle_state: string;
+      temporary_closed: boolean;
+    }>;
+  } | null>('load_tux_admin_session_context_v1', { p_token_hash: tokenHash });
+  const session = row?.session;
   if (!session || session.revoked_at !== null) throw new AdminAuthError('session_required', 401);
-  if (new Date(session.expires_at).getTime() <= now.getTime()) {
+  if (
+    !Number.isFinite(Date.parse(session.expires_at)) ||
+    new Date(session.expires_at).getTime() <= now.getTime()
+  ) {
     throw new AdminAuthError('session_expired', 401);
   }
-
-  const employees = await client.select<AdminEmployeeRow[]>(
-    'business_employees',
-    query({
-      select: 'id,business_id,display_name,role,pin_hash,active,credential_version',
-      id: `eq.${session.employee_id}`,
-      business_id: `eq.${session.business_id}`,
-      limit: '1',
-    }),
-  );
-  const employee = employees[0];
+  const employee = row?.employee;
   if (!employee?.active || employee.role !== 'OWNER')
     throw new AdminAuthError('session_required', 401);
   if (
@@ -239,10 +234,43 @@ export async function loadAdminSession(
     employee.business_id !== session.business_id ||
     !employee.pin_hash ||
     credentialVersion(employee.credential_version) !== credentialVersion(session.credential_version)
-  ) {
+  )
     throw new AdminAuthError('session_required', 401);
-  }
-  const principal = await resolvePrincipal(employee, client, includeShopSummaries);
+  if (!Array.isArray(row?.scope)) throw new AdminAuthError('authorization_state_invalid', 500);
+  const scopes = row.scope.filter(
+    (shop) =>
+      typeof shop.shop_id === 'string' &&
+      shop.shop_id.length > 0 &&
+      shop.active === true &&
+      shop.lifecycle_state === 'ACTIVE',
+  );
+  const byId = new Map(scopes.map((shop) => [shop.shop_id, shop]));
+  const shopIds = byId.size === 1 ? [...byId.keys()] : [];
+  const shop = shopIds.length === 1 ? byId.get(shopIds[0]!) : undefined;
+  const shopSummaries =
+    includeShopSummaries &&
+    shop &&
+    typeof shop.name === 'string' &&
+    shop.name.trim() &&
+    typeof shop.temporary_closed === 'boolean'
+      ? [
+          {
+            id: shop.shop_id,
+            name: shop.name,
+            active: true,
+            temporaryClosed: shop.temporary_closed,
+          },
+        ]
+      : [];
+  const principal: AdminSessionPrincipal = {
+    employeeId: employee.id,
+    displayName: employee.display_name,
+    businessId: employee.business_id,
+    role: 'OWNER',
+    permissions: [...ADMIN_PERMISSIONS],
+    shopIds,
+    shopSummaries,
+  };
   return { session, employee, principal };
 }
 

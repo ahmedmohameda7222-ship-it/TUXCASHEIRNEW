@@ -139,6 +139,50 @@ describe('actual purchase presentation', () => {
   });
 });
 
+it('renders legacy unknown payment without the paid success state in purchase detail', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createElement } = await import('react');
+  const { DirectPurchaseDetail } = await import('./DirectPurchaseDetail');
+  const props = {
+    owner: true,
+    pending: false,
+    error: null,
+    onPay: () => {},
+    onCancel: () => {},
+    onReturn: () => {},
+    onResetError: () => {},
+  };
+  const original = purchase('legacy', '2026-12-26T10:00:00Z', 100);
+  const legacy = {
+    ...original,
+    legacy: true,
+    paymentKnown: false,
+    paidMinor: null,
+    outstandingMinor: null,
+  };
+  const html = renderToStaticMarkup(
+    createElement(DirectPurchaseDetail, { ...props, purchase: legacy }),
+  );
+  expect(html).toContain('Payment unknown');
+  expect(html).not.toContain('direct-status is-paid');
+});
+it('leaves equal purchase prices neutral instead of claiming a decrease', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createElement } = await import('react');
+  const { ItemPurchaseHistoryList } = await import('./DirectItemPurchaseHistory');
+  const row = purchase('new', '2026-12-26T10:00:00Z', 30000);
+  const older = purchase('old', '2026-12-25T10:00:00Z', 30000);
+  const html = renderToStaticMarkup(
+    createElement(ItemPurchaseHistoryList, {
+      purchases: [row, older],
+      itemId: 'beef',
+      onSelectPurchase: () => {},
+    }),
+  );
+  expect(html).toContain('0%');
+  expect(html).not.toContain('direct-price-decrease');
+  expect(html).not.toContain('direct-price-increase');
+});
 it('allocates cumulative return cents exactly and reduces debt before requiring a refund', () => {
   const p = purchase('r', '2026-12-26T10:00:00Z', 100);
   const line = {

@@ -31,6 +31,32 @@ describe('update defers on real SQLite work state', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM business_days').get()?.['n']).toBe(0);
     db.close();
   });
+  it('backs up committed WAL state without deleting or modifying the source', async () => {
+    const { dir, file } = await dbFixture();
+    const source = new DatabaseSync(file);
+    try {
+      source.exec(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; INSERT INTO business_days VALUES('CLOSED'); INSERT INTO outbox_events VALUES('2026-12-27');",
+      );
+      const destination = join(dir, 'backups');
+      await backupBeforeUpdate(file, destination);
+      const names = await readdir(destination);
+      expect(names).toHaveLength(1);
+      expect(names[0]).toMatch(/\.backup$/);
+      const copy = new DatabaseSync(join(destination, names[0]!), { readOnly: true });
+      try {
+        expect(copy.prepare('SELECT * FROM business_days').all()).toEqual([{ status: 'CLOSED' }]);
+        expect(copy.prepare('SELECT * FROM outbox_events').all()).toEqual([
+          { delivered_at: '2026-12-27' },
+        ]);
+      } finally {
+        copy.close();
+      }
+      expect(source.prepare('SELECT * FROM business_days').all()).toEqual([{ status: 'CLOSED' }]);
+    } finally {
+      source.close();
+    }
+  });
   it.each([
     "INSERT INTO business_days VALUES('OPEN')",
     'INSERT INTO worker_sessions VALUES(NULL)',

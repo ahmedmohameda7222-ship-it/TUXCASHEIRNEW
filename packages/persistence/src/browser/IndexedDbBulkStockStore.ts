@@ -1,3 +1,4 @@
+import { appendIndexedDbOutbox } from './appendIndexedDbOutbox';
 import type {
   BusinessDay,
   InventoryItem,
@@ -217,7 +218,7 @@ export class IndexedDbBulkStockStore implements BulkStockStore {
 
       await requestResult(movements.add(commit.movement));
       await requestResult(transaction.objectStore('auditEvents').add(commit.audit));
-      await requestResult(transaction.objectStore('outboxEvents').add(commit.outbox));
+      await appendIndexedDbOutbox(transaction.objectStore('outboxEvents'), commit.outbox);
       await completion;
     } catch (error) {
       try {

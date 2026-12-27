@@ -66,7 +66,7 @@ import { DesktopPinActivation } from './desktopPinActivation';
 import { bootstrapDesktopDevice } from './desktopBootstrap';
 import { desktopPublicConfig } from './desktopPublicConfig';
 import { desktopDeviceId } from './desktopDeviceId';
-import { tryStartupUpdate } from './startupUpdater';
+import { consumeConfirmedUpdate, tryStartupUpdate } from './startupUpdater';
 import { backupBeforeUpdate, canUpdateBeforeStartup } from './startupUpdateDatabase';
 import { BulkStockIpcRuntime } from './bulkStockIpc';
 import { DesktopWhatsAppRemote, parseTuxOperationsApiOrigin } from './desktopWhatsAppRemote';
@@ -1039,7 +1039,7 @@ async function updateBeforeOpeningOperations(): Promise<boolean> {
       if (!updateWindow) {
         updateWindow = new BrowserWindow({
           width: 400,
-          height: 224,
+          height: 285,
           resizable: false,
           closable: false,
           minimizable: false,
@@ -1051,7 +1051,7 @@ async function updateBeforeOpeningOperations(): Promise<boolean> {
         updateWindow.webContents.on('will-navigate', (event) => event.preventDefault());
         updateWindow.webContents.once('did-finish-load', displayProgress);
         const html =
-          '<!doctype html><meta charset="utf-8"><title>TUX Operations update</title><style>body{font:15px system-ui;margin:32px;color:#171717}h1{font-size:21px;margin:0 0 12px}p{color:#555}progress{width:100%;height:13px;accent-color:#252525}#percent{font-weight:600;margin-top:8px}</style><h1>Updating TUX Operations</h1><p>Preparing your new version before opening.</p><progress max="100" value="0"></progress><p id="percent">0%</p>';
+          '<!doctype html><meta charset="utf-8"><title>TUX Operations update</title><style>body{font:15px system-ui;margin:32px;color:#171717}h1{font-size:21px;margin:0 0 12px}p{color:#555}progress{width:100%;height:13px;accent-color:#252525}#percent{font-weight:600;margin-top:8px}</style><h1>Please wait, the system is updating</h1><p lang="ar" dir="rtl">برجاء الانتظار، جارٍ تحديث النظام</p><progress max="100" value="0"></progress><p id="percent">0%</p>';
         void updateWindow
           .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
           .catch(() => undefined);
@@ -1094,6 +1094,34 @@ else {
       return;
     }
     await initializeOperationsServices();
+    if (
+      app.isPackaged &&
+      process.platform === 'win32' &&
+      (await consumeConfirmedUpdate(
+        path.join(app.getPath('userData'), 'updates'),
+        app.getVersion(),
+      ))
+    ) {
+      const updatedWindow = new BrowserWindow({
+        width: 400,
+        height: 190,
+        resizable: false,
+        autoHideMenuBar: true,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      });
+      updatedWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      updatedWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+      const html =
+        '<!doctype html><meta charset="utf-8"><title>TUX Operations</title><style>body{font:18px system-ui;margin:28px;color:#171717}</style><h2>System updated</h2><p lang="ar" dir="rtl">تم تحديث النظام بنجاح</p>';
+      try {
+        await updatedWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+        await new Promise<void>((resolve) => setTimeout(resolve, 1600));
+      } catch {
+        // A notification failure must never block Operations.
+      } finally {
+        if (!updatedWindow.isDestroyed()) updatedWindow.destroy();
+      }
+    }
     await createMainWindow();
     startupInProgress = false;
     app.on('activate', () => {

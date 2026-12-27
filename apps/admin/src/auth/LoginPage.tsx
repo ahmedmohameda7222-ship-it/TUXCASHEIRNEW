@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { BrandLogo } from '../components/ui/BrandLogo';
+import { loginErrorMessage } from './loginError';
 
 export function LoginPage({ login }: { login(pin: string): Promise<void> }) {
   const [pin, setPin] = useState('');
@@ -17,8 +18,8 @@ export function LoginPage({ login }: { login(pin: string): Promise<void> }) {
     try {
       await login(pin);
       setPin('');
-    } catch {
-      setError('PIN could not be verified.');
+    } catch (error) {
+      setError(loginErrorMessage(error));
     } finally {
       setSubmitting(false);
     }

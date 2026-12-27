@@ -9,6 +9,8 @@ declare
   other_shop uuid := gen_random_uuid(); other_channel uuid := gen_random_uuid();
   conv uuid; msg uuid; msg2 uuid; echo uuid; duplicate uuid;
   data jsonb; original_inbound timestamptz; observed_inbound timestamptz;
+  page_after text; page_ids uuid[] := '{}'; page_count int:=0; row_count int; unique_count int;
+  page_time timestamptz; page_id uuid; page_row jsonb;
 begin
   insert into public.shops(id,name,active) values(other_shop,'Synthetic other shop',true);
   insert into public.whatsapp_channels(id,shop_id,provider,provider_phone_number_id,active)
@@ -63,6 +65,32 @@ begin
   if (select unread_count from public.whatsapp_conversations where id=conv)<>4 then raise exception 'Cross-shop read changed unread';end if;
   perform public.mark_tux_whatsapp_conversation_read_v1(shop,conv,1);
   if not exists(select 1 from public.whatsapp_conversations where id=conv and unread_count=0 and read_version=2) then raise exception 'Current read acknowledgement failed';end if;
+  -- More than two byte-limited pages, identical update timestamps (must seek by ID).
+  insert into public.whatsapp_messages(shop_id,conversation_id,direction,kind,text,status,provider_message_id,created_at,updated_at)
+  select shop,conv,'INBOUND','TEXT',repeat('x',3900)||n,'DELIVERED','paged-message-'||n,now()-interval '2 days',now()
+  from generate_series(1,850) n;
+  select count(*) into row_count from public.whatsapp_messages where shop_id=shop;
+  loop
+    page_count:=page_count+1;
+    if page_count>20 then raise exception 'Inbox cursor failed to advance';end if;
+    data:=public.get_tux_whatsapp_inbox_page_v1(shop,null,page_time,page_id,page_count=1);
+    if jsonb_array_length(data->'messages')>2000 or octet_length((data->'messages')::text)>1400000 then raise exception 'Inbox page exceeded cap';end if;
+    if page_count=1 and jsonb_array_length(data->'conversations')=0 then raise exception 'First page omitted canonical metadata';end if;
+    if page_count>1 and jsonb_array_length(data->'conversations')<>0 then raise exception 'Repeated metadata in history page';end if;
+    for page_row in select value from jsonb_array_elements(data->'messages') loop
+      if page_row->>'shop_id'<>shop::text then raise exception 'Cross-tenant inbox message';end if;
+      page_ids:=array_append(page_ids,(page_row->>'id')::uuid);
+    end loop;
+    page_after:=data->>'nextPage';
+    if page_after is null and data->>'cursorThrough' is null then raise exception 'Final inbox watermark missing';end if;
+    if page_after is not null and data->>'cursorThrough' is not null then raise exception 'Cursor advanced before final page';end if;
+    exit when page_after is null;
+    page_time:=split_part(page_after,'|',1)::timestamptz;
+    page_id:=split_part(page_after,'|',2)::uuid;
+  end loop;
+  select count(distinct value) into unique_count from unnest(page_ids) value;
+  if cardinality(page_ids)<>row_count or unique_count<>row_count or page_count<3 then raise exception 'Paged inbox history lost or duplicated rows: %, %, %',cardinality(page_ids),unique_count,row_count;end if;
+  if has_function_privilege('authenticated','public.get_tux_whatsapp_inbox_page_v1(uuid,text,timestamptz,uuid,boolean)','execute') then raise exception 'Public inbox page RPC callable';end if;
   if has_function_privilege('authenticated','public.record_tux_whatsapp_delivery_status_v1(uuid,uuid,text,text,text,timestamptz)','execute') then raise exception 'Public callback RPC callable';end if;
   if has_function_privilege('authenticated','public.record_tux_whatsapp_business_echo_v1(uuid,uuid,text,text,text,text,text,jsonb,timestamptz,text,jsonb)','execute') then raise exception 'Public echo RPC callable';end if;
 end $$;

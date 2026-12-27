@@ -65,7 +65,7 @@ describe('VercelBrowserWhatsAppRemote', () => {
     await expect(new VercelBrowserWhatsAppRemote().loadInbox()).resolves.toEqual(snapshot());
 
     expect(lastFetch(fetchMock)).toEqual([
-      '/api/whatsapp',
+      '/api/whatsapp?paged=1',
       {
         method: 'GET',
         credentials: 'same-origin',
@@ -75,6 +75,41 @@ describe('VercelBrowserWhatsAppRemote', () => {
     ]);
   });
 
+  it('assembles paged history without dropping or duplicating messages', async () => {
+    const nextPage = '2026-09-02T20:00:00.123456+00:00|50000000-0000-4000-8000-000000000001';
+    const second = {
+      ...sentMessage(),
+      id: '50000000-0000-4000-8000-000000000002',
+      providerMessageId: 'wamid.2',
+      outboundIntentKey: 'intent-2',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json(200, {
+          ...snapshot(),
+          messages: [sentMessage()],
+          nextCursor: '2026-09-02T20:00:00.000Z',
+          nextPage,
+        }),
+      )
+      .mockResolvedValueOnce(
+        json(200, {
+          ...snapshot(),
+          messages: [sentMessage(), second],
+          nextCursor: '2026-09-02T20:01:00.000Z',
+          nextPage: null,
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await new VercelBrowserWhatsAppRemote().loadInbox();
+    expect(result.messages.map((m) => m.id)).toEqual([messageId, second.id]);
+    expect(result.nextCursor).toBe('2026-09-02T20:01:00.000Z');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      new URL(fetchMock.mock.calls[1]![0], 'https://ops.example').searchParams.get('pageAfter'),
+    ).toBe(nextPage);
+  });
   it('URL-encodes the inbox cursor', async () => {
     const fetchMock = vi.fn().mockResolvedValue(json(200, snapshot()));
     vi.stubGlobal('fetch', fetchMock);
@@ -82,7 +117,7 @@ describe('VercelBrowserWhatsAppRemote', () => {
     await new VercelBrowserWhatsAppRemote().loadInbox('2026-09-02T20:00:00.000Z+next?');
 
     expect(lastFetch(fetchMock)[0]).toBe(
-      '/api/whatsapp?after=2026-09-02T20%3A00%3A00.000Z%2Bnext%3F',
+      '/api/whatsapp?paged=1&after=2026-09-02T20%3A00%3A00.000Z%2Bnext%3F',
     );
   });
 

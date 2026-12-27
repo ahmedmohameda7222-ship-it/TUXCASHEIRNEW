@@ -13,6 +13,7 @@ import {
   HttpOutboxTransport,
   InventoryConvergenceService,
   OrderLifecycleConvergenceService,
+  OrderLifecycleConflictError,
   OutboxSyncService,
 } from '@tux/sync';
 import { browserSyncStatusStore } from './syncStatus';
@@ -66,13 +67,14 @@ export function startBrowserAutomaticSync(input: {
     { now: input.now },
     input.shopId,
   );
+  let lifecycleIssue: OrderLifecycleConflictError | null = null;
   let stopped = false;
   const scheduler = new AutomaticOutboxScheduler(service, {
     onStart: () => {
       if (!stopped) browserSyncStatusStore.markSyncStarted();
     },
     onResult: (result) => {
-      if (!stopped) browserSyncStatusStore.markSyncFinished(result);
+      if (!stopped) browserSyncStatusStore.markSyncFinished(lifecycleIssue ?? result);
     },
   });
 
@@ -155,7 +157,12 @@ export function startBrowserAutomaticSync(input: {
         new HttpOrderLifecycleFeedTransport({ endpoint: lifecycleEndpoint }),
       );
       await convergence.syncShop(input.shopId);
-    } catch {
+      lifecycleIssue = null;
+    } catch (cause) {
+      if (cause instanceof OrderLifecycleConflictError && !stopped) {
+        lifecycleIssue = cause;
+        browserSyncStatusStore.markSyncFinished(cause);
+      }
       // Operations remains usable from its last known-good local lifecycle projection.
     } finally {
       lifecycleRunning = false;

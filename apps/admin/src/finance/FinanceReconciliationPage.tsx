@@ -6,9 +6,9 @@ import type {
   DailyCloseVariance,
 } from '@tux/admin-contracts';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
-import { ChevronRight } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, ChevronRight, Minus } from 'lucide-react';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
 import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
@@ -19,12 +19,37 @@ import { FinanceSectionNav } from './FinanceSectionNav';
 import { formatEgp } from './money';
 import { cairoToday, rangeForPeriod, type FinanceRange } from './financeDates';
 
-export function varianceValue(
-  variance: DailyCloseVariance | undefined,
-  metric: 'signedMinor' | 'shortfallMinor' | 'surplusMinor',
-): string | null {
-  if (!variance) return null;
-  return variance.count === 0 ? 'Not counted' : formatEgp(variance[metric]);
+type VarianceMetric = 'signedMinor' | 'shortfallMinor' | 'surplusMinor';
+
+function signedVariance(variance: DailyCloseVariance | undefined, metric: VarianceMetric) {
+  if (!variance) return undefined;
+  if (variance.count === 0) return null;
+  // The SQL contract stores shortfall as an unsigned magnitude.
+  return metric === 'shortfallMinor' ? -variance[metric] : variance[metric];
+}
+function signedMoney(value: number) {
+  return value > 0 ? formatEgp(value).replace('EGP ', 'EGP +') : formatEgp(value);
+}
+export function varianceValue(variance: DailyCloseVariance | undefined, metric: VarianceMetric) {
+  const value = signedVariance(variance, metric);
+  return value === undefined ? null : value === null ? 'Not counted' : signedMoney(value);
+}
+
+function VarianceAmount({ value }: { value: number | null | undefined }) {
+  const tone =
+    value == null ? 'pending' : value < 0 ? 'negative' : value > 0 ? 'positive' : 'neutral';
+  const Icon = tone === 'negative' ? ArrowDownRight : tone === 'positive' ? ArrowUpRight : Minus;
+  return (
+    <span className="tux-finance-variance" data-variance={tone}>
+      {value == null ? null : <Icon size="0.9em" strokeWidth={2} aria-hidden="true" />}
+      {value === undefined ? 'Unavailable' : value === null ? 'Not counted' : signedMoney(value)}
+    </span>
+  );
+}
+function metricVariance(variance: DailyCloseVariance | undefined, metric: VarianceMetric) {
+  return variance === undefined ? null : (
+    <VarianceAmount value={signedVariance(variance, metric)} />
+  );
 }
 const money = (value: number | null) => (value === null ? 'Not counted' : formatEgp(value));
 const dateLabel = (date: string) =>
@@ -51,7 +76,9 @@ export function DailyCashFacts({ day }: { day: DailyCloseDay }) {
         </div>
         <div>
           <dt>Cash variance</dt>
-          <dd>{money(closed ? day.cashVarianceMinor : null)}</dd>
+          <dd>
+            <VarianceAmount value={closed ? day.cashVarianceMinor : null} />
+          </dd>
         </div>
       </dl>
       {closed && day.reconciliation ? (
@@ -70,7 +97,9 @@ export function DailyCashFacts({ day }: { day: DailyCloseDay }) {
               </div>
               <div>
                 <span>Variance</span>
-                <strong>{formatEgp(line.varianceMinor)}</strong>
+                <strong>
+                  <VarianceAmount value={line.varianceMinor} />
+                </strong>
               </div>
               {line.reason ? <small>{line.reason}</small> : null}
             </div>
@@ -78,6 +107,78 @@ export function DailyCashFacts({ day }: { day: DailyCloseDay }) {
         </section>
       ) : null}
     </>
+  );
+}
+
+const adjustmentDate = (value: string) =>
+  new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Africa/Cairo',
+  }).format(new Date(value));
+
+function LateOfflineAdjustments({ day, onRetry }: { day: DailyCloseDay; onRetry(): void }) {
+  if (day.businessDayStatus !== 'CLOSED') return null;
+  const state = day.lateOfflineAdjustments;
+  return (
+    <section
+      className="tux-finance-flow tux-finance-late-adjustments"
+      aria-labelledby="late-offline-adjustments-heading"
+    >
+      <h2 id="late-offline-adjustments-heading">Late offline adjustments</h2>
+      {!state || state.status === 'unavailable' ? (
+        <>
+          <p className="tux-finance-empty-row" role="status">
+            Adjustment details unavailable. This does not mean no adjustments were recorded.
+          </p>
+          <button type="button" className="admin-secondary-button" onClick={onRetry}>
+            Retry adjustment details
+          </button>
+        </>
+      ) : state.status === 'restricted' ? (
+        <p className="tux-finance-empty-row">
+          Adjustment details are available to business owners only.
+        </p>
+      ) : state.adjustments.length === 0 ? (
+        <p className="tux-finance-empty-row">No late offline adjustments recorded.</p>
+      ) : (
+        <>
+          <dl className="tux-finance-cash-detail">
+            <div>
+              <dt>Recognized late payments (all methods)</dt>
+              <dd>{formatEgp(state.totalMinor)}</dd>
+            </div>
+          </dl>
+          <p className="tux-finance-adjustment-note">
+            These payments were recorded after the original close and are already reflected in
+            current sales totals. The recorded expected, counted and variance amounts remain
+            unchanged.
+          </p>
+          <ul className="tux-finance-order-list tux-finance-adjustment-list">
+            {state.adjustments.map((adjustment) => (
+              <li key={adjustment.conflictId}>
+                <Link href={'/orders/' + encodeURIComponent(adjustment.orderId)}>
+                  <span>
+                    <strong>
+                      {adjustment.orderNo != null
+                        ? `Original order #${adjustment.orderNo}`
+                        : 'Original order'}
+                    </strong>
+                    <small>Recorded {adjustmentDate(adjustment.recordedAt)} · Cairo</small>
+                    <small>
+                      Recorded by{' '}
+                      {adjustment.ownerDisplayName || `Owner ${adjustment.ownerEmployeeId}`}
+                    </small>
+                  </span>
+                  <strong>{formatEgp(adjustment.totalMinor)}</strong>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -99,6 +200,16 @@ export function FinanceReconciliationPage() {
   const [period, setPeriod] = useState<FinanceRange>(validLinkedDate ? 'day' : 'month'),
     [date, setDate] = useState(validLinkedDate ?? cairoToday()),
     [offset, setOffset] = useState(0);
+  const listScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!window.matchMedia('(max-width: 1100px)').matches) return;
+    if (dayId) window.scrollTo({ top: 0, behavior: 'instant' });
+    else if (listScroll.current !== null) {
+      const top = listScroll.current;
+      listScroll.current = null;
+      window.scrollTo({ top, behavior: 'instant' });
+    }
+  }, [dayId]);
   const range = rangeForPeriod(period, period === 'lifetime' ? cairoToday() : date);
   const base = '/finance/reconciliation';
   const query = useQuery({
@@ -141,6 +252,8 @@ export function FinanceReconciliationPage() {
       ),
   });
   function open(id: string, method?: string) {
+    if (!dayId && window.matchMedia('(max-width: 1100px)').matches)
+      listScroll.current = window.scrollY;
     setOffset(0);
     navigate(
       base +
@@ -149,6 +262,10 @@ export function FinanceReconciliationPage() {
     );
   }
   function dayCard(day: DailyCloseDay) {
+    const adjustmentState = day.lateOfflineAdjustments;
+    const showAdjustment =
+      day.businessDayStatus === 'CLOSED' &&
+      (adjustmentState?.status !== 'available' || adjustmentState.adjustments.length > 0);
     return (
       <article key={day.businessDayId} className="tux-finance-day">
         <button className="tux-finance-day-heading" onClick={() => open(day.businessDayId)}>
@@ -163,7 +280,7 @@ export function FinanceReconciliationPage() {
             {day.businessDayStatus === 'OPEN' ? 'Open' : 'Closed'}
           </span>
           <span className="tux-finance-day-total">
-            <small>Net sales</small>
+            <small>{day.businessDayStatus === 'CLOSED' ? 'Current net sales' : 'Net sales'}</small>
             <b>{formatEgp(day.netSalesMinor)}</b>
           </span>
           <ChevronRight size={18} />
@@ -184,18 +301,38 @@ export function FinanceReconciliationPage() {
             </button>
           ))}
         </div>
+        {showAdjustment ? (
+          <button
+            className="tux-finance-method tux-finance-adjustment-card"
+            type="button"
+            onClick={() => open(day.businessDayId)}
+          >
+            <span>
+              <strong>Late offline adjustments</strong>
+              {adjustmentState?.status === 'available' ? (
+                <small>
+                  {adjustmentState.adjustments.length}{' '}
+                  {adjustmentState.adjustments.length === 1 ? 'adjustment' : 'adjustments'} ·
+                  already included
+                </small>
+              ) : null}
+            </span>
+            <b>
+              {adjustmentState?.status === 'available'
+                ? formatEgp(adjustmentState.totalMinor)
+                : adjustmentState?.status === 'restricted'
+                  ? 'Owner only'
+                  : 'Unavailable'}
+            </b>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        ) : null}
         <div className="tux-finance-cash">
           <span>Cash variance</span>
-          <strong
-            data-variance={
-              day.cashVarianceMinor === null
-                ? 'pending'
-                : day.cashVarianceMinor === 0
-                  ? 'balanced'
-                  : 'difference'
-            }
-          >
-            {money(day.cashVarianceMinor)}
+          <strong>
+            <VarianceAmount
+              value={day.businessDayStatus === 'CLOSED' ? day.cashVarianceMinor : null}
+            />
           </strong>
         </div>
       </article>
@@ -220,7 +357,7 @@ export function FinanceReconciliationPage() {
           detailActive={!!dayId}
           backHref={base}
           list={
-            <section className="tux-finance-flow">
+            <section className="tux-finance-flow tux-finance-daily-list">
               <div className="tux-finance-list-heading">
                 <div className="tux-finance-date-controls">
                   <label>
@@ -256,22 +393,22 @@ export function FinanceReconciliationPage() {
                   {
                     id: 'short',
                     label: 'Shortfall',
-                    value: varianceValue(variance, 'shortfallMinor'),
+                    value: metricVariance(variance, 'shortfallMinor'),
                   },
                   {
                     id: 'surplus',
                     label: 'Surplus',
-                    value: varianceValue(variance, 'surplusMinor'),
+                    value: metricVariance(variance, 'surplusMinor'),
                   },
                   {
                     id: 'net',
                     label: 'Net variance',
-                    value: varianceValue(variance, 'signedMinor'),
+                    value: metricVariance(variance, 'signedMinor'),
                   },
                   {
                     id: 'lifetime',
                     label: 'Lifetime variance',
-                    value: varianceValue(query.data?.variance.lifetime, 'signedMinor'),
+                    value: metricVariance(query.data?.variance.lifetime, 'signedMinor'),
                     onSelect: () => setPeriod('lifetime'),
                     selected: period === 'lifetime',
                   },
@@ -279,7 +416,9 @@ export function FinanceReconciliationPage() {
               />
               <div className="tux-finance-cash tux-finance-period-cash">
                 <span>Cash variance only</span>
-                <strong>{varianceValue(cashVariance, 'signedMinor') ?? 'Unavailable'}</strong>
+                <strong>
+                  <VarianceAmount value={signedVariance(cashVariance, 'signedMinor')} />
+                </strong>
               </div>
               {query.isLoading ? <LoadingState title="Loading business days" /> : null}
               {query.isError ? (
@@ -307,9 +446,12 @@ export function FinanceReconciliationPage() {
             </section>
           }
           detail={
-            <section className="tux-finance-flow">
+            <section className="tux-finance-flow tux-finance-daily-detail">
               <div className="tux-finance-balance">
                 <span>{day ? dateLabel(day.localDate) : 'Business day'}</span>
+                {day?.businessDayStatus === 'CLOSED' ? (
+                  <small>{method ? 'Current payment total' : 'Current net sales'}</small>
+                ) : null}
                 <strong>
                   {method
                     ? formatEgp(method.netMinor)
@@ -324,6 +466,7 @@ export function FinanceReconciliationPage() {
               {day ? (
                 <>
                   <DailyCashFacts day={day} />
+                  <LateOfflineAdjustments day={day} onRetry={() => void query.refetch()} />
                   <div className="tux-finance-filter">
                     <button
                       className="admin-secondary-button"

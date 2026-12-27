@@ -1,5 +1,7 @@
 import {
   DomainInvariantError,
+  businessDayRequiresRecovery,
+  BUSINESS_DAY_RECOVERY_MESSAGE,
   calculateExpenseTotals,
   createManualExpense,
   deleteManualExpense,
@@ -65,6 +67,7 @@ export type ExpenseMutationResult = Result<ManualExpenseRecord, ApplicationError
 interface MutationContext {
   readonly shopId: ShopId;
   readonly businessDayId: BusinessDayId;
+  readonly businessDayStartedAt: Instant;
   readonly operator: Worker;
 }
 
@@ -173,6 +176,8 @@ export class OperationsExpensesService {
         }
 
         const now = this.#runtime.now();
+        if (businessDayRequiresRecovery(context.businessDayStartedAt, now))
+          return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
         const expense = createManualExpense(
           {
             id: expenseId,
@@ -309,7 +314,12 @@ export class OperationsExpensesService {
       if (worker === null || !worker.active || worker.shopId !== shop.id) {
         return err({ code: 'CONFLICT_ERROR', message: 'The Current Operator is unavailable.' });
       }
-      return ok({ shopId: shop.id, businessDayId: day.id, operator: worker });
+      return ok({
+        shopId: shop.id,
+        businessDayId: day.id,
+        businessDayStartedAt: day.startedAt,
+        operator: worker,
+      });
     } catch (cause) {
       return err(persistenceError('Could not resolve the current Expenses session.', cause));
     }

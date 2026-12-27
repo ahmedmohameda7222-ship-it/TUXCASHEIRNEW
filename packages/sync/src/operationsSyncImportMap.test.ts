@@ -1,11 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { shouldApplyRemoteMutation, type RemoteTableMutation } from './remoteMaterializer';
-
-const reviewedDomainSha = '61c6c03c83973b153f36736fde76b5a91723b6a5';
-const reviewedMaterializerSha = '61c6c03c83973b153f36736fde76b5a91723b6a5';
-const rawBase = 'https://raw.githubusercontent.com/ahmedmohameda7222-ship-it/TUXCASHEIRNEW/';
 
 describe('operations-sync deployment dependency provenance', () => {
   it.each(['operations-order-lifecycle', 'operations-order-rewards', 'operations-session-exit'])(
@@ -25,88 +21,29 @@ describe('operations-sync deployment dependency provenance', () => {
     },
   );
 
-  it('pins the deployed materializer and domain to the reviewed CAS-capable baseline', () => {
+  it('uses the exact checked-out materializer and domain, never a remote repository snapshot', () => {
     const mapUrl = new URL(
       '../../../supabase/functions/operations-sync/deno.json',
       import.meta.url,
     );
     const rawJson = readFileSync(mapUrl, 'utf8');
     const imports = (JSON.parse(rawJson) as { imports: Record<string, string> }).imports;
-
+    const prefix = '../../../packages/domain/src/';
     expect(imports['@tux/remote-materializer']).toBe(
-      `${rawBase}${reviewedMaterializerSha}/packages/sync/src/remoteMaterializer.ts`,
+      '../../../packages/sync/src/remoteMaterializer.ts',
     );
-    expect(imports['@tux/domain']).toBe(
-      `${rawBase}${reviewedDomainSha}/packages/domain/src/index.ts`,
+    expect(imports['@tux/domain']).toBe(prefix + 'index.ts');
+    expect(rawJson).not.toContain('raw.githubusercontent.com');
+    const domainFiles = readdirSync(new URL(prefix, mapUrl)).filter(
+      (name) => name.endsWith('.ts') && !name.includes('.test.'),
     );
-
-    // Raw GitHub serves TypeScript sources, not the compiled .js imports emitted by the
-    // workspace barrel. Map each .js specifier back to its immutable .ts source.
-    const domainPrefix = `${rawBase}${reviewedDomainSha}/packages/domain/src/`;
-    const domainSourceAliases = Object.entries(imports).filter(
-      ([specifier, target]) =>
-        specifier.startsWith(domainPrefix) &&
-        !specifier.endsWith('.js') &&
-        target.startsWith(domainPrefix) &&
-        target.endsWith('.ts'),
-    );
-    expect(domainSourceAliases.length).toBeGreaterThan(20);
-    for (const [specifier, target] of domainSourceAliases) {
-      expect(imports[`${specifier}.js`]).toBe(target);
+    for (const name of domainFiles) {
+      const module = name.slice(0, -3);
+      expect(imports[prefix + module]).toBe(prefix + name);
+      expect(imports[prefix + module + '.js']).toBe(prefix + name);
+      expect(existsSync(new URL(imports[prefix + module + '.js']!, mapUrl))).toBe(true);
     }
-
-    // Exact barrel export inventory from immutable reviewedDomainSha (verified via GitHub).
-    // Local client-only modules need not exist in the deployed pinned Edge barrel.
-    const pinnedModuleNames = [
-      'brand',
-      'bulkStock',
-      'businessDay',
-      'catalog',
-      'checkoutPolicy',
-      'configurationBundle',
-      'deliveryRouting',
-      'draftOperations',
-      'endDay',
-      'errors',
-      'expense',
-      'ids',
-      'json',
-      'models',
-      'money',
-      'order',
-      'orderLifecycle',
-      'orderDraft',
-      'parkedOrderDraft',
-      'orderDraftParser',
-      'payment',
-      'phone',
-      'pricing',
-      'orderValidation',
-      'quantity',
-      'settings',
-      'syncContract',
-      'tender',
-      'time',
-      'whatsapp',
-      'workerMenuLayout',
-      'workerUiPreferences',
-    ];
-    for (const moduleName of pinnedModuleNames) {
-      expect(imports[`${domainPrefix}${moduleName}.js`]).toBe(`${domainPrefix}${moduleName}.ts`);
-    }
-
-    for (const [specifier, target] of Object.entries(imports)) {
-      if (specifier.startsWith(rawBase)) {
-        expect([reviewedDomainSha, reviewedMaterializerSha]).toContain(
-          specifier.slice(rawBase.length).split('/')[0],
-        );
-      }
-      if (target.startsWith(rawBase)) {
-        expect([reviewedDomainSha, reviewedMaterializerSha]).toContain(
-          target.slice(rawBase.length).split('/')[0],
-        );
-      }
-    }
+    expect(existsSync(new URL(imports['@tux/remote-materializer']!, mapUrl))).toBe(true);
   });
 
   it('requires the previous status and revision for order lifecycle changes', () => {

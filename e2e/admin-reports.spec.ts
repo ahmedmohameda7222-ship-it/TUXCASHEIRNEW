@@ -209,6 +209,7 @@ export async function mockReports(
 test('four reports and Cairo Sunday calendar presets request canonical contract; invalid custom is blocked', async ({
   page,
 }) => {
+  await page.clock.setFixedTime(new Date('2026-12-23T12:00:00Z'));
   const f = await mockReports(page);
   await page.goto('/reports');
   const nav = page.getByRole('navigation', { name: 'Reports sections' });
@@ -361,4 +362,17 @@ test('selected category export passes exact category to server, then all categor
   await page.getByRole('button', { name: 'Download report PDF' }).click();
   await download;
   expect(f.commands[1]).not.toHaveProperty('category');
+});
+
+test('Cairo Sunday week-to-date is legitimately a single date', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-26T22:30:00Z')); // Sunday 00:30 Cairo
+  const f = await mockReports(page);
+  await page.goto('/reports');
+  await expect(page.getByText('EGP 1,000.00', { exact: true }).first()).toBeVisible();
+  const week = page.getByRole('button', { name: 'Week', exact: true });
+  await week.click();
+  await expect(week).toHaveAttribute('aria-pressed', 'true');
+  const reportQueries = f.queries.filter((q) => q.get('view') === 'simple');
+  expect(reportQueries.at(-1)?.get('from')).toBe('2026-12-27');
+  expect(reportQueries.at(-1)?.get('to')).toBe('2026-12-27');
 });

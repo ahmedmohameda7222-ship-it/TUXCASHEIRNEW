@@ -17,6 +17,7 @@ win:
 nsis:
   oneClick: false
   perMachine: false
+  deleteAppDataOnUninstall: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true

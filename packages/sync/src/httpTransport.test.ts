@@ -338,6 +338,21 @@ describe('HttpOutboxTransport', () => {
     } satisfies Partial<OutboxDeliveryError>);
   });
 
+  it('quarantines stale-day rejections with explicit owner recovery guidance', async () => {
+    const transport = new HttpOutboxTransport({
+      endpoint: 'https://sync.example.test/events',
+      fetcher: (async () =>
+        new Response(JSON.stringify({ error: 'business_day_recovery_required' }), {
+          status: 409,
+        })) as typeof fetch,
+    });
+    await expect(transport.deliver(event)).rejects.toMatchObject({
+      kind: 'PERMANENT',
+      status: 409,
+      message: expect.stringContaining('verify the device clock'),
+    } satisfies Partial<OutboxDeliveryError>);
+  });
+
   it('requires HTTPS outside loopback development', () => {
     expect(() => new HttpOutboxTransport({ endpoint: 'http://example.test/events' })).toThrow(
       /HTTPS/,

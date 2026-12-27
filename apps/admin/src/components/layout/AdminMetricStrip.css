@@ -37,11 +37,11 @@
 }
 
 .admin-metric-strip--warning dd {
-  color: #945514;
+  color: var(--tux-warning-text);
 }
 
 .admin-metric-strip--critical dd {
-  color: #b4403e;
+  color: var(--tux-destructive);
 }
 
 @media (max-width: 1024px) {
@@ -137,4 +137,10 @@
 }
 .admin-metric-strip__action:disabled {
   cursor: default;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .admin-metric-strip__tile[data-interactive='true'] {
+    transition: background-color 120ms ease-out;
+  }
 }

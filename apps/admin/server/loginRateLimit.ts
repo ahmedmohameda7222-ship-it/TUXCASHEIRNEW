@@ -31,10 +31,7 @@ export async function deriveAdminRateKey(
 ): Promise<string> {
   if (secret.trim().length < 16) throw new Error('rate_limit_secret_too_short');
   const normalizedIp = client.ip.trim().toLowerCase();
-  const normalizedAgent = client.userAgent.trim().slice(0, 512);
-  return createHmac('sha256', secret)
-    .update(`tux-admin-rate-v1:${normalizedIp}\n${normalizedAgent}`)
-    .digest('hex');
+  return createHmac('sha256', secret).update(`tux-admin-rate-v2:${normalizedIp}`).digest('hex');
 }
 
 export function createAdminPinRateLimitRpc(client: AdminPinRateLimitClient): AdminPinRateLimitRpc {

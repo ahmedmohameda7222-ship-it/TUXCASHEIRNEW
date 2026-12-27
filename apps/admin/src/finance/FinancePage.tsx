@@ -37,6 +37,7 @@ export function FinancePage() {
   const finance = useFinance(shopId, accountId, movementId);
   const workspace = finance.workspaceQuery.data;
   const accounts = workspace?.accounts ?? [];
+  const unresolved = workspace?.unresolvedFinanceEffects;
   const account = accounts.find((a) => a.id === accountId);
   const panel = useRecordPanelTabs(shopId, accountId, account?.name ?? null, (id) =>
     navigate(id ? detailPath('/finance', id) : '/finance'),
@@ -215,6 +216,23 @@ export function FinancePage() {
                     <p className="tux-finance-attention">
                       {workspace.unmappedPaymentMethodCount} payment method(s) need an account link.
                     </p>
+                  ) : null}
+                  {unresolved && unresolved.paymentCount + unresolved.refundCount > 0 ? (
+                    <div className="tux-finance-attention" role="status">
+                      <strong>Unresolved account attribution</strong>
+                      <p>
+                        {unresolved.paymentCount > 0
+                          ? `${unresolved.paymentCount} payment(s)${unresolved.paymentMinor === null ? '' : ` totaling ${formatEgp(unresolved.paymentMinor)}`}. `
+                          : ''}
+                        {unresolved.refundCount > 0
+                          ? `${unresolved.refundCount} refund(s)${unresolved.refundMinor === null ? '' : ` totaling ${formatEgp(unresolved.refundMinor)}`}.`
+                          : ''}
+                      </p>
+                      <p>
+                        These are recorded order facts, but no account effect is verified. Review
+                        the original payment records before relying on account balances.
+                      </p>
+                    </div>
                   ) : null}
                   <section className="tux-finance-flow">
                     <div className="tux-finance-list-heading">

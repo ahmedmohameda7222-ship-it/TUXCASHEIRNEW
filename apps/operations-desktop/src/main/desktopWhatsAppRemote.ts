@@ -1,5 +1,5 @@
 import {
-  parseWhatsAppInboxSnapshot,
+  loadWhatsAppInboxPages,
   parseWhatsAppMessage,
   parseWhatsAppMessagingTarget,
   throwWhatsAppHttpError,
@@ -190,9 +190,13 @@ export class DesktopWhatsAppRemote implements WhatsAppRemoteGateway {
   }
 
   async loadInbox(cursor?: string): Promise<WhatsAppInboxSnapshot> {
-    const url = new URL('/api/whatsapp', this.#apiOrigin);
-    if (cursor !== undefined) url.searchParams.set('after', cursor);
-    return parseWhatsAppInboxSnapshot(await this.#request('GET', url));
+    return loadWhatsAppInboxPages((pageAfter) => {
+      const url = new URL('/api/whatsapp', this.#apiOrigin);
+      url.searchParams.set('paged', '1');
+      if (cursor !== undefined) url.searchParams.set('after', cursor);
+      if (pageAfter !== undefined) url.searchParams.set('pageAfter', pageAfter);
+      return this.#request('GET', url);
+    });
   }
 
   async loadNotificationFeed(cursor: string | null): Promise<WhatsAppNotificationEnvelope> {

@@ -464,23 +464,18 @@ export async function loadInventoryIntelligence(
     .filter((product) => product.active && finiteNumber(product.price_minor, 'product-price') > 0)
     .map((product) => {
       const policy = marginMap.get(product.id);
-      const ingredients = (recipeByProduct.get(product.id) ?? [])
-        .map((line) => {
-          const item = itemMap.get(line.inventory_item_id);
-          if (!item) return null;
-          const quantityMicros = safeInteger(line.quantity_micros, 'recipe-quantity');
-          return {
-            inventoryItemId: item.id,
-            itemName: item.name,
-            costMinor: (quantityMicros / 1_000_000) * item.weightedUnitCostMinor,
-          };
-        })
-        .filter(
-          (
-            ingredient,
-          ): ingredient is { inventoryItemId: string; itemName: string; costMinor: number } =>
-            ingredient !== null,
-        );
+      const ingredients = [];
+      for (const line of recipeByProduct.get(product.id) ?? []) {
+        const item = itemMap.get(line.inventory_item_id);
+        // Missing ingredients and missing weighted costs make the whole recipe estimate unknown.
+        if (!item || item.weightedUnitCostMinor == null) return null;
+        const quantityMicros = safeInteger(line.quantity_micros, 'recipe-quantity');
+        ingredients.push({
+          inventoryItemId: item.id,
+          itemName: item.name,
+          costMinor: (quantityMicros / 1_000_000) * item.weightedUnitCostMinor,
+        });
+      }
       const result = calculateFoodCostMarginAlert({
         productPriceMinor: finiteNumber(product.price_minor, 'product-price'),
         targetFoodCostPercent: policy
@@ -498,7 +493,7 @@ export async function loadInventoryIntelligence(
         ...result,
       };
     })
-    .filter((row) => row.recipeCostMinor > 0)
+    .filter((row): row is AdminInventoryMarginAlert => row !== null && row.recipeCostMinor > 0)
     .sort(
       (left, right) =>
         Number(right.alert) - Number(left.alert) ||

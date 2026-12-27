@@ -425,6 +425,45 @@ export function parseWhatsAppInboxSnapshot(value: unknown): WhatsAppInboxSnapsho
   };
 }
 
+/** Older servers omit nextPage. A page-aware server returns bounded chunks;
+ * assemble and validate the entire logical snapshot before publishing it. */
+export async function loadWhatsAppInboxPages(
+  fetchPage: (pageAfter?: string) => Promise<unknown>,
+): Promise<WhatsAppInboxSnapshot> {
+  const messages = new Map<string, WhatsAppMessage>();
+  const seen = new Set<string>();
+  let first: WhatsAppInboxSnapshot | null = null;
+  let pageAfter: string | undefined;
+  let nextCursor: string | null = null;
+  for (;;) {
+    const raw = object(await fetchPage(pageAfter), 'WhatsApp inbox page');
+    const snapshot = parseWhatsAppInboxSnapshot(raw);
+    first ??= snapshot;
+    for (const message of snapshot.messages) messages.set(message.id, message);
+    nextCursor = snapshot.nextCursor ?? nextCursor;
+    const continuation = raw['nextPage'];
+    if (continuation == null) {
+      return {
+        ...first,
+        messages: [...messages.values()].sort(
+          (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+        ),
+        nextCursor,
+      };
+    }
+    if (
+      typeof continuation !== 'string' ||
+      continuation.length === 0 ||
+      continuation.length > 200 ||
+      seen.has(continuation) ||
+      seen.size >= 10000
+    )
+      throw new TypeError('WhatsApp inbox page did not advance.');
+    seen.add(continuation);
+    pageAfter = continuation;
+  }
+}
+
 export function throwWhatsAppHttpError(status: number, payload: unknown): never {
   const source =
     typeof payload === 'object' && payload !== null && !Array.isArray(payload)

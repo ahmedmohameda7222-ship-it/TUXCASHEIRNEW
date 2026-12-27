@@ -176,6 +176,42 @@ describe('aggregate-aware outbox dependency safety', () => {
     ).toEqual([first.id, second.id]);
   });
 
+  it('preserves durable append order after a workstation clock correction and restart', async () => {
+    const { database, databasePath } = await fixture();
+    const first = event({
+      id: '93000000-0000-4000-8000-000000000091',
+      aggregateId: 'clock-corrected-order',
+      revision: 0,
+      createdAt: '2026-08-20T03:00:00.000Z',
+    });
+    const second = event({
+      id: '93000000-0000-4000-8000-000000000092',
+      aggregateId: 'clock-corrected-order',
+      revision: 1,
+      createdAt: '2026-08-20T01:00:00.000Z',
+    });
+    await database.transaction(async (tx) => {
+      await tx.outbox.append(first);
+      await tx.outbox.append(second);
+    });
+    await database.close();
+    const reopened = new SqliteOperationsDatabase(databasePath);
+    await reopened.initialize();
+    try {
+      const now = instant('2026-08-20T04:00:00.000Z');
+      const pending = await reopened.transaction((tx) => tx.outbox.listPending(now, 50, SHOP_ID));
+      expect(pending.map((x) => x.id)).toEqual([first.id, second.id]);
+      await reopened.transaction((tx) =>
+        tx.outbox.recordFailure(first.id, 1, instant('2026-08-20T04:00:02.000Z'), 'offline'),
+      );
+      expect(await reopened.transaction((tx) => tx.outbox.listPending(now, 50, SHOP_ID))).toEqual(
+        [],
+      );
+    } finally {
+      await reopened.close();
+    }
+  });
+
   it('keeps transient failure ordered and retries the origin before later revisions', async () => {
     const { database } = await fixture();
     const first = event({

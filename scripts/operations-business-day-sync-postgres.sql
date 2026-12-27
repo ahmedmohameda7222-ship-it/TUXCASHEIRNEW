@@ -28,9 +28,9 @@ begin
    'aggregateType','TEST','aggregateId',p_day,'eventType',p_type,'idempotencyKey',p_event::text,
    'payloadVersion',1,'payload',jsonb_build_object('eventType',p_type),'createdAt','2026-10-10T09:00:00Z');
  if p_type = 'ORDER_PLACED' then
-   env := jsonb_set(env,'{payload}',jsonb_build_object(
+   env := jsonb_set(env||jsonb_build_object('aggregateType','ORDER','aggregateId',p_row->>'id'),'{payload}',jsonb_build_object(
      'eventType',p_type,'configurationVersion',1,
-     'order',jsonb_build_object('items',jsonb_build_array(
+     'order',jsonb_build_object('id',p_row->>'id','items',jsonb_build_array(
        jsonb_build_object('productId','58000000-0000-4000-8000-000000000010',
          'quantity',1,'modifiers','[]'::jsonb,'comboBeverages','[]'::jsonb))),
      'inventoryMovements','[]'::jsonb));
@@ -387,4 +387,70 @@ begin
     raise exception 'Rejected End Day did not roll back atomically';
   end if;
   raise notice 'PASS: atomic idempotent exit, stale recovery and End Day session recheck';
+end $body$;
+
+-- Forgotten End Day: use actual canonical ingestion with an overnight sale and
+-- a new next-service-morning sale. Delayed legitimate offline data is judged by
+-- event creation time rather than time of replay; rejected attempts are atomic.
+do $body$
+declare s uuid:='52000000-0000-4000-8000-000000000001';
+ w uuid:='53000000-0000-4000-8000-000000000001';
+ d uuid:='56000000-0000-4000-8000-000000000002';
+ row jsonb; receipt_before int; orders_before int; err text;
+begin
+ if private.business_day_requires_recovery_v1('2026-12-20T10:00:00Z','2026-12-20T22:30:00Z')
+   or not private.business_day_requires_recovery_v1('2026-12-20T10:00:00Z','2026-12-21T04:00:00Z')
+   or private.business_day_requires_recovery_v1('2026-08-20T10:00:00Z','2026-08-21T02:59:59Z')
+   or not private.business_day_requires_recovery_v1('2026-08-20T10:00:00Z','2026-08-21T03:00:00Z') then
+   raise exception 'Cairo service boundary differs from application policy';
+ end if;
+ row:=jsonb_build_object('id','58000000-0000-4000-8000-000000000098',
+   'shop_id',s,'business_day_id',d,'display_order_no',98,
+   'idempotency_key','strict-overnight-order','source','POS','status','ACTIVE',
+   'operator_worker_id',w,'operator_name_snapshot','Worker',
+   'order_type_id','57000000-0000-4000-8000-000000000001',
+   'order_type_label_snapshot','Take Away','order_type_behavior_snapshot','TAKE_AWAY',
+   'items_subtotal_minor',100,'discount_minor',0,'total_minor',100,
+   'created_at','2026-10-11T22:30:00Z','updated_at','2026-10-11T22:30:00Z');
+ if pg_temp.test_rpc('60000000-0000-4000-8000-000000000198','ORDER_PLACED',d,'orders',row)<>'APPLIED' then
+   raise exception 'Legitimate overnight order not materialized';
+ end if;
+ if pg_temp.test_rpc('60000000-0000-4000-8000-000000000198','ORDER_PLACED',d,'orders',row)<>'REPLAY' then
+   raise exception 'Legitimate overnight order did not replay safely';
+ end if;
+ select count(*) into receipt_before from public.operations_sync_event_receipts where shop_id=s;
+ select count(*) into orders_before from public.orders where shop_id=s;
+ row:=row||jsonb_build_object('id','58000000-0000-4000-8000-000000000099','display_order_no',99,'idempotency_key','strict-stale-order','created_at','2026-10-12T07:00:00Z','updated_at','2026-10-12T07:00:00Z');
+ begin
+  perform pg_temp.test_rpc('60000000-0000-4000-8000-000000000299','ORDER_PLACED',d,'orders',row);
+  raise exception 'Expected stale business day guard';
+ exception when others then
+  get stacked diagnostics err=MESSAGE_TEXT;
+  if err not like '%TUX_BUSINESS_DAY_RECOVERY_REQUIRED%' then raise exception 'Expected typed stale-day denial, got %',err;end if;
+ end;
+ if (select count(*) from public.orders where shop_id=s)<>orders_before or
+    (select count(*) from public.operations_sync_event_receipts where shop_id=s)<>receipt_before then
+   raise exception 'Stale sale wrote order or receipt';
+ end if;
+ raise notice 'PASS: actual RPC preserves valid overnight delayed event, replay, and rejects stale day atomically';
+end $body$;
+
+do $body$
+declare s uuid:='52000000-0000-4000-8000-000000000001';
+ w uuid:='53000000-0000-4000-8000-000000000001';d uuid:='56000000-0000-4000-8000-000000000002';
+ item uuid:=gen_random_uuid(); eid uuid:=gen_random_uuid(); mid uuid:=gen_random_uuid();
+begin
+ insert into public.inventory_items(id,shop_id,name,unit_label,tracking_mode,active) values(item,s,'Stale guard fixture','PIECE','BULK_MANUAL',true);
+ begin
+  insert into public.expenses(id,shop_id,business_day_id,kind,description,amount_minor,paid_from,created_by_worker_id,created_at,updated_at)
+  values(eid,s,d,'MANUAL','Stale fixture expense',100,'CASH',w,'2026-10-12T07:00:00Z','2026-10-12T07:00:00Z');
+  raise exception 'Expected stale expense denial';
+ exception when raise_exception then if sqlerrm<>'TUX_BUSINESS_DAY_RECOVERY_REQUIRED' then raise;end if;end;
+ begin
+  insert into public.inventory_movements(id,shop_id,business_day_id,inventory_item_id,movement_type,quantity_delta_micros,worker_id,idempotency_key,created_at,source_kind)
+  values(mid,s,d,item,'BULK_STOCK_RECEIVED',1000000,w,'stale-bulk-guard','2026-10-12T07:00:00Z','OPERATIONS');
+  raise exception 'Expected stale bulk receipt denial';
+ exception when raise_exception then if sqlerrm<>'TUX_BUSINESS_DAY_RECOVERY_REQUIRED' then raise;end if;end;
+ if exists(select 1 from public.expenses where id=eid) or exists(select 1 from public.inventory_movements where id=mid) then raise exception 'Stale expense/bulk effects persisted';end if;
+ raise notice 'PASS: new stale manual expense and worker stock receipt denied atomically';
 end $body$;

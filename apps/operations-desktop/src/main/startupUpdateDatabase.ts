@@ -1,4 +1,5 @@
-import { access, mkdir } from 'node:fs/promises';
+import { access, mkdir, open, rename, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 
@@ -57,12 +58,35 @@ export async function canUpdateBeforeStartup(file: string): Promise<boolean> {
 export async function backupBeforeUpdate(file: string, directory: string): Promise<void> {
   if (!(await exists(file))) return;
   await mkdir(directory, { recursive: true });
-  const target = join(directory, `${basename(file)}-${Date.now()}.backup`);
+  const target = join(directory, `${basename(file)}-${Date.now()}-${randomUUID()}.backup`);
   if (dirname(target) !== directory) throw new Error('Invalid backup destination.');
+  const temporary = target + '.part';
   const db = new DatabaseSync(file, { readOnly: true, timeout: 1000 });
   try {
-    await backup(db, target);
+    await backup(db, temporary);
+    // Never advertise a partially written backup as a recovery candidate.
+    const copy = new DatabaseSync(temporary, { timeout: 1000 });
+    try {
+      // Make the backup self-contained even when the source uses WAL mode.
+      copy.exec('PRAGMA journal_mode=DELETE;');
+      const check = copy.prepare('PRAGMA quick_check').all();
+      if (check.length !== 1 || check[0]?.['quick_check'] !== 'ok')
+        throw new Error('SQLite backup integrity check failed.');
+    } finally {
+      copy.close();
+    }
+    const handle = await open(temporary, 'r+');
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temporary, target);
   } finally {
     db.close();
+    await rm(temporary, { force: true });
+    await rm(temporary + '-wal', { force: true });
+    await rm(temporary + '-shm', { force: true });
+    await rm(temporary + '-journal', { force: true });
   }
 }

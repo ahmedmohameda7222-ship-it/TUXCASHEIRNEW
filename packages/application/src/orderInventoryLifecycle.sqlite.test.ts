@@ -145,7 +145,7 @@ function draft(intentKey: string, shopId: ShopId = SHOP_ID, priceMinor = 10_000)
 async function fixture(
   initialStockMicros = 5_000_000,
   shopId: ShopId = SHOP_ID,
-  unitCostMinor = 0,
+  unitCostMinor?: number,
   priceMinor = 10_000,
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'tux-order-inventory-lifecycle-'));
@@ -215,7 +215,7 @@ async function fixture(
       createdAt: AT,
       compensatesMovementId: null,
     });
-    if (unitCostMinor > 0) {
+    if (unitCostMinor !== undefined) {
       await transaction.inventory.putWeightedUnitCost(
         shopId,
         INVENTORY_ITEM_ID,
@@ -323,6 +323,238 @@ describe('Operations order inventory lifecycle', () => {
         reservedDeltaMicros: -500_000,
       });
       expect(orderMovements[3]?.idempotencyKey).not.toBe(orderMovements[1]?.idempotencyKey);
+    } finally {
+      await closeFixture(test);
+    }
+  });
+
+  it('does not debit or restore an already Owner-compensated rejected consumption during subsequent Done and Undo', async () => {
+    const test = await fixture(5_000_000);
+    try {
+      const placed = await test.orders.placeOrder(draft('75757575-7575-4757-8757-757575757576'));
+      if (!placed.ok) throw Error(placed.error.message);
+      const id = placed.value.order.id;
+      const done = await test.board.markDone(id);
+      if (!done.ok) throw Error(done.error.message);
+      const rejected = await test.database.transaction(async (tx) =>
+        (await tx.inventory.listMovementsForOrder(id)).find(
+          (m) => m.movementType === 'ORDER_CONSUMPTION',
+        ),
+      );
+      if (!rejected) throw Error('missing rejected movement');
+      const generation = '79000000-0000-4000-8000-000000000001';
+      await test.database.transaction(async (tx) => {
+        await tx.inventory.appendMovement({
+          ...rejected,
+          id: parseEntityId<InventoryMovementId>('79000000-0000-4000-8000-000000000002'),
+          movementType: 'ADMIN_ADJUSTMENT',
+          quantityDeltaMicros: stockQuantityMicros(-rejected.quantityDeltaMicros),
+          reservedDeltaMicros: stockQuantityMicros(-(rejected.reservedDeltaMicros ?? 0)),
+          idempotencyKey: `owner-review-local-compensation:${generation}:${rejected.id}`,
+          workerId: null,
+          compensatesMovementId: rejected.id,
+        });
+        await tx.orders.updateOperationalState({
+          ...done.value,
+          status: 'ACTIVE',
+          lifecycle: {
+            revision: 1,
+            doneAt: null,
+            cancellation: null,
+            returned: null,
+            ownerReviewGeneration: generation,
+          },
+        });
+      });
+      expect(
+        await test.database.transaction((tx) => tx.inventory.getBalance(INVENTORY_ITEM_ID)),
+      ).toMatchObject({ onHandMicros: 5_000_000, reservedMicros: 500_000 });
+      expect((await test.board.markDone(id)).ok).toBe(true);
+      expect((await test.board.undoDone(id)).ok).toBe(true);
+      const movements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(id),
+      );
+      const reversals = movements.filter((m) => m.movementType === 'ORDER_CONSUMPTION_REVERSAL');
+      expect(reversals).toHaveLength(1);
+      expect(reversals[0]?.compensatesMovementId).not.toBe(rejected.id);
+      expect(
+        await test.database.transaction((tx) => tx.inventory.getBalance(INVENTORY_ITEM_ID)),
+      ).toMatchObject({ onHandMicros: 5_000_000, reservedMicros: 500_000 });
+    } finally {
+      await closeFixture(test);
+    }
+  });
+
+  it('can perform a valid Undo after Owner compensated an earlier rejected Undo instead of ignoring the real consumption', async () => {
+    const test = await fixture(5_000_000);
+    try {
+      const placed = await test.orders.placeOrder(draft('75757575-7575-4757-8757-757575757577'));
+      if (!placed.ok) throw Error(placed.error.message);
+      const id = placed.value.order.id;
+      const done = await test.board.markDone(id);
+      if (!done.ok) throw Error(done.error.message);
+      const undone = await test.board.undoDone(id);
+      if (!undone.ok) throw Error(undone.error.message);
+      const rejected = await test.database.transaction(async (tx) =>
+        (await tx.inventory.listMovementsForOrder(id)).find(
+          (m) => m.movementType === 'ORDER_CONSUMPTION_REVERSAL',
+        ),
+      );
+      if (!rejected) throw Error('missing rejected reversal');
+      const generation = '79000000-0000-4000-8000-000000000003';
+      await test.database.transaction(async (tx) => {
+        await tx.inventory.appendMovement({
+          ...rejected,
+          id: parseEntityId<InventoryMovementId>('79000000-0000-4000-8000-000000000004'),
+          movementType: 'ADMIN_ADJUSTMENT',
+          quantityDeltaMicros: stockQuantityMicros(-rejected.quantityDeltaMicros),
+          reservedDeltaMicros: stockQuantityMicros(-(rejected.reservedDeltaMicros ?? 0)),
+          idempotencyKey: `owner-review-local-compensation:${generation}:${rejected.id}`,
+          workerId: null,
+          compensatesMovementId: rejected.id,
+        });
+        await tx.orders.updateOperationalState({
+          ...done.value,
+          lifecycle: {
+            revision: 1,
+            doneAt: done.value.lifecycle!.doneAt,
+            cancellation: null,
+            returned: null,
+            ownerReviewGeneration: generation,
+          },
+        });
+      });
+      expect(
+        await test.database.transaction((tx) => tx.inventory.getBalance(INVENTORY_ITEM_ID)),
+      ).toMatchObject({ onHandMicros: 4_500_000, reservedMicros: 0 });
+      expect((await test.board.undoDone(id)).ok).toBe(true);
+      const movements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(id),
+      );
+      const reversals = movements.filter((m) => m.movementType === 'ORDER_CONSUMPTION_REVERSAL');
+      expect(reversals).toHaveLength(2);
+      expect(reversals[1]?.compensatesMovementId).toBe(rejected.compensatesMovementId);
+      expect(reversals[1]?.idempotencyKey).not.toBe(rejected.idempotencyKey);
+      expect(
+        await test.database.transaction((tx) => tx.inventory.getBalance(INVENTORY_ITEM_ID)),
+      ).toMatchObject({ onHandMicros: 5_000_000, reservedMicros: 500_000 });
+    } finally {
+      await closeFixture(test);
+    }
+  });
+
+  it.each([undefined, 0, 125])(
+    'does not fabricate COGS when weighted inventory cost is %s',
+    async (cost) => {
+      const test = await fixture(5_000_000, SHOP_ID, cost);
+      try {
+        const placed = await test.orders.placeOrder(draft('75757575-7575-4757-8757-757575757575'));
+        expect(placed.ok).toBe(true);
+        if (!placed.ok) throw Error(placed.error.message);
+        expect((await test.board.markDone(placed.value.order.id)).ok).toBe(true);
+        const movements = await test.database.transaction((tx) =>
+          tx.inventory.listMovementsForOrder(placed.value.order.id),
+        );
+        expect(movements.at(-1)?.unitCostMinor).toBe(cost);
+        expect((await test.board.undoDone(placed.value.order.id)).ok).toBe(true);
+        const reversed = await test.database.transaction((tx) =>
+          tx.inventory.listMovementsForOrder(placed.value.order.id),
+        );
+        expect(reversed.at(-1)?.unitCostMinor).toBe(cost);
+      } finally {
+        await closeFixture(test);
+      }
+    },
+  );
+
+  it('does not consume at stale paid cost after a versioned unknown-cost invalidation; preserves earlier consumption and reversal', async () => {
+    const test = await fixture(5_000_000, SHOP_ID, 125);
+    try {
+      const old = await test.orders.placeOrder(draft('74747474-7474-4747-8747-747474747474'));
+      if (!old.ok) throw Error(old.error.message);
+      expect((await test.board.markDone(old.value.order.id)).ok).toBe(true);
+      await test.database.transaction(async (tx) => {
+        await tx.inventory.clearWeightedUnitCost(SHOP_ID, INVENTORY_ITEM_ID);
+        await tx.inventory.putWeightedUnitCostRevision(SHOP_ID, INVENTORY_ITEM_ID, 2, null);
+      });
+      expect((await test.board.undoDone(old.value.order.id)).ok).toBe(true);
+      const historic = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(old.value.order.id),
+      );
+      expect(
+        historic
+          .filter(
+            (m) =>
+              m.movementType === 'ORDER_CONSUMPTION' ||
+              m.movementType === 'ORDER_CONSUMPTION_REVERSAL',
+          )
+          .map((m) => m.unitCostMinor),
+      ).toEqual([125, 125]);
+      const current = await test.orders.placeOrder(draft('74747474-7474-4747-8747-747474747475'));
+      if (!current.ok) throw Error(current.error.message);
+      expect((await test.board.markDone(current.value.order.id)).ok).toBe(true);
+      const currentMovements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(current.value.order.id),
+      );
+      expect(
+        currentMovements.find((m) => m.movementType === 'ORDER_CONSUMPTION')?.unitCostMinor,
+      ).toBeUndefined();
+    } finally {
+      await closeFixture(test);
+    }
+  });
+
+  it('retains the original reservation when catalog price and recipe change during an ACTIVE order', async () => {
+    const test = await fixture(5_000_000, SHOP_ID, 125, 10_000);
+    try {
+      const first = await test.orders.placeOrder(draft('78787878-7878-4787-8787-787878787878'));
+      expect(first.ok).toBe(true);
+      if (!first.ok) throw Error(first.error.message);
+      await test.database.transaction((tx) =>
+        tx.configuration.put({
+          ...CONFIGURATION,
+          version: 2,
+          products: CONFIGURATION.products.map((product) => ({
+            ...product,
+            priceMinor: moneyMinor(11_000),
+          })),
+          recipeLines: CONFIGURATION.recipeLines.map((line) => ({
+            ...line,
+            quantityMicros: stockQuantityMicros(750_000),
+          })),
+        }),
+      );
+      const done = await test.board.markDone(first.value.order.id);
+      expect(done.ok).toBe(true);
+      if (!done.ok) throw Error(done.error.message);
+      expect(done.value.totalMinor).toBe(10_000);
+      let balance = await test.database.transaction((tx) =>
+        tx.inventory.getBalance(INVENTORY_ITEM_ID),
+      );
+      expect(balance).toMatchObject({ onHandMicros: 4_500_000, reservedMicros: 0 });
+      const second = await test.orders.placeOrder(
+        draft('79797979-7979-4797-8797-797979797979', SHOP_ID, 11_000),
+      );
+      expect(second.ok).toBe(true);
+      if (!second.ok) throw Error(second.error.message);
+      expect(second.value.order.totalMinor).toBe(11_000);
+      expect((await test.board.markDone(second.value.order.id)).ok).toBe(true);
+      balance = await test.database.transaction((tx) => tx.inventory.getBalance(INVENTORY_ITEM_ID));
+      expect(balance).toMatchObject({ onHandMicros: 3_750_000, reservedMicros: 0 });
+      const originalMovements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(first.value.order.id),
+      );
+      const nextMovements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(second.value.order.id),
+      );
+      expect(originalMovements.at(-1)).toMatchObject({
+        quantityDeltaMicros: -500_000,
+        unitCostMinor: 125,
+      });
+      expect(nextMovements.at(-1)).toMatchObject({
+        quantityDeltaMicros: -750_000,
+        unitCostMinor: 125,
+      });
     } finally {
       await closeFixture(test);
     }

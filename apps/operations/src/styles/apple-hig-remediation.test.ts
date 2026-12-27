@@ -122,6 +122,12 @@ describe('Apple/HIG remediation contracts', () => {
     );
   });
 
+  it('uses a neutral visible default focus ring and no decorative green login edge', () => {
+    expect(tokenCss()).not.toContain('--tux-focus-ring: var(--tux-accent);');
+    const entry = css('global.css').match(/\.entry-card\s*\{[^}]+\}/)?.[0] ?? '';
+    expect(entry).not.toContain('border-top: 3px solid var(--tux-accent)');
+    expect(entry).toContain('border-radius:');
+  });
   it('provides stronger semantic tokens when increased contrast is requested', () => {
     const tokens = tokenCss();
 

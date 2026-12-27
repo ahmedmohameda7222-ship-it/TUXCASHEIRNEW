@@ -18,7 +18,7 @@ import {
 import { readAdminSessionToken } from '../session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const version = z.number().int().safe().positive();
 export const zoneCommandSchema = z.discriminatedUnion('type', [
   z

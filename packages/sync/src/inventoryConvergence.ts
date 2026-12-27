@@ -1,6 +1,7 @@
 import {
   instant,
   parseEntityId,
+  parseStoredCatalogId,
   stockQuantityMicros,
   inventoryUnitIdentity,
   inventoryUnitFactor,
@@ -46,6 +47,9 @@ export interface InventoryConvergencePage {
   readonly items: readonly InventoryItem[];
   readonly movements: readonly InventoryMovement[];
   readonly costs: readonly InventoryCostProjection[];
+  /** Optional for compatibility with old feeds. Absence means no cost invalidation. */
+  readonly unknownCostItemIds?: readonly InventoryItem['id'][];
+  readonly costVersions?: readonly { itemId: InventoryItem['id']; version: number }[];
   readonly nextCursor: string | null;
   readonly hasMore: boolean;
 }
@@ -105,7 +109,7 @@ function parseMovement(value: unknown): InventoryMovement {
       source['businessDayId'],
       'Inventory movement Business Day',
     ),
-    itemId: parseEntityId<InventoryItem['id']>(
+    itemId: parseStoredCatalogId<InventoryItem['id']>(
       stringValue(source['itemId'], 'Inventory movement item'),
     ),
     movementType: type as InventoryMovementType,
@@ -176,7 +180,7 @@ function parseItem(value: unknown): InventoryItem {
   return {
     ...(threshold === undefined ? {} : { lowStockThresholdMicros: threshold as number | null }),
     ...(unitConversions === undefined ? {} : { unitConversions }),
-    id: parseEntityId<InventoryItem['id']>(stringValue(source['id'], 'Inventory item id')),
+    id: parseStoredCatalogId<InventoryItem['id']>(stringValue(source['id'], 'Inventory item id')),
     shopId: parseEntityId<ShopId>(stringValue(source['shopId'], 'Inventory item shop')),
     name: stringValue(source['name'], 'Inventory item name'),
     unitLabel,
@@ -238,6 +242,12 @@ export class HttpInventoryFeedTransport implements InventoryFeedTransport {
     if (!Array.isArray(rawItems) || !Array.isArray(rawMovements) || !Array.isArray(rawCosts)) {
       throw new TypeError('Inventory convergence response arrays are invalid.');
     }
+    const rawUnknownCosts = source['unknownCostItemIds'];
+    if (rawUnknownCosts !== undefined && !Array.isArray(rawUnknownCosts))
+      throw new TypeError('Inventory unknown cost items must be an array.');
+    const rawCostVersions = source['costVersions'];
+    if (rawCostVersions !== undefined && !Array.isArray(rawCostVersions))
+      throw new TypeError('Inventory cost versions must be an array.');
     const nextCursor =
       source['nextCursor'] === null
         ? null
@@ -252,7 +262,7 @@ export class HttpInventoryFeedTransport implements InventoryFeedTransport {
       costs: rawCosts.map((value) => {
         const row = object(value, 'Inventory convergence cost');
         return {
-          itemId: parseEntityId<InventoryItem['id']>(
+          itemId: parseStoredCatalogId<InventoryItem['id']>(
             stringValue(row['itemId'], 'Inventory cost item'),
           ),
           weightedUnitCostMinor: nonNegativeFinite(
@@ -261,6 +271,28 @@ export class HttpInventoryFeedTransport implements InventoryFeedTransport {
           ),
         };
       }),
+      ...(rawUnknownCosts === undefined
+        ? {}
+        : {
+            unknownCostItemIds: rawUnknownCosts.map((id) =>
+              parseStoredCatalogId<InventoryItem['id']>(
+                stringValue(id, 'Inventory unknown cost item'),
+              ),
+            ),
+          }),
+      ...(rawCostVersions === undefined
+        ? {}
+        : {
+            costVersions: rawCostVersions.map((value) => {
+              const row = object(value, 'Inventory cost version');
+              return {
+                itemId: parseStoredCatalogId<InventoryItem['id']>(
+                  stringValue(row['itemId'], 'Inventory cost version item'),
+                ),
+                version: safeInteger(row['version'], 'Inventory cost version'),
+              };
+            }),
+          }),
       nextCursor,
       hasMore: source['hasMore'],
     };
@@ -288,6 +320,44 @@ export class InventoryConvergenceService {
         throw new Error('Inventory convergence cursor did not advance.');
       }
 
+      // Validate the entire versioned projection before advancing the cursor.
+      // Older servers omit versions and invalidations; never let their unversioned
+      // values overwrite a cost already observed from the versioned feed.
+      const pageItemIds = new Set(page.items.map((item) => item.id));
+      if (page.items.some((item) => item.shopId !== shopId))
+        throw new Error('Inventory convergence item shop mismatch.');
+      const projectedCosts = new Map<InventoryItem['id'], number | null>();
+      for (const cost of page.costs) {
+        if (projectedCosts.has(cost.itemId)) throw new Error('Duplicate inventory cost.');
+        projectedCosts.set(cost.itemId, cost.weightedUnitCostMinor);
+      }
+      for (const id of page.unknownCostItemIds ?? []) {
+        if (!pageItemIds.has(id) || projectedCosts.has(id))
+          throw new Error(
+            'Inventory convergence unknown cost item is out of scope or conflicts with known cost.',
+          );
+        projectedCosts.set(id, null);
+      }
+      const revisions = new Map<InventoryItem['id'], number>();
+      if (page.costVersions !== undefined) {
+        for (const row of page.costVersions) {
+          if (
+            !pageItemIds.has(row.itemId) ||
+            !projectedCosts.has(row.itemId) ||
+            revisions.has(row.itemId) ||
+            !Number.isSafeInteger(row.version) ||
+            row.version < 0 ||
+            (row.version === 0 && projectedCosts.get(row.itemId) !== null)
+          )
+            throw new Error('Inventory convergence cost revision is invalid or out of scope.');
+          revisions.set(row.itemId, row.version);
+        }
+        if (revisions.size !== projectedCosts.size || revisions.size !== pageItemIds.size)
+          throw new Error('Inventory convergence versioned cost projection is incomplete.');
+      } else if (page.unknownCostItemIds !== undefined) {
+        throw new Error('Inventory cost invalidation requires a canonical revision.');
+      }
+
       await this.#database.transaction(async (transaction) => {
         for (const item of page.items) {
           if (item.shopId !== shopId) throw new Error('Inventory convergence item shop mismatch.');
@@ -299,12 +369,18 @@ export class InventoryConvergenceService {
           }
           await transaction.inventory.upsertCanonicalMovement(movement);
         }
-        for (const cost of page.costs) {
-          await transaction.inventory.putWeightedUnitCost(
-            shopId,
-            cost.itemId,
-            cost.weightedUnitCostMinor,
-          );
+        for (const [itemId, cost] of projectedCosts) {
+          const revision = revisions.get(itemId);
+          const prior = await transaction.inventory.getWeightedUnitCostRevision(shopId, itemId);
+          if (prior !== null) {
+            if (revision === undefined || revision < prior.version) continue;
+            if (revision === prior.version && cost !== prior.weightedUnitCostMinor)
+              throw new Error('Inventory convergence cost conflicts at the same revision.');
+          }
+          if (cost === null) await transaction.inventory.clearWeightedUnitCost(shopId, itemId);
+          else await transaction.inventory.putWeightedUnitCost(shopId, itemId, cost);
+          if (revision !== undefined)
+            await transaction.inventory.putWeightedUnitCostRevision(shopId, itemId, revision, cost);
         }
         // Mark only a complete feed tail as verified; a partially applied page is not fresh.
         await transaction.inventory.setInventorySyncCursor(

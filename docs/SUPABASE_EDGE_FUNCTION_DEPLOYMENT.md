@@ -32,6 +32,10 @@ In the Supabase Dashboard:
 
 Never paste the secret into source control, PR comments, screenshots, CI logs, or this runbook.
 
+## Source provenance for Operations Sync
+
+`supabase/functions/operations-sync/deno.json` resolves shared domain modules from the same checked-out monorepo. Deploy from a full checkout of the reviewed commit using the Supabase CLI from the repository root; do not copy only the function folder into a dashboard editor or replace these imports with an older remote GitHub snapshot. The Edge typecheck and dependency review must pass for that exact tree before deployment. Dashboard JWT settings still follow the matrix above.
+
 ## Dashboard deployment steps
 
 For each Edge Function being manually deployed:

@@ -930,7 +930,7 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
         ),
         includeCosts
           ? client.select<
-              Array<{ inventory_item_id: string; weighted_unit_cost_minor: number | string }>
+              Array<{ inventory_item_id: string; weighted_unit_cost_minor: number | string | null }>
             >(
               'inventory_cost_state',
               new URLSearchParams({
@@ -955,7 +955,10 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
         conversionsByItem.set(row.inventory_item_id, list);
       }
       const costById = new Map(
-        costs.map((row) => [row.inventory_item_id, Number(row.weighted_unit_cost_minor)]),
+        costs.map((row) => [
+          row.inventory_item_id,
+          row.weighted_unit_cost_minor === null ? null : Number(row.weighted_unit_cost_minor),
+        ]),
       );
       if ((await loadCurrentPublishVersion(client, shopId)) !== currentPublishVersion) {
         throw new CatalogServiceError('catalog_changed_during_read');

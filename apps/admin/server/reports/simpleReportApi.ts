@@ -14,7 +14,7 @@ const date = z
     return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
   });
 const area = z.enum(['sales', 'products', 'profit', 'inventory-consumption']);
-const range = z.object({ shopId: z.string().uuid(), area, fromDate: date, toDate: date });
+const range = z.object({ shopId: z.guid(), area, fromDate: date, toDate: date });
 const pdfInput = range
   .extend({
     view: z.literal('simple-pdf'),

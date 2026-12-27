@@ -40,7 +40,7 @@ import { readAdminSessionToken } from '../../server/session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAdmin.js';
 import { adminRequestOperation } from '../../server/observability.js';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 const microsSchema = z.number().int().safe();
 const positiveMicrosSchema = microsSchema.positive();
 const commandIdSchema = z.string().trim().min(1).max(160);
@@ -82,6 +82,27 @@ export const inventoryCommandSchema = z
             unitLabel: z.string().trim().min(1).max(80),
             trackingMode: z.enum(['RECIPE_TRACKED', 'BULK_MANUAL']),
             lowStockThresholdMicros: microsSchema.nonnegative().nullable(),
+            openingQuantityMicros: microsSchema.nonnegative().optional(),
+            openingUnitCostMinor: microsSchema
+              .nonnegative()
+              .max(99999999999999)
+              .nullable()
+              .optional(),
+          })
+          .strict(),
+        commandId: commandIdSchema,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('item.opening-stock'),
+        shopId: uuidSchema,
+        entityId: uuidSchema,
+        expectedVersion: microsSchema.positive(),
+        payload: z
+          .object({
+            openingQuantityMicros: positiveMicrosSchema,
+            openingUnitCostMinor: microsSchema.nonnegative().max(99999999999999).nullable(),
           })
           .strict(),
         commandId: commandIdSchema,
@@ -310,6 +331,23 @@ export const inventoryCommandSchema = z
       .strict(),
   ])
   .superRefine((command, context) => {
+    if (command.type === 'item.create' || command.type === 'item.opening-stock') {
+      const quantity = command.payload.openingQuantityMicros ?? 0;
+      const cost = command.payload.openingUnitCostMinor;
+      if (
+        cost != null &&
+        Number.isSafeInteger(quantity) &&
+        Number.isSafeInteger(cost) &&
+        (quantity === 0 ||
+          (BigInt(quantity) * BigInt(cost) + 500000n) / 1000000n > BigInt(Number.MAX_SAFE_INTEGER))
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['payload', 'openingUnitCostMinor'],
+          message: 'Opening cost requires a positive quantity and a safe total value',
+        });
+      }
+    }
     if (command.type !== 'adjust' && command.type !== 'waste') return;
     if ((command.reason === undefined) === (command.reasonCodeId === undefined)) {
       context.addIssue({
@@ -360,7 +398,7 @@ type MovementRow = {
 
 export type CostRow = {
   inventory_item_id: string;
-  weighted_unit_cost_minor: number | string;
+  weighted_unit_cost_minor: number | string | null;
 };
 
 type ReasonRow = {
@@ -685,6 +723,28 @@ function selectScopedReasons(
     );
 }
 
+async function loadInventoryOpeningEligible(
+  client: AdminSupabaseClient,
+  employeeId: string,
+  shopId: string,
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (let offset = 0; ;) {
+    const page = await client.rpc<Array<{ inventory_item_id: string }>>(
+      'read_inventory_opening_eligible_v1',
+      { p_employee_id: employeeId, p_shop_id: shopId },
+      new URLSearchParams({
+        order: 'inventory_item_id.asc',
+        limit: '1000',
+        offset: String(offset),
+      }),
+    );
+    if (page.length === 0) return ids;
+    for (const row of page) ids.add(row.inventory_item_id);
+    offset += page.length;
+  }
+}
+
 export function loadInventoryWorkspace(
   client: AdminSupabaseClient,
   context: AdminSessionContext,
@@ -724,6 +784,7 @@ export async function loadInventoryWorkspace(
     shopRows,
     supplierRows,
     unitRows,
+    openingEligible,
   ] = await Promise.all([
     loadInventoryItemRows(client, shopId),
     loadInventoryBalanceRows(client, context.principal.employeeId, shopId),
@@ -760,10 +821,16 @@ export async function loadInventoryWorkspace(
         )
       : Promise.resolve([]),
     loadInventoryUnitConversionRows(client, shopId),
+    (view === 'directory' || view === 'full') && context.principal.role === 'OWNER'
+      ? loadInventoryOpeningEligible(client, context.principal.employeeId, shopId)
+      : Promise.resolve(new Set<string>()),
   ]);
 
   const costs = new Map(
-    costRows.map((row) => [row.inventory_item_id, finiteNumber(row.weighted_unit_cost_minor)]),
+    costRows.map((row) => [
+      row.inventory_item_id,
+      row.weighted_unit_cost_minor === null ? null : finiteNumber(row.weighted_unit_cost_minor),
+    ]),
   );
   const balances = new Map(
     balanceRows.map((row) => [
@@ -807,7 +874,8 @@ export async function loadInventoryWorkspace(
       onHandMicros,
       reservedMicros,
       availableMicros,
-      weightedUnitCostMinor: costs.get(row.id) ?? 0,
+      weightedUnitCostMinor: costs.get(row.id) ?? null,
+      openingStockEligible: openingEligible.has(row.id),
       history: [],
     };
   });
@@ -930,6 +998,7 @@ export async function executeInventoryCommand(
 ): Promise<AdminInventoryCommandResult> {
   switch (command.type) {
     case 'item.create':
+    case 'item.opening-stock':
     case 'item.update':
     case 'item.delete':
     case 'item.archive':
@@ -940,7 +1009,12 @@ export async function executeInventoryCommand(
     case 'conversion.restore':
       requirePermission(context.principal, 'purchasing.manage', command.shopId);
       if (
-        (command.type === 'item.delete' || command.type === 'item.archive') &&
+        (command.type === 'item.delete' ||
+          command.type === 'item.archive' ||
+          command.type === 'item.opening-stock' ||
+          (command.type === 'item.create' &&
+            ('openingQuantityMicros' in command.payload ||
+              'openingUnitCostMinor' in command.payload))) &&
         context.principal.role !== 'OWNER'
       ) {
         throw new AdminAuthorizationError('owner_access_forbidden');

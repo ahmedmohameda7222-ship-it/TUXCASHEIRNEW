@@ -36,7 +36,7 @@ import {
 import { readAdminSessionToken } from '../../server/session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAdmin.js';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 const cairoLocalTimestampSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?$/);
@@ -44,7 +44,7 @@ const localTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)
 const bundleChangeSchema = z
   .object({
     kind: z.literal('bundle.replace'),
-    bundleJson: z.record(z.unknown()),
+    bundleJson: z.record(z.string(), z.unknown()),
     changedPaths: z.array(z.string().min(1).max(240)).max(200).optional(),
   })
   .strict();

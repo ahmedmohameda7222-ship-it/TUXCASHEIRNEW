@@ -68,9 +68,9 @@
   color: var(--tux-text-secondary);
 }
 .board-tab.active {
-  border-color: var(--tux-accent);
-  color: var(--tux-accent-strong);
-  background: var(--tux-surface-raised);
+  border-color: var(--tux-border-subtle);
+  color: var(--tux-text-primary);
+  background: var(--tux-surface-selected);
 }
 
 .active-order-grid {
@@ -82,7 +82,6 @@
 .active-order-card {
   overflow: hidden;
   border: 1px solid var(--tux-border-subtle);
-  border-top: 3px solid var(--tux-accent);
   border-radius: var(--tux-radius-sm);
   background: var(--tux-surface-panel);
   box-shadow: var(--tux-shadow-sm);
@@ -136,8 +135,8 @@
   justify-self: start;
   max-width: 100%;
   border-radius: var(--tux-radius-control);
-  background: var(--tux-positive-soft);
-  color: var(--tux-positive-text);
+  background: color-mix(in srgb, var(--tux-warning) 11%, var(--tux-surface-panel));
+  color: var(--tux-warning-text);
   padding: var(--tux-space-2) var(--tux-space-3);
   font-size: var(--tux-font-size-sm);
   line-height: 1.4;

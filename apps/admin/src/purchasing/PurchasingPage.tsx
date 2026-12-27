@@ -18,6 +18,7 @@ import { PurchaseContacts } from './PurchaseContacts';
 import {
   appliedPurchaseFilterCount,
   paymentLabel,
+  paymentStatusClass,
   purchaseDate,
   purchaseMoney,
   purchaseReference,
@@ -462,11 +463,7 @@ export function PurchasingPage() {
               </span>
             </span>
             <strong className="direct-purchase-row__amount">{purchaseMoney(p.totalMinor)}</strong>
-            <span
-              className={`direct-status ${p.status === 'CANCELLED' ? 'is-cancelled' : (p.outstandingMinor ?? 0) > 0 ? 'is-due' : p.paymentKnown === false ? '' : 'is-paid'}`}
-            >
-              {paymentLabel(p)}
-            </span>
+            <span className={`direct-status ${paymentStatusClass(p)}`}>{paymentLabel(p)}</span>
           </button>
         ))}
         {!display.length && (

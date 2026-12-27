@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { access, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 export interface UpdateManifest {
@@ -33,6 +33,31 @@ function safeUrl(value: string): URL {
   const url = new URL(value);
   if (url.protocol !== 'https:' || url.username || url.password || url.hash)
     throw new Error('Invalid update URL.');
+  return url;
+}
+/** A single narrowly specified, build-time pinned public GitHub feed. The
+ * manifest never redirects; the versioned release asset may redirect once to
+ * GitHub's documented release CDN. No token, auth or arbitrary origins. */
+function githubReleaseRepository(feedUrl: URL): string | null {
+  if (feedUrl.origin !== 'https://raw.githubusercontent.com' || feedUrl.search !== '') return null;
+  const match =
+    /^\/([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)\/windows-updates\/stable\.json$/.exec(
+      feedUrl.pathname,
+    );
+  return match?.[1] ?? null;
+}
+function releaseArtifactUrl(feed: UpdateFeed, manifest: UpdateManifest): URL {
+  const feedUrl = safeUrl(feed.manifestUrl),
+    url = safeUrl(manifest.url);
+  const githubRepo = githubReleaseRepository(feedUrl);
+  if (githubRepo !== null) {
+    versionParts(manifest.version);
+    const expected = `https://github.com/${githubRepo}/releases/download/v${manifest.version}/TUX-Operations-${manifest.version}-x64.exe`;
+    if (manifest.url !== expected || url.href !== expected)
+      throw new Error('Update artifact must be the pinned GitHub versioned installer.');
+  } else if (url.origin !== feedUrl.origin || !url.pathname.toLowerCase().endsWith('.exe')) {
+    throw new Error('Update artifact must be a same-origin HTTPS installer.');
+  }
   return url;
 }
 export function signedUpdatePayload(value: Omit<UpdateManifest, 'signature'>): Buffer {
@@ -71,10 +96,7 @@ export function validateUpdateManifest(
     m.expiresAt > now + 31 * 24 * 60 * 60
   )
     throw new Error('Invalid update manifest.');
-  const feedUrl = safeUrl(feed.manifestUrl),
-    url = safeUrl(m.url);
-  if (url.origin !== feedUrl.origin || !url.pathname.toLowerCase().endsWith('.exe'))
-    throw new Error('Update artifact must be a same-origin HTTPS installer.');
+  releaseArtifactUrl(feed, m);
   const publicKey = createPublicKey(feed.publicKey);
   if (
     publicKey.asymmetricKeyType !== 'ed25519' ||
@@ -104,6 +126,7 @@ async function smallJson(response: Response): Promise<unknown> {
 }
 async function download(
   m: UpdateManifest,
+  feed: UpdateFeed,
   destination: string,
   fetcher: typeof fetch,
   progress: (percent: number) => void,
@@ -112,11 +135,31 @@ async function download(
   const tmp = destination + '.part';
   await rm(tmp, { force: true });
   try {
-    const response = await fetcher(m.url, {
-      redirect: 'error',
+    const artifactUrl = releaseArtifactUrl(feed, m);
+    const github = githubReleaseRepository(safeUrl(feed.manifestUrl)) !== null;
+    const signal = AbortSignal.timeout(180000);
+    let response = await fetcher(artifactUrl.href, {
+      redirect: github ? 'manual' : 'error',
       cache: 'no-store',
-      signal: AbortSignal.timeout(180000),
+      credentials: 'omit',
+      signal,
     });
+    if (github && response.status === 302) {
+      const target = response.headers.get('location');
+      await response.body?.cancel().catch(() => undefined);
+      if (!target) throw new Error('Missing GitHub release redirect.');
+      const cdn = safeUrl(target);
+      if (cdn.origin !== 'https://release-assets.githubusercontent.com')
+        throw new Error('GitHub release redirect is not on the approved CDN.');
+      // The short-lived CDN query is GitHub-generated. The original signed URL,
+      // expected bytes and digest still fence the actual installer; never log it.
+      response = await fetcher(cdn.href, {
+        redirect: 'error',
+        cache: 'no-store',
+        credentials: 'omit',
+        signal,
+      });
+    }
     if (!response.ok || !response.body) throw new Error('Update download unavailable.');
     const length = response.headers.get('content-length');
     if (length !== null && Number(length) !== m.bytes)
@@ -148,6 +191,40 @@ async function download(
     await rm(tmp, { force: true });
   }
 }
+/** Persistent per-target attempt marker. A failed/interrupted installer must not
+ * repeatedly prevent the old version from reaching the PIN screen. A higher
+ * release or manual installer remains available. The marker contains no secrets. */
+function attemptPath(directory: string, version: string): string {
+  versionParts(version);
+  return join(directory, `attempt-${version}`);
+}
+export async function hasUpdateAttempt(directory: string, version: string): Promise<boolean> {
+  try {
+    await access(attemptPath(directory, version));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+export async function recordUpdateAttempt(directory: string, version: string): Promise<void> {
+  await mkdir(directory, { recursive: true });
+  const file = await open(attemptPath(directory, version), 'wx', 0o600);
+  try {
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+export async function consumeConfirmedUpdate(directory: string, version: string): Promise<boolean> {
+  try {
+    if (!(await hasUpdateAttempt(directory, version))) return false;
+    await rm(attemptPath(directory, version));
+    return true;
+  } catch {
+    return false;
+  }
+}
 export async function tryStartupUpdate(input: {
   currentVersion: string;
   feed: UpdateFeed | null;
@@ -168,6 +245,7 @@ export async function tryStartupUpdate(input: {
         await fetcher(input.feed.manifestUrl, {
           cache: 'no-store',
           redirect: 'error',
+          credentials: 'omit',
           signal: AbortSignal.timeout(3000),
         }),
       ),
@@ -175,15 +253,17 @@ export async function tryStartupUpdate(input: {
       input.currentVersion,
       (input.now ?? (() => Math.floor(Date.now() / 1000)))(),
     );
-    if (!manifest) return 'CONTINUE';
+    if (!manifest || (await hasUpdateAttempt(input.directory, manifest.version))) return 'CONTINUE';
     const destination = join(input.directory, `TUX-Operations-${manifest.version}-x64.exe`);
     input.progress(0);
-    await download(manifest, destination, fetcher, input.progress);
+    await download(manifest, input.feed, destination, fetcher, input.progress);
     if (!(await input.isQuiet())) {
       await rm(destination, { force: true });
       return 'CONTINUE';
     }
     await input.backup();
+    // Persist BEFORE starting the installer; even an interrupted spawn cannot loop.
+    await recordUpdateAttempt(input.directory, manifest.version);
     await input.launch(destination);
     return 'INSTALLING';
   } catch {

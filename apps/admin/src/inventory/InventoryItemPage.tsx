@@ -11,7 +11,7 @@ export type InventoryItemPageItem = {
   onHandMicros: number;
   reservedMicros: number;
   availableMicros: number;
-  weightedUnitCostMinor: number;
+  weightedUnitCostMinor: number | null;
   lowStockThresholdMicros?: number | null;
 };
 
@@ -23,6 +23,15 @@ export function formatInventoryMicros(micros: number): string {
     .padStart(6, '0')
     .replace(/0+$/, '');
   return `${micros < 0 ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
+export function formatInventoryCost(minor: number | null): string {
+  if (minor == null) return 'Not recorded';
+  return new Intl.NumberFormat('en-EG', {
+    style: 'currency',
+    currency: 'EGP',
+    maximumFractionDigits: 6,
+  }).format(minor / 100);
 }
 
 export function formatInventoryQuantity(micros: number, unitLabel: string): string {
@@ -141,13 +150,7 @@ export function InventoryItemPage({
             </div>
             <div>
               <dt>Average cost per {item.unitLabel}</dt>
-              <dd>
-                {new Intl.NumberFormat('en-EG', {
-                  style: 'currency',
-                  currency: 'EGP',
-                  maximumFractionDigits: 6,
-                }).format(item.weightedUnitCostMinor / 100)}
-              </dd>
+              <dd>{formatInventoryCost(item.weightedUnitCostMinor)}</dd>
             </div>
           </dl>
         </div>

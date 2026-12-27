@@ -95,6 +95,57 @@ Deno.serve(async (request) => {
     return jsonResponse(400, { error: 'invalid_json' });
   }
 
+  // Evidence is submitted only from an already rejected immutable local order.
+  // Never accept a client materialization plan or let a device resolve the conflict.
+  if (
+    typeof envelope === 'object' &&
+    envelope !== null &&
+    (envelope as Record<string, unknown>).action === 'REPORT_OFFLINE_CONFLICT_V1'
+  ) {
+    const source = envelope as Record<string, unknown>;
+    const conflictId = source.conflictId;
+    const raw = source.events;
+    if (
+      typeof conflictId !== 'string' ||
+      !UUID_PATTERN.test(conflictId) ||
+      !Array.isArray(raw) ||
+      raw.length < 1 ||
+      raw.length > 50
+    ) {
+      return jsonResponse(400, { error: 'invalid_offline_conflict_evidence' });
+    }
+    const evidence = [];
+    try {
+      for (const event of raw) {
+        evidence.push({
+          envelope: event,
+          plan: buildRemoteMaterializationPlanV1(event),
+          payloadSha256: await sha256Hex(stableJson(event)),
+        });
+      }
+    } catch {
+      return jsonResponse(400, { error: 'invalid_offline_conflict_evidence' });
+    }
+    const service = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await service.rpc('report_tux_operations_offline_conflict_v1', {
+      p_auth_user_id: userData.user.id,
+      p_device_id: deviceId,
+      p_conflict_id: conflictId,
+      p_events: evidence,
+    });
+    if (error) {
+      if (error.message?.includes('TUX_DEVICE_NOT_AUTHORIZED'))
+        return jsonResponse(403, { error: 'device_not_authorized' });
+      if (error.message?.includes('TUX_PROTOCOL_CONFLICT'))
+        return jsonResponse(409, { error: 'sync_protocol_conflict' });
+      console.error('operations-sync conflict evidence submission failed', error);
+      return jsonResponse(503, { error: 'offline_conflict_evidence_unavailable' });
+    }
+    return jsonResponse(200, data);
+  }
+
   let plan;
   try {
     // This call runs the canonical V1 deep parser before any remote mutation is planned.
@@ -121,6 +172,27 @@ Deno.serve(async (request) => {
 
   if (error) {
     const message = error.message ?? '';
+    const recordConflict = async (
+      kind: 'STOCK_SHORTAGE' | 'LIFECYCLE_CONFLICT',
+    ): Promise<string | null> => {
+      const { data, error: conflictError } = await serviceClient.rpc(
+        'record_tux_operations_offline_conflict_v1',
+        {
+          p_auth_user_id: userData.user.id,
+          p_device_id: deviceId,
+          p_envelope: envelope,
+          p_payload_sha256: payloadSha256,
+          p_plan: plan,
+          p_kind: kind,
+        },
+      );
+      if (conflictError || typeof data?.conflictId !== 'string') {
+        console.error('operations-sync genuine conflict registration unavailable', conflictError);
+        return null;
+      }
+      return data.conflictId;
+    };
+
     const closedDay = closedDayConvergenceCandidate(message, envelope, plan);
     if (closedDay !== null) {
       const { data: canonicalDay, error: canonicalDayError } = await serviceClient
@@ -191,6 +263,12 @@ Deno.serve(async (request) => {
     ) {
       return jsonResponse(409, { error: 'business_day_identity_conflict' });
     }
+    if (message.includes('TUX_BUSINESS_DAY_RECOVERY_REQUIRED')) {
+      return jsonResponse(409, {
+        error: 'business_day_recovery_required',
+        recovery: 'owner_reconciliation_required',
+      });
+    }
     if (message.includes('TUX_BUSINESS_DAY_PURCHASE_PROJECTION_STALE')) {
       return jsonResponse(409, {
         error: 'business_day_purchase_projection_stale',
@@ -205,10 +283,14 @@ Deno.serve(async (request) => {
     }
     const stale = message.match(/TUX_ORDER_STALE_OPERATIONAL_REVISION:([A-Z_]+):(-?\d+)/);
     if (stale) {
+      const conflictId = await recordConflict('LIFECYCLE_CONFLICT');
+      if (conflictId === null)
+        return jsonResponse(503, { error: 'offline_conflict_registration_unavailable' });
       return jsonResponse(409, {
         error: 'stale_operational_revision',
         canonicalStatus: stale[1],
         canonicalOperationalRevision: Number(stale[2]),
+        conflictId,
       });
     }
     if (message.includes('TUX_DEPENDENCY_MISSING:orders.')) {
@@ -232,6 +314,12 @@ Deno.serve(async (request) => {
       return jsonResponse(409, { error: 'delivery_transition_conflict' });
     }
     if (message.includes('TUX_INVENTORY_INSUFFICIENT_STOCK')) {
+      if (plan.eventType === 'ORDER_PLACED') {
+        const conflictId = await recordConflict('STOCK_SHORTAGE');
+        if (conflictId === null)
+          return jsonResponse(503, { error: 'offline_conflict_registration_unavailable' });
+        return jsonResponse(422, { error: 'inventory_reservation_rejected', conflictId });
+      }
       return jsonResponse(422, { error: 'inventory_reservation_rejected' });
     }
     if (

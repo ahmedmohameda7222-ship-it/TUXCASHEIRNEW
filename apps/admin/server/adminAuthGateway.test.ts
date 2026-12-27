@@ -85,6 +85,41 @@ function installSupabaseFake(state: FetchState): void {
       const method = init?.method ?? 'GET';
       state.calls.push({ path: `${url.pathname}${url.search}`, method });
 
+      if (
+        url.pathname.endsWith('/rest/v1/rpc/load_tux_admin_session_context_v1') &&
+        method === 'POST'
+      ) {
+        return Response.json({
+          session: {
+            id: 'session-1',
+            business_id: 'business-1',
+            employee_id: 'employee-1',
+            csrf_token_hash: sha256Hex(csrfToken),
+            expires_at: '2099-01-01T00:00:00.000Z',
+            revoked_at: null,
+            reauthenticated_at: null,
+            credential_version: 1,
+          },
+          employee: {
+            id: 'employee-1',
+            business_id: 'business-1',
+            display_name: 'Owner',
+            role: state.role ?? 'OWNER',
+            pin_hash: pinHash,
+            credential_version: 1,
+            active: true,
+          },
+          scope: [
+            {
+              shop_id: state.shopId ?? 'shop-1',
+              name: 'Fixture',
+              active: true,
+              lifecycle_state: 'ACTIVE',
+              temporary_closed: false,
+            },
+          ],
+        });
+      }
       if (url.pathname.endsWith('/rest/v1/admin_sessions') && method === 'GET') {
         return Response.json([
           {

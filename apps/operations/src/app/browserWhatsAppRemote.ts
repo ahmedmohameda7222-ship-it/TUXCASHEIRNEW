@@ -1,5 +1,5 @@
 import {
-  parseWhatsAppInboxSnapshot,
+  loadWhatsAppInboxPages,
   parseWhatsAppMessage,
   parseWhatsAppMessagingTarget,
   throwWhatsAppHttpError,
@@ -145,9 +145,12 @@ async function mutate(body: Readonly<Record<string, unknown>>): Promise<void> {
 
 export class VercelBrowserWhatsAppRemote implements WhatsAppRemoteGateway {
   async loadInbox(cursor?: string): Promise<WhatsAppInboxSnapshot> {
-    const url =
-      cursor === undefined ? '/api/whatsapp' : `/api/whatsapp?after=${encodeURIComponent(cursor)}`;
-    return parseWhatsAppInboxSnapshot(await requestJson('GET', url));
+    return loadWhatsAppInboxPages((pageAfter) => {
+      const params = new URLSearchParams({ paged: '1' });
+      if (cursor !== undefined) params.set('after', cursor);
+      if (pageAfter !== undefined) params.set('pageAfter', pageAfter);
+      return requestJson('GET', `/api/whatsapp?${params}`);
+    });
   }
 
   async resolveMessagingTarget(

@@ -141,6 +141,7 @@ export function useInventory(
     mutationFn: async (input: {
       type:
         | 'item.create'
+        | 'item.opening-stock'
         | 'item.update'
         | 'item.delete'
         | 'item.archive'

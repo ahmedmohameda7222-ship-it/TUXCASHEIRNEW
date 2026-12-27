@@ -23,6 +23,9 @@ import {
 } from './whatsappOrderContext';
 import {
   WhatsAppRemoteError,
+  inboxOverlapCursor,
+  mergeInboxChanges,
+  WHATSAPP_FULL_REBASE_MS,
   type WhatsAppInboxSnapshot,
   type WhatsAppMediaAccess,
   type WhatsAppOutboundBinary,
@@ -111,6 +114,8 @@ export class OperationsWhatsAppService {
   readonly #now: () => Instant;
   readonly #database: OperationsDatabase | null;
   readonly #messaging: OperationsWhatsAppMessagingService;
+  #confirmedInbox: { shopId: ShopId; fullAt: number; snapshot: WhatsAppInboxSnapshot } | null =
+    null;
 
   constructor(
     remote: WhatsAppRemoteGateway,
@@ -131,12 +136,35 @@ export class OperationsWhatsAppService {
     const state = await this.#readSession();
     const localShopId = state.ok ? this.#shopId(state.value) : null;
 
+    const previous = this.#confirmedInbox?.shopId === localShopId ? this.#confirmedInbox : null;
+    if (previous === null) this.#confirmedInbox = null;
+    const now = Date.parse(this.#now());
+    const resumeCursor =
+      cursor === undefined && previous !== null && now - previous.fullAt < WHATSAPP_FULL_REBASE_MS
+        ? inboxOverlapCursor(previous.snapshot.nextCursor)
+        : undefined;
+    const requestedCursor = cursor ?? resumeCursor;
     try {
-      const snapshot = await this.#remote.loadInbox(cursor);
+      const snapshot = await this.#remote.loadInbox(requestedCursor);
       try {
         await this.#store.upsertRemoteSnapshot(snapshot);
       } catch (cause) {
         return err(localPersistence('Could not cache the WhatsApp inbox.', cause));
+      }
+      if (localShopId !== null) {
+        if (requestedCursor === undefined) {
+          this.#confirmedInbox = { shopId: localShopId, fullAt: now, snapshot };
+        } else if (
+          previous !== null &&
+          inboxOverlapCursor(previous.snapshot.nextCursor) &&
+          inboxOverlapCursor(snapshot.nextCursor)
+        ) {
+          const merged = mergeInboxChanges(previous.snapshot, snapshot);
+          this.#confirmedInbox = { ...previous, snapshot: merged };
+          // Reopening the workspace expects the complete logical inbox, while
+          // an explicit poll-cursor caller expects only its fetched delta.
+          if (resumeCursor !== undefined) return ok(merged);
+        }
       }
       return ok(snapshot);
     } catch (cause) {

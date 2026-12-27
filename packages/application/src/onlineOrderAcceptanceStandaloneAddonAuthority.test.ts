@@ -215,3 +215,42 @@ describe('online-order standalone add-on authority', () => {
     ).toThrow(/add-on|product|catalog|unavailable/i);
   });
 });
+
+it('accepts a trusted existing historical modifier identity from online intake, with current catalog availability', () => {
+  const legacyId = 'bbbbbbbb-2222-3222-1222-222222222222' as ModifierId;
+  const liveWorkspace = {
+    ...workspace,
+    configuration: {
+      ...configuration,
+      products: configuration.products.map((p) => ({ ...p, soldOut: false })),
+      modifiers: configuration.modifiers.map((m) => ({ ...m, id: legacyId })),
+      productModifierLinks: configuration.productModifierLinks.map((l) => ({
+        ...l,
+        modifierId: legacyId,
+      })),
+    },
+  };
+  const trusted = {
+    ...request,
+    trustedItems: [
+      {
+        ...request.trustedItems[0]!,
+        modifiers: [
+          { modifierId: legacyId, label: 'Extra Cheese', unitPriceMinor: 2000, quantity: 1 },
+        ],
+      },
+    ],
+  };
+  const result = prepareOnlineOrderAcceptanceDraft({
+    request: trusted,
+    workspace: liveWorkspace,
+    confirmation: {
+      orderTypeId: TAKE_AWAY_ID,
+      deliveryZoneId: null,
+      finalDeliveryFeeMinor: null,
+      payment: { mode: 'SINGLE', methodId: CASH_ID, cashReceivedMinor: moneyMinor(25000) },
+    },
+    runtime,
+  });
+  expect(result.lines[0]?.modifiers[0]?.modifierId).toBe(legacyId);
+});

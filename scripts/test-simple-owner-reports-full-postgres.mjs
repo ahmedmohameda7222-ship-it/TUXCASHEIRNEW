@@ -69,6 +69,11 @@ end $$;`,
   'all four canonical reports and order drill over full migration chain',
 );
 console.log('Real PostgreSQL: full migration chain and all four simple report schemas passed.');
+psql(
+  ['-f', resolve('supabase/tests/admin_report_recipe_coverage.sql')],
+  'set-wise recipe coverage equivalence',
+);
+console.log('Real PostgreSQL: historical recipe coverage equivalence passed.');
 // Reuse the same isolated full migration chain instead of repeating all migrations.
 psql(
   ['-f', resolve('scripts/fixtures/whatsapp-manual-inbox-assertions.sql')],

@@ -522,6 +522,83 @@ CREATE TABLE order_lifecycle_sync_cursors (
 );
 `,
   },
+  {
+    version: 14,
+    name: 'recover_expense_outbox_revision',
+    sql: `
+-- Previous SQLite Expense store persisted the validated event in JSON but omitted
+-- its indexed aggregate revision. Restore only proven expense metadata; requeue
+-- only failures explicitly rejected locally before an HTTP request was made.
+UPDATE outbox_events
+SET aggregate_revision = json_extract(payload_json, '$.payload.expense.lifecycle.revision'),
+    payload_json = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL
+        AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.'
+      THEN json_set(payload_json, '$.aggregateRevision', json_extract(payload_json, '$.payload.expense.lifecycle.revision'), '$.lastError', NULL, '$.nextAttemptAt', NULL)
+      ELSE json_set(payload_json, '$.aggregateRevision', json_extract(payload_json, '$.payload.expense.lifecycle.revision')) END,
+    quarantined_at = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.' THEN NULL ELSE quarantined_at END,
+    last_error = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.' THEN NULL ELSE last_error END,
+    next_attempt_at = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.' THEN NULL ELSE next_attempt_at END,
+    permanent_failure_reason = CASE WHEN delivered_at IS NULL AND blocked_by_event_id IS NULL AND permanent_failure_reason = 'Local outbox event does not satisfy the supported Operations sync contract.' THEN NULL ELSE permanent_failure_reason END
+WHERE aggregate_type = 'EXPENSE' AND aggregate_revision IS NULL
+  AND CASE WHEN json_valid(payload_json) THEN
+    json_extract(payload_json, '$.eventType') = event_type
+    AND json_extract(payload_json, '$.payload.eventType') = event_type
+    AND json_extract(payload_json, '$.payload.expense.id') = aggregate_id
+    AND json_extract(payload_json, '$.payload.expense.shopId') = shop_id
+    AND json_extract(payload_json, '$.payload.expense.businessDayId') = business_day_id
+    AND json_type(payload_json, '$.payload.expense.lifecycle.revision') = 'integer'
+    AND ((event_type = 'EXPENSE_CREATED' AND json_extract(payload_json, '$.payload.expense.lifecycle.revision') = 0)
+      OR (event_type IN ('EXPENSE_EDITED','EXPENSE_DELETED') AND json_extract(payload_json, '$.payload.expense.lifecycle.revision') >= 1))
+  ELSE 0 END;
+`,
+  },
+  {
+    version: 15,
+    name: 'hot_read_growth_indexes',
+    sql: `
+-- Keep ledger history intact while avoiding a payload table scan on hot reads.
+CREATE INDEX idx_inventory_balance_cover
+ON inventory_movements(item_id, quantity_delta_micros, reserved_delta_micros);
+CREATE INDEX idx_outbox_status_pending
+ON outbox_events(shop_id, next_attempt_at)
+WHERE delivered_at IS NULL AND quarantined_at IS NULL;
+CREATE INDEX idx_outbox_status_quarantined
+ON outbox_events(shop_id)
+WHERE delivered_at IS NULL AND quarantined_at IS NOT NULL;
+CREATE INDEX idx_outbox_status_last_delivered
+ON outbox_events(shop_id, delivered_at DESC)
+WHERE delivered_at IS NOT NULL;
+CREATE INDEX idx_outbox_status_latest_failure
+ON outbox_events(shop_id, created_at DESC)
+WHERE delivered_at IS NULL AND last_error IS NOT NULL;
+`,
+  },
+  {
+    version: 16,
+    name: 'outbox_recovery_scheduling',
+    sql: `
+-- Scheduling metadata is not part of the immutable wire envelope.
+ALTER TABLE outbox_events ADD COLUMN recovery_before_rowid INTEGER;
+`,
+  },
+  {
+    version: 17,
+    name: 'canonical_inventory_cost_revisions',
+    sql: `
+-- Separate revision/tombstone state from the legacy numeric-only projection.
+CREATE TABLE inventory_cost_revisions (
+  item_id TEXT PRIMARY KEY REFERENCES inventory_items(id),
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  version INTEGER NOT NULL CHECK (version >= 0),
+  weighted_unit_cost_minor REAL CHECK (weighted_unit_cost_minor IS NULL OR weighted_unit_cost_minor >= 0)
+);
+`,
+  },
+  {
+    version: 18,
+    name: 'owner_review_resolution_evidence',
+    sql: `ALTER TABLE outbox_events ADD COLUMN owner_review_resolved_at TEXT;`,
+  },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

@@ -2,6 +2,9 @@ import {
   cancelActiveOrder,
   parseEntityId,
   stockQuantityMicros,
+  toOperationsSyncEnvelopeV1,
+  type OrderLifecycleSnapshot,
+  type OrderStatus,
   type AuditEventId,
   type EntityId,
   type Instant,
@@ -11,7 +14,11 @@ import {
   type OutboxEvent,
   type ShopId,
 } from '@tux/domain';
-import type { OperationsDatabase, OperationsTransaction } from '@tux/persistence';
+import type {
+  OperationsDatabase,
+  OperationsTransaction,
+  OfflineConflictReview,
+} from '@tux/persistence';
 
 export type OutboxFailureKind = 'TRANSIENT' | 'PERMANENT';
 
@@ -32,8 +39,29 @@ export class OutboxDeliveryError extends Error {
   }
 }
 
+export class OutboxOwnerReviewError extends OutboxDeliveryError {
+  constructor(
+    message: string,
+    status: number,
+    readonly reviewKind: 'STOCK_SHORTAGE' | 'LIFECYCLE_CONFLICT',
+  ) {
+    super(message, 'PERMANENT', status);
+  }
+}
 export interface OutboxTransport {
   deliver(event: OutboxEvent): Promise<void>;
+  reportOfflineConflict?(review: OfflineConflictReview): Promise<{
+    readonly resolved: boolean;
+    readonly acceptedEventIds: readonly OutboxEvent['id'][];
+    readonly decision: string | null;
+    readonly resolvedAt?: Instant;
+    readonly ownerEmployeeId?: string;
+    readonly canonicalResolution?: {
+      readonly status: OrderStatus;
+      readonly lifecycle: OrderLifecycleSnapshot;
+    };
+    readonly canonicalMovementIds?: Readonly<Record<string, readonly string[]>>;
+  }>;
 }
 
 export interface OutboxSyncRuntime {
@@ -246,7 +274,172 @@ export class OutboxSyncService {
     if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 500) {
       throw new RangeError('Outbox sync batch size must be between 1 and 500.');
     }
-    return this.#exclusive(() => this.#syncUnlocked(limit));
+    return this.#exclusive(async () => {
+      const result = await this.#syncUnlocked(limit);
+      if (this.#transport.reportOfflineConflict === undefined) return result;
+      let changed = false;
+      const reviews = await this.#database.transaction(
+        (tx) => tx.outbox.listOfflineConflictReviews?.(this.#shopId) ?? Promise.resolve([]),
+      );
+      for (const review of reviews) {
+        try {
+          const receipt = await this.#transport.reportOfflineConflict(review);
+          // A server-confirmed immutable sale receipt is real delivery. A canonical
+          // Owner decision without these receipts is not delivery; preserve evidence.
+          if (!receipt.resolved) continue;
+          if (receipt.decision?.startsWith('CONFIRM_LOCAL_SALE')) {
+            if (!review.events.every((event) => receipt.acceptedEventIds.includes(event.id)))
+              continue;
+            await this.#database.transaction(async (tx) => {
+              for (const event of review.events) {
+                if (event.deliveredAt === null)
+                  await tx.outbox.markDelivered(event.id, this.#runtime.now());
+              }
+              const origin = review.events.find((event) => event.id === review.conflictId);
+              if (origin) {
+                const order = await tx.orders.getById(parseEntityId<OrderId>(origin.aggregateId));
+                if (order)
+                  await tx.audit.append({
+                    id: newEntityId<AuditEventId>(),
+                    shopId: order.shopId,
+                    businessDayId: order.businessDayId,
+                    aggregateType: 'ORDER',
+                    aggregateId: order.id,
+                    eventType: 'ORDER_SYNC_CONFLICT',
+                    workerId: order.operatorWorkerId,
+                    createdAt: this.#runtime.now(),
+                    details: {
+                      syncConflict: 'owner_review_sale_accepted',
+                      conflictId: review.conflictId,
+                      decision: receipt.decision!,
+                      ownerEmployeeId: receipt.ownerEmployeeId ?? null,
+                    },
+                  });
+              }
+            });
+            changed = true;
+          } else if (
+            receipt.decision === 'CONFIRM_CANONICAL' &&
+            receipt.canonicalResolution &&
+            receipt.ownerEmployeeId &&
+            receipt.resolvedAt &&
+            receipt.canonicalMovementIds
+          ) {
+            const projection = receipt.canonicalResolution;
+            const resolvedAt = receipt.resolvedAt;
+            const movementReceipts = receipt.canonicalMovementIds;
+            await this.#database.transaction(async (tx) => {
+              if (!tx.outbox.markOwnerReviewResolved)
+                throw new Error('Owner resolution storage unavailable.');
+              const origin = review.events.find((event) => event.id === review.conflictId);
+              if (!origin) throw new Error('Owner resolution origin missing.');
+              const order = await tx.orders.getById(parseEntityId<OrderId>(origin.aggregateId));
+              if (!order || order.shopId !== origin.shopId)
+                throw new Error('Owner resolution order missing.');
+              const localMovements = await tx.inventory.listMovementsForOrder(order.id);
+              const reversed = new Set<InventoryMovement['itemId']>();
+              const reversedIds: InventoryMovementId[] = [];
+              for (const event of review.events) {
+                if (receipt.acceptedEventIds.includes(event.id)) {
+                  if (event.deliveredAt === null)
+                    await tx.outbox.markDelivered(event.id, this.#runtime.now());
+                  continue;
+                }
+                const payload = toOperationsSyncEnvelopeV1(event).payload;
+                if ('deliveryFailedExpense' in payload && payload.deliveryFailedExpense !== null)
+                  throw new Error('Owner expense reconciliation still required.');
+                if ('inventoryMovements' in payload)
+                  for (const original of payload.inventoryMovements) {
+                    if ((movementReceipts[event.id] ?? []).includes(original.id)) continue;
+                    const found = localMovements.find((m) => m.id === original.id);
+                    if (
+                      !found ||
+                      found.shopId !== order.shopId ||
+                      found.orderId !== order.id ||
+                      found.itemId !== original.itemId ||
+                      found.movementType !== original.movementType ||
+                      found.businessDayId !== original.businessDayId ||
+                      found.compensatesMovementId !== original.compensatesMovementId ||
+                      found.workerId !== original.workerId ||
+                      found.idempotencyKey !== original.idempotencyKey ||
+                      Date.parse(found.createdAt) !== Date.parse(original.createdAt) ||
+                      found.quantityDeltaMicros !== original.quantityDeltaMicros ||
+                      (found.reservedDeltaMicros ?? 0) !== (original.reservedDeltaMicros ?? 0)
+                    )
+                      throw new Error(
+                        'Local inventory evidence differs; owner review remains pending.',
+                      );
+                    await tx.inventory.appendMovement({
+                      id: newEntityId<InventoryMovementId>(),
+                      shopId: order.shopId,
+                      businessDayId: order.businessDayId,
+                      itemId: found.itemId,
+                      movementType: 'ADMIN_ADJUSTMENT',
+                      quantityDeltaMicros: stockQuantityMicros(-found.quantityDeltaMicros),
+                      reservedDeltaMicros: stockQuantityMicros(-(found.reservedDeltaMicros ?? 0)),
+                      idempotencyKey: `owner-review-local-compensation:${review.conflictId}:${found.id}`,
+                      workerId: null,
+                      orderId: order.id,
+                      createdAt: resolvedAt,
+                      compensatesMovementId: found.id,
+                    });
+                    reversed.add(found.itemId);
+                    reversedIds.push(found.id);
+                  }
+                if (event.deliveredAt === null)
+                  await tx.outbox.markOwnerReviewResolved(event.id, resolvedAt);
+              }
+              // Retain original actions; override only the explicitly reviewed local
+              // projection, not canonical history or immutable reconciliation.
+              for (const item of reversed)
+                if ((await tx.inventory.getBalance(item)).availableMicros < 0)
+                  throw new Error('Awaiting canonical inventory convergence.');
+              await tx.orders.updateOperationalState({
+                ...order,
+                status: projection.status,
+                lifecycle: { ...projection.lifecycle, ownerReviewGeneration: review.conflictId },
+              });
+              await tx.audit.append({
+                id: newEntityId<AuditEventId>(),
+                shopId: order.shopId,
+                businessDayId: order.businessDayId,
+                aggregateType: 'ORDER',
+                aggregateId: order.id,
+                eventType: 'ORDER_SYNC_CONFLICT',
+                workerId: order.operatorWorkerId,
+                createdAt: resolvedAt,
+                details: {
+                  syncConflict: 'owner_review_canonical_confirmed',
+                  conflictId: review.conflictId,
+                  ownerEmployeeId: receipt.ownerEmployeeId!,
+                  previousLocalStatus: order.status,
+                  previousLocalRevision: order.lifecycle?.revision ?? 0,
+                  canonicalStatus: projection.status,
+                  canonicalRevision: projection.lifecycle.revision,
+                  rejectedMovementIds: reversedIds,
+                },
+              });
+            });
+            changed = true;
+          }
+        } catch {
+          // A lost evidence request or reply remains retryable on next scheduler run.
+        }
+      }
+      if (!changed) return result;
+      const status = await this.#database.transaction((tx) =>
+        tx.outbox.getDeliveryStatus(this.#shopId),
+      );
+      return {
+        ...result,
+        quarantined: status.quarantinedCount === 0 ? 0 : result.quarantined,
+        pendingCount: status.pendingCount,
+        quarantinedCount: status.quarantinedCount,
+        lastError: status.lastError,
+        nextRetryAt: status.nextAttemptAt,
+        lastSuccessfulDeliveryAt: status.lastSuccessfulDeliveryAt,
+      };
+    });
   }
 
   async #syncUnlocked(limit: number): Promise<OutboxSyncSummary> {
@@ -288,8 +481,20 @@ export class OutboxSyncService {
           let permanentError = lastError;
           dependencyBlocked += await this.#database.transaction(async (transaction) => {
             if (isCanonicalReservationRejection(error)) {
-              permanentError =
-                (await reconcileRejectedOrderPlacement(transaction, event, failedAt)) ?? lastError;
+              const fulfilled = await reconcileRejectedOrderPlacement(transaction, event, failedAt);
+              permanentError = fulfilled ?? lastError;
+              if (
+                fulfilled !== null &&
+                error instanceof OutboxOwnerReviewError &&
+                error.reviewKind === 'STOCK_SHORTAGE'
+              ) {
+                permanentError = 'OWNER_REVIEW:STOCK_SHORTAGE ' + fulfilled;
+              }
+            } else if (
+              error instanceof OutboxOwnerReviewError &&
+              error.reviewKind === 'LIFECYCLE_CONFLICT'
+            ) {
+              permanentError = 'OWNER_REVIEW:LIFECYCLE_CONFLICT ' + lastError;
             }
             await transaction.outbox.quarantine(event.id, failedAt, permanentError);
             return transaction.outbox.quarantineDependents(event, failedAt, permanentError);

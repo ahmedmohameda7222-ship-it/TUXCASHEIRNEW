@@ -146,18 +146,24 @@
   gap: var(--tux-space-3);
 }
 
-.end-day-match,
-.end-day-variance {
+.end-day-variance-label {
   font-size: var(--tux-font-size-xs);
   font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--tux-surface-subtle);
 }
-
-.end-day-match {
-  color: var(--tux-positive);
+.end-day-reconciliation-line [data-variance='positive'] {
+  color: var(--tux-positive-text);
 }
-
-.end-day-variance {
+.end-day-reconciliation-line [data-variance='negative'] {
   color: var(--tux-destructive);
+}
+.end-day-variance-label[data-variance='positive'] {
+  background: var(--tux-positive-soft);
+}
+.end-day-variance-label[data-variance='negative'] {
+  background: color-mix(in srgb, var(--tux-destructive) 10%, var(--tux-surface-panel));
 }
 
 .end-day-reconciliation-line dl {

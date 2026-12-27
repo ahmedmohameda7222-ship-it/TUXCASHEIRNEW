@@ -3,6 +3,8 @@ import {
   moneyMinor,
   operationsSyncPayloadJson,
   parseEntityId,
+  parseStoredCatalogId,
+  stockQuantityMicros,
   toOperationsSyncEnvelopeV1,
   type BusinessDayId,
   type InventoryItemId,
@@ -476,4 +478,50 @@ describe('remote monotonic mutation policy', () => {
       }),
     ).toBe(false);
   });
+});
+
+it('materializes stored catalog IDs unchanged from the durable order and stock event', () => {
+  const modifierId = parseStoredCatalogId<ModifierId>('a0010000-0000-3000-1000-000000000001');
+  const itemId = parseStoredCatalogId<InventoryItemId>('a0020000-0000-0000-1000-000000000001');
+  const legacyOrder = {
+    ...order,
+    items: [
+      {
+        ...order.items[0]!,
+        modifiers: [
+          { modifierId, label: 'Fixture extra', unitPriceMinor: moneyMinor(0), quantity: 1 },
+        ],
+      },
+    ],
+  };
+  const event = outbox(
+    'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    'ORDER_PLACED',
+    operationsSyncPayloadJson({
+      eventType: 'ORDER_PLACED',
+      version: 1,
+      order: legacyOrder,
+      customerContactUpsert: null,
+      configurationVersion: 42,
+      inventoryMovements: [
+        {
+          id: parseEntityId<InventoryMovementId>('12121212-1212-4212-8212-121212121212'),
+          shopId,
+          businessDayId: dayId,
+          itemId,
+          movementType: 'ORDER_RESERVATION',
+          quantityDeltaMicros: stockQuantityMicros(0),
+          reservedDeltaMicros: stockQuantityMicros(500000),
+          idempotencyKey: 'legacy-reservation-1',
+          workerId,
+          orderId: order.id,
+          createdAt: at,
+          compensatesMovementId: null,
+        },
+      ],
+    }),
+  );
+  const plan = buildRemoteMaterializationPlanV1(toOperationsSyncEnvelopeV1(event));
+  expect(plan.mutations.some((m) => m.row.modifier_id === modifierId)).toBe(true);
+  expect(plan.mutations.some((m) => m.row.inventory_item_id === itemId)).toBe(true);
 });

@@ -128,6 +128,19 @@
   min-width: 0;
   align-content: start;
 }
+/* When the record panel takes workspace width, keep the same two-column
+   metric rhythm rather than compressing four values into tall narrow tiles. */
+.tux-finance-daily-list {
+  container-type: inline-size;
+}
+@container (max-width: 780px) {
+  .tux-finance-daily-list .admin-metric-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.admin-record-panel[data-panel-mode='split'] .tux-finance-daily-detail {
+  padding: 16px;
+}
 .tux-finance-flow h2 {
   font-size: 1.04rem;
   margin: 0;
@@ -287,8 +300,26 @@
   font-size: 0.85rem;
   padding: 6px 10px;
 }
-.tux-finance-cash strong[data-variance='difference'] {
+.tux-finance-variance {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.tux-finance-variance svg {
+  flex: none;
+  align-self: center;
+}
+.tux-finance-variance[data-variance='negative'] {
   color: var(--tux-destructive);
+}
+.tux-finance-variance[data-variance='positive'] {
+  color: var(--tux-positive-text);
+}
+.tux-finance-variance[data-variance='pending'] {
+  color: var(--tux-text-secondary);
 }
 .tux-finance-cash-detail {
   display: grid;
@@ -441,4 +472,39 @@
     text-align: start;
     margin-inline-end: auto;
   }
+}
+
+/* Late offline sales are a read-only supplement to the original physical close. */
+.tux-finance-adjustment-card {
+  border-bottom: 1px solid var(--tux-border-subtle);
+  border-radius: 0;
+}
+.tux-finance-adjustment-card small,
+.tux-finance-adjustment-note {
+  color: var(--tux-text-secondary);
+  font-size: 0.85rem;
+}
+.tux-finance-adjustment-card small {
+  display: block;
+}
+.tux-finance-late-adjustments {
+  padding-top: 12px;
+  border-top: 1px solid var(--tux-border-subtle);
+}
+.tux-finance-adjustment-note {
+  margin: 0;
+  line-height: 1.5;
+}
+.tux-finance-adjustment-list a > span:first-child {
+  overflow-wrap: anywhere;
+}
+.tux-finance-adjustment-list a > strong {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tux-finance-late-adjustments .tux-finance-cash-detail dd {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }

@@ -1,5 +1,6 @@
 import type { Instant } from '@tux/domain';
 import type { OutboxSyncSummary } from './outboxSync';
+import { OrderLifecycleConflictError } from './orderLifecycleConvergence';
 
 export type SyncHealthState =
   'LOCAL_ONLY' | 'OFFLINE' | 'SYNC_PENDING' | 'SYNCING' | 'SYNCED' | 'SYNC_RETRYING' | 'SYNC_ISSUE';
@@ -88,6 +89,9 @@ export function buildSyncHealth(input: {
       remoteConfigured: true,
       attentionRequired: true,
       ...delivery,
+      ...(result instanceof OrderLifecycleConflictError
+        ? { lastError: result.message, detail: result.message }
+        : {}),
     };
   }
   if (result?.quarantinedCount || result?.quarantined) {

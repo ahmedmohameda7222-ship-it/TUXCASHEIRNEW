@@ -8,6 +8,7 @@ describe('inventory item management', () => {
     const html = renderToStaticMarkup(
       <InventoryDefinitionEditor
         item={null}
+        allowOpeningStock
         pending={false}
         onCommand={vi.fn()}
         onClose={vi.fn()}
@@ -40,6 +41,10 @@ describe('inventory item management', () => {
     expect(html).toContain('Low-stock limit');
     expect(html).toContain('Alerts at or below the limit');
     expect(html).toContain('Zero available means out of stock');
+    expect(html).toContain('Opening stock (optional)');
+    expect(html).toContain('Opening quantity');
+    expect(html).toContain('Opening unit cost');
+    expect(html).toContain('does not create a cash expense');
   });
   it('keeps the existing item editor simple without packaging or archive controls', () => {
     const html = renderToStaticMarkup(
@@ -75,6 +80,9 @@ describe('inventory item management', () => {
     );
     expect(html).toContain('Low-stock limit (g)');
     expect(html).not.toContain('Archive inventory item');
+    expect(html).not.toContain('Opening stock');
+    expect(html).not.toContain('Opening quantity');
+    expect(html).not.toContain('Opening unit cost');
     expect(html).not.toContain('Purchase units');
     expect(html).not.toContain('Add purchase unit');
     expect(html).not.toContain('Add packaging');

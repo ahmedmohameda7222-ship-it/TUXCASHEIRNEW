@@ -22,6 +22,14 @@ begin
     values(b,e,repeat('b',64),repeat('c',64),now()+interval '1 hour',1) returning id into second_session;
   insert into public.admin_sessions(business_id,employee_id,token_hash,csrf_token_hash,expires_at,credential_version)
     values(b,peer,repeat('c',64),repeat('c',64),now()+interval '1 hour',1) returning id into peer_session;
+  r:=public.load_tux_admin_session_context_v1(repeat('a',64));
+  if r #>> '{session,id}' is distinct from own_session::text or r #>> '{employee,id}' is distinct from e::text or jsonb_array_length(r->'scope')<>1 or r->'scope'->0->>'shop_id' is distinct from s::text or r->'session' ? 'token_hash' then raise exception 'Owner atomic session projection %',r;end if;
+  if public.load_tux_admin_session_context_v1(repeat('9',64)) is not null then raise exception 'unknown token returned data';end if;
+  if has_function_privilege('authenticated','public.load_tux_admin_session_context_v1(text)','execute') or has_function_privilege('anon','public.load_tux_admin_session_context_v1(text)','execute') then raise exception 'session projection exposed to direct clients';end if;
+  insert into public.admin_sessions(business_id,employee_id,token_hash,csrf_token_hash,expires_at,credential_version)
+    values(b,staff,repeat('d',64),repeat('c',64),now()+interval '1 hour',1);
+  r:=public.load_tux_admin_session_context_v1(repeat('d',64));
+  if r #>> '{employee,role}' is distinct from 'STAFF' or jsonb_array_length(r->'scope')<>0 then raise exception 'staff session projected owner scope %',r;end if;
   r:=public.change_own_owner_pin_v1(peer,own_session,1,verifier,pin5,new_verifier); if r->>'code' is distinct from 'session_required' then raise exception 'peer takeover: %',r; end if;
   r:=public.change_own_owner_pin_v1(e,own_session,1,new_verifier,pin5,new_verifier); if r->>'code' is distinct from 'stale_credential' then raise exception 'current verifier CAS: %',r; end if;
   r:=public.change_own_owner_pin_v1(e,own_session,1,verifier,pin2,new_verifier); if r->>'code' is distinct from 'pin_already_in_use' then raise exception 'peer collision: %',r; end if;
@@ -30,6 +38,10 @@ begin
   r:=public.change_own_owner_pin_v1(e,own_session,1,verifier,pin5,new_verifier); if r->>'ok' is distinct from 'true' then raise exception 'own PIN rotation: %',r; end if;
   if not exists(select 1 from public.business_employees where id=e and pin_hash=new_verifier and pin_lookup_hash=pin5 and credential_version=2) then raise exception 'credential not rotated atomically';end if;
   if exists(select 1 from public.admin_sessions where id in (own_session,second_session) and revoked_at is null) or not exists(select 1 from public.admin_sessions where id=peer_session and revoked_at is null) then raise exception 'session revocation scope invalid';end if;
+  r:=public.load_tux_admin_session_context_v1(repeat('a',64));
+  if r #>> '{session,revoked_at}' is null or r #>> '{employee,credential_version}' is distinct from '2' or jsonb_array_length(r->'scope')<>0 then raise exception 'revoked session stale projection %',r;end if;
+  r:=public.load_tux_admin_session_context_v1(repeat('c',64));
+  if jsonb_array_length(r->'scope')<>1 or r->'scope'->0->>'shop_id' is distinct from s::text then raise exception 'peer session lost scope %',r;end if;
   if not exists(select 1 from public.business_employees where id=peer and pin_hash=verifier and pin_lookup_hash=pin2 and credential_version=1) then raise exception 'peer credential modified';end if;
   r:=public.change_own_owner_pin_v1(e,own_session,1,verifier,pin1,verifier); if r->>'code' is distinct from 'session_required' then raise exception 'revoked session accepted: %',r; end if;
   r:=public.stage_employee_pin_change_v1(e,peer,array[s],new_verifier,pin1,1,repeat('a',64),now()+interval '5 minute',gen_random_uuid()); if r->>'code' is distinct from 'owner_pin_change_forbidden' then raise exception 'peer reset stage accepted: %',r; end if;

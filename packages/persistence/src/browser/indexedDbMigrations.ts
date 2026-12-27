@@ -1,4 +1,4 @@
-export const INDEXED_DB_VERSION = 13;
+export const INDEXED_DB_VERSION = 16;
 
 export const INDEXED_DB_STORES = [
   'shops',
@@ -15,11 +15,13 @@ export const INDEXED_DB_STORES = [
   'inventoryItems',
   'inventoryMovements',
   'inventoryCostState',
+  'inventoryCostRevisions',
   'inventorySyncCursor',
   'orderLifecycleSyncCursor',
   'reconciliations',
   'auditEvents',
   'outboxEvents',
+  'outboxReadIndexMetadata',
   'whatsappConversations',
   'whatsappMessages',
   'whatsappQuickReplies',
@@ -522,6 +524,36 @@ const MIGRATIONS: readonly IndexedDbMigration[] = [
         }
         cursor.continue();
       });
+    },
+  },
+  {
+    version: 14,
+    name: 'durable_outbox_append_order',
+    apply(_database, transaction) {
+      // Existing records never recorded insertion order; leave them byte-for-byte unchanged.
+      transaction
+        .objectStore('outboxEvents')
+        .createIndex('appendOrdinal', 'appendOrdinal', { unique: true });
+    },
+  },
+  {
+    version: 15,
+    name: 'sparse_outbox_read_indexes',
+    apply(database, transaction) {
+      const outbox = transaction.objectStore('outboxEvents');
+      outbox.createIndex('outstandingAt', 'outstandingAt');
+      outbox.createIndex('shopOutstandingAt', ['shopId', 'outstandingAt']);
+      outbox.createIndex('shopDeliveredAt', ['shopId', 'deliveredAt']);
+      // Backfill runs in the first open transaction after all prior migration
+      // cursor updates have committed, avoiding races on multi-version upgrades.
+      database.createObjectStore('outboxReadIndexMetadata', { keyPath: 'id' });
+    },
+  },
+  {
+    version: 16,
+    name: 'canonical_inventory_cost_revisions',
+    apply(database) {
+      database.createObjectStore('inventoryCostRevisions', { keyPath: 'itemId' });
     },
   },
 ];

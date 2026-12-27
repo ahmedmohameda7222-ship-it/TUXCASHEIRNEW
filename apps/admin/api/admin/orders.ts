@@ -32,7 +32,7 @@ import { readAdminSessionToken } from '../../server/session.js';
 import { AdminRecentReauthError, requireRecentReauth } from '../../server/reauth.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAdmin.js';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 
 export const adminReturnLineItemsSchema = z
   .array(

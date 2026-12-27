@@ -6,6 +6,7 @@ import { DirectItemPurchaseHistory } from './DirectItemPurchaseHistory';
 import { DirectPurchaseReturnDialog } from './DirectPurchaseReturnDialog';
 import {
   paymentLabel,
+  paymentStatusClass,
   purchaseDate,
   purchaseMoney,
   purchaseReference,
@@ -74,9 +75,7 @@ export function DirectPurchaseDetail({
           <h2>{purchaseReference(purchase)}</h2>
           <p>{purchaseDate(purchase.createdAt)}</p>
         </div>
-        <span
-          className={`direct-status ${cancelled ? 'is-cancelled' : (purchase.outstandingMinor ?? 0) > 0 ? 'is-due' : 'is-paid'}`}
-        >
+        <span className={`direct-status ${paymentStatusClass(purchase)}`}>
           {paymentLabel(purchase)}
         </span>
       </header>

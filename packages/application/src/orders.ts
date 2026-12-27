@@ -1,5 +1,7 @@
 import {
   DomainInvariantError,
+  businessDayRequiresRecovery,
+  BUSINESS_DAY_RECOVERY_MESSAGE,
   addMoney,
   allocateDisplayOrderNo,
   hasMeaningfulOrderDraft,
@@ -611,6 +613,9 @@ export class OperationsOrdersService {
           const contextResult = await this.#resolveContext();
           if (!contextResult.ok) return contextResult;
           const context = contextResult.value;
+          if (businessDayRequiresRecovery(context.day.startedAt, this.#runtime.now())) {
+            return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
+          }
           if (
             draft.shopId !== context.shopId ||
             draft.businessDayId !== context.day.id ||
@@ -789,6 +794,9 @@ export class OperationsOrdersService {
               currentDay.id !== draft.businessDayId
             ) {
               throw new Error('The Business Day changed before checkout could commit.');
+            }
+            if (businessDayRequiresRecovery(currentDay.startedAt, committedAt)) {
+              throw new DomainInvariantError(BUSINESS_DAY_RECOVERY_MESSAGE);
             }
             const currentConfiguration = await transaction.configuration.getForShop(context.shopId);
             if (
@@ -996,7 +1004,12 @@ export class OperationsOrdersService {
       warnings.push('PRINT_STATUS_UNKNOWN');
     }
 
-    const reset = await this.#resetDraftAfterCommit(draft, committed.value.configuration, warnings);
+    // Printing remains outside the business lock. Draft housekeeping does not:
+    // two successful/replayed checkouts must not race each other or an active
+    // cart edit across SQLite connections after the durable order commit.
+    const reset = await this.#coordinator.runExclusive(() =>
+      this.#resetDraftAfterCommit(draft, committed.value.configuration, warnings),
+    );
     return ok({
       order: committed.value.order,
       replayed: committed.value.replayed,

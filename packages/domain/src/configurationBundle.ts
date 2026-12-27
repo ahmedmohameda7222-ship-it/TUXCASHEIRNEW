@@ -12,6 +12,7 @@ import type {
 } from './catalog.ts';
 import {
   parseEntityId,
+  parseStoredCatalogId,
   type DeliveryZoneId,
   type EntityId,
   type InventoryItemId,
@@ -117,6 +118,13 @@ function id<Id extends EntityId>(value: unknown, label: string): Id {
   return parseEntityId<Id>(string(value, label));
 }
 
+function storedCatalogId<Id extends ModifierId | InventoryItemId>(
+  value: unknown,
+  label: string,
+): Id {
+  return parseStoredCatalogId<Id>(string(value, label));
+}
+
 function uuidString(value: unknown, label: string): string {
   const parsed = string(value, label);
   if (!UUID_PATTERN.test(parsed)) throw new TypeError(`${label} must be a UUID.`);
@@ -207,7 +215,7 @@ function parseProduct(value: unknown, shopId: ShopId, seen: Set<string>): Produc
 function parseModifier(value: unknown, shopId: ShopId, seen: Set<string>): Modifier {
   const source = record(value, 'configuration modifier');
   return {
-    id: uniqueId(seen, id<ModifierId>(source['id'], 'modifier id'), 'modifier'),
+    id: uniqueId(seen, storedCatalogId<ModifierId>(source['id'], 'modifier id'), 'modifier'),
     shopId: sameShop(source['shopId'], shopId, 'modifier'),
     name: string(source['name'], 'modifier name'),
     priceMinor: moneyMinor(safeInteger(source['priceMinor'], 'modifier priceMinor')),
@@ -225,7 +233,10 @@ function parseProductModifierLink(value: unknown, shopId: ShopId): ProductModifi
   return {
     shopId: sameShop(source['shopId'], shopId, 'product modifier link'),
     productId: id<ProductId>(source['productId'], 'product modifier link productId'),
-    modifierId: id<ModifierId>(source['modifierId'], 'product modifier link modifierId'),
+    modifierId: storedCatalogId<ModifierId>(
+      source['modifierId'],
+      'product modifier link modifierId',
+    ),
     maxQuantity:
       source['maxQuantity'] === null
         ? null
@@ -252,7 +263,10 @@ function parseRecipeLine(value: unknown, shopId: ShopId): RecipeLine {
   return {
     shopId: sameShop(source['shopId'], shopId, 'recipe line'),
     productId: id<ProductId>(source['productId'], 'recipe productId'),
-    inventoryItemId: id<InventoryItemId>(source['inventoryItemId'], 'recipe inventoryItemId'),
+    inventoryItemId: storedCatalogId<InventoryItemId>(
+      source['inventoryItemId'],
+      'recipe inventoryItemId',
+    ),
     quantityMicros,
   };
 }
@@ -339,7 +353,11 @@ function inventoryTrackingMode(value: unknown): InventoryTrackingMode {
 function parseInventoryItem(value: unknown, shopId: ShopId, seen: Set<string>): InventoryItem {
   const source = record(value, 'configuration inventory item');
   return {
-    id: uniqueId(seen, id<InventoryItemId>(source['id'], 'inventory item id'), 'inventory item'),
+    id: uniqueId(
+      seen,
+      storedCatalogId<InventoryItemId>(source['id'], 'inventory item id'),
+      'inventory item',
+    ),
     shopId: sameShop(source['shopId'], shopId, 'inventory item'),
     name: string(source['name'], 'inventory item name'),
     unitLabel: string(source['unitLabel'], 'inventory item unitLabel'),

@@ -204,6 +204,8 @@ export interface OrderReturnSnapshot {
 
 export interface OrderLifecycleSnapshot {
   readonly revision: number;
+  /** Local-only namespace after explicit Owner reconciliation; canonical revision remains authoritative. */
+  readonly ownerReviewGeneration?: string;
   /** Optional for historical orders. Dispatch preserves ACTIVE until courier settlement. */
   readonly dispatchedAt?: Instant | null;
   readonly doneAt: Instant | null;

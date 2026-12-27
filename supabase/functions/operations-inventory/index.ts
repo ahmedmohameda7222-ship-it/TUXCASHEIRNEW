@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { inventoryCostProjection } from './costProjection.ts';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PAGE_SIZE = 250;
@@ -132,7 +133,7 @@ Deno.serve(async (request) => {
     for (;;) {
       const { data, error } = await serviceClient
         .from('inventory_cost_state')
-        .select('inventory_item_id,weighted_unit_cost_minor')
+        .select('inventory_item_id,weighted_unit_cost_minor,version')
         .eq('shop_id', shopId)
         .order('inventory_item_id', { ascending: true })
         .range(offset, offset + PROJECTION_PAGE_SIZE - 1);
@@ -260,16 +261,18 @@ Deno.serve(async (request) => {
           ? null
           : integer(row.low_stock_threshold_micros, 'Inventory low-stock threshold'),
     }));
-    const costs = (costsResult.data ?? []).map((row) => ({
-      itemId: String(row.inventory_item_id),
-      weightedUnitCostMinor: finite(row.weighted_unit_cost_minor, 'Inventory weighted cost'),
-    }));
+    const { costs, unknownCostItemIds, costVersions } = inventoryCostProjection(
+      items,
+      costsResult.data ?? [],
+    );
     const last = pageRows.at(-1);
     return jsonResponse(200, {
       shopId,
       items,
       movements,
       costs,
+      unknownCostItemIds,
+      costVersions,
       nextCursor:
         last === undefined ? (cursor === 0 ? null : String(cursor)) : String(last.sequence),
       hasMore,

@@ -1,3 +1,4 @@
+import { appendIndexedDbOutbox } from './appendIndexedDbOutbox';
 import {
   toExpenseLedgerRecord,
   type BusinessDay,
@@ -164,7 +165,7 @@ export class IndexedDbExpenseLedgerStore implements ExpenseLedgerStore {
         await requestResult(expenses.put(mutation.expense));
       }
       await requestResult(transaction.objectStore('auditEvents').add(mutation.audit));
-      await requestResult(transaction.objectStore('outboxEvents').add(mutation.outbox));
+      await appendIndexedDbOutbox(transaction.objectStore('outboxEvents'), mutation.outbox);
       await completion;
     } catch (error) {
       try {

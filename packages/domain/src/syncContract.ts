@@ -4,6 +4,7 @@ import type { CustomerContact } from './catalog.js';
 import type { ManualExpenseRecord } from './expense.js';
 import {
   parseEntityId,
+  parseStoredCatalogId,
   type BusinessDayId,
   type CustomerContactId,
   type DeliveryZoneId,
@@ -705,7 +706,9 @@ function parseOrder(value: unknown): OrderSnapshot {
       modifiers: arrayValue(item['modifiers'], 'order item modifiers').map((rawModifier) => {
         const modifier = record(rawModifier, 'order item modifier');
         return {
-          modifierId: entityId<ModifierId>(modifier['modifierId'], 'order modifier id'),
+          modifierId: parseStoredCatalogId<ModifierId>(
+            stringValue(modifier['modifierId'], 'order modifier id'),
+          ),
           label: fieldString(modifier, 'label'),
           unitPriceMinor: money(modifier['unitPriceMinor'], 'order modifier unitPriceMinor', false),
           quantity: safeInteger(modifier['quantity'], 'order modifier quantity', 1),
@@ -827,7 +830,9 @@ function parseMovement(value: unknown): InventoryMovement {
       source['businessDayId'] === null
         ? null
         : entityId<BusinessDayId>(source['businessDayId'], 'inventory movement businessDayId'),
-    itemId: entityId<InventoryItemId>(source['itemId'], 'inventory movement itemId'),
+    itemId: parseStoredCatalogId<InventoryItemId>(
+      stringValue(source['itemId'], 'inventory movement itemId'),
+    ),
     movementType: movementType(source['movementType']),
     quantityDeltaMicros: stockQuantity(
       source['quantityDeltaMicros'],
@@ -1651,7 +1656,8 @@ export function parseOperationsSyncEnvelopeV1(value: unknown): OperationsSyncEnv
       : entityId<BusinessDayId>(source['businessDayId'], 'envelope businessDayId');
   const aggregateType = fieldString(source, 'aggregateType');
   const aggregateId = fieldString(source, 'aggregateId');
-  parseEntityId(aggregateId);
+  if (aggregateType === 'INVENTORY_ITEM') parseStoredCatalogId<InventoryItemId>(aggregateId);
+  else parseEntityId(aggregateId);
   const aggregateRevision = nullableSafeInteger(source['aggregateRevision'], 'aggregateRevision');
   const eventType = supportedEventType(source['eventType']);
   if (source['payloadVersion'] !== OPERATIONS_SYNC_PAYLOAD_VERSION) {

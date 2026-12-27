@@ -42,6 +42,19 @@ afterEach(async () => {
 });
 
 describe('IndexedDbOperationsDatabase inventory balance', () => {
+  it('distinguishes missing inventory cost from explicitly received zero cost', async () => {
+    const database = new IndexedDbOperationsDatabase(databaseName());
+    await database.initialize();
+    try {
+      await database.transaction(async (tx) => {
+        expect(await tx.inventory.getWeightedUnitCost(ITEM_ID)).toBeUndefined();
+        await tx.inventory.putWeightedUnitCost(SHOP_ID, ITEM_ID, 0);
+        expect(await tx.inventory.getWeightedUnitCost(ITEM_ID)).toBe(0);
+      });
+    } finally {
+      await database.close();
+    }
+  });
   it('projects on-hand, reserved, and available stock from immutable movements', async () => {
     const database = new IndexedDbOperationsDatabase(databaseName());
     await database.initialize();

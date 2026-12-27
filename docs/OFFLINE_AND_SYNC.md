@@ -118,4 +118,4 @@ No remote migration, Edge Function deployment, Vercel deployment or secret mutat
 
 ## Delivery after End Day
 
-The approved product behavior still allows a Delivery Order to be marked DONE when it leaves the restaurant and later become RETURNED if delivery fails. If End Day closes first, the product contract does not yet define the later correction model. Operations intentionally preserves the approved current semantics rather than inventing a state or reopening rule; see ADR 0011.
+Current configured delivery orders stay ACTIVE through dispatch, and Mark Done records settlement. Unresolved ACTIVE deliveries block End Day. Failed deliveries have a recorded return/failure transition; old closed days are not silently reopened. Legacy already-settled orders retain their recorded accounting contract. See `OPERATIONS_SYNC_HTTP_V1.md`; ADR 0011 remains historical context.

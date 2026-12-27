@@ -20,7 +20,7 @@ import {
 import { readAdminSessionToken } from '../../server/session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAdmin.js';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 const localScheduledAtSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/);

@@ -205,7 +205,11 @@ export function PurchasesWorkspace({
         // Only a definitive server rejection clears the retry snapshot.
         localStorage.removeItem(storageKey);
         setPending(null);
-        setError('Purchase not recorded: ' + result.code.replaceAll('_', ' ').toLowerCase() + '.');
+        setError(
+          result.code === 'business_day_recovery_required'
+            ? 'Previous Business Day is still open. Complete End Day before recording purchases.'
+            : 'Purchase not recorded: ' + result.code.replaceAll('_', ' ').toLowerCase() + '.',
+        );
         return;
       }
       localStorage.removeItem(storageKey);

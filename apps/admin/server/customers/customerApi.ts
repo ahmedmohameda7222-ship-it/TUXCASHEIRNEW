@@ -25,7 +25,7 @@ import {
 import { readAdminSessionToken } from '../session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 const mergeCommandSchema = z
   .object({
     type: z.literal('customer.merge'),

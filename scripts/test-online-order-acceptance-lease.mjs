@@ -244,7 +244,16 @@ begin
         'eventType', 'ORDER_PLACED',
         'payloadVersion', 1,
         'aggregateType', 'ORDER',
-        'aggregateId', '15cccccc-cccc-4ccc-8ccc-cccccccccccc'
+        'aggregateId', '15cccccc-cccc-4ccc-8ccc-cccccccccccc',
+        'payload', jsonb_build_object(
+          'eventType', 'ORDER_PLACED',
+          'configurationVersion', 1,
+          'order', jsonb_build_object(
+            'id', '15cccccc-cccc-4ccc-8ccc-cccccccccccc',
+            'source', 'ONLINE'
+          ),
+          'inventoryMovements', '[]'::jsonb
+        )
       ),
       repeat('e', 64),
       jsonb_build_object(

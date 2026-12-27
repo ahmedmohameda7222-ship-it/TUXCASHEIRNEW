@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AdminHomeSnapshot } from '@tux/admin-contracts';
-import { ChevronRight, RefreshCw } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { ChartNoAxesColumn, ChevronRight, RefreshCw, Store, TriangleAlert } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { EmptyState, ErrorState } from '../components/feedback/AdminStates';
 import { PageScaffold } from '../components/layout/PageScaffold';
@@ -11,6 +11,7 @@ import { formatEgp } from '../finance/money';
 import { adminFetch } from '../lib/adminApi';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { RestaurantControl } from './RestaurantControl';
+import { OfflineConflictReview } from './OfflineConflictReview';
 import './homeDashboard.css';
 
 const amount = (value: number | null) => (value === null ? 'Unavailable' : formatEgp(value));
@@ -86,16 +87,40 @@ export function HomeDashboard() {
   const canInventory = principal.permissions.includes('inventory.view');
   const canStaff = principal.permissions.includes('staff.view');
   const canRestaurant = Boolean(shopId && principal.permissions.includes('settings.manage'));
-  const [restaurantOpen, setRestaurantOpen] = useState(false);
+  const canReviewConflicts = Boolean(shopId && principal.role === 'OWNER' && canReport);
+  const [panel, setPanel] = useState<'restaurant' | 'conflicts' | 'closed'>('closed');
   const [restaurantDirty, setRestaurantDirty] = useState(false);
-  const [confirmClose, setConfirmClose] = useState(false);
+  const [conflictDirty, setConflictDirty] = useState(false);
+  const [conflictBusy, setConflictBusy] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState<'restaurant' | 'conflicts' | 'closed' | null>(
+    null,
+  );
+  const restaurantOpen = panel === 'restaurant',
+    conflictsOpen = panel === 'conflicts';
+  function openPanel(target: 'restaurant' | 'conflicts' | 'closed') {
+    if (target === panel || conflictBusy) return;
+    if ((restaurantOpen && restaurantDirty) || (conflictsOpen && conflictDirty))
+      setConfirmTarget(target);
+    else setPanel(target);
+  }
   useEffect(() => {
-    setRestaurantOpen(false);
+    setPanel('closed');
     setRestaurantDirty(false);
-    setConfirmClose(false);
+    setConflictDirty(false);
+    setConflictBusy(false);
+    setConfirmTarget(null);
   }, [shopId]);
+  const queryClient = useQueryClient();
+  const homeKey = [
+    'admin',
+    'home',
+    'snapshot',
+    principal.businessId,
+    principal.employeeId,
+    shopId,
+  ] as const;
   const query = useQuery({
-    queryKey: ['admin', 'home', 'snapshot', principal.businessId, principal.employeeId, shopId],
+    queryKey: homeKey,
     enabled: Boolean(shopId && canReport),
     queryFn: async ({ signal }) => {
       const data = await adminFetch<AdminHomeSnapshot>(
@@ -109,6 +134,35 @@ export function HomeDashboard() {
     refetchIntervalInBackground: false,
   });
   const data = query.data;
+  const conflictScope = principal.businessId + ':' + principal.employeeId + ':' + shopId;
+  const lastConflicts = useRef<{
+    scope: string;
+    conflicts: NonNullable<AdminHomeSnapshot['offlineConflicts']>;
+  } | null>(null);
+  useEffect(() => {
+    if (canReviewConflicts && Array.isArray(data?.offlineConflicts)) {
+      lastConflicts.current = { scope: conflictScope, conflicts: data.offlineConflicts };
+    }
+  }, [canReviewConflicts, conflictScope, data?.offlineConflicts]);
+  const conflictUnknown = canReviewConflicts && !Array.isArray(data?.offlineConflicts);
+  const conflicts = canReviewConflicts
+    ? ((
+        data?.offlineConflicts ??
+        (lastConflicts.current?.scope === conflictScope ? lastConflicts.current.conflicts : null)
+      )?.filter((value) => value.status !== 'RESOLVED') ?? null)
+    : null;
+  const conflictCount = conflicts?.length ?? 0;
+  function onConflictResolved(id: string) {
+    queryClient.setQueryData<AdminHomeSnapshot>(homeKey, (previous) =>
+      previous
+        ? {
+            ...previous,
+            offlineConflicts: previous.offlineConflicts?.filter((value) => value.id !== id) ?? null,
+          }
+        : previous,
+    );
+    void query.refetch();
+  }
   const financeLink =
     data?.day && canFinance
       ? `/finance/reconciliation?${new URLSearchParams({ businessDayId: data.day.id, date: data.day.date })}`
@@ -175,13 +229,25 @@ export function HomeDashboard() {
       <ResponsiveMasterDetail
         className="home-restaurant"
         listLabel="Home"
-        detailLabel="Restaurant"
+        detailLabel={conflictsOpen ? 'Offline conflicts' : 'Restaurant'}
         backHref="/"
-        detailActive={restaurantOpen && canRestaurant}
-        onClosePanel={() => (restaurantDirty ? setConfirmClose(true) : setRestaurantOpen(false))}
+        detailActive={(restaurantOpen && canRestaurant) || (conflictsOpen && canReviewConflicts)}
+        onClosePanel={() => openPanel('closed')}
         detail={
           restaurantOpen && canRestaurant && shopId ? (
             <RestaurantControl key={shopId} shopId={shopId} onDirtyChange={setRestaurantDirty} />
+          ) : conflictsOpen && canReviewConflicts && shopId ? (
+            <OfflineConflictReview
+              key={shopId}
+              shopId={shopId}
+              conflicts={conflicts}
+              stale={query.isError || conflictUnknown}
+              refreshing={query.isFetching}
+              onRefresh={() => void query.refetch()}
+              onDirtyChange={setConflictDirty}
+              onBusyChange={setConflictBusy}
+              onResolved={onConflictResolved}
+            />
           ) : null
         }
         list={
@@ -213,7 +279,10 @@ export function HomeDashboard() {
                 aria-busy="true"
                 aria-label="Loading Home"
               >
-                <h2>Sales today</h2>
+                <h2>
+                  <ChartNoAxesColumn size={20} aria-hidden="true" />
+                  Sales today
+                </h2>
                 <p role="status">Loading today's activity…</p>
                 <div className="tux-home-facts" aria-hidden="true">
                   <div className="tux-home-skeleton" />
@@ -227,6 +296,7 @@ export function HomeDashboard() {
                   <div className="tux-home-heading">
                     <div>
                       <h2>
+                        <ChartNoAxesColumn size={20} aria-hidden="true" />
                         {data.day && data.day.date !== data.today
                           ? 'Current business day'
                           : 'Sales today'}
@@ -306,10 +376,13 @@ export function HomeDashboard() {
                 </section>
                 <section className="tux-home-card tux-home-attention" aria-label="Needs attention">
                   <div className="tux-home-heading">
-                    <h2>Needs attention</h2>
-                    {actionable.length + Number(previousOpen) > 0 ? (
+                    <h2>
+                      <TriangleAlert size={20} aria-hidden="true" />
+                      Needs attention
+                    </h2>
+                    {actionable.length + Number(previousOpen) + Number(conflictCount > 0) > 0 ? (
                       <span className="tux-home-attention-count">
-                        {actionable.length + Number(previousOpen)}
+                        {actionable.length + Number(previousOpen) + Number(conflictCount > 0)}
                       </span>
                     ) : null}
                   </div>
@@ -323,10 +396,25 @@ export function HomeDashboard() {
                       <ChevronRight size={18} aria-hidden="true" />
                     </Link>
                   ) : null}
+                  {conflictCount > 0 && (
+                    <button
+                      className="tux-home-attention-row tux-home-conflict-row"
+                      type="button"
+                      onClick={() => openPanel('conflicts')}
+                    >
+                      <span>Offline conflicts awaiting review</span>
+                      <strong data-tone="critical">{count(conflictCount)}</strong>
+                      <ChevronRight size={18} aria-hidden="true" />
+                    </button>
+                  )}
                   {actionable.map((a) => (
                     <AttentionRow key={a.label} {...a} />
                   ))}
-                  {actionable.length === 0 && !unknown && !previousOpen ? (
+                  {actionable.length === 0 &&
+                  !unknown &&
+                  !previousOpen &&
+                  conflictCount === 0 &&
+                  !conflictUnknown ? (
                     <p className="tux-home-status">
                       {alerts.length === 0
                         ? 'No alerts available for this role.'
@@ -338,6 +426,11 @@ export function HomeDashboard() {
                   {unknown ? (
                     <p className="tux-home-status">Some alert counts are unavailable.</p>
                   ) : null}
+                  {conflictUnknown && (
+                    <p className="tux-home-status">
+                      Offline conflict status unavailable. Refresh Home to check.
+                    </p>
+                  )}
                   {query.isError ? (
                     <p className="tux-home-status">Alert information may be out of date.</p>
                   ) : null}
@@ -347,12 +440,15 @@ export function HomeDashboard() {
             {(canRestaurant || canStaff) && shopId ? (
               <section className="tux-home-card tux-home-restaurant" aria-label="Restaurant">
                 <div className="tux-home-heading">
-                  <h2>Restaurant</h2>
+                  <h2>
+                    <Store size={20} aria-hidden="true" />
+                    Restaurant
+                  </h2>
                   {canRestaurant ? (
                     <button
                       type="button"
                       className="admin-secondary-button"
-                      onClick={() => setRestaurantOpen(true)}
+                      onClick={() => openPanel('restaurant')}
                     >
                       Manage restaurant
                     </button>
@@ -388,19 +484,24 @@ export function HomeDashboard() {
         }
       />
       <ConfirmationDialog
-        open={confirmClose}
+        open={confirmTarget !== null}
         title="Discard unsaved changes?"
-        description="Your unsaved restaurant edits will be discarded."
+        description={
+          conflictsOpen
+            ? 'Your unsubmitted conflict review will be discarded.'
+            : 'Your unsaved restaurant edits will be discarded.'
+        }
         confirmLabel="Discard"
         cancelLabel="Keep editing"
         destructive
         onConfirm={() => {
           setRestaurantDirty(false);
-          setRestaurantOpen(false);
-          setConfirmClose(false);
+          setConflictDirty(false);
+          if (confirmTarget) setPanel(confirmTarget);
+          setConfirmTarget(null);
         }}
         onOpenChange={(open) => {
-          if (!open) setConfirmClose(false);
+          if (!open) setConfirmTarget(null);
         }}
       />
     </PageScaffold>

@@ -21,11 +21,18 @@
   margin-bottom: 14px;
 }
 .tux-home-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 20px;
   font-weight: 650;
   line-height: 1.25;
   letter-spacing: -0.02em;
+}
+.tux-home-heading h2 svg {
+  flex: none;
+  color: var(--tux-text-secondary);
 }
 .tux-home-heading p {
   color: var(--tux-text-secondary);
@@ -449,5 +456,146 @@
   .tux-home-page > .admin-page__header > .admin-page__primary-action {
     width: auto;
     align-self: center;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a.tux-home-fact,
+  a.tux-home-payment-row,
+  a.tux-home-attention-row,
+  a.tux-home-staff-link {
+    transition: background-color 120ms ease-out;
+  }
+}
+
+/* Owner review is an existing Home detail, not a new navigation surface. */
+.tux-home-conflict-row {
+  border: 0;
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  font-size: 14px;
+  width: 100%;
+  cursor: pointer;
+}
+.tux-home-conflict-row:focus-visible,
+.tux-conflict-option:focus-within,
+.tux-conflict-queue:focus-visible {
+  outline: 2px solid var(--tux-focus-ring);
+  outline-offset: 2px;
+}
+.tux-conflict-review > div:first-child p {
+  color: var(--tux-text-secondary);
+  margin-top: 6px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.tux-conflict-facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tux-conflict-facts dd {
+  font-weight: 600;
+}
+.tux-conflict-reference {
+  font-size: 12px;
+}
+.tux-conflict-warning {
+  color: var(--tux-warning-text) !important;
+  background: var(--tux-surface-subtle);
+  padding: 10px 12px;
+  border-radius: var(--tux-radius-md);
+  line-height: 1.45;
+}
+.tux-conflict-success {
+  color: var(--tux-text-primary);
+  background: var(--tux-surface-subtle);
+  padding: 10px 12px;
+  border-radius: var(--tux-radius-md);
+}
+.tux-conflict-decisions {
+  min-width: 0;
+  display: grid;
+  padding: 0;
+  border: 0;
+  gap: 12px;
+  margin: 0;
+}
+.tux-conflict-decisions legend {
+  font-weight: 650;
+  font-size: 16px;
+  margin-bottom: 8px;
+}
+.tux-conflict-option {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  min-height: 48px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-md);
+  background: var(--tux-surface-panel);
+  cursor: pointer;
+}
+.tux-conflict-option:has(input:checked),
+.tux-conflict-queue[aria-pressed='true'] {
+  border-color: var(--tux-border-strong);
+  background: var(--tux-surface-subtle);
+}
+.tux-conflict-option input {
+  margin-top: 3px;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--tux-accent);
+}
+.tux-conflict-option span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tux-conflict-option small {
+  line-height: 1.4;
+}
+.tux-conflict-note textarea {
+  min-height: 84px;
+  resize: vertical;
+  font-size: 16px;
+}
+.tux-conflict-allocations,
+.tux-conflict-allocation {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.tux-conflict-allocations h4 {
+  margin: 0;
+}
+.tux-conflict-allocation {
+  padding: 12px;
+  background: var(--tux-surface-subtle);
+  border-radius: var(--tux-radius-md);
+}
+.tux-conflict-allocation label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tux-conflict-allocation input {
+  font-size: 16px;
+  min-width: 0;
+  width: 100%;
+}
+.tux-conflict-queue {
+  border: 1px solid transparent;
+}
+.tux-conflict-detail button {
+  min-height: 44px;
+}
+@media (hover: hover) {
+  .tux-home-conflict-row:hover,
+  .tux-conflict-option:hover {
+    background: var(--tux-surface-subtle);
+    border-radius: var(--tux-radius-md);
   }
 }

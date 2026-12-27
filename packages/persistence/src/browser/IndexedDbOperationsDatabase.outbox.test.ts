@@ -55,6 +55,97 @@ afterEach(async () => {
 });
 
 describe('IndexedDB Business Day outbox ordering', () => {
+  it('keeps Owner-confirmed canonical action evidence undelivered while removing only its unresolved block across restart', async () => {
+    const name = 'tux-owner-review-marker-' + crypto.randomUUID();
+    names.add(name);
+    let db = new IndexedDbOperationsDatabase(name);
+    await db.initialize();
+    const orderId = parseEntityId<OrderId>('35000000-0000-4000-8000-000000000022');
+    const event = {
+      ...outbox(
+        '33000000-0000-4000-8000-000000000221',
+        A,
+        'ORDER_MARKED_DONE',
+        '2026-10-10T08:00:00.000Z',
+      ),
+      aggregateType: 'ORDER',
+      aggregateId: orderId,
+      aggregateRevision: 1,
+    };
+    try {
+      await db.transaction(async (tx) => {
+        await tx.outbox.append(event);
+        await tx.outbox.quarantine(
+          event.id,
+          instant('2026-10-10T09:00:00.000Z'),
+          'OWNER_REVIEW:LIFECYCLE_CONFLICT verified later',
+        );
+      });
+      await db.close();
+      db = new IndexedDbOperationsDatabase(name);
+      await db.initialize();
+      expect(await db.transaction((tx) => tx.outbox.hasUnresolvedOwnerReview!(A, orderId))).toBe(
+        true,
+      );
+      expect(
+        (await db.transaction((tx) => tx.outbox.listOfflineConflictReviews!(A)))[0]?.events[0],
+      ).toMatchObject({ id: event.id, createdAt: event.createdAt, deliveredAt: null });
+      await db.transaction((tx) =>
+        tx.outbox.markOwnerReviewResolved!(event.id, instant('2026-10-10T10:00:00.000Z')),
+      );
+      await db.close();
+      db = new IndexedDbOperationsDatabase(name);
+      await db.initialize();
+      expect(await db.transaction((tx) => tx.outbox.hasUnresolvedOwnerReview!(A, orderId))).toBe(
+        false,
+      );
+      expect(await db.transaction((tx) => tx.outbox.getDeliveryStatus(A))).toMatchObject({
+        quarantinedCount: 0,
+        pendingCount: 0,
+        lastSuccessfulDeliveryAt: null,
+      });
+      // Original event is still persisted, but never represented as delivered.
+      const raw = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        const req = indexedDB.open(name);
+        req.onsuccess = () => {
+          const physical = req.result;
+          const read = physical
+            .transaction('outboxEvents', 'readonly')
+            .objectStore('outboxEvents')
+            .get(event.id);
+          read.onsuccess = () => {
+            resolve(read.result);
+            physical.close();
+          };
+          read.onerror = () => reject(read.error);
+        };
+        req.onerror = () => reject(req.error);
+      });
+      expect(raw).toMatchObject({
+        id: event.id,
+        createdAt: event.createdAt,
+        deliveredAt: null,
+        ownerReviewResolvedAt: instant('2026-10-10T10:00:00.000Z'),
+      });
+      const next = {
+        ...event,
+        id: parseEntityId<OutboxEventId>('33000000-0000-4000-8000-000000000222'),
+        aggregateRevision: 2,
+        idempotencyKey: 'owner-review-fresh',
+      };
+      await db.transaction((tx) => tx.outbox.append(next));
+      expect(
+        (
+          await db.transaction((tx) =>
+            tx.outbox.listPending(instant('2026-10-10T11:00:00.000Z'), 50, A),
+          )
+        ).map((x) => x.id),
+      ).toEqual([next.id]);
+    } finally {
+      await db.close();
+    }
+  });
+
   it('replays the original order placement before a recovered lifecycle mutation', async () => {
     const name = 'tux-outbox-order-origin-recovery-' + crypto.randomUUID();
     names.add(name);
@@ -252,6 +343,55 @@ describe('IndexedDB Business Day outbox ordering', () => {
           )
         ).map((event) => event.id),
       ).toEqual([started.id, dependent.id]);
+      const pending = await db.transaction((tx) =>
+        tx.outbox.listPending(instant('2026-10-10T09:00:00.000Z'), 50, A),
+      );
+      expect(pending[0]?.createdAt).toBe(started.createdAt);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it('moves reconstructed start ahead of a previously appended dependent but preserves timestamp', async () => {
+    const name = 'tux-reconstructed-origin-' + crypto.randomUUID();
+    names.add(name);
+    const db = new IndexedDbOperationsDatabase(name);
+    await db.initialize();
+    const dayId = parseEntityId<BusinessDayId>('35000000-0000-4000-8000-000000000022');
+    const day = {
+      ...outbox(
+        '33000000-0000-4000-8000-000000000022',
+        A,
+        'BUSINESS_DAY_STARTED',
+        '2026-10-10T08:00:00.000Z',
+      ),
+      businessDayId: dayId,
+    };
+    const dependent = {
+      ...outbox(
+        '33000000-0000-4000-8000-000000000023',
+        A,
+        'WORKER_SIGNED_IN',
+        '2026-10-10T07:59:59.000Z',
+      ),
+      businessDayId: dayId,
+    };
+    try {
+      await db.transaction(async (tx) => {
+        await tx.outbox.append(dependent);
+        await tx.outbox.append(day);
+        expect(await tx.outbox.recoverMissingBusinessDayStart(dayId)).toBe('RECOVERED');
+      });
+      const now = instant('2026-10-10T09:00:00.000Z');
+      const pending = await db.transaction((tx) => tx.outbox.listPending(now, 50, A));
+      expect(pending.map((event) => [event.id, event.createdAt])).toEqual([
+        [day.id, day.createdAt],
+        [dependent.id, dependent.createdAt],
+      ]);
+      await db.transaction((tx) =>
+        tx.outbox.recordFailure(day.id, 1, instant('2026-10-10T09:00:02.000Z'), 'offline'),
+      );
+      expect(await db.transaction((tx) => tx.outbox.listPending(now, 50, A))).toEqual([]);
     } finally {
       await db.close();
     }
@@ -339,6 +479,44 @@ describe('IndexedDB Business Day outbox ordering', () => {
       ).toEqual([placed.id, done.id]);
     } finally {
       await db.close();
+    }
+  });
+
+  it('preserves append order after a workstation clock correction and restart', async () => {
+    const name = 'tux-clock-correction-' + crypto.randomUUID();
+    names.add(name);
+    const db = new IndexedDbOperationsDatabase(name);
+    await db.initialize();
+    const day = outbox(
+      '32000000-0000-4000-8000-000000000022',
+      A,
+      'BUSINESS_DAY_STARTED',
+      '2026-10-10T10:00:00.000Z',
+    );
+    const worker = outbox(
+      '32000000-0000-4000-8000-000000000021',
+      A,
+      'WORKER_SIGNED_IN',
+      '2026-10-10T08:00:00.000Z',
+    );
+    await db.transaction(async (tx) => {
+      await tx.outbox.append(day);
+      await tx.outbox.append(worker);
+    });
+    await db.close();
+    const reopened = new IndexedDbOperationsDatabase(name);
+    await reopened.initialize();
+    try {
+      const now = instant('2026-10-10T11:00:00.000Z');
+      expect(
+        (await reopened.transaction((tx) => tx.outbox.listPending(now, 50, A))).map((x) => x.id),
+      ).toEqual([day.id, worker.id]);
+      await reopened.transaction((tx) =>
+        tx.outbox.recordFailure(day.id, 1, instant('2026-10-10T11:00:02.000Z'), 'offline'),
+      );
+      expect(await reopened.transaction((tx) => tx.outbox.listPending(now, 50, A))).toEqual([]);
+    } finally {
+      await reopened.close();
     }
   });
 

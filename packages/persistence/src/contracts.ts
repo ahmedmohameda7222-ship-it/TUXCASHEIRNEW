@@ -74,11 +74,23 @@ export interface InventoryRepository {
   }>;
   appendMovement(movement: InventoryMovement): Promise<void>;
   upsertCanonicalMovement(movement: InventoryMovement): Promise<void>;
-  getWeightedUnitCost(itemId: InventoryItem['id']): Promise<number>;
+  getWeightedUnitCost(itemId: InventoryItem['id']): Promise<number | undefined>;
   putWeightedUnitCost(
     shopId: ShopId,
     itemId: InventoryItem['id'],
     unitCostMinor: number,
+  ): Promise<void>;
+  /** Unknown canonical cost has no projection row; zero remains an explicit known cost. */
+  clearWeightedUnitCost(shopId: ShopId, itemId: InventoryItem['id']): Promise<void>;
+  getWeightedUnitCostRevision(
+    shopId: ShopId,
+    itemId: InventoryItem['id'],
+  ): Promise<{ version: number; weightedUnitCostMinor: number | null } | null>;
+  putWeightedUnitCostRevision(
+    shopId: ShopId,
+    itemId: InventoryItem['id'],
+    version: number,
+    weightedUnitCostMinor: number | null,
   ): Promise<void>;
   getInventorySyncCursor(shopId: ShopId): Promise<string | null>;
   getInventorySyncVerifiedAt(shopId: ShopId): Promise<string | null>;
@@ -98,8 +110,15 @@ export interface OutboxDeliveryStatus {
   readonly lastError: string | null;
   readonly lastSuccessfulDeliveryAt: Instant | null;
 }
+export interface OfflineConflictReview {
+  readonly conflictId: OutboxEventId;
+  readonly events: readonly OutboxEvent[];
+}
 export interface OutboxRepository {
   append(event: OutboxEvent): Promise<void>;
+  listOfflineConflictReviews?(shopId?: ShopId): Promise<readonly OfflineConflictReview[]>;
+  markOwnerReviewResolved?(id: OutboxEventId, resolvedAt: Instant): Promise<void>;
+  hasUnresolvedOwnerReview?(shopId: ShopId, orderId: OrderId): Promise<boolean>;
   listPending(now: Instant, limit: number, shopId?: ShopId): Promise<readonly OutboxEvent[]>;
   getDeliveryStatus(shopId?: ShopId): Promise<OutboxDeliveryStatus>;
   markDelivered(id: OutboxEventId, deliveredAt: Instant): Promise<void>;

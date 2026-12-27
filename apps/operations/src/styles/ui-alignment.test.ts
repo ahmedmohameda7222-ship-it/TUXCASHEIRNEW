@@ -18,6 +18,14 @@ describe('Operations UI alignment contracts', () => {
     expect(source).not.toMatch(/\.board-tabs\s*\{[^}]*justify-content:\s*flex-start;/s);
   });
 
+  it('leaves active board cards unaccented and marks unsettled delivery as attention, not success', () => {
+    const source = css('orders-board.css');
+    expect(source).toMatch(
+      /\.board-tab\.active\s*\{[^}]*background:\s*var\(--tux-surface-selected\)/s,
+    );
+    expect(source).not.toMatch(/\.active-order-card\s*\{[^}]*border-top:[^;]*var\(--tux-accent\)/s);
+    expect(source).toMatch(/\.board-dispatch-status\s*\{[^}]*color:\s*var\(--tux-warning-text\)/s);
+  });
   it('keeps the MoneyInput composition canonical in orders.css instead of a late override', () => {
     const source = css('orders.css');
     const correctionSource = css('final-pos-corrections.css');

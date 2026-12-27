@@ -1,5 +1,6 @@
 import type { AdminPromotionUpsertInput, AdminReasonCodeConfiguration } from '@tux/admin-contracts';
 import { z } from 'zod';
+import { adminIsoTimestamp } from '../adminValidation.js';
 
 import {
   AdminAuthError,
@@ -22,7 +23,7 @@ import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 import { createCrmService } from './crmService.js';
 import { createCrmStore, readCustomerDirectory, readCustomerProfile } from './crmStore.js';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 const commandIdSchema = z.string().trim().min(1).max(160);
 const nullablePositiveInteger = z.number().int().safe().positive().nullable();
 
@@ -36,8 +37,8 @@ const promotionSchema = z
     percentBasisPoints: z.number().int().min(1).max(10_000).nullable(),
     fixedDiscountMinor: z.number().int().safe().nonnegative().nullable(),
     freeProductId: uuidSchema.nullable(),
-    startsAt: z.string().datetime().nullable(),
-    endsAt: z.string().datetime().nullable(),
+    startsAt: adminIsoTimestamp().nullable(),
+    endsAt: adminIsoTimestamp().nullable(),
     minimumOrderMinor: z.number().int().safe().nonnegative(),
     shopIds: z.array(uuidSchema).max(500),
     channel: z.enum(['POS', 'ONLINE', 'BOTH']),

@@ -1,3 +1,4 @@
+import { appendSqliteOutbox } from './appendSqliteOutbox';
 import { DatabaseSync } from 'node:sqlite';
 import {
   toExpenseLedgerRecord,
@@ -176,28 +177,6 @@ export class SqliteExpenseLedgerStore implements ExpenseLedgerStore {
   }
 
   #appendOutbox(event: OutboxEvent): void {
-    this.#database
-      .prepare(
-        `INSERT INTO outbox_events(
-          id, shop_id, business_day_id, aggregate_type, aggregate_id, event_type, idempotency_key,
-          payload_version, payload_json, created_at, attempt_count, next_attempt_at, last_error, delivered_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        event.id,
-        event.shopId,
-        event.businessDayId,
-        event.aggregateType,
-        event.aggregateId,
-        event.eventType,
-        event.idempotencyKey,
-        event.payloadVersion,
-        serialize(event),
-        event.createdAt,
-        event.attemptCount,
-        event.nextAttemptAt,
-        event.lastError,
-        event.deliveredAt,
-      );
+    appendSqliteOutbox(this.#database, event);
   }
 }

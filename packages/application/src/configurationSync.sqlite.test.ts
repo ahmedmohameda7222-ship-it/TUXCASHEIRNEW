@@ -292,3 +292,50 @@ describe('OperationsConfigurationSyncService', () => {
     await database.close();
   });
 });
+
+it('syncs imported PostgreSQL modifier and inventory IDs without rewriting references', async () => {
+  const database = await databaseFixture();
+  const base = bundle(4);
+  const legacyModifier = 'a0010000-0000-3000-1000-000000000001';
+  const legacyInventory = 'a0020000-0000-0000-1000-000000000001';
+  const payload = {
+    ...base,
+    inventoryItems: [{ ...base.inventoryItems[0]!, id: legacyInventory }],
+    snapshot: {
+      ...base.snapshot,
+      modifiers: [
+        {
+          id: legacyModifier,
+          shopId,
+          name: 'Extra',
+          priceMinor: moneyMinor(100),
+          standaloneProductId: null,
+          active: true,
+          sortOrder: 1,
+        },
+      ],
+      productModifierLinks: [
+        { shopId, productId, modifierId: legacyModifier, maxQuantity: 2, sortOrder: 1 },
+      ],
+      recipeLines: [{ ...base.snapshot.recipeLines[0]!, inventoryItemId: legacyInventory }],
+    },
+  };
+  try {
+    const service = new OperationsConfigurationSyncService(
+      database,
+      new ApplicationCommandCoordinator(),
+      provider(4, payload),
+    );
+    await expect(service.sync(shopId)).resolves.toEqual({ status: 'APPLIED', version: 4 });
+    const persisted = await database.transaction(async (tx) => ({
+      config: await tx.configuration.getForShop(shopId),
+      items: await tx.inventory.listItemsForShop(shopId),
+    }));
+    expect(persisted.config?.modifiers[0]?.id).toBe(legacyModifier);
+    expect(persisted.config?.productModifierLinks[0]?.modifierId).toBe(legacyModifier);
+    expect(persisted.config?.recipeLines[0]?.inventoryItemId).toBe(legacyInventory);
+    expect(persisted.items[0]?.id).toBe(legacyInventory);
+  } finally {
+    await database.close();
+  }
+});

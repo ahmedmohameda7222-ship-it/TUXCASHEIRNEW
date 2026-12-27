@@ -1,3 +1,4 @@
+import { appendSqliteOutbox } from './appendSqliteOutbox';
 import { DatabaseSync } from 'node:sqlite';
 import type {
   AuditEvent,
@@ -468,25 +469,70 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           );
       },
       async getWeightedUnitCost(itemId) {
+        const canonical = database
+          .prepare(
+            'SELECT weighted_unit_cost_minor FROM inventory_cost_revisions WHERE item_id = ?',
+          )
+          .get(itemId);
+        if (canonical !== undefined)
+          return canonical['weighted_unit_cost_minor'] == null
+            ? undefined
+            : Number(canonical['weighted_unit_cost_minor']);
         const row = database
           .prepare('SELECT weighted_unit_cost_minor FROM inventory_cost_state WHERE item_id = ?')
           .get(itemId) as { weighted_unit_cost_minor?: unknown } | undefined;
-        return Number(row?.weighted_unit_cost_minor ?? 0);
+        return row?.weighted_unit_cost_minor == null
+          ? undefined
+          : Number(row.weighted_unit_cost_minor);
       },
       async putWeightedUnitCost(shopId, itemId, unitCostMinor) {
         if (!Number.isFinite(unitCostMinor) || unitCostMinor < 0) {
           throw new Error('Inventory weighted cost must be a non-negative finite number.');
         }
-        database
+        const result = database
           .prepare(
             `INSERT INTO inventory_cost_state(item_id, shop_id, weighted_unit_cost_minor, updated_at)
              VALUES (?, ?, ?, ?)
              ON CONFLICT(item_id) DO UPDATE SET
                shop_id = excluded.shop_id,
                weighted_unit_cost_minor = excluded.weighted_unit_cost_minor,
-               updated_at = excluded.updated_at`,
+               updated_at = excluded.updated_at
+             WHERE inventory_cost_state.shop_id = excluded.shop_id`,
           )
           .run(itemId, shopId, unitCostMinor, new Date().toISOString());
+        if (result.changes !== 1) throw new Error('Inventory cost item scope mismatch.');
+      },
+      async clearWeightedUnitCost(shopId, itemId) {
+        database
+          .prepare('DELETE FROM inventory_cost_state WHERE shop_id = ? AND item_id = ?')
+          .run(shopId, itemId);
+      },
+      async getWeightedUnitCostRevision(shopId, itemId) {
+        const row = database
+          .prepare(
+            'SELECT version, weighted_unit_cost_minor FROM inventory_cost_revisions WHERE shop_id = ? AND item_id = ?',
+          )
+          .get(shopId, itemId);
+        return row === undefined
+          ? null
+          : {
+              version: Number(row['version']),
+              weightedUnitCostMinor:
+                row['weighted_unit_cost_minor'] == null
+                  ? null
+                  : Number(row['weighted_unit_cost_minor']),
+            };
+      },
+      async putWeightedUnitCostRevision(shopId, itemId, version, weightedUnitCostMinor) {
+        const result = database
+          .prepare(
+            `INSERT INTO inventory_cost_revisions(item_id, shop_id, version, weighted_unit_cost_minor) VALUES (?, ?, ?, ?)
+          ON CONFLICT(item_id) DO UPDATE SET version = excluded.version, weighted_unit_cost_minor = excluded.weighted_unit_cost_minor
+          WHERE inventory_cost_revisions.shop_id = excluded.shop_id AND inventory_cost_revisions.version <= excluded.version`,
+          )
+          .run(itemId, shopId, version, weightedUnitCostMinor);
+        if (result.changes !== 1)
+          throw new Error('Inventory cost revision scope or version mismatch.');
       },
       async getInventorySyncCursor(shopId) {
         const row = database
@@ -567,61 +613,13 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
     },
     outbox: {
       async append(event: OutboxEvent) {
-        let blockedByEventId: string | null = null;
-        let blockedReason: string | null = null;
-        if (event.aggregateRevision !== null) {
-          const predecessor = database
-            .prepare(
-              `SELECT id, permanent_failure_reason FROM outbox_events
-               WHERE shop_id = ? AND aggregate_type = ? AND aggregate_id = ?
-                 AND quarantined_at IS NOT NULL
-                 AND aggregate_revision IS NOT NULL AND aggregate_revision < ?
-               ORDER BY aggregate_revision DESC, created_at DESC LIMIT 1`,
-            )
-            .get(event.shopId, event.aggregateType, event.aggregateId, event.aggregateRevision) as
-            { id?: unknown; permanent_failure_reason?: unknown } | undefined;
-          if (typeof predecessor?.id === 'string') {
-            blockedByEventId = predecessor.id;
-            blockedReason = `DEPENDENCY_BLOCKED_BY:${blockedByEventId}`;
-          }
-        }
-        const storedEvent: OutboxEvent =
-          blockedReason === null
-            ? event
-            : { ...event, lastError: blockedReason, nextAttemptAt: null };
-        database
-          .prepare(
-            `INSERT INTO outbox_events(
-              id, shop_id, business_day_id, aggregate_type, aggregate_id, event_type, idempotency_key,
-              payload_version, payload_json, created_at, attempt_count, next_attempt_at, last_error, delivered_at,
-              aggregate_revision, quarantined_at, permanent_failure_reason, blocked_by_event_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            event.id,
-            event.shopId,
-            event.businessDayId,
-            event.aggregateType,
-            event.aggregateId,
-            event.eventType,
-            event.idempotencyKey,
-            event.payloadVersion,
-            serialize(storedEvent),
-            event.createdAt,
-            event.attemptCount,
-            storedEvent.nextAttemptAt,
-            storedEvent.lastError,
-            event.deliveredAt,
-            event.aggregateRevision,
-            blockedReason === null ? null : event.createdAt,
-            blockedReason,
-            blockedByEventId,
-          );
+        appendSqliteOutbox(database, event);
       },
       async listPending(now: Instant, limit: number, shopId?: ShopId) {
         if (!Number.isSafeInteger(limit) || limit <= 0) {
           throw new RangeError('Outbox pending limit must be a positive safe integer.');
         }
+        // SQLite rowid records durable append order. Wall-clock timestamps can move backwards.
         const rows =
           shopId === undefined
             ? database
@@ -637,11 +635,9 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                          AND earlier.delivered_at IS NULL
                          AND earlier.quarantined_at IS NULL
                          AND earlier.next_attempt_at > ?
-                         AND (earlier.created_at < candidate.created_at
-                           OR (earlier.created_at = candidate.created_at
-                             AND earlier.rowid < candidate.rowid))
+                         AND (COALESCE(earlier.recovery_before_rowid,earlier.rowid), CASE WHEN earlier.recovery_before_rowid IS NULL THEN 2 WHEN earlier.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,earlier.rowid) < (COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid)
                      )
-                   ORDER BY candidate.created_at ASC, candidate.rowid ASC LIMIT ?`,
+                   ORDER BY COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid LIMIT ?`,
                 )
                 .all(now, now, limit)
             : database
@@ -658,16 +654,60 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                          AND earlier.delivered_at IS NULL
                          AND earlier.quarantined_at IS NULL
                          AND earlier.next_attempt_at > ?
-                         AND (earlier.created_at < candidate.created_at
-                           OR (earlier.created_at = candidate.created_at
-                             AND earlier.rowid < candidate.rowid))
+                         AND (COALESCE(earlier.recovery_before_rowid,earlier.rowid), CASE WHEN earlier.recovery_before_rowid IS NULL THEN 2 WHEN earlier.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,earlier.rowid) < (COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid)
                      )
-                   ORDER BY candidate.created_at ASC, candidate.rowid ASC LIMIT ?`,
+                   ORDER BY COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid LIMIT ?`,
                 )
                 .all(now, shopId, now, limit);
         return rows
           .map((row) => parseOutboxPayload(row))
           .filter((event): event is OutboxEvent => event !== null);
+      },
+      async listOfflineConflictReviews(shopId?: ShopId) {
+        const scope = shopId === undefined ? '' : ' AND shop_id = ?';
+        const params = shopId === undefined ? [] : [shopId];
+        const origins = database
+          .prepare(
+            `SELECT id, shop_id, aggregate_id, aggregate_revision FROM outbox_events WHERE delivered_at IS NULL
+           AND quarantined_at IS NOT NULL AND owner_review_resolved_at IS NULL AND blocked_by_event_id IS NULL
+           AND last_error LIKE 'OWNER_REVIEW:%'${scope} ORDER BY created_at,id LIMIT 10`,
+          )
+          .all(...params) as {
+          id: OutboxEventId;
+          shop_id: ShopId;
+          aggregate_id: string;
+          aggregate_revision: number;
+        }[];
+        return origins.map((origin) => ({
+          conflictId: origin.id,
+          events: database
+            .prepare(
+              `SELECT payload_json, aggregate_revision FROM outbox_events WHERE shop_id=?
+             AND aggregate_type='ORDER' AND aggregate_id=? AND aggregate_revision>=? AND owner_review_resolved_at IS NULL ORDER BY aggregate_revision,rowid`,
+            )
+            .all(origin.shop_id, origin.aggregate_id, origin.aggregate_revision)
+            .map((row) => parseOutboxPayload(row))
+            .filter((event): event is OutboxEvent => event !== null),
+        }));
+      },
+      async hasUnresolvedOwnerReview(shopId: ShopId, orderId: OrderId) {
+        return (
+          database
+            .prepare(
+              `SELECT 1 FROM outbox_events WHERE shop_id=? AND aggregate_type='ORDER' AND aggregate_id=? AND delivered_at IS NULL
+          AND quarantined_at IS NOT NULL AND owner_review_resolved_at IS NULL AND last_error LIKE 'OWNER_REVIEW:%' LIMIT 1`,
+            )
+            .get(shopId, orderId) !== undefined
+        );
+      },
+      async markOwnerReviewResolved(id: OutboxEventId, resolvedAt: Instant) {
+        const result = database
+          .prepare(
+            'UPDATE outbox_events SET owner_review_resolved_at=? WHERE id=? AND delivered_at IS NULL AND quarantined_at IS NOT NULL',
+          )
+          .run(resolvedAt, id);
+        if (result.changes !== 1)
+          throw new Error('Owner review can resolve only an exact quarantined local event.');
       },
       async getDeliveryStatus(shopId?: ShopId) {
         const whereShop = shopId === undefined ? '' : ' AND shop_id = ?';
@@ -675,14 +715,16 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         const summary = database
           .prepare(
             `SELECT
-               COUNT(CASE WHEN delivered_at IS NULL AND quarantined_at IS NULL THEN 1 END) AS pending_count,
-               COUNT(CASE WHEN delivered_at IS NULL AND quarantined_at IS NOT NULL THEN 1 END) AS quarantined_count,
-               MIN(CASE WHEN delivered_at IS NULL AND quarantined_at IS NULL THEN next_attempt_at END) AS next_attempt_at,
-               MAX(delivered_at) AS last_successful_delivery_at
-             FROM outbox_events
-             WHERE 1 = 1${whereShop}`,
+               (SELECT COUNT(*) FROM outbox_events WHERE delivered_at IS NULL
+                 AND quarantined_at IS NULL${whereShop}) AS pending_count,
+               (SELECT COUNT(*) FROM outbox_events WHERE delivered_at IS NULL
+                 AND quarantined_at IS NOT NULL AND owner_review_resolved_at IS NULL${whereShop}) AS quarantined_count,
+               (SELECT MIN(next_attempt_at) FROM outbox_events WHERE delivered_at IS NULL
+                 AND quarantined_at IS NULL${whereShop}) AS next_attempt_at,
+               (SELECT MAX(delivered_at) FROM outbox_events WHERE delivered_at IS NOT NULL
+                 ${whereShop}) AS last_successful_delivery_at`,
           )
-          .get(...parameters) as
+          .get(...parameters, ...parameters, ...parameters, ...parameters) as
           | {
               pending_count: number;
               quarantined_count: number;
@@ -694,7 +736,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           .prepare(
             `SELECT id, event_type, business_day_id, quarantined_at, last_error
              FROM outbox_events
-             WHERE delivered_at IS NULL
+             WHERE delivered_at IS NULL AND owner_review_resolved_at IS NULL
                AND last_error IS NOT NULL${whereShop}
              ORDER BY created_at DESC
              LIMIT 1`,
@@ -820,43 +862,43 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
       async recoverMissingBusinessDayStart(businessDayId: BusinessDayId) {
         const row = database
           .prepare(
-            `SELECT id, payload_json, aggregate_revision, delivered_at,
+            `SELECT rowid, recovery_before_rowid, id, payload_json, aggregate_revision, delivered_at,
                     quarantined_at, next_attempt_at
              FROM outbox_events
              WHERE business_day_id = ? AND event_type = 'BUSINESS_DAY_STARTED'
-             ORDER BY created_at ASC LIMIT 1`,
+             ORDER BY rowid ASC LIMIT 1`,
           )
           .get(businessDayId);
         const event = parseOutboxPayload(row);
         if (event === null) return 'MISSING';
         const metadata = row as {
+          readonly rowid: number;
+          readonly recovery_before_rowid: number | null;
           readonly quarantined_at?: string | null;
           readonly next_attempt_at?: string | null;
           readonly delivered_at?: string | null;
         };
         const earliestDependent = database
           .prepare(
-            `SELECT MIN(created_at) AS created_at
+            `SELECT MIN(COALESCE(recovery_before_rowid,rowid)) AS position
              FROM outbox_events
-             WHERE shop_id = ? AND id <> ? AND delivered_at IS NULL`,
+             WHERE shop_id = ? AND id <> ? AND delivered_at IS NULL
+               AND quarantined_at IS NULL AND business_day_id = ?`,
           )
-          .get(event.shopId, event.id) as { readonly created_at?: string | null } | undefined;
-        const earliestDependentAt = earliestDependent?.created_at ?? null;
-        const recoveredCreatedAt =
-          earliestDependentAt !== null && event.createdAt >= earliestDependentAt
-            ? (new Date(Date.parse(earliestDependentAt) - 1).toISOString() as Instant)
-            : event.createdAt;
+          .get(event.shopId, event.id, businessDayId) as { readonly position: number | null };
+        const position = earliestDependent.position;
+        const recoveryBeforeRowid =
+          position !== null && position < metadata.rowid ? position : null;
         if (
           metadata.delivered_at == null &&
           metadata.quarantined_at == null &&
           metadata.next_attempt_at == null &&
-          recoveredCreatedAt === event.createdAt
+          metadata.recovery_before_rowid === recoveryBeforeRowid
         ) {
           return 'PRESENT';
         }
         const recovered: OutboxEvent = {
           ...event,
-          createdAt: recoveredCreatedAt,
           attemptCount: 0,
           nextAttemptAt: null,
           lastError: null,
@@ -868,53 +910,51 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
              SET attempt_count = 0, next_attempt_at = NULL, last_error = NULL,
                  delivered_at = NULL,
                  quarantined_at = NULL, permanent_failure_reason = NULL,
-                 blocked_by_event_id = NULL, created_at = ?, payload_json = ?
+                 blocked_by_event_id = NULL, recovery_before_rowid = ?, payload_json = ?
              WHERE id = ?`,
           )
-          .run(recoveredCreatedAt, serialize(recovered), event.id);
+          .run(recoveryBeforeRowid, serialize(recovered), event.id);
         return 'RECOVERED';
       },
       async recoverMissingOrderPlacement(orderId: OrderId) {
         const row = database
           .prepare(
-            `SELECT id, payload_json, delivered_at, quarantined_at, next_attempt_at
+            `SELECT rowid, recovery_before_rowid, id, payload_json, delivered_at, quarantined_at, next_attempt_at
              FROM outbox_events
              WHERE aggregate_type = 'ORDER' AND aggregate_id = ? AND event_type = 'ORDER_PLACED'
-             ORDER BY created_at ASC LIMIT 1`,
+             ORDER BY rowid ASC LIMIT 1`,
           )
           .get(orderId);
         const event = parseOutboxPayload(row);
         if (event === null) return 'MISSING';
         const metadata = row as {
+          readonly rowid: number;
+          readonly recovery_before_rowid: number | null;
           readonly quarantined_at?: string | null;
           readonly next_attempt_at?: string | null;
           readonly delivered_at?: string | null;
         };
         const earliestDependent = database
           .prepare(
-            `SELECT MIN(created_at) AS created_at
+            `SELECT MIN(COALESCE(recovery_before_rowid,rowid)) AS position
              FROM outbox_events
-             WHERE shop_id = ? AND aggregate_type = 'ORDER' AND aggregate_id = ?
-               AND id <> ? AND delivered_at IS NULL`,
+             WHERE shop_id = ? AND id <> ? AND delivered_at IS NULL
+               AND quarantined_at IS NULL AND aggregate_type = 'ORDER' AND aggregate_id = ?`,
           )
-          .get(event.shopId, orderId, event.id) as
-          { readonly created_at?: string | null } | undefined;
-        const earliestDependentAt = earliestDependent?.created_at ?? null;
-        const recoveredCreatedAt =
-          earliestDependentAt !== null && event.createdAt >= earliestDependentAt
-            ? (new Date(Date.parse(earliestDependentAt) - 1).toISOString() as Instant)
-            : event.createdAt;
+          .get(event.shopId, event.id, orderId) as { readonly position: number | null };
+        const position = earliestDependent.position;
+        const recoveryBeforeRowid =
+          position !== null && position < metadata.rowid ? position : null;
         if (
           metadata.delivered_at == null &&
           metadata.quarantined_at == null &&
           metadata.next_attempt_at == null &&
-          recoveredCreatedAt === event.createdAt
+          metadata.recovery_before_rowid === recoveryBeforeRowid
         ) {
           return 'PRESENT';
         }
         const recovered: OutboxEvent = {
           ...event,
-          createdAt: recoveredCreatedAt,
           attemptCount: 0,
           nextAttemptAt: null,
           lastError: null,
@@ -928,7 +968,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                  permanent_failure_reason = NULL, blocked_by_event_id = NULL,
                  created_at = ?, payload_json = ? WHERE id = ?`,
           )
-          .run(recoveredCreatedAt, serialize(recovered), event.id);
+          .run(recoveryBeforeRowid, serialize(recovered), event.id);
         return 'RECOVERED';
       },
     },

@@ -60,7 +60,8 @@ button:not(:disabled) {
 
 .entry-card {
   padding: var(--tux-space-10) var(--tux-space-8);
-  border-top: 3px solid var(--tux-accent);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
   background: var(--tux-surface-panel);
   box-shadow: var(--tux-shadow-sm);
 }
@@ -245,6 +246,10 @@ button:not(:disabled) {
   font-size: var(--tux-font-size-xs);
   font-weight: 700;
   white-space: nowrap;
+}
+
+.sync-status--compact-review {
+  display: none;
 }
 
 .sync-status svg {
@@ -1097,6 +1102,20 @@ button:not(:disabled) {
     display: none;
   }
 
+  /* Critical sync failures must not disappear with the compact header's optional status. */
+  .sync-status--compact-review {
+    display: flex;
+    flex: 0 0 auto;
+    width: calc(100% - 16px);
+    min-height: 36px;
+    margin: 0 8px 8px;
+    padding: 6px 12px;
+    border: 1px solid currentColor;
+    border-radius: var(--tux-radius-md);
+    background: var(--tux-surface-panel);
+    white-space: normal;
+  }
+
   .orders-phase-placeholder {
     width: min(100% - 2rem, 76rem);
   }
@@ -1171,4 +1190,25 @@ button:not(:disabled) {
   .whatsapp-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.business-day-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tux-space-3);
+  padding: var(--tux-space-3) var(--tux-space-5);
+  border-bottom: 1px solid var(--tux-destructive);
+  background: var(--tux-surface-raised);
+}
+.business-day-recovery strong {
+  color: var(--tux-destructive);
+}
+.business-day-recovery p {
+  color: var(--tux-text-secondary);
+  margin: var(--tux-space-1) 0 0;
+}
+.business-day-recovery button {
+  flex-shrink: 0;
 }

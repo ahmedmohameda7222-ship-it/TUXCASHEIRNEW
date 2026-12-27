@@ -39,6 +39,9 @@ export function readDesktopPublicConfig(env: NodeJS.ProcessEnv): DesktopPublicCo
       url.username ||
       url.password ||
       url.hash ||
+      !/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----$/.test(
+        updatePublicKey,
+      ) ||
       createPublicKey(updatePublicKey).asymmetricKeyType !== 'ed25519'
     )
       throw new Error('Invalid public update configuration.');

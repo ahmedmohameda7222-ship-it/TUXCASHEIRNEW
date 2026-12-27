@@ -1,6 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SqliteOperationsDatabase } from '@tux/persistence/sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  createOpenBusinessDay,
   instant,
   moneyMinor,
   parseEntityId,
@@ -12,6 +17,7 @@ import type { OperationsDatabase, OperationsTransaction } from '@tux/persistence
 import {
   HttpOrderLifecycleFeedTransport,
   OrderLifecycleConvergenceService,
+  OrderLifecycleConflictError,
   type OrderLifecycleFeedPage,
   type OrderLifecycleFeedTransport,
 } from './orderLifecycleConvergence';
@@ -297,6 +303,92 @@ describe('OrderLifecycleConvergenceService', () => {
     expect(state.order.status).toBe('DONE');
     expect(state.order.lifecycle?.revision).toBe(2);
     expect(state.cursor).toBe('12');
+  });
+
+  it('preserves actual SQLite history and cursor across conflicting equal-revision lifecycle and restart, but accepts an identical echo', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tux-lifecycle-conflict-'));
+    const path = join(dir, 'orders.sqlite');
+    let db = new SqliteOperationsDatabase(path);
+    const initial = order();
+    const doneAt = instant('2026-09-21T03:02:00.000Z');
+    const local: OrderSnapshot = {
+      ...initial,
+      status: 'DONE',
+      lifecycle: { revision: 1, doneAt, cancellation: null, returned: null },
+    };
+    const event = {
+      sequence: 11,
+      orderId,
+      operationalRevision: 1,
+      status: 'DONE' as const,
+      eventType: 'MARKED_DONE' as const,
+      occurredAt: doneAt,
+      workerId: initial.operatorWorkerId,
+      workerName: initial.operatorName,
+      adminEmployeeId: null,
+      foodPrepared: null,
+      reason: null,
+      note: null,
+    };
+    const echo: OrderLifecycleFeedTransport = {
+      pull: async () => ({ shopId, events: [event], nextCursor: '11', hasMore: false }),
+    };
+    const conflict: OrderLifecycleFeedTransport = {
+      pull: async () => ({
+        shopId,
+        events: [
+          {
+            ...event,
+            sequence: 12,
+            status: 'CANCELLED',
+            eventType: 'CANCELLED',
+            occurredAt: instant('2026-09-21T03:03:00.000Z'),
+            reasonLabel: 'Admin cancellation',
+          },
+        ],
+        nextCursor: '12',
+        hasMore: false,
+      }),
+    };
+    try {
+      await db.initialize();
+      await db.transaction(async (tx) => {
+        await tx.shops.put({ id: shopId, name: 'Fixture', active: true });
+        await tx.workers.put({
+          id: initial.operatorWorkerId,
+          shopId,
+          displayName: initial.operatorName,
+          pinHash: 'fixture',
+          active: true,
+        });
+        await tx.businessDays.put(
+          createOpenBusinessDay({
+            id: initial.businessDayId,
+            shopId,
+            startedAt: initial.createdAt,
+            startedByWorkerId: initial.operatorWorkerId,
+          }),
+        );
+        await tx.orders.insert(local);
+      });
+      expect(await new OrderLifecycleConvergenceService(db, echo).syncShop(shopId)).toBe(0);
+      expect(await db.transaction((tx) => tx.orders.getLifecycleSyncCursor(shopId))).toBe('11');
+      await expect(
+        new OrderLifecycleConvergenceService(db, conflict).syncShop(shopId),
+      ).rejects.toBeInstanceOf(OrderLifecycleConflictError);
+      await db.close();
+      db = new SqliteOperationsDatabase(path);
+      await db.initialize();
+      expect(await db.transaction((tx) => tx.orders.getLifecycleSyncCursor(shopId))).toBe('11');
+      expect(await db.transaction((tx) => tx.orders.getById(orderId))).toEqual(local);
+      await expect(
+        new OrderLifecycleConvergenceService(db, conflict).syncShop(shopId),
+      ).rejects.toThrow(/Owner reconciliation is required/);
+      expect(await db.transaction((tx) => tx.orders.getLifecycleSyncCursor(shopId))).toBe('11');
+    } finally {
+      await db.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('rejects a cross-shop feed before mutating local state or cursor', async () => {

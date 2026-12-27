@@ -185,22 +185,50 @@ async function handleGet(
 ): Promise<void> {
   let after: string | null;
   let notificationFeed: boolean;
+  let pageRequested: boolean;
+  let pageAfter: { timestamp: string; id: string } | null = null;
   try {
     const requestUrl = new URL(request.url ?? '/api/whatsapp', 'https://tux.invalid');
     const rawAfter = requestUrl.searchParams.get('after');
     after = rawAfter !== null && rawAfter.trim().length === 0 ? null : rawAfter;
     notificationFeed = requestUrl.searchParams.get('feed') === 'notifications';
+    pageRequested = requestUrl.searchParams.get('paged') === '1' && !notificationFeed;
+    const rawPage = requestUrl.searchParams.get('pageAfter');
+    if (rawPage !== null) {
+      const [timestamp, id, ...extra] = rawPage.split('|');
+      if (
+        !pageRequested ||
+        !timestamp ||
+        !id ||
+        extra.length ||
+        rawPage.length > 200 ||
+        !Number.isFinite(Date.parse(timestamp)) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+      )
+        throw new TypeError('Invalid WhatsApp page cursor.');
+      pageAfter = { timestamp, id };
+    }
   } catch {
     invalidRequest(response);
     return;
   }
 
+  // An installed terminal must never enqueue years of old inbound messages
+  // as fresh OS notifications on its first poll. Unread history stays in the inbox.
+  const notificationStart =
+    notificationFeed && after === null
+      ? new Date(dependencies.now().getTime() - 60_000).toISOString()
+      : null;
+  if (notificationStart !== null) after = notificationStart;
   try {
     const repository = dependencies.createRepository();
     const previewAllowed = notificationFeed
       ? await repository.hasActiveNotificationOperator({ shopId, deviceId })
       : false;
-    const snapshot = await repository.loadInbox({ shopId, after });
+    const snapshot =
+      pageRequested && repository.loadInboxPage
+        ? await repository.loadInboxPage({ shopId, after, pageAfter })
+        : await repository.loadInbox({ shopId, after });
     if (!notificationFeed) {
       sendJson(response, 200, { ...snapshot });
       return;
@@ -212,6 +240,7 @@ async function handleGet(
     const messages = [];
     for (const message of snapshot.messages) {
       if (message.direction !== 'INBOUND' || message.kind === 'SYSTEM') continue;
+      if (notificationStart !== null && message.createdAt < notificationStart) continue;
       messages.push({
         messageId: message.id,
         conversationId: message.conversationId,

@@ -51,7 +51,7 @@ export function ItemPurchaseHistoryList({
           <dt>Price change</dt>
           <dd
             className={
-              price.percentage === null
+              price.percentage === null || price.percentage === 0
                 ? ''
                 : price.percentage > 0
                   ? 'direct-price-increase'

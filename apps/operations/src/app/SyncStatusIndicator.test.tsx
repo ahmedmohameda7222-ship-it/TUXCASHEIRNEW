@@ -5,6 +5,23 @@ import { syncStatusStore } from './syncStatus';
 import { SyncStatusIndicator } from './SyncStatusIndicator';
 
 describe('SyncStatusIndicator diagnostics', () => {
+  it('shows an explicit owner review warning for unresolved order lifecycle conflicts', () => {
+    syncStatusStore.setExternalSnapshot({
+      state: 'SYNC_ISSUE',
+      label: 'Sync issue',
+      remoteConfigured: true,
+      attentionRequired: true,
+      pendingCount: 0,
+      lastSuccessfulDeliveryAt: null,
+      lastError:
+        'Order 42 has conflicting local DONE and canonical CANCELLED lifecycle at revision 1. Owner reconciliation is required; the local order, outbox, and canonical feed are preserved.',
+      nextRetryAt: null,
+    });
+    const html = renderToStaticMarkup(<SyncStatusIndicator />);
+    expect(html).toContain('Owner order review required');
+    expect(html).toContain('conflicting local DONE and canonical CANCELLED');
+  });
+
   it('shows Retrying with pending count and exposes safe delivery diagnostics', () => {
     syncStatusStore.setExternalSnapshot({
       state: 'SYNC_RETRYING',

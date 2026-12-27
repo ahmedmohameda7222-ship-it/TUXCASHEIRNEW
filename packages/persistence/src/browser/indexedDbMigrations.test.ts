@@ -124,8 +124,10 @@ afterEach(async () => {
 
 describe('IndexedDB migration registry', () => {
   it('declares a contiguous production migration chain', () => {
-    expect(indexedDbMigrationVersions()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
-    expect(INDEXED_DB_VERSION).toBe(13);
+    expect(indexedDbMigrationVersions()).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    ]);
+    expect(INDEXED_DB_VERSION).toBe(16);
   });
 
   it('retries legacy quarantined order lifecycle events once on v10 while preserving evidence', async () => {
@@ -511,6 +513,126 @@ describe('IndexedDB migration registry', () => {
       expect([...transaction.objectStore('workerSessions').indexNames]).toContain('businessDayId');
     } finally {
       database.close();
+    }
+  });
+
+  it('backfills v15 sparse outbox indexes after older migration work and atomically marks completion', async () => {
+    const name = `tux-outbox-index-v15-${crypto.randomUUID()}`;
+    const old = await openAtVersion(name, 12);
+    const shopId = preferenceShopId;
+    const event = {
+      id: 'legacy',
+      shopId,
+      aggregateType: 'ORDER',
+      aggregateId: 'legacy-order',
+      aggregateRevision: 0,
+      eventType: 'ORDER_PLACED',
+      idempotencyKey: 'legacy',
+      payloadVersion: 1,
+      payload: { retained: true },
+      businessDayId: null,
+      createdAt: '2026-10-10T08:00:00.000Z',
+      deliveredAt: null,
+      quarantinedAt: '2026-10-10T09:00:00.000Z',
+      lastError: 'Remote outbox endpoint rejected event with HTTP 400.',
+      attemptCount: 2,
+      nextAttemptAt: null,
+      permanentFailureReason: 'old error',
+      blockedByEventId: null,
+    };
+    const write = old.transaction('outboxEvents', 'readwrite');
+    const written = transactionDone(write);
+    const events = write.objectStore('outboxEvents');
+    events.put(event);
+    events.put({
+      ...event,
+      id: 'delivered',
+      idempotencyKey: 'delivered',
+      deliveredAt: '2026-10-10T10:00:00.000Z',
+    });
+    events.put({
+      ...event,
+      id: 'quarantined',
+      idempotencyKey: 'quarantined',
+      lastError: 'Unrecoverable error',
+    });
+    // Legacy direct writer omitted quarantine fields on an otherwise valid event.
+    events.put({
+      ...event,
+      id: 'dependent',
+      idempotencyKey: 'dependent',
+      eventType: 'ORDER_MARKED_DONE',
+      aggregateRevision: 1,
+      quarantinedAt: undefined,
+      permanentFailureReason: undefined,
+      lastError: null,
+    });
+    await written;
+    old.close();
+    const first = new IndexedDbOperationsDatabase(name);
+    const second = new IndexedDbOperationsDatabase(name);
+    try {
+      await Promise.all([first.initialize(), second.initialize()]);
+      // v13 authoritatively requeues only the exact old HTTP400 event; v15 must
+      // index the committed result, and retain both other records unchanged.
+      expect(
+        (
+          await first.transaction((tx) =>
+            tx.outbox.listPending(instant('2026-10-10T12:00:00Z'), 50, shopId),
+          )
+        ).map((x) => x.id),
+      ).toEqual(['legacy', 'dependent']);
+      const origin = (
+        await first.transaction((tx) =>
+          tx.outbox.listPending(instant('2026-10-10T12:00:00Z'), 50, shopId),
+        )
+      )[0]!;
+      expect(
+        await first.transaction((tx) =>
+          tx.outbox.quarantineDependents(
+            origin,
+            instant('2026-10-10T13:00:00Z'),
+            'origin rejected',
+          ),
+        ),
+      ).toBe(1);
+      expect(await second.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).toMatchObject({
+        pendingCount: 1,
+        quarantinedCount: 2,
+        lastSuccessfulDeliveryAt: '2026-10-10T10:00:00.000Z',
+      });
+      const latest = await openAtVersion(name, INDEXED_DB_VERSION);
+      try {
+        const read = latest.transaction(['outboxEvents', 'outboxReadIndexMetadata'], 'readonly');
+        const result = await Promise.all([
+          requestResult(read.objectStore('outboxEvents').getAll()),
+          requestResult(read.objectStore('outboxEvents').index('outstandingAt').getAllKeys()),
+          requestResult(read.objectStore('outboxReadIndexMetadata').get('v15')),
+        ]);
+        expect(result[0]).toHaveLength(4);
+        expect(result[0]).toContainEqual(
+          expect.objectContaining({
+            id: 'legacy',
+            payload: { retained: true },
+            quarantinedAt: null,
+            outstandingAt: event.createdAt,
+          }),
+        );
+        expect(result[0]).toContainEqual(
+          expect.objectContaining({
+            id: 'delivered',
+            payload: { retained: true },
+            deliveredAt: '2026-10-10T10:00:00.000Z',
+          }),
+        );
+        expect(result[1]).toEqual(['dependent', 'legacy', 'quarantined']);
+        expect(result[2]).toEqual({ id: 'v15' });
+      } finally {
+        latest.close();
+      }
+    } finally {
+      await first.close();
+      await second.close();
     }
   });
 
