@@ -1,0 +1,40 @@
+name: Verify already-published Windows 0.1.9 update (read-only)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: tux-windows-public-update-acceptance-019
+  cancel-in-progress: false
+jobs:
+  public-update-acceptance:
+    if: github.repository == 'ahmedmohameda7222-ship-it/TUXCASHEIRNEW' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/windows-public-update-acceptance-019'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      APPROVED_VERSION: '0.1.9'
+      APPROVED_SHA256: '6bec4cf9b09a968f142f8a97a4fbcecc980661631eacd21e94076cea1de41315'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Verify acceptance workflow and updater safety tests
+        run: |
+          node --test scripts/test-windows-public-release-workflow.mjs scripts/test-windows-public-acceptance-workflow.mjs
+          npx vitest run apps/operations-desktop/src/main/startupUpdater.test.ts apps/operations-desktop/src/main/startupUpdateDatabase.test.ts apps/operations-desktop/src/main/desktopPublicConfig.test.ts
+      - name: Verify already-published signed installer from the exact public feed
+        run: node scripts/test-windows-public-update.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: tux-public-update-native-evidence-019
+          path: test-results/windows-public-update/
+          if-no-files-found: warn
