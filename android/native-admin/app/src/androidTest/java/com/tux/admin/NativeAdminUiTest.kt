@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.view.MotionEvent
+import android.os.SystemClock
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.tux.admin.data.*
@@ -63,7 +65,7 @@ class NativeAdminUiTest {
         compose.onNodeWithText(text).assertIsDisplayed()
     }
     /** Observe the actual OS input-method window rather than assuming text injection opens it. */
-    private fun awaitVisibleIme(label:String){
+    private fun awaitVisibleIme(label:String):Rect{
         val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
         val info=requireNotNull(automation.serviceInfo)
         info.flags=info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -76,9 +78,38 @@ class NativeAdminUiTest {
             }?.let{window->Rect().also(window::getBoundsInScreen)}
             visible!=null
         }
-        checkNotNull(visible){"Actual software keyboard not visible for $label"}
-        android.util.Log.i("TUX_NATIVE_QA","real IME visible: $label $visible")
+        val bounds=checkNotNull(visible){"Actual software keyboard not visible for $label"}
+        android.util.Log.i("TUX_NATIVE_QA","real IME visible: $label $bounds")
         compose.waitForIdle()
+        return bounds
+    }
+    // Semantics can report a node displayed even when an independent IME window covers it.
+    // Verify actual screen-space accessibility bounds against the visible keyboard.
+    private fun footerBoundsAboveIme(label:String,ime:Rect):Rect{
+        val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+        var visible:Rect?=null
+        compose.waitUntil(10000){
+            visible=automation.windows.asSequence()
+                .filter{it.type==AccessibilityWindowInfo.TYPE_APPLICATION}
+                .mapNotNull{it.root}
+                .flatMap{it.findAccessibilityNodeInfosByText(label).asSequence()}
+                .filter{it.text?.toString()==label&&it.isVisibleToUser}
+                .map{node->Rect().also(node::getBoundsInScreen)}
+                .firstOrNull{!it.isEmpty&&it.bottom<=ime.top&&it.top>=0}
+            visible!=null
+        }
+        val bounds=checkNotNull(visible){"$label is occluded by software keyboard $ime"}
+        android.util.Log.i("TUX_NATIVE_QA","real footer above IME: $label $bounds vs $ime")
+        return bounds
+    }
+    private fun tapScreen(bounds:Rect){
+        val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+        val now=SystemClock.uptimeMillis()
+        for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
+            val event=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,bounds.exactCenterX(),bounds.exactCenterY(),0)
+            event.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try{check(automation.injectInputEvent(event,true)){"Actual screen tap failed"}}finally{event.recycle()}
+        }
     }
     private fun capture(name:String){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
@@ -164,17 +195,22 @@ class NativeAdminUiTest {
         awaitVisibleIme("inventory item name")
         compose.onNode(hasSetTextAction() and isFocused()).performTextInput("QA draft")
         compose.onNodeWithText("QA draft").assertIsDisplayed()
-        awaitVisibleIme("inventory draft")
+        val draftIme=awaitVisibleIme("inventory draft")
+        footerBoundsAboveIme("Cancel",draftIme)
+        footerBoundsAboveIme("Save",draftIme)
         capture("05-inventory-keyboard")
         // Scroll the real dialog while the software keyboard is shown; test lower input and footer.
         compose.onNodeWithText("Unit cost (optional)").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Unit cost (optional)").performTouchInput{click()}
-        awaitVisibleIme("inventory unit cost")
+        val lowerIme=awaitVisibleIme("inventory unit cost")
         compose.onNodeWithText("Unit cost (optional)").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsDisplayed()
+        val cancelBounds=footerBoundsAboveIme("Cancel",lowerIme)
+        footerBoundsAboveIme("Save",lowerIme)
         capture("05-inventory-keyboard-lower")
-        compose.onNodeWithText("Cancel").performClick()
+        tapScreen(cancelBounds)
+        compose.waitForIdle()
         compose.onAllNodesWithText("Add inventory item").assertCountEquals(0)
     }
     @Test fun actualNativeHomeDarkMode()=withDiagnostics("dark"){

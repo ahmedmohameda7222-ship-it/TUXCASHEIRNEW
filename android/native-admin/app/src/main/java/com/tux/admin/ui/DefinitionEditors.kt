@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.tux.admin.data.*
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
@@ -48,7 +49,13 @@ import java.math.BigDecimal
     val openingCost=minorFromText(cost)
     val valid=name.isNotBlank()&&unit.isNotBlank()&&(threshold.isBlank()||thresholdMicros!=null)&&
         (opening.isBlank()||openingMicros!=null)&&(cost.isBlank()||(openingMicros?:0)>0&&openingCost!=null)
-    AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text(if(item==null)"Add inventory item" else "Edit item")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    // Let the dialog consume real system/IME insets rather than Android's default pan.
+    // The existing scrollable body remains bounded above the fixed Material footer.
+    AlertDialog(onDismissRequest={if(!busy)onClose()},
+        properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false),
+        modifier=Modifier.windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime))
+            .padding(horizontal=8.dp,vertical=8.dp),
+        title={Text(if(item==null)"Add inventory item" else "Edit item")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Input(name,"Item name",{name=it.take(160)},!busy)
         if(item==null){
             SelectChoice("Inventory unit",restaurantBaseUnits.map{u->u to when(u){"dozen"->"dozen (12 pieces)";"half dozen"->"half dozen (6 pieces)";else->u}}+("__custom" to "Custom unit"),selectedUnit,{selection->
