@@ -60,6 +60,7 @@ import type {
   TuxWorkerUiPreferencesApi,
 } from '@tux/platform-contracts';
 import { startBrowserAutomaticSync } from './automaticSync';
+import { browserSyncStatusStore } from './syncStatus';
 import { recoverMissingBusinessDayStart } from './businessDayStartRecovery';
 import { VercelBrowserRemoteGateway, WorkerSessionLeaseLostError } from './browserRemote';
 import { activateBrowserRestaurant } from './browserShopScope';
@@ -764,11 +765,42 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           () => session.signOut(),
         );
         if (result.ok && result.value.status === 'ACTIVE') {
+          const shopId = result.value.shopId;
           try {
-            if (navigator.onLine) await checkDayBeforeLogin(result.value.shopId);
+            if (navigator.onLine) await checkDayBeforeLogin(shopId);
             else await assertSafeOfflineDay(database, result.value.shopId);
           } catch (cause) {
+            // Foreground canonical recovery can drain the outbox before the
+            // automatic scheduler reports a rejected event. Stop the retired
+            // scheduler first, then publish the persisted issue, never a stale
+            // "Synced" indicator while unresolved order evidence is quarantined.
             stopRemoteRuntime();
+            try {
+              const status = await database.transaction((tx) =>
+                tx.outbox.getDeliveryStatus(shopId),
+              );
+              if (status.quarantinedCount > 0 || status.lastError !== null) {
+                browserSyncStatusStore.markSyncFinished({
+                  attempted: 0,
+                  delivered: 0,
+                  failed: status.pendingCount > 0 ? 1 : 0,
+                  quarantined: 0,
+                  dependencyBlocked: 0,
+                  blockedUntil: null,
+                  lastError: status.lastError,
+                  pendingCount: status.pendingCount,
+                  quarantinedCount: status.quarantinedCount,
+                  nextRetryAt: status.nextAttemptAt,
+                  lastSuccessfulDeliveryAt: status.lastSuccessfulDeliveryAt,
+                });
+              } else {
+                browserSyncStatusStore.markSyncFinished(
+                  cause instanceof Error ? cause : new Error('Business Day recovery required.'),
+                );
+              }
+            } catch {
+              browserSyncStatusStore.markSyncFinished(new Error('Business Day recovery required.'));
+            }
             return err({
               code: 'REMOTE_SYNC_ERROR',
               message: cause instanceof Error ? cause.message : 'Business Day recovery required.',
