@@ -27,6 +27,7 @@ class NativeAdminUiTest {
             override fun clear(){value=null}
         }
         return NativeAdminClient(AdminOrigin("https://native-fixture.invalid"),storage,NativeTransport{uri,_,_,_->
+            android.util.Log.i("TUX_NATIVE_QA","fixture request: ${uri.path}")
             val result=when(uri.path){
                 "/api/admin/login","/api/admin/session"->session
                 "/api/admin/reports"->if(uri.query.contains("view=home"))"""{"ok":true,"shopId":"qa-shop","netSalesMinor":${homeSalesMinor},"paidOrderCount":4,"activeOrderCount":2,"pendingOnlineCount":1,"lowStockCount":1,"outOfStockCount":0,"staff":[{"id":"worker","name":"QA Worker"}],"paymentMethods":[],"day":{"status":"OPEN"}}"""else """{"reports":[]}"""
@@ -75,7 +76,16 @@ class NativeAdminUiTest {
         val dir=File(context.filesDir,"native-qa").apply{mkdirs()}
         File(dir,"06-home-dark.png").outputStream().use{out->check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out))}
     }
-    @Test fun loginAndOpenRealNativeWorkspaces(){
+    private fun withDiagnostics(name:String,block:()->Unit){
+        try{block()}catch(failure:Throwable){
+            val context=InstrumentationRegistry.getInstrumentation().targetContext
+            val dir=File(context.filesDir,"native-qa").apply{mkdirs()}
+            runCatching { File(dir,"failure-$name.txt").writeText(failure.stackTraceToString()+"\n"+compose.onRoot().printToString()) }
+            runCatching { capture("failure-$name") }
+            throw failure
+        }
+    }
+    @Test fun loginAndOpenRealNativeWorkspaces()=withDiagnostics("light"){
         val client=api()
         compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
         compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
@@ -102,7 +112,7 @@ class NativeAdminUiTest {
         capture("05-inventory-form")
         compose.onNodeWithText("Cancel").performClick()
     }
-    @Test fun actualNativeHomeDarkMode(){
+    @Test fun actualNativeHomeDarkMode()=withDiagnostics("dark"){
         val client=api(90000L)
         compose.setContent{TuxTheme(true){NativeAdminRoot(client,true){}}}
         compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
