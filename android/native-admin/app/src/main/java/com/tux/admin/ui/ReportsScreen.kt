@@ -3,8 +3,6 @@ package com.tux.admin.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -20,6 +18,7 @@ import java.time.ZoneId
 import java.time.DayOfWeek
 import java.time.temporal.TemporalAdjusters
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun ReportsContent(repo:AdminRepository,configuration:JsonObject){
     val areas=linkedMapOf("sales" to "Sales","products" to "Products","profit" to "Profit & Costs","inventory-consumption" to "Inventory & Purchasing")
     var area by remember{mutableStateOf("sales")}
@@ -47,10 +46,10 @@ import java.time.temporal.TemporalAdjusters
         else loading=false
     }
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-        LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(areas.entries.toList()){entry->
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){areas.entries.forEach{entry->
             FilterChip(selected=area==entry.key,onClick={area=entry.key},label={Text(entry.value)})
         }}
-        LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(listOf("Today","Week","Month","Year","Custom")){p->
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){listOf("Today","Week","Month","Year","Custom").forEach{p->
             FilterChip(selected=period==p,onClick={
                 period=p
                 if(p!="Custom"){
@@ -75,7 +74,13 @@ import java.time.temporal.TemporalAdjusters
                 else->listOf("Consumed cost" to "consumedCostMinor","Purchase value" to "purchaseValueMinor","Waste cost" to "wasteCostMinor")
             }
             TuxCard{
-                metrics.forEach{(label,key)->ListRow(label,amount=if(key.endsWith("Minor"))money(r.long(key))else r.long(key)?.toString()?:"—")}
+                metrics.forEachIndexed{index,(label,key)->
+                    if(index>0)HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if(key.endsWith("Minor"))money(r.long(key))else r.long(key)?.toString()?:"—",style=MaterialTheme.typography.titleMedium)
+                    }
+                }
                 if((r.long("missingCostCount")?:0)>0)Text("Some costs are unknown. Totals may be incomplete.",color=MaterialTheme.colorScheme.error)
             }
             if(area=="sales")listOf("daily" to "Daily","hourly" to "Hourly","fulfillment" to "Fulfilment","sources" to "Sources").forEach{(key,label)->

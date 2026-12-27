@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab:(String)->Unit,
     onDetail:(String)->Unit,onNavigate:(Destination,String?)->Unit) {
@@ -101,18 +102,24 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
     }
     LazyColumn(Modifier.fillMaxSize().testTag(if(data!=null&&!loading&&error==null)"workspace-ready-${destination.name}" else "workspace-loading-${destination.name}"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         item {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text(if(destination==Destination.CATALOG&&chosenCategory!=null)
                     if(chosenCategory=="__extras")"Extras" else data?.summary?.rows("categories")?.find{it.string("id")==chosenCategory}?.string("name")?:destination.label else destination.label,
-                    style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
+                    style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                    if(destination==Destination.HOME)Text(session.shopName,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 IconButton(onClick={reload++}){Icon(Icons.Default.Refresh,"Refresh")}
-                if(destination==Destination.DELIVERY&&session.permits("delivery.manage"))
+
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                    if(destination==Destination.DELIVERY&&session.permits("delivery.manage"))
                     Button(onClick={newZone=true}){Text("Add zone")}
                 if(destination==Destination.FINANCE&&data!=null&&((tab in listOf("Expenses","Distributions")&&session.permits("finance.adjust")&&(tab!="Distributions"||session.isOwner))||((tab==null||tab=="Overview")&&session.permits("finance.manage_accounts"))))Button(onClick={financeEditor=true}){Text(when(tab){"Expenses"->"Add expense";"Distributions"->"Distribute";else->"Add account"})}
                 if(destination==Destination.STAFF&&session.permits("staff.manage")&&(tab!="Owners"||session.isOwner))Button(onClick={newStaff=true}){Text(if(tab=="Owners")"Add owner" else "Add employee")}
                 if(destination==Destination.PURCHASING&&session.permits("purchasing.manage")&&data!=null)Button(onClick={if(tab=="Contacts")newSupplier=true else newPurchase=true}){Text(if(tab=="Contacts")"Add contact" else "Record purchase")}
                 if(destination==Destination.INVENTORY&&session.permits("purchasing.manage"))Button(onClick={newInventory=true}){Text("Add item")}
                 if(destination==Destination.CATALOG&&session.permits("catalog.edit")&&session.permits("catalog.publish")&&data!=null)Button(onClick={if(chosenCategory=="__extras")createModifier=true else{editCategory=false;newCatalog=true}},enabled=chosenCategory!="__extras"||modifierBundle!=null){Text(if(chosenCategory==null)"Add category" else if(chosenCategory=="__extras")"Add extra" else "Add product")}
+                }
             }
         }
         if(destination==Destination.CATALOG&&chosenCategory!=null)item{
@@ -124,14 +131,14 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         }
         if(destination==Destination.CATALOG&&chosenCategory==null)item{ListRow("Extras",onClick={chosenCategory="__extras"})}
         if(tabs.isNotEmpty())item {
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                items(tabs){label->FilterChip(selected=(tab?:tabs[0])==label,onClick={onTab(label)},label={Text(label)})}
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                tabs.forEach{label->FilterChip(selected=(tab?:tabs[0])==label,onClick={onTab(label)},label={Text(label)})}
             }
         }
         if(destination==Destination.FINANCE&&tab in listOf("Daily Close","Expenses"))item{
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    items(listOf("Today","Week","Month","Year","Custom")){p->FilterChip(selected=financePeriod==p,onClick={
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    listOf("Today","Week","Month","Year","Custom").forEach{p->FilterChip(selected=financePeriod==p,onClick={
                         financePeriod=p
                         if(p!="Custom"){
                             financeTo=today.toString()
@@ -166,7 +173,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         }
         if(destination==Destination.ORDERS)item{
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-              androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(listOf("Today","Yesterday","Week","Month","All","Custom")){p->
+              FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){listOf("Today","Yesterday","Week","Month","All","Custom").forEach{p->
                 FilterChip(selected=orderPeriod==p,onClick={
                     orderPeriod=p
                     if(p !in listOf("All","Custom")){
@@ -191,14 +198,14 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
             }
         }
         if(hasSearch)item {
-            OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,
+            OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=MaterialTheme.shapes.small,
                 placeholder={Text("Search "+destination.label.lowercase())},
                 leadingIcon={Icon(Icons.Default.Search,null)},
                 trailingIcon=if(query.isNotEmpty()){{TextButton(onClick={query=""}){Text("Clear")}}}else null)
         }
         if(destination==Destination.ORDERS)item{
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                items(if(tab=="Online orders")listOf("All","Pending","Processing","Accepted","Rejected")else listOf("All","Active","Done","Cancelled","Returned")){ label->
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                (if(tab=="Online orders")listOf("All","Pending","Processing","Accepted","Rejected")else listOf("All","Active","Done","Cancelled","Returned")).forEach{ label->
                     FilterChip(selected=stateFilter==if(label=="All")null else label.uppercase(),
                         onClick={stateFilter=if(label=="All")null else label.uppercase()},label={Text(label)})
                 }
@@ -224,7 +231,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                                 else ProductRow(repo,row,if(session.permits("catalog.edit")&&session.permits("catalog.publish")){{editCategory=false;catalogEditor=row}}else null)
                             Destination.ORDERS->if(tab=="Online orders")ListRow(row.string("customerName")?:"Online order",row.string("createdAt"),money(row.long("itemsSubtotalMinor")),humanize(row.string("status")),onClick=row.string("acceptedOrderId")?.let{oid->{onDetail(oid)}})else ListRow(row.string("displayOrderLabel")?:("#"+(row.long("displayOrderNo")?:"—")),
                                 listOfNotNull(row.string("customerName"),row.string("orderTypeLabel"),row.string("operatorName")).joinToString(" · "),
-                                money(row.long("totalMinor")),humanize(row.string("status")),row.string("status")=="DONE",onClick={row.string("id")?.let(onDetail)})
+                                money(row.long("totalMinor")),humanize(row.string("status")),when(row.string("status")){"DONE"->true;"CANCELLED","RETURNED"->false;else->null},onClick={row.string("id")?.let(onDetail)})
                             Destination.INVENTORY->ListRow(row.string("name")?:"Item",row.string("trackingMode")?.let(::humanize),
                                 quantity(row.long("availableMicros"))+" "+(row.string("unitLabel")?:""),
                                 if(row.long("availableMicros")==0L)"Out of stock" else if((row.long("availableMicros")?:Long.MAX_VALUE)<= (row.long("lowStockThresholdMicros")?:-1L))"Low stock" else null,
@@ -277,6 +284,19 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
 }
 
 @Composable
+private fun AttentionRow(label:String,value:String,critical:Boolean=false,onClick:()->Unit){
+    Surface(onClick=onClick,color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.small){
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=6.dp,vertical=8.dp),
+            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+            Text(value,color=if(critical)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                fontWeight=FontWeight.Bold)
+            Text("›",color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 fun HomeContent(data:JsonObject,onNavigate:(Destination,String?)->Unit,manage:(()->Unit)?=null){
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
         TuxCard{
@@ -293,9 +313,11 @@ fun HomeContent(data:JsonObject,onNavigate:(Destination,String?)->Unit,manage:((
         }
         TuxCard{
             Text("Needs attention",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-            ListRow("Online orders",amount=data.long("pendingOnlineCount")?.toString()?:"—",onClick={onNavigate(Destination.ORDERS,"Online orders")})
-            ListRow("Low stock",amount=data.long("lowStockCount")?.toString()?:"—",onClick={onNavigate(Destination.INVENTORY,null)})
-            ListRow("Out of stock",amount=data.long("outOfStockCount")?.toString()?:"—",onClick={onNavigate(Destination.INVENTORY,null)})
+            AttentionRow("Online orders",data.long("pendingOnlineCount")?.toString()?:"—"){onNavigate(Destination.ORDERS,"Online orders")}
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+            AttentionRow("Low stock",data.long("lowStockCount")?.toString()?:"—"){onNavigate(Destination.INVENTORY,null)}
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+            AttentionRow("Out of stock",data.long("outOfStockCount")?.toString()?:"—",critical=(data.long("outOfStockCount")?:0)>0){onNavigate(Destination.INVENTORY,null)}
         }
         TuxCard{
             Text("Restaurant",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)

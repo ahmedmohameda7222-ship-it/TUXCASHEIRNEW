@@ -1,6 +1,12 @@
 package com.tux.admin.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
+import com.tux.admin.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,11 +25,16 @@ import androidx.compose.ui.unit.sp
 import com.tux.admin.data.*
 import kotlinx.serialization.json.JsonObject
 
+@Composable fun TuxBrandLogo(size:Dp){
+    Image(painterResource(R.drawable.tux_brand_logo),contentDescription=null,
+        modifier=Modifier.size(size).testTag("tux-brand-logo").clip(MaterialTheme.shapes.small)
+            .background(Color.White).padding(size*0.12f))
+}
 @Composable fun TuxCard(modifier: Modifier=Modifier, onClick:(()->Unit)?=null, content:@Composable ColumnScope.()->Unit) {
     val clickable=if(onClick!=null) modifier.clickable(onClick=onClick) else modifier
     Surface(modifier=clickable.fillMaxWidth(),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface,
-        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),shadowElevation=1.dp) {
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),shadowElevation=0.dp) {
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
     }
 }
 @Composable fun SectionHeading(title:String,subtitle:String?=null,action:(()->Unit)?=null,actionLabel:String="Add") {

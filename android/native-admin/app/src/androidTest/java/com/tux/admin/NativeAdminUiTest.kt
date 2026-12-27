@@ -62,13 +62,27 @@ class NativeAdminUiTest {
     private fun capture(name:String){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val directory=File(context.filesDir,"native-qa").apply{mkdirs()}
-        File(directory,name+".png").outputStream().use{out->check(requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()).compress(Bitmap.CompressFormat.PNG,100,out))}
+        val bitmap=requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        if(name in setOf("01-home-light","02-orders","05-inventory-form"))checkBrandPixels(bitmap,name)
+        File(directory,name+".png").outputStream().use{out->check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out))}
+    }
+    private fun checkBrandPixels(bitmap:Bitmap,name:String){
+        val oldMaterialPurple=setOf(0xFFF3EDF7.toInt(),0xFFE8DEF8.toInt(),0xFFECE6F0.toInt(),0xFF211F26.toInt(),0xFF4A4458.toInt())
+        var oldPixels=0;var errorPixels=0
+        for(y in 0 until bitmap.height step 3)for(x in 0 until bitmap.width step 3){
+            val color=bitmap.getPixel(x,y)
+            if(color in oldMaterialPurple)oldPixels++
+            if(color==0xFFFFF0F1.toInt())errorPixels++
+        }
+        check(oldPixels<10){"Default purple Material tint visible on $name"}
+        if(name=="02-orders")check(errorPixels<10){"Active order shown with error-color background"}
     }
     @OptIn(ExperimentalTestApi::class)
     private fun captureDarkHome(){
         // Compose captureToImage synchronizes with actual rendered output, not merely semantics.
         compose.waitForIdle()
         val bitmap=compose.onRoot().captureToImage().asAndroidBitmap()
+        checkBrandPixels(bitmap,"06-home-dark")
         var dark=0;var light=0;var samples=0
         val colors=mutableSetOf<Int>()
         for(y in 0 until bitmap.height step 3)for(x in 0 until bitmap.width step 3){
@@ -96,10 +110,12 @@ class NativeAdminUiTest {
         val client=api()
         compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
         compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("tux-brand-logo").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).performTextInput("1234")
         compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
         compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Sales today").assertIsDisplayed()
+        compose.onNodeWithTag("tux-brand-logo").assertIsDisplayed()
         capture("01-home-light")
         compose.onNodeWithText("Orders").performClick()
         scrollToLoadedWorkspace(Destination.ORDERS,"#12")
@@ -123,10 +139,12 @@ class NativeAdminUiTest {
         val client=api(90000L)
         compose.setContent{TuxTheme(true){NativeAdminRoot(client,true){}}}
         compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("tux-brand-logo").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).performTextInput("1234")
         compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
         compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Sales today").assertIsDisplayed()
+        compose.onNodeWithTag("tux-brand-logo").assertIsDisplayed()
         compose.onNodeWithText("EGP 900.00").assertIsDisplayed()
         captureDarkHome()
     }
@@ -157,10 +175,12 @@ class NativeAdminUiTest {
         val client=api()
         compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
         compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("tux-brand-logo").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).performTextInput("1234")
         compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
         compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Sales today").assertIsDisplayed()
+        compose.onNodeWithTag("tux-brand-logo").assertIsDisplayed()
         openMoreWorkspace(Destination.PURCHASING)
         scrollToLoadedWorkspace(Destination.PURCHASING,"QA Supplier")
         compose.onNodeWithText("QA Supplier").assertIsDisplayed()

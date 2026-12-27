@@ -6,6 +6,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -82,9 +88,10 @@ internal fun NativeAdminRoot(api:NativeAdminClient,dark:Boolean,onThemeChange:(B
     Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
-            Text("TUX",fontSize=50.sp,fontWeight=FontWeight.Black,letterSpacing=(-2).sp)
-            Text("ADMIN",fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(32.dp))
+            TuxBrandLogo(72.dp)
+            Spacer(Modifier.height(12.dp))
+            Text("TUX Admin",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+            Spacer(Modifier.height(20.dp))
             TuxCard(Modifier.widthIn(max=450.dp)){
                 Text("Sign in",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                 Text("Enter your Admin PIN",color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -106,6 +113,18 @@ private fun icon(d:Destination): ImageVector=when(d){
     Destination.PURCHASING->Icons.Default.Add;Destination.DELIVERY->Icons.Default.Place;Destination.FINANCE->Icons.Default.Settings
     Destination.REPORTS->Icons.Default.Info;Destination.WHATSAPP->Icons.Default.Email
 }
+@Composable private fun DestinationIcon(destination:Destination,description:String?=null){
+    val resource=when(destination){
+        Destination.HOME->R.drawable.nav_home
+        Destination.ORDERS->R.drawable.nav_orders
+        Destination.CATALOG->R.drawable.nav_catalog
+        Destination.INVENTORY->R.drawable.nav_inventory
+        Destination.MORE->R.drawable.nav_more
+        else->null
+    }
+    if(resource!=null)Icon(painterResource(resource),description,Modifier.size(22.dp))
+    else Icon(icon(destination),description,Modifier.size(22.dp))
+}
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun AdminShell(api:NativeAdminClient, session:AdminSession,dark:Boolean,onThemeChange:(Boolean)->Unit,onLogout:()->Unit){
     val repository=remember(api,session.employeeId){AdminRepository(api)}
@@ -125,9 +144,12 @@ private fun icon(d:Destination): ImageVector=when(d){
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide=maxWidth>=700.dp
         Scaffold(containerColor=MaterialTheme.colorScheme.background,topBar={
-            TopAppBar(title={Column{Text("TUX Admin",fontWeight=FontWeight.Bold);Text(session.shopName,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}},
-                navigationIcon={if(chosenDetail!=null) IconButton(onClick={chosenDetail=null}){Icon(Icons.Default.ArrowBack,"Back")}},
-                actions={
+            Surface(color=MaterialTheme.colorScheme.surface){
+                Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                    if(chosenDetail!=null)IconButton(onClick={chosenDetail=null}){Icon(Icons.Default.ArrowBack,"Back")}
+                    TuxBrandLogo(32.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("TUX Admin",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
                     Box {
                         IconButton(onClick={profile=true}){Icon(Icons.Default.AccountCircle,"My profile")}
                         DropdownMenu(expanded=profile,onDismissRequest={profile=false}){
@@ -139,16 +161,29 @@ private fun icon(d:Destination): ImageVector=when(d){
                             }})
                         }
                     }
-                })
+                }
+            }
         },bottomBar={
-            if(!wide) NavigationBar {
-                bottom.forEach { page -> NavigationBarItem(selected=if(destination in bottom)destination==page else page==Destination.MORE,
-                    onClick={go(page)},icon={Icon(icon(page),null)},label={Text(page.label,maxLines=1,fontSize=11.sp)}) }
+            if(!wide) Surface(color=MaterialTheme.colorScheme.surfaceContainer){
+                Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal=6.dp,vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)){
+                    bottom.forEach { page ->
+                        val selected=if(destination in bottom)destination==page else page==Destination.MORE
+                        val fg=if(selected)MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        Column(Modifier.weight(1f).heightIn(min=56.dp).clip(MaterialTheme.shapes.medium)
+                            .background(if(selected)MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                            .selectable(selected=selected,role=Role.Tab,onClick={go(page)}).padding(vertical=7.dp),
+                            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                            CompositionLocalProvider(LocalContentColor provides fg){DestinationIcon(page)}
+                            Spacer(Modifier.height(3.dp))
+                            Text(page.label,maxLines=1,fontSize=11.sp,color=fg,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium)
+                        }
+                    }
+                }
             }
         }) { contentPadding ->
             Row(Modifier.fillMaxSize().padding(contentPadding)) {
                 if(wide) NavigationRail {
-                    Column(Modifier.verticalScroll(rememberScrollState())){nav.forEach{page->NavigationRailItem(selected=destination==page,onClick={go(page)},icon={Icon(icon(page),page.label)},label={Text(page.label,fontSize=10.sp)})}}
+                    Column(Modifier.verticalScroll(rememberScrollState())){nav.forEach{page->NavigationRailItem(selected=destination==page,onClick={go(page)},icon={DestinationIcon(page,page.label)},label={Text(page.label,fontSize=10.sp)})}}
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()){
                     if(destination==Destination.MORE) MorePage(nav.filter{it !in bottom},::go)
