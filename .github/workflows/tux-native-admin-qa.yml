@@ -117,7 +117,24 @@ jobs:
           done
       - name: Render actual native Compose fixture screens
         timeout-minutes: 12
-        run: ./gradlew --no-daemon :app:connectedDebugAndroidTest
+        run: |
+          set -euo pipefail
+          mkdir -p native-evidence
+          adb_bin="$ANDROID_HOME/platform-tools/adb"
+          serial=emulator-5554
+          app_apk=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -s "$app_apk"
+          test -s "$test_apk"
+          timeout -k 5s 90s "$adb_bin" -s "$serial" install -r -t "$app_apk"
+          timeout -k 5s 90s "$adb_bin" -s "$serial" install -r -t "$test_apk"
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell pm list instrumentation | tee native-evidence/instrumentation-runners.txt
+          grep -Fq 'com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner' native-evidence/instrumentation-runners.txt
+          # Actual instrumentation suite without AGP's post-test uninstall.
+          timeout -k 5s 300s "$adb_bin" -s "$serial" shell am instrument -w -r com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner | tee native-evidence/instrumentation.txt
+          tr -d '\r' < native-evidence/instrumentation.txt | grep -Eq '^OK \(2 tests\)$'
+          if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS_CODE: -[12]' native-evidence/instrumentation.txt; then exit 1; fi
+          touch native-evidence/instrumentation-passed
       - name: Collect native screenshots and device logs
         if: always()
         timeout-minutes: 3
@@ -125,13 +142,13 @@ jobs:
           set -eu
           mkdir -p native-evidence
           adb_bin="${ANDROID_HOME:-$RUNNER_TEMP/tux-android-sdk}/platform-tools/adb"
-          if [[ ! -x "$adb_bin" ]]; then exit 0; fi
+          if [[ ! -x "$adb_bin" ]]; then test ! -f native-evidence/instrumentation-passed; exit; fi
           timeout -k 2s 8s "$adb_bin" devices -l > native-evidence/adb-devices.txt 2>&1 || true
           serial=emulator-5554
           state="$(timeout -k 2s 8s "$adb_bin" -s "$serial" get-state 2>/dev/null || true)"
           if [[ "$state" != device ]]; then
             echo "Emulator not online; no screenshots or logcat available." > native-evidence/device-unavailable.txt
-            exit 0
+            test ! -f native-evidence/instrumentation-passed; exit
           fi
           timeout -k 3s 30s "$adb_bin" -s "$serial" logcat -d > native-evidence/logcat.txt 2>&1 || true
           timeout -k 2s 15s "$adb_bin" -s "$serial" shell run-as com.tux.admin.nativeqa ls files/native-qa > native-evidence/screenshots-list.txt 2>/dev/null || true
@@ -148,6 +165,11 @@ jobs:
               rm -f "native-evidence/$name.partial"
             fi
           done < native-evidence/screenshots-list.txt
+          if [[ -f native-evidence/instrumentation-passed ]]; then
+            for name in 01-home-light 02-orders 03-catalog 04-inventory 05-inventory-form 06-home-dark; do
+              test -s "native-evidence/$name.png"
+            done
+          fi
       - name: Upload QA only artifacts
         uses: actions/upload-artifact@v4
         if: always()

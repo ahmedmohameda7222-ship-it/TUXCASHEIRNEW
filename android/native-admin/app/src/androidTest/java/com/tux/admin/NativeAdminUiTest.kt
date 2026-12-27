@@ -47,10 +47,17 @@ class NativeAdminUiTest {
             NativeResponse(200,result.toByteArray(),"application/json",if(uri.path.endsWith("login"))listOf("tux_admin_session="+"a".repeat(64)+"; Secure; HttpOnly")else emptyList())
         })
     }
+    @OptIn(ExperimentalTestApi::class)
+    private fun scrollToLoadedWorkspace(destination:Destination, text:String){
+        val tag="workspace-ready-${destination.name}"
+        compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag(tag).performScrollToNode(hasText(text))
+        compose.onNodeWithText(text).assertIsDisplayed()
+    }
     private fun capture(name:String){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val directory=File(context.filesDir,"native-qa").apply{mkdirs()}
-        File(directory,name+".png").outputStream().use{out->requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()).compress(Bitmap.CompressFormat.PNG,100,out)}
+        File(directory,name+".png").outputStream().use{out->check(requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()).compress(Bitmap.CompressFormat.PNG,100,out))}
     }
     @Test fun loginAndOpenRealNativeWorkspaces(){
         val client=api()
@@ -62,15 +69,16 @@ class NativeAdminUiTest {
         compose.onNodeWithText("Sales today").assertIsDisplayed()
         capture("01-home-light")
         compose.onNodeWithText("Orders").performClick()
-        compose.waitUntil(10000){compose.onAllNodesWithText("#12").fetchSemanticsNodes().isNotEmpty()}
+        scrollToLoadedWorkspace(Destination.ORDERS,"#12")
         compose.onNodeWithText("#12").assertIsDisplayed();capture("02-orders")
         compose.onNodeWithText("Catalog").performClick()
-        compose.waitUntil(10000){compose.onAllNodesWithText("Burgers").fetchSemanticsNodes().isNotEmpty()}
+        scrollToLoadedWorkspace(Destination.CATALOG,"Burgers")
         compose.onNodeWithText("Burgers").performClick()
-        compose.onNodeWithText("QA Smash").assertIsDisplayed();capture("03-catalog")
+        scrollToLoadedWorkspace(Destination.CATALOG,"QA Smash");compose.onNodeWithText("QA Smash").assertIsDisplayed();capture("03-catalog")
         compose.onNodeWithText("Inventory").performClick()
-        compose.waitUntil(10000){compose.onAllNodesWithText("QA Beef").fetchSemanticsNodes().isNotEmpty()}
+        scrollToLoadedWorkspace(Destination.INVENTORY,"QA Beef")
         compose.onNodeWithText("QA Beef").assertIsDisplayed();capture("04-inventory")
+        scrollToLoadedWorkspace(Destination.INVENTORY,"Add item")
         compose.onNodeWithText("Add item").performClick()
         compose.onNodeWithText("Add inventory item").assertIsDisplayed();capture("05-inventory-form")
         compose.onNodeWithText("Cancel").performClick()

@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -98,7 +99,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         (destination==Destination.ORDERS&&tab!="Online orders"||destination==Destination.CUSTOMERS) || searchTerm.isBlank() ||
             listOf(it.string("name"),it.string("displayName"),it.string("supplierName"),it.string("customerName"),it.string("normalizedPhone"),it.string("id")).filterNotNull().any{s->s.contains(searchTerm,true)}
     }
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    LazyColumn(Modifier.fillMaxSize().testTag(if(data!=null&&!loading&&error==null)"workspace-ready-${destination.name}" else "workspace-loading-${destination.name}"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         item {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){Text(if(destination==Destination.CATALOG&&chosenCategory!=null)
