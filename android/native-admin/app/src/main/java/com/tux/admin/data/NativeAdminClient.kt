@@ -60,6 +60,7 @@ class NativeAdminClient(
     private val storage: TokenStorage,
     private val transport: NativeTransport = HttpsAdminTransport(),
     private val commands: RetainedCommands = RetainedCommands(),
+    private val pendingStaffStore:PendingStaffSetupStore?=null,
 ) {
     var onSessionExpired:(()->Unit)?=null
     var session: AdminSession? = null
@@ -103,7 +104,7 @@ class NativeAdminClient(
     }
 
     /** All commands retain the id for the same unchanged intent until a successful canonical reply. */
-    suspend fun command(path: String, type: String, input: JsonObject): JsonObject {
+    suspend fun command(path: String, type: String, input: JsonObject, beforeComplete:((JsonObject)->Unit)?=null): JsonObject {
         val signedIn = requireNotNull(session) { "session_required" }
         require(input["shopId"] == null || input.string("shopId") == signedIn.shopId) { "shop_scope_mismatch" }
         require(input["type"] == null && input["commandId"] == null) { "command_envelope_reserved_fields" }
@@ -117,6 +118,7 @@ class NativeAdminClient(
         val body = buildJsonObject { intent.forEach { (k, v) -> put(k, v) }; put("commandId", commands.forIntent(fingerprint)) }
         val result = asJson(call(path, "POST", body = body, auth = true))
         if (result.bool("ok") != true) throw AdminApiException(409, result.string("code") ?: "command_rejected")
+        beforeComplete?.invoke(result)
         commands.complete(fingerprint)
         return result
     }
@@ -133,6 +135,16 @@ class NativeAdminClient(
         val result = asJson(call(path, "POST", body = body, auth = true))
         if (result.bool("ok") != true) throw AdminApiException(409, result.string("code") ?: "command_rejected")
         return result
+    }
+
+    fun pendingEmployee():String?=session?.let{pendingStaffStore?.read(it.businessId,it.employeeId)}
+    fun rememberPendingEmployee(id:String){
+        val s=requireNotNull(session)
+        pendingStaffStore?.save(s.businessId,s.employeeId,id)
+    }
+    fun completePendingEmployee(id:String){
+        val s=requireNotNull(session)
+        if(pendingStaffStore?.read(s.businessId,s.employeeId)==id)pendingStaffStore.remove(s.businessId,s.employeeId)
     }
 
     /** Credential commands use a random caller-owned replay key; no PIN-derived digest is retained. */

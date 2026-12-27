@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val nativeApi = runCatching { NativeAdminClient(AdminOrigin(BuildConfig.ADMIN_ORIGIN),KeystoreTokenStorage(this),commands=RetainedCommands(AndroidPendingCommandStore(this))) }.getOrNull()
+        val nativeApi = runCatching { NativeAdminClient(AdminOrigin(BuildConfig.ADMIN_ORIGIN),KeystoreTokenStorage(this),commands=RetainedCommands(AndroidPendingCommandStore(this)),pendingStaffStore=AndroidPendingStaffSetupStore(this)) }.getOrNull()
         setContent {
             var dark by rememberSaveable { mutableStateOf<Boolean?>(null) }
             TuxTheme(dark ?: androidx.compose.foundation.isSystemInDarkTheme()) {

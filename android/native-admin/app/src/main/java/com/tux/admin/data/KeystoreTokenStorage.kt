@@ -54,3 +54,16 @@ class AndroidPendingCommandStore(context:Context):PendingCommandStore {
     override fun save(key:String,id:String){check(prefs.edit().putString(key,id).commit())}
     override fun remove(key:String){check(prefs.edit().remove(key).commit())}
 }
+
+interface PendingStaffSetupStore {
+    fun read(businessId:String,actorId:String):String?
+    fun save(businessId:String,actorId:String,employeeId:String)
+    fun remove(businessId:String,actorId:String)
+}
+class AndroidPendingStaffSetupStore(context:Context):PendingStaffSetupStore {
+    private val prefs=context.applicationContext.getSharedPreferences("admin_pending_staff",Context.MODE_PRIVATE)
+    private fun key(businessId:String,actorId:String)=businessId+":"+actorId
+    override fun read(businessId:String,actorId:String)=prefs.getString(key(businessId,actorId),null)
+    override fun save(businessId:String,actorId:String,employeeId:String){check(prefs.edit().putString(key(businessId,actorId),employeeId).commit())}
+    override fun remove(businessId:String,actorId:String){check(prefs.edit().remove(key(businessId,actorId)).commit())}
+}

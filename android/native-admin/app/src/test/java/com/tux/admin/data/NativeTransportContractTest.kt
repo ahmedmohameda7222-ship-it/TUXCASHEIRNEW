@@ -89,6 +89,23 @@ class NativeTransportContractTest {
         client.login("1234")
         assertTrue(runCatching{AdminRepository(client).report("sales","2026-12-27","2026-12-27")}.isFailure)
     }
+    @Test fun failedSetupCheckpointDoesNotReleaseCreateIntent()=runTest{
+        val storage=Storage();val ledger=Ledger();val ids=mutableListOf<String>()
+        val transport=NativeTransport{uri,_,_,body->
+            when(uri.path){
+                "/api/admin/login"->response(sessionJson,"tux_admin_session=$token; Secure; HttpOnly")
+                else->{ids+=requireNotNull(Json.parseToJsonElement(body!!.decodeToString()).jsonObject.string("commandId"));response("""{"ok":true,"employeeId":"new-employee"}""")}
+            }
+        }
+        val client=NativeAdminClient(AdminOrigin("https://admin.example.test"),storage,transport,RetainedCommands(ledger))
+        client.login("1234")
+        val payload=buildJsonObject{put("displayName","QA employee");put("role","STAFF")}
+        assertTrue(runCatching{client.command("/api/admin/staff","employee.create",payload,beforeComplete={throw IOException("Local checkpoint failure")})}.isFailure)
+        assertEquals(1,ledger.records.size)
+        var saved:String?=null
+        client.command("/api/admin/staff","employee.create",payload,beforeComplete={saved=it.string("employeeId")})
+        assertEquals(ids[0],ids[1]);assertEquals("new-employee",saved);assertTrue(ledger.records.isEmpty())
+    }
     @Test fun purchaseRoundedExactlyAndOverflowRejected(){
         assertEquals(101L,purchaseTotal(listOf(1500000L to 67L)))
         assertEquals(0L,purchaseTotal(listOf(1000000L to 0L)))

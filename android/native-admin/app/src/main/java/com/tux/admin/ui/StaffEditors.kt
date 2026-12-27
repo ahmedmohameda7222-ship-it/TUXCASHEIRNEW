@@ -29,14 +29,27 @@ import java.util.UUID
     var pin by remember{mutableStateOf("")};var repeat by remember{mutableStateOf("")}
     val currentComp=employee?.rows("compensation")?.maxByOrNull{it.string("effectiveFrom").orEmpty()}
     var rate by remember{mutableStateOf(currentComp?.long("rateMinor")?.let{java.math.BigDecimal.valueOf(it,2).toPlainString()}?:"")};var payDay by remember{mutableStateOf(currentComp?.long("paydayOfMonth")?.toString()?:"")};var payType by remember{mutableStateOf(currentComp?.string("compensationType")?:"HOURLY")}
-    var pendingId by rememberSaveable{mutableStateOf<String?>(if(resumeSetup)employee?.string("id") else null)}
+    var pendingId by rememberSaveable{mutableStateOf<String?>(if(resumeSetup)employee?.string("id") else if(!createOwner&&employee==null)api.pendingEmployee() else null)}
+    var restoring by remember{mutableStateOf(pendingId!=null&&employee==null)}
     var credentialId by remember{mutableStateOf(UUID.randomUUID().toString())}
     var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)}
     val scope=rememberCoroutineScope()
+    LaunchedEffect(Unit){
+        if(restoring)try{
+            val item=requireNotNull(repo.detail(Destination.STAFF,requireNotNull(pendingId)).obj("employee"))
+            require(item.string("id")==pendingId&&item.string("role")!="OWNER"){"Pending employee scope mismatch"}
+            name=item.string("displayName").orEmpty();phone=item.string("phone").orEmpty()
+            item.rows("compensation").maxByOrNull{it.string("effectiveFrom").orEmpty()}?.let{c->
+                rate=c.long("rateMinor")?.let{java.math.BigDecimal.valueOf(it,2).toPlainString()}?:""
+                payDay=c.long("paydayOfMonth")?.toString()?:"";payType=c.string("compensationType")?:"HOURLY"
+            }
+        }catch(e:Exception){error=readableError(e)}finally{restoring=false}
+    }
     val rateMinor=minorFromText(rate);val day=payDay.toIntOrNull()
-    val valid=name.isNotBlank()&&((employee!=null&&!resumeSetup)||pin.length in 4..12&&pin==repeat&&
+    val valid=!restoring&&name.isNotBlank()&&((employee!=null&&!resumeSetup)||pin.length in 4..12&&pin==repeat&&
         (createOwner||(rateMinor?:0)>0&&day!=null&&day in 1..31))
     AlertDialog(onDismissRequest={if(!busy&&pendingId==null)onClose()},title={Text(if(createOwner)"Add owner" else if(pendingId!=null)"Finish employee setup" else if(employee!=null)"Edit employee" else "Add employee")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        if(restoring)LinearProgressIndicator(Modifier.fillMaxWidth())
         Input(name,"Name",{name=it;credentialId=UUID.randomUUID().toString()},!busy&&pendingId==null)
         if(!createOwner)Input(phone,"Phone (optional)",{phone=it},!busy&&pendingId==null)
         if(employee==null||resumeSetup){
@@ -65,7 +78,7 @@ import java.util.UUID
                     val id=pendingId?:requireNotNull(api.command("/api/admin/staff","employee.create",buildJsonObject{
                         put("displayName",name.trim());put("phone",phone.trim().takeIf{it.isNotBlank()}?.let(::JsonPrimitive)?:JsonNull)
                         put("hireDate",JsonNull);put("notes",JsonNull);put("role","STAFF")
-                    }).string("employeeId")).also{pendingId=it}
+                    },beforeComplete={result->api.rememberPendingEmployee(requireNotNull(result.string("employeeId")))}).string("employeeId")).also{pendingId=it}
                     suspend fun load():JsonObject=requireNotNull(repo.detail(Destination.STAFF,id).obj("employee"))
                     var current=load()
                     val shop=requireNotNull(api.session).shopId
@@ -83,6 +96,7 @@ import java.util.UUID
                         current=load()
                     }
                     require(linked(current)?.string("kind")=="LINKED"&&linked(current)?.bool("workerActive")==true){"Operation access not confirmed"}
+                    api.completePendingEmployee(id)
                 }
                 pin="";repeat="";onSaved()
             }catch(e:Exception){error=readableError(e)}finally{busy=false}
