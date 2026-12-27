@@ -726,3 +726,10 @@
     visibility: visible !important;
   }
 }
+
+.admin-order-detail__notice {
+  margin: 8px 0 0;
+  color: var(--tux-text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}

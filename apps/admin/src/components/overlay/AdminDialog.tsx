@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 
 export type AdminDialogVariant = 'dialog' | 'sheet';
@@ -10,6 +11,8 @@ export type AdminDialogProps = {
   footer?: ReactNode;
   variant?: AdminDialogVariant;
   size?: 'default' | 'wide';
+  /** Full viewport form on compact screens, independent of desktop width. */
+  mobilePresentation?: 'sheet' | 'fullscreen';
   destructive?: boolean;
   initialFocusRef?: RefObject<HTMLElement | null>;
   onOpenChange(open: boolean): void;
@@ -99,6 +102,7 @@ export function AdminDialog({
   footer,
   variant = 'dialog',
   size = 'default',
+  mobilePresentation = size === 'wide' ? 'fullscreen' : 'sheet',
   destructive = false,
   initialFocusRef,
   onOpenChange,
@@ -140,7 +144,7 @@ export function AdminDialog({
     <dialog
       ref={dialogRef}
       role="dialog"
-      className={`admin-dialog admin-dialog--${variant} admin-dialog--${size}${destructive ? ' is-destructive' : ''}`}
+      className={`admin-dialog admin-dialog--${variant} admin-dialog--${size}${mobilePresentation === 'fullscreen' ? ' admin-dialog--fullscreen' : ''}${destructive ? ' is-destructive' : ''}`}
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
@@ -154,9 +158,21 @@ export function AdminDialog({
     >
       <div className="admin-dialog__surface">
         <header className="admin-dialog__header">
-          <h2 ref={headingRef} id={titleId} tabIndex={-1}>
-            {title}
-          </h2>
+          <div className="admin-dialog__heading-row">
+            <h2 ref={headingRef} id={titleId} tabIndex={-1}>
+              {title}
+            </h2>
+            {variant === 'sheet' ? (
+              <button
+                type="button"
+                className="admin-dialog__dismiss"
+                aria-label="Close dialog"
+                onClick={() => onOpenChange(false)}
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
           {description ? <p id={descriptionId}>{description}</p> : null}
         </header>
         {children ? <div className="admin-dialog__body">{children}</div> : null}

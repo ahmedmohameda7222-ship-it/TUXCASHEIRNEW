@@ -7,6 +7,7 @@ import type { AdminSessionPrincipal } from '@tux/admin-contracts';
 import { AdminShell, primaryDestinationsFor } from './AdminShell';
 import { AdminTopBar } from './AdminTopBar';
 import { DesktopSidebar } from './DesktopSidebar';
+import { PageScaffold } from '../layout/PageScaffold';
 import { MobileTabBar } from './MobileTabBar';
 
 const owner: AdminSessionPrincipal = {
@@ -68,5 +69,25 @@ describe('adaptive Admin shell', () => {
     expect(html).toContain('data-admin-mobile-nav');
     expect(html).toContain('data-admin-desktop-nav');
     expect(html).toContain('Workspace content');
+  });
+});
+
+describe('phone page navigation', () => {
+  it('gives secondary pages a direct return to More without another title', () => {
+    for (const [path, title] of [
+      ['/purchasing', 'Purchasing'],
+      ['/finance/reconciliation', 'Daily Close'],
+      ['/whatsapp', 'WhatsApp'],
+    ] as const) {
+      const html = renderAt(path, <PageScaffold title={title} />);
+      expect(html).toContain('aria-label="Back to More"');
+      expect(html).toContain('href="/more"');
+      expect(html.match(/<h1/g)).toHaveLength(1);
+    }
+  });
+  it('does not add the More back control on primary pages', () => {
+    expect(renderAt('/inventory', <PageScaffold title="Inventory" />)).not.toContain(
+      'Back to More',
+    );
   });
 });

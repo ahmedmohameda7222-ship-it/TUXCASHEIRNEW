@@ -300,6 +300,7 @@ export function OrdersPage() {
             label="Orders key metrics"
             compact
             className="admin-orders-metrics"
+            {...(canViewFinance ? { featuredId: 'revenue' } : {})}
             metrics={[
               {
                 id: 'revenue',

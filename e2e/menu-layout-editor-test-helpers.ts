@@ -17,7 +17,7 @@ function pinHash(pin: string): string {
   return `pbkdf2-sha256$210000$${salt.toString('hex')}$${digest.toString('hex')}`;
 }
 
-function menuLayoutConfiguration() {
+function menuLayoutConfiguration(imageKey: string | null = null) {
   const category = (index: number) => fixtureUuid('30000000', index);
   const product = (index: number) => fixtureUuid('40000000', index);
   const orderType = (index: number) => fixtureUuid('70000000', index);
@@ -50,7 +50,7 @@ function menuLayoutConfiguration() {
         ? `${name} menu description used by the rendered Menu Layout Editor acceptance fixture.`
         : null,
     priceMinor: 10_000 + index * 1_000,
-    imageKey: null,
+    imageKey: index === 1 ? imageKey : null,
     active: true,
     soldOut: false,
     family,
@@ -126,8 +126,11 @@ function menuLayoutConfiguration() {
   };
 }
 
-export async function seedMenuLayoutBrowserFallback(page: Page): Promise<void> {
-  const snapshot = menuLayoutConfiguration();
+export async function seedMenuLayoutBrowserFallback(
+  page: Page,
+  imageKey: string | null = null,
+): Promise<void> {
+  const snapshot = menuLayoutConfiguration(imageKey);
   await page.route('**/__tux_menu_layout_seed__', async (route) => {
     await route.fulfill({
       status: 200,
@@ -233,8 +236,11 @@ export async function seedMenuLayoutBrowserFallback(page: Page): Promise<void> {
   await page.unroute('**/__tux_menu_layout_seed__');
 }
 
-export async function startMenuLayoutActiveOrders(page: Page): Promise<void> {
-  await seedMenuLayoutBrowserFallback(page);
+export async function startMenuLayoutActiveOrders(
+  page: Page,
+  imageKey: string | null = null,
+): Promise<void> {
+  await seedMenuLayoutBrowserFallback(page, imageKey);
   await page.goto('/');
   await page.getByLabel('Enter PIN to Start Day').fill('1234');
   await page.getByRole('button', { name: 'Start Day' }).click();

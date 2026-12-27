@@ -22,6 +22,7 @@ test('HEX RGB native picker and EyeDropper synchronize without corrupting normal
   });
 
   let dialog = await openSystemColorDialog(page, 'Demo Worker One');
+  await dialog.getByRole('button', { name: 'Advanced settings', exact: true }).click();
   const hex = dialog.getByLabel('HEX');
   await hex.clear();
   await hex.pressSequentially('#1E3');
@@ -74,7 +75,36 @@ test('HEX RGB native picker and EyeDropper synchronize without corrupting normal
     delete (window as Window & { EyeDropper?: unknown }).EyeDropper;
   });
   dialog = await openSystemColorDialog(page, 'Demo Worker One');
-  await expect(
-    dialog.getByRole('button', { name: 'Pick from screen', exact: true }),
-  ).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Pick from screen', exact: true })).toHaveCount(
+    0,
+  );
+});
+
+test('late screen pick cannot preview an abandoned worker color dialog', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-browser-fallback');
+  await enterActiveOrders(page);
+  const original = await renderedSystemAccent(page);
+  await page.evaluate(() => {
+    const target = window as Window & { EyeDropper?: unknown; finishColorPick?: () => void };
+    target.EyeDropper = class {
+      open() {
+        return new Promise<{ sRGBHex: string }>((resolve) => {
+          target.finishColorPick = () => resolve({ sRGBHex: '#DC2626' });
+        });
+      }
+    };
+  });
+  const dialog = await openSystemColorDialog(page, 'Demo Worker One');
+  await dialog.getByRole('button', { name: 'Pick from screen' }).click();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.evaluate(async () => {
+    (window as Window & { finishColorPick?: () => void }).finishColorPick?.();
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(await renderedSystemAccent(page)).toBe(original);
 });

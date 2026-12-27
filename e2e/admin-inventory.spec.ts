@@ -1,3 +1,4 @@
+import { captureAdminSequence } from './adminViewportSequence';
 import {
   capturePremiumScreenshot,
   premiumVisualViewports,
@@ -56,9 +57,13 @@ async function mockInventory(
     role?: 'OWNER' | 'ADMIN';
     emptyStock?: boolean;
     openingStockEligible?: boolean;
+    includeMovementHistory?: boolean;
+    manyItems?: boolean;
+    longIngredientName?: boolean;
   } = {},
 ) {
   const commands: InventoryCommand[] = [];
+  const movementReads: string[] = [];
   let onHandMicros = options.emptyStock ? 0 : 3_200_000;
   const reservedMicros = options.emptyStock ? 0 : 1_100_000;
   let deleted = false;
@@ -107,9 +112,34 @@ async function mockInventory(
       }
       const requestedInventoryItemId = url.searchParams.get('inventoryItemId');
       if (requestedInventoryItemId !== null) {
-        throw new Error(
-          'Movement history must not be fetched by the simplified Inventory inspector',
-        );
+        if (!options.includeMovementHistory)
+          throw new Error('Movement history must be fetched only when explicitly selected');
+        movementReads.push(requestedInventoryItemId);
+        expect(requestedInventoryItemId).toBe(itemId);
+        await route.fulfill({
+          json: {
+            inventoryItemId: itemId,
+            history: [
+              {
+                id: 'movement-1',
+                movementType: 'PURCHASE_RECEIPT',
+                quantityDeltaMicros: 3200000,
+                reservedDeltaMicros: 0,
+                reasonLabel: 'Receipt',
+                createdAt: '2026-12-26T10:00:00Z',
+              },
+              {
+                id: 'movement-2',
+                movementType: 'ORDER_RESERVED',
+                quantityDeltaMicros: 0,
+                reservedDeltaMicros: 1100000,
+                reasonLabel: null,
+                createdAt: '2026-12-26T11:00:00Z',
+              },
+            ],
+          },
+        });
+        return;
       }
       const workspace = {
         shopId,
@@ -120,7 +150,9 @@ async function mockInventory(
         items: [
           {
             id: itemId,
-            name: 'Beef',
+            name: options.longIngredientName
+              ? 'شرائح اللحم البقري الطازج بالتوابل الخاصة من المعادي'
+              : 'Beef',
             unitLabel: 'kg',
             trackingMode: 'RECIPE_TRACKED',
             active: options.itemActive ?? true,
@@ -164,6 +196,22 @@ async function mockInventory(
                   history: [],
                 },
               ]
+            : []),
+          ...(options.manyItems
+            ? Array.from({ length: 15 }, (_, n) => ({
+                id: `a1000000-0000-4000-8000-${String(n + 1).padStart(12, '0')}`,
+                name: `Stock ingredient ${String(n + 1).padStart(2, '0')}`,
+                unitLabel: 'kg',
+                trackingMode: 'RECIPE_TRACKED',
+                active: true,
+                onHandMicros: 2200000,
+                reservedMicros: 100000,
+                availableMicros: 2100000,
+                weightedUnitCostMinor: 12000,
+                history: [],
+                lowStockThresholdMicros: 1000000,
+                definitionVersion: 1,
+              }))
             : []),
           ...(options.includeAlphabeticalFirst
             ? [
@@ -358,7 +406,7 @@ async function mockInventory(
     });
   });
 
-  return { commands };
+  return { commands, movementReads };
 }
 
 test('I1 desktop inventory starts with a full-width directory and approved action order', async ({
@@ -452,7 +500,9 @@ test('I1 mobile item detail replaces the directory header with a visible single-
   await page.screenshot({ path: 'test-results/inventory-i1-item-detail-mobile-390.png' });
 });
 
-test('I1 360px inspector keeps all three balance cards on one readable row', async ({ page }) => {
+test('I1 360px inspector keeps available primary and secondary balances on one readable row', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await mockInventory(page);
   await page.goto('/inventory');
@@ -466,7 +516,8 @@ test('I1 360px inspector keeps all three balance cards on one readable row', asy
   const topEdges = await cards.evaluateAll((elements) =>
     elements.map((element) => element.getBoundingClientRect().top),
   );
-  expect(Math.max(...topEdges) - Math.min(...topEdges)).toBeLessThanOrEqual(2);
+  expect(topEdges[0]!).toBeLessThan(topEdges[1]!);
+  expect(Math.abs(topEdges[1]! - topEdges[2]!)).toBeLessThanOrEqual(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -495,6 +546,7 @@ test('I2 mobile create and edit forms are focused above the directory and restor
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await page.getByText('More actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Edit item' }).click();
 
   const editEditor = page.getByRole('region', { name: 'Edit inventory item' });
@@ -520,6 +572,7 @@ test('simple inventory edit removes packaging controls while retaining known uni
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await page.getByText('More actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Edit item' }).click();
   const editor = page.getByRole('region', { name: 'Edit inventory item' });
   await expect(editor.getByRole('heading', { name: 'Automatic units' })).toHaveCount(0);
@@ -539,6 +592,7 @@ test('I2 preserves exact six-decimal threshold micros after edit form initializa
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await page.getByText('More actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Edit item' }).click();
 
   await expect(
@@ -623,6 +677,7 @@ test('I2 edit retains item version without changing historical conversions or ex
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await page.getByText('More actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Edit item' }).click();
 
   const editor = page.getByRole('region', { name: 'Edit inventory item' });
@@ -661,7 +716,7 @@ test('inventory renders overview, purchase history, and stock action entry point
   await expect(page.getByRole('definition').filter({ hasText: /^2\.1 kg$/ })).toBeVisible();
   await expect(
     inspector.getByRole('tablist', { name: 'Inventory item information' }).getByRole('tab'),
-  ).toHaveCount(2);
+  ).toHaveCount(3);
   await expect(inspector.getByRole('tab', { name: 'Stock & movements' })).toHaveCount(0);
   await expect(inspector.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
     'aria-selected',
@@ -672,7 +727,7 @@ test('inventory renders overview, purchase history, and stock action entry point
   await expect(page.getByRole('button', { name: 'Adjust stock' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Record waste' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Stock count' })).toBeVisible();
-  await expect(page.getByText('More actions', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('More actions', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Transfer stock' })).toHaveCount(0);
 });
 
@@ -847,13 +902,15 @@ test('I3 mobile Adjust and Waste sheets show the current available stock before 
 
   await page.getByRole('button', { name: 'Adjust stock' }).click();
   const adjust = page.getByRole('dialog', { name: 'Adjust stock' });
-  await expect(adjust).toContainText('Beef · Available 2.1 kg');
+  await expect(adjust).toContainText('Beef');
+  await expect(adjust.getByLabel('Available stock preview')).toContainText('Current2.1 kg');
   await expect(adjust.getByRole('button', { name: 'Post adjustment' })).toBeDisabled();
   await adjust.getByRole('button', { name: 'Cancel' }).click();
 
   await page.getByRole('button', { name: 'Record waste' }).click();
   const waste = page.getByRole('dialog', { name: /Record waste/i });
-  await expect(waste).toContainText('Beef · Available 2.1 kg');
+  await expect(waste).toContainText('Beef');
+  await expect(waste.getByLabel('Available stock preview')).toContainText('Current2.1 kg');
   await expect(waste.getByRole('button', { name: 'Post waste' })).toBeDisabled();
 });
 
@@ -981,13 +1038,14 @@ test('I3 390px adjustment and waste dialogs keep labeled inputs and action foote
 
   for (const [openLabel, title, selectLabel, submitLabel, filename] of [
     ['Adjust stock', 'Adjust stock', 'Adjustment reason', 'Post adjustment', 'adjust'],
-    ['Record waste', 'Record waste for Beef', 'Waste reason', 'Post waste', 'waste'],
+    ['Record waste', 'Record waste', 'Waste reason', 'Post waste', 'waste'],
   ] as const) {
     await page.getByRole('button', { name: openLabel }).click();
     const dialog = page.getByRole('dialog', { name: title });
     await expect(dialog).toBeVisible();
-    const reasonText = dialog.getByText(selectLabel, { exact: true });
     const reasonInput = dialog.getByLabel(selectLabel);
+    const reasonText = reasonInput.locator('..').locator('span').first();
+    await expect(reasonText).toContainText(selectLabel);
     const labelBox = await reasonText.boundingBox();
     const inputBox = await reasonInput.boundingBox();
     expect(labelBox).not.toBeNull();
@@ -1088,6 +1146,7 @@ test('I2 existing inactive definition preserves history without archive or resto
   await expect(page.getByRole('complementary', { name: 'Inventory item detail' })).toContainText(
     'Unavailable',
   );
+  await page.getByText('More actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Edit item' }).click();
   await expect(
     page
@@ -1206,7 +1265,7 @@ for (const width of [360, 1100] as const) {
     await expect(inspector.getByRole('link', { name: /back to inventory items/i })).toBeVisible();
     await expect(
       inspector.getByRole('tablist', { name: 'Inventory item information' }).getByRole('tab'),
-    ).toHaveCount(2);
+    ).toHaveCount(3);
     await expect(inspector.getByRole('tab', { name: 'Stock & movements' })).toHaveCount(0);
     await expect(inspector.getByRole('tab', { name: 'Purchase history' })).toBeVisible();
     await expect(inspector.getByText('Low-stock threshold', { exact: true })).toBeVisible();
@@ -1374,6 +1433,7 @@ test('stock limit is editable in the original item and visible in the add form',
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await page.getByText('More actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Edit item' }).click();
   const edit = page.getByRole('region', { name: 'Edit inventory item' });
   await expect(edit.getByLabel(/Low-stock limit \(kg\)/)).toBeVisible();
@@ -1403,6 +1463,7 @@ test('unit selector applies grams to KG low-stock thresholds without rewriting t
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await page.getByText('More actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Edit item' }).click();
   const editor = page.getByRole('region', { name: 'Edit inventory item' });
   await expect(page.getByRole('region', { name: 'Inventory items' })).toBeVisible();
@@ -1474,11 +1535,21 @@ test('owner cannot adjust or waste more than available stock, including converte
     path: testInfo.outputPath('adjust-no-negative-mobile.png'),
     animations: 'disabled',
   });
+  await adjust.getByLabel('Quantity unit').selectOption('kg');
+  await adjust.getByLabel('Quantity change').fill('9007199254.740991');
+  await expect(adjust.getByRole('alert')).toContainText(
+    'Resulting stock exceeds the supported exact quantity range',
+  );
+  await expect(adjust.getByRole('button', { name: 'Post adjustment' })).toBeDisabled();
+  await adjust.getByLabel('Quantity unit').selectOption('g');
   await adjust.getByLabel('Quantity change').fill('-2100');
+  await expect(adjust.locator('[aria-label="Available stock preview"]')).toContainText(
+    'Result0 kg',
+  );
   await expect(adjust.getByRole('button', { name: 'Post adjustment' })).toBeEnabled();
   await adjust.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'Record waste' }).click();
-  const waste = page.getByRole('dialog', { name: 'Record waste for Beef' });
+  const waste = page.getByRole('dialog', { name: 'Record waste' });
   await expect(waste.getByText('Allow stock to go below zero')).toHaveCount(0);
   await waste.getByLabel('Quantity unit').selectOption('g');
   await waste.getByLabel('Waste quantity').fill('2101');
@@ -1492,6 +1563,7 @@ test('owner cannot adjust or waste more than available stock, including converte
   });
   expect(fixture.commands).toHaveLength(0);
   await waste.getByLabel('Waste quantity').fill('2100');
+  await expect(waste.locator('[aria-label="Available stock preview"]')).toContainText('Result0 kg');
   await expect(waste.getByRole('button', { name: 'Post waste' })).toBeEnabled();
   await waste.getByRole('button', { name: 'Post waste' }).click();
   await expect.poll(() => fixture.commands.length).toBe(1);
@@ -1585,12 +1657,14 @@ test('owner can cancel a deletion then confirm removal of an empty inventory ite
     .getByRole('button', { name: /Beef/ })
     .click();
   const panel = page.getByRole('complementary', { name: 'Inventory item detail' });
+  await panel.getByText('More actions', { exact: true }).click();
   await panel.getByRole('button', { name: 'Delete item' }).click();
   await page
     .getByRole('dialog', { name: 'Delete Beef?' })
     .getByRole('button', { name: 'Cancel' })
     .click();
   expect(commands).toHaveLength(0);
+  await panel.getByText('More actions', { exact: true }).click();
   await panel.getByRole('button', { name: 'Delete item' }).click();
   await page
     .getByRole('dialog', { name: 'Delete Beef?' })
@@ -1614,6 +1688,7 @@ test('Inventory delete is owner-only and refuses stock-bearing items', async ({ 
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await page.getByText('More actions', { exact: true }).click();
   await page.getByRole('button', { name: 'Delete item' }).click();
   await page
     .getByRole('dialog', { name: 'Delete Beef?' })
@@ -1632,6 +1707,7 @@ test('admin with purchasing permission cannot access Inventory delete', async ({
     .getByRole('region', { name: 'Inventory items' })
     .getByRole('button', { name: /Beef/ })
     .click();
+  await page.getByText('More actions', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Edit item' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Delete item' })).toHaveCount(0);
 });
@@ -1802,3 +1878,149 @@ test('opening stock rejects negative or fractional micros and sub-minor costs, o
     payload: { openingQuantityMicros: 0, openingUnitCostMinor: null },
   });
 });
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockInventory(page);
+  await page.goto('/inventory');
+  const row = page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ });
+  await expect(row).toBeVisible();
+  await captureAdminSequence(page, info, 'inventory');
+  await row.click();
+  await expect(page.getByRole('button', { name: 'Adjust stock' })).toBeVisible();
+  await captureAdminSequence(page, info, 'inventory-detail');
+  await page.getByRole('button', { name: 'Adjust stock' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Adjust stock' });
+  await dialog.getByLabel('Quantity change').fill('-0.5');
+  await dialog.getByLabel('Adjustment reason').fill('Count correction');
+  await captureAdminSequence(page, info, 'inventory-adjust');
+});
+
+test('refinement inventory overview leads with available stock and relegates management actions', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const f = await mockInventory(page, { includeMovementHistory: true });
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  const detail = page.getByRole('complementary', { name: 'Inventory item detail' });
+  await expect(detail.getByRole('heading', { name: 'Beef' })).toBeVisible();
+  await captureAdminSequence(page, info, 'inventory-detail-order');
+  const available = detail.getByRole('definition').filter({ hasText: /^2\.1 kg$/ });
+  const onHand = detail.getByRole('definition').filter({ hasText: /^3\.2 kg$/ });
+  const threshold = detail.getByText('Low-stock threshold', { exact: true });
+  const adjust = detail.getByRole('button', { name: 'Adjust stock', exact: true });
+  const waste = detail.getByRole('button', { name: 'Record waste', exact: true });
+  expect((await available.boundingBox())!.y).toBeLessThan((await onHand.boundingBox())!.y);
+  expect((await threshold.boundingBox())!.y).toBeLessThan((await adjust.boundingBox())!.y);
+  expect((await adjust.boundingBox())!.width).toBeGreaterThan(280);
+  expect((await waste.boundingBox())!.width).toBeGreaterThan(280);
+  await expect(detail.getByText('In stock', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Delete item', exact: true })).toBeHidden();
+  await detail.getByText('More actions', { exact: true }).click();
+  await expect(detail.getByRole('button', { name: 'Edit item', exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Delete item', exact: true })).toBeVisible();
+  expect(f.commands).toHaveLength(0);
+});
+test('refinement movement history reads only after deliberate item history selection', async ({
+  page,
+}, info) => {
+  const f = await mockInventory(page, { includeMovementHistory: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  expect(f.movementReads).toHaveLength(0);
+  await page.getByRole('tab', { name: 'Stock movements', exact: true }).click({ timeout: 1500 });
+  await expect(page.getByText('Receipt', { exact: true })).toBeVisible();
+  await expect(page.getByText('+3.2 kg', { exact: true })).toBeVisible();
+  expect(f.movementReads).toEqual([itemId]);
+  await captureAdminSequence(page, info, 'inventory-movements');
+  expect(f.commands).toHaveLength(0);
+});
+test('refinement inventory filters are compact and search and sort share normal-phone row', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockInventory(page);
+  await page.goto('/inventory');
+  await expect(page.getByRole('button', { name: /All items/ })).toBeVisible();
+  await captureAdminSequence(page, info, 'inventory-compact');
+  const all = page.getByRole('button', { name: /All items/ });
+  expect((await all.boundingBox())!.height).toBeLessThanOrEqual(48);
+  const search = page.getByRole('searchbox', { name: 'Search inventory items' }),
+    sort = page.getByRole('combobox', { name: 'Sort inventory' });
+  expect(Math.abs((await search.boundingBox())!.y - (await sort.boundingBox())!.y)).toBeLessThan(3);
+  await page.getByRole('button', { name: /Out of stock/ }).click();
+  await expect(page.getByText('No matching items')).toBeVisible();
+  await all.click();
+  await expect(page.getByRole('button', { name: /Beef/ })).toBeVisible();
+});
+test('refinement stock quantity validation is linked to its exact input', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockInventory(page);
+  await page.goto('/inventory');
+  await page.getByRole('button', { name: /Beef/ }).click();
+  await page.getByRole('button', { name: 'Adjust stock' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Adjust stock' });
+  const input = dialog.getByLabel('Quantity change');
+  await input.fill('-3');
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await expect(input).toHaveAccessibleDescription(/Not enough available stock/);
+  await expect(dialog.getByRole('button', { name: 'Post adjustment' })).toBeDisabled();
+});
+
+if (process.env['TUX_REFINEMENT_MATRIX'] === '1') {
+  const profiles = [
+    ...[320, 360, 375, 390, 430, 768, 1024, 1280, 1440].map((width) => ({
+      width,
+      height: width <= 430 ? 844 : 900,
+      theme: 'light' as const,
+      large: false,
+    })),
+    { width: 390, height: 844, theme: 'dark' as const, large: false },
+    { width: 1440, height: 900, theme: 'dark' as const, large: false },
+    { width: 390, height: 844, theme: 'light' as const, large: true },
+    { width: 844, height: 390, theme: 'light' as const, large: false },
+  ];
+  for (const profile of profiles)
+    test(`refinement viewport matrix inventory ${profile.width}x${profile.height} ${profile.theme} ${profile.large ? 'large' : 'normal'}`, async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width: profile.width, height: profile.height });
+      await page.emulateMedia({ colorScheme: profile.theme });
+      await mockInventory(page, { manyItems: true, longIngredientName: profile.large });
+      await page.goto('/inventory');
+      const rows = page.locator('.admin-inventory-row');
+      await expect(rows).toHaveCount(16);
+      if (profile.large) await page.addStyleTag({ content: 'html {font-size:200% !important}' });
+      await captureAdminSequence(page, info, 'inventory-list');
+      const last = rows.last();
+      await last.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      const nav = page.locator('[data-admin-mobile-nav]');
+      if (await nav.isVisible()) {
+        const b = (await last.boundingBox())!,
+          n = (await nav.boundingBox())!;
+        expect(b.y + b.height).toBeLessThanOrEqual(n.y + 1);
+      }
+      await page
+        .getByRole('region', { name: 'Inventory items' })
+        .getByRole('button', { name: profile.large ? /شرائح اللحم/ : /Beef/ })
+        .click();
+      await expect(page.getByRole('button', { name: 'Adjust stock' })).toBeVisible();
+      await captureAdminSequence(page, info, 'inventory-detail');
+      await page.getByRole('button', { name: 'Adjust stock' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Adjust stock' });
+      await dialog.getByLabel('Quantity change').fill('-0.5');
+      await dialog.getByLabel('Adjustment reason').fill('Count correction');
+      await captureAdminSequence(page, info, 'inventory-adjust');
+    });
+}

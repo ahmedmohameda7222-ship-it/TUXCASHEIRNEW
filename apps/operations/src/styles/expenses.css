@@ -480,3 +480,101 @@
     display: none;
   }
 }
+
+/* A compact single task form and ledger, with amount values allowed a whole row. */
+.expenses-workspace .expenses-heading {
+  margin-block-end: 10px;
+  gap: 8px;
+}
+.expenses-workspace .expenses-total {
+  min-width: 0;
+  max-width: 100%;
+  width: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  background: var(--tux-surface-panel);
+}
+.expenses-workspace .expenses-total span {
+  margin: 0;
+  text-transform: none;
+}
+.expenses-workspace .expenses-total strong {
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+.expenses-workspace .expense-add-card {
+  padding: 12px;
+}
+.expenses-workspace .expense-fields {
+  gap: 8px 12px;
+}
+.expenses-workspace .expense-paid-from {
+  min-width: 0;
+}
+.expenses-workspace .expense-paid-helper {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.expenses-workspace .expense-note-disclosure {
+  border: 0;
+  background: transparent;
+  padding-inline: 8px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.expenses-workspace .expense-add-card > .expense-submit {
+  margin-block-start: 8px;
+}
+.expenses-workspace .expense-ledger {
+  margin-block-start: 12px;
+  padding: 0;
+}
+.expenses-workspace .expense-ledger-heading {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 12px;
+}
+.expenses-workspace .expense-empty {
+  min-height: 0;
+  padding: 12px;
+  text-align: start;
+}
+.expenses-workspace .expense-row {
+  min-width: 0;
+}
+.expenses-workspace .expense-row-amount {
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 40rem) {
+  .expenses-workspace .expenses-total {
+    width: 100%;
+  }
+  .expenses-workspace .expense-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .expenses-workspace .expense-description-field,
+  .expenses-workspace .expense-note-field {
+    grid-column: 1;
+  }
+  .expenses-workspace .expense-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 12px;
+  }
+  .expenses-workspace .expense-row time,
+  .expenses-workspace .expense-row-main,
+  .expenses-workspace .expense-row-amount,
+  .expenses-workspace .expense-row-actions {
+    grid-column: 1;
+    text-align: start;
+  }
+  .expenses-workspace .expense-row-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+}

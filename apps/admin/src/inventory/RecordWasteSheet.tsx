@@ -1,5 +1,5 @@
 import type { AdminInventoryItem } from '@tux/admin-contracts';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { convertInventoryMicros, inventoryUnitOptions } from '@tux/domain';
 
 import { AdminDialog } from '../components/overlay/AdminDialog';
@@ -31,12 +31,23 @@ export function RecordWasteSheet({
   const validReason = reason.trim().length > 0 && reason.trim().length <= 160;
   const exceedsAvailable = micros !== null && micros > item.availableMicros;
 
+  const quantityError =
+    quantity.trim() === ''
+      ? null
+      : enteredMicros === null
+        ? 'Enter a positive waste quantity with up to six decimal places.'
+        : micros === null
+          ? 'The quantity cannot be represented exactly in the stock unit.'
+          : exceedsAvailable
+            ? `Not enough available stock. Maximum removal: ${formatInventoryQuantity(item.availableMicros, item.unitLabel)}.`
+            : null;
+  const quantityErrorId = useId();
   return (
     <AdminDialog
       open
       variant="sheet"
-      title={`Record waste for ${item.name}`}
-      description={`${item.name} · Available ${formatInventoryQuantity(item.availableMicros, item.unitLabel)}`}
+      title="Record waste"
+      description={item.name}
       onOpenChange={(open) => {
         if (!open && !pending) onCancel();
       }}
@@ -72,12 +83,19 @@ export function RecordWasteSheet({
         <span>Waste quantity ({unit?.label ?? item.unitLabel})</span>
         <input
           aria-label="Waste quantity"
+          aria-invalid={quantityError ? true : undefined}
+          aria-describedby={quantityError ? quantityErrorId : undefined}
           inputMode="decimal"
           placeholder={`0.25 ${unit?.label ?? item.unitLabel}`}
           value={quantity}
           disabled={pending}
           onChange={(event) => setQuantity(event.target.value)}
         />
+        {quantityError ? (
+          <span id={quantityErrorId} className="inventory-inline-quantity-error" role="alert">
+            {quantityError}
+          </span>
+        ) : null}
       </label>
       {units.length > 1 ? (
         <label className="admin-select-field">
@@ -96,20 +114,33 @@ export function RecordWasteSheet({
           </select>
         </label>
       ) : null}
-      {unit && unit.label !== item.unitLabel && enteredMicros !== null ? (
+      {unit && unit.label !== item.unitLabel && micros !== null ? (
         <p className="admin-inventory-note" role="status">
-          {micros === null
-            ? 'The quantity cannot be represented exactly in the stock unit.'
-            : `Stock removed: ${formatInventoryQuantity(micros, item.unitLabel)}`}
+          {`Stock removed: ${formatInventoryQuantity(micros, item.unitLabel)}`}
         </p>
       ) : null}
-      {exceedsAvailable ? (
-        <p className="admin-inventory-note" role="alert">
-          Not enough available stock. Reduce the quantity.
-        </p>
-      ) : null}
+      <dl className="admin-stock-preview" aria-label="Available stock preview">
+        <div>
+          <dt>Current</dt>
+          <dd>{formatInventoryQuantity(item.availableMicros, item.unitLabel)}</dd>
+        </div>
+        <div>
+          <dt>Requested</dt>
+          <dd>{micros === null ? '—' : formatInventoryQuantity(-micros, item.unitLabel)}</dd>
+        </div>
+        <div>
+          <dt>Result</dt>
+          <dd>
+            {micros === null || exceedsAvailable
+              ? '—'
+              : formatInventoryQuantity(item.availableMicros - micros, item.unitLabel)}
+          </dd>
+        </div>
+      </dl>
       <label className="admin-field">
-        <span>Waste reason</span>
+        <span>
+          Waste reason <small>(required)</small>
+        </span>
         <input
           aria-label="Waste reason"
           type="text"

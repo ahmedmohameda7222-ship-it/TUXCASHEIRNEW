@@ -52,6 +52,36 @@ export function OrderDetailPage({ order }: { order: AdminOrderDetail }) {
     };
   }, []);
 
+  const itemPricesTotal = order.items.reduce(
+    (sum, item) =>
+      sum +
+      item.quantity *
+        (item.unitPriceMinor +
+          item.modifiers.reduce(
+            (extra, modifier) => extra + modifier.quantity * modifier.unitPriceMinor,
+            0,
+          )),
+    0,
+  );
+  const knownSubtotal = order.itemsSubtotalMinor;
+  const knownComponents =
+    knownSubtotal !== undefined &&
+    order.discountMinor !== undefined &&
+    order.serviceChargeMinor !== undefined &&
+    order.taxMinor !== undefined &&
+    order.fulfillment !== null;
+  const computedTotal = knownComponents
+    ? knownSubtotal -
+      order.discountMinor! +
+      order.serviceChargeMinor! +
+      order.taxMinor! +
+      order.fulfillment!.finalDeliveryFeeMinor
+    : null;
+  const pricesDiffer = knownSubtotal !== undefined && itemPricesTotal !== knownSubtotal;
+  const totalDiffers = computedTotal !== null && computedTotal !== order.totalMinor;
+  const incompleteBreakdown =
+    !knownComponents &&
+    itemPricesTotal + (order.fulfillment?.finalDeliveryFeeMinor ?? 0) !== order.totalMinor;
   const recordedPaymentMinor = order.payments.reduce(
     (sum, payment) => sum + payment.allocatedMinor,
     0,
@@ -318,6 +348,16 @@ export function OrderDetailPage({ order }: { order: AdminOrderDetail }) {
               <dd>{money(order.totalMinor)}</dd>
             </div>
           </dl>
+          {pricesDiffer || totalDiffers ? (
+            <p className="admin-inline-error" role="status">
+              Recorded price components do not reconcile. The stored order total is shown unchanged.
+            </p>
+          ) : incompleteBreakdown ? (
+            <p className="admin-order-detail__notice">
+              The price breakdown is incomplete. Item prices and delivery fee alone do not explain
+              the recorded total.
+            </p>
+          ) : null}
         </section>
         <section
           id="order-detail-payments"

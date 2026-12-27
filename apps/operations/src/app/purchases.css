@@ -198,3 +198,35 @@
     flex-wrap: wrap;
   }
 }
+
+.purchase-back {
+  display: none;
+}
+@media (max-width: 54rem) {
+  .purchase-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 8px;
+  }
+  .purchase-back {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+  }
+  .purchase-heading h1 {
+    font-size: 1.5rem;
+    line-height: 1.25;
+  }
+  .purchases-workspace {
+    padding: 12px;
+    --purchase-card-padding: 12px;
+    gap: 12px;
+  }
+  .purchase-card h2 {
+    font-size: 1.125rem;
+  }
+  .purchase-line {
+    gap: 8px;
+  }
+}

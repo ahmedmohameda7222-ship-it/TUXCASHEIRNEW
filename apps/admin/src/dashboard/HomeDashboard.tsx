@@ -46,7 +46,15 @@ function Fact({
   const content = (
     <>
       <span>{label}</span>
-      <strong>{value}</strong>
+      <strong
+        data-wide-money={
+          typeof value === 'string' && value.startsWith('EGP ') && value.length > 18
+            ? 'true'
+            : undefined
+        }
+      >
+        {value}
+      </strong>
       {href ? <ChevronRight size={16} aria-hidden="true" /> : null}
     </>
   );
@@ -88,6 +96,7 @@ export function HomeDashboard() {
   const canStaff = principal.permissions.includes('staff.view');
   const canRestaurant = Boolean(shopId && principal.permissions.includes('settings.manage'));
   const canReviewConflicts = Boolean(shopId && principal.role === 'OWNER' && canReport);
+  const [allPayments, setAllPayments] = useState(false);
   const [panel, setPanel] = useState<'restaurant' | 'conflicts' | 'closed'>('closed');
   const [restaurantDirty, setRestaurantDirty] = useState(false);
   const [conflictDirty, setConflictDirty] = useState(false);
@@ -201,6 +210,19 @@ export function HomeDashboard() {
   return (
     <PageScaffold
       title="Home"
+      description={[
+        principal.shopSummaries?.find((shop) => shop.id === shopId)?.name,
+        principal.displayName,
+        principal.role === 'OWNER'
+          ? 'Owner'
+          : principal.role === 'ADMIN'
+            ? 'Administrator'
+            : principal.role === 'MANAGER'
+              ? 'Manager'
+              : 'Staff',
+      ]
+        .filter(Boolean)
+        .join(' · ')}
       className="tux-home-page"
       primaryAction={
         data ? (
@@ -341,38 +363,6 @@ export function HomeDashboard() {
                       />
                     ) : null}
                   </div>
-                  {canFinance ? (
-                    <div className="tux-home-payments">
-                      <h3>Payments</h3>
-                      {data.paymentMethods === null ? (
-                        <p className="tux-home-status">Payment breakdown unavailable.</p>
-                      ) : data.paymentMethods.length === 0 ? (
-                        <p className="tux-home-status">No payments for this day.</p>
-                      ) : (
-                        <div className="tux-home-payment-list">
-                          {data.paymentMethods.map((method) => (
-                            <div key={method.id}>
-                              {financeLink ? (
-                                <Link
-                                  href={`${financeLink}&paymentMethodId=${encodeURIComponent(method.id)}`}
-                                  className="tux-home-payment-row"
-                                >
-                                  <span>{method.label}</span>
-                                  <strong>{formatEgp(method.netMinor)}</strong>
-                                  <ChevronRight size={16} aria-hidden="true" />
-                                </Link>
-                              ) : (
-                                <div className="tux-home-payment-row">
-                                  <span>{method.label}</span>
-                                  <strong>{formatEgp(method.netMinor)}</strong>
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ) : null}
                 </section>
                 <section className="tux-home-card tux-home-attention" aria-label="Needs attention">
                   <div className="tux-home-heading">
@@ -382,7 +372,10 @@ export function HomeDashboard() {
                     </h2>
                     {actionable.length + Number(previousOpen) + Number(conflictCount > 0) > 0 ? (
                       <span className="tux-home-attention-count">
-                        {actionable.length + Number(previousOpen) + Number(conflictCount > 0)}
+                        {actionable.length + Number(previousOpen) + Number(conflictCount > 0)}{' '}
+                        {actionable.length + Number(previousOpen) + Number(conflictCount > 0) === 1
+                          ? 'category'
+                          : 'categories'}
                       </span>
                     ) : null}
                   </div>
@@ -435,6 +428,64 @@ export function HomeDashboard() {
                     <p className="tux-home-status">Alert information may be out of date.</p>
                   ) : null}
                 </section>
+                {canFinance ? (
+                  <section className="tux-home-card tux-home-payments" aria-label="Payments">
+                    <h2>Payments</h2>
+                    {data.paymentMethods === null ? (
+                      <p className="tux-home-status">Payment breakdown unavailable.</p>
+                    ) : data.paymentMethods.length === 0 ? (
+                      <p className="tux-home-status">No payments for this day.</p>
+                    ) : (
+                      <div className="tux-home-payment-list">
+                        {(allPayments ? data.paymentMethods : data.paymentMethods.slice(0, 2)).map(
+                          (method) => (
+                            <div key={method.id}>
+                              {financeLink ? (
+                                <Link
+                                  href={`${financeLink}&paymentMethodId=${encodeURIComponent(method.id)}`}
+                                  className="tux-home-payment-row"
+                                >
+                                  <span>{method.label}</span>
+                                  <strong
+                                    data-wide-money={
+                                      formatEgp(method.netMinor).length > 18 ? 'true' : undefined
+                                    }
+                                  >
+                                    {formatEgp(method.netMinor)}
+                                  </strong>
+                                  <ChevronRight size={16} aria-hidden="true" />
+                                </Link>
+                              ) : (
+                                <div className="tux-home-payment-row">
+                                  <span>{method.label}</span>
+                                  <strong
+                                    data-wide-money={
+                                      formatEgp(method.netMinor).length > 18 ? 'true' : undefined
+                                    }
+                                  >
+                                    {formatEgp(method.netMinor)}
+                                  </strong>
+                                </div>
+                              )}
+                            </div>
+                          ),
+                        )}
+                        {data.paymentMethods.length > 2 ? (
+                          <button
+                            type="button"
+                            className="admin-secondary-button tux-home-more-payments"
+                            onClick={() => setAllPayments(!allPayments)}
+                            aria-expanded={allPayments}
+                          >
+                            {allPayments
+                              ? 'Show fewer methods'
+                              : `Show ${data.paymentMethods.length - 2} more methods`}
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </section>
+                ) : null}
               </>
             )}
             {(canRestaurant || canStaff) && shopId ? (

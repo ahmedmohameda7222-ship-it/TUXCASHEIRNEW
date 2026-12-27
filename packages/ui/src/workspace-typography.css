@@ -1,0 +1,11 @@
+/* TUX Admin and Operations use the same semantic typography. The customer
+   Menu does not import these workspace-only tokens. */
+:root {
+  --tux-workspace-page-title: clamp(1.5rem, 2.6vw, 1.75rem);
+  --tux-workspace-detail-title: 1.1875rem;
+  --tux-workspace-section-title: 1.0625rem;
+  --tux-workspace-body: 1rem;
+  --tux-workspace-secondary: 0.875rem;
+  --tux-workspace-input: 1rem;
+  --tux-workspace-title-line: 1.25;
+}

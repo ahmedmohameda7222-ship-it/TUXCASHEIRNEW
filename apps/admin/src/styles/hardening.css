@@ -211,18 +211,6 @@
   }
 }
 
-@media (max-width: 47.99rem) {
-  .admin-dialog--sheet {
-    width: calc(100% - (2 * var(--tux-space-3)));
-    max-width: calc(100% - (2 * var(--tux-space-3)));
-    max-height: calc(
-      var(--admin-dialog-viewport-height, 100dvh) - var(--tux-space-6) - env(safe-area-inset-top) -
-        env(safe-area-inset-bottom)
-    );
-    border-radius: var(--tux-radius-lg);
-  }
-}
-
 @media (min-width: 48rem) {
   .admin-master-detail {
     grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
@@ -276,12 +264,78 @@
 .admin-dialog__body {
   overscroll-behavior: contain;
 }
-@media (max-width: 47.99rem) {
-  .admin-dialog--sheet.admin-dialog--wide {
-    width: calc(100% - (2 * var(--tux-space-3)));
-    max-height: calc(
-      var(--admin-dialog-viewport-height, 100dvh) - var(--tux-space-6) - env(safe-area-inset-top) -
-        env(safe-area-inset-bottom)
-    );
+/* The native modal is now a compact bottom sheet on phones. A wide form uses
+   the visible viewport, independently scrolling its fields above the action row. */
+.admin-dialog__heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.admin-dialog__heading-row h2 {
+  font-size: var(--tux-workspace-detail-title);
+  line-height: var(--tux-workspace-title-line);
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-dialog__dismiss {
+  width: 44px;
+  min-height: 44px;
+  flex: 0 0 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--tux-radius-md);
+  background: transparent;
+  color: var(--tux-text-secondary);
+}
+.admin-dialog__dismiss:hover {
+  background: var(--tux-surface-selected);
+  color: var(--tux-text-primary);
+}
+@media (max-width: 767px) {
+  .admin-dialog {
+    margin: auto auto 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(var(--admin-dialog-viewport-height, 100dvh) - env(safe-area-inset-top) - 8px);
+    border-radius: 16px 16px 0 0;
+  }
+  .admin-dialog--fullscreen {
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    height: var(--admin-dialog-viewport-height, 100dvh);
+    max-height: var(--admin-dialog-viewport-height, 100dvh);
+    border-radius: 0;
+  }
+  .admin-dialog--fullscreen .admin-dialog__surface {
+    height: 100%;
+  }
+  .admin-dialog__header,
+  .admin-dialog__body,
+  .admin-dialog__footer {
+    padding-inline: 16px;
+  }
+  .admin-dialog__header {
+    padding-top: 12px;
+    padding-bottom: 8px;
+  }
+  .admin-dialog--fullscreen .admin-dialog__header {
+    padding-top: max(12px, env(safe-area-inset-top));
+  }
+  .admin-dialog__footer {
+    padding-block: 12px max(12px, env(safe-area-inset-bottom));
+  }
+  .admin-dialog__surface:not(:has(.admin-dialog__footer)) .admin-dialog__body {
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .admin-dialog__body {
+    scroll-padding-block: 12px;
+  }
+  .admin-dialog__body :is(input, textarea, select) {
+    font-size: max(16px, var(--tux-workspace-input));
   }
 }

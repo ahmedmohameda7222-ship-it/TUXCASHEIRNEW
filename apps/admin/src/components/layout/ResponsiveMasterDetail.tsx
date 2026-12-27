@@ -53,6 +53,9 @@ export function ResponsiveMasterDetail({
   const [collapsed, setCollapsed] = useState(false);
   const [, navigate] = useLocation();
   const previousActiveTab = useRef(activeTabId);
+  const previousDetailActive = useRef(detailActive);
+  const savedListScroll = useRef(0);
+  const restoreCompactScroll = useRef(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const inlineHost = useRef<HTMLDivElement>(null);
   const dockHost = useContext(AdminDockContext);
@@ -111,6 +114,30 @@ export function ResponsiveMasterDetail({
   const split = anchoredPanel && detailActive && wideViewport && bounds !== null && !!dockHost;
   const rail = split && collapsed;
   const panelMode = rail ? 'rail' : split ? 'split' : 'compact';
+  // The list remains mounted (retaining its filters and search), but compact
+  // layouts replace it visually with the record. Save its actual document
+  // position before a record click, and return there rather than the top.
+  useEffect(() => {
+    if (detailActive) return;
+    function remember() {
+      savedListScroll.current = window.scrollY;
+    }
+    window.addEventListener('scroll', remember, { passive: true });
+    return () => window.removeEventListener('scroll', remember);
+  }, [detailActive]);
+  useLayoutEffect(() => {
+    if (previousDetailActive.current === detailActive) return;
+    previousDetailActive.current = detailActive;
+    if (detailActive && panelMode === 'compact') {
+      restoreCompactScroll.current = true;
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    } else if (!detailActive && restoreCompactScroll.current) {
+      restoreCompactScroll.current = false;
+      const target = savedListScroll.current;
+      window.scrollTo({ top: target, behavior: 'instant' });
+    }
+  }, [detailActive, panelMode]);
+
   const panelWidth = bounds
     ? expanded
       ? bounds.max
@@ -475,7 +502,13 @@ export function ResponsiveMasterDetail({
       data-anchored-panel={anchoredPanel ? 'true' : undefined}
       data-panel-expanded={anchoredPanel && detailActive && expanded ? 'true' : undefined}
     >
-      <section className="admin-master-detail__list" aria-label={listLabel}>
+      <section
+        className="admin-master-detail__list"
+        aria-label={listLabel}
+        onClickCapture={() => {
+          if (!detailActive) savedListScroll.current = window.scrollY;
+        }}
+      >
         {list}
       </section>
       <div ref={inlineHost} className="admin-record-panel__inline" />

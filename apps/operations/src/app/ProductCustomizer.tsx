@@ -1,5 +1,7 @@
 import {
   parseEntityId,
+  addMoney,
+  multiplyMoney,
   type DraftLineCustomization,
   type DraftLineId,
   type DraftModifierSelection,
@@ -126,6 +128,19 @@ export function ProductCustomizer({
     });
   }
 
+  const previewTotal = (() => {
+    try {
+      const additions = modifierOptions.map(({ modifier }) =>
+        multiplyMoney(modifier.priceMinor, modifierQuantity(modifier.id)),
+      );
+      return multiplyMoney(
+        addMoney(line?.unitPriceMinor ?? product.priceMinor, ...additions),
+        line?.quantity ?? 1,
+      );
+    } catch {
+      return null;
+    }
+  })();
   function submit(): void {
     if (product === null) return;
     if (product.isCombo && beverages.some((beverage) => beverage === null)) {
@@ -219,7 +234,7 @@ export function ProductCustomizer({
                     <div className="modifier-row" key={modifier.id}>
                       <div>
                         <strong>{modifier.name}</strong>
-                        <span>{formatMoneyMinor(modifier.priceMinor)}</span>
+                        <span>+{formatMoneyMinor(modifier.priceMinor)} each</span>
                       </div>
                       <div className="quantity-control" aria-label={`${modifier.name} quantity`}>
                         <button
@@ -268,7 +283,15 @@ export function ProductCustomizer({
           )}
         </div>
 
-        <div className="drawer-footer">
+        <div className="drawer-footer customizer-footer">
+          <div className="customizer-price-preview" aria-live="polite">
+            <span>
+              {line && line.quantity > 1
+                ? `Updated line · ${line.quantity} items`
+                : 'Updated item price'}
+            </span>
+            <strong>{previewTotal === null ? '—' : formatMoneyMinor(previewTotal)}</strong>
+          </div>
           <button type="button" className="secondary-action" disabled={busy} onClick={onCancel}>
             Cancel
           </button>

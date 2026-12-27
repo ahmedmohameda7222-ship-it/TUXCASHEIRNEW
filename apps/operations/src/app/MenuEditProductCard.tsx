@@ -43,7 +43,7 @@ export function MenuEditProductCard({
         <ProductCardPresentation product={product} showDescription />
       </div>
       <div className="menu-edit-product-hint" aria-hidden="true">
-        Drag to reorder · Position {position}
+        <span className="menu-drag-handle">⠿</span> Drag to reorder · Position {position}
       </div>
     </article>
   );

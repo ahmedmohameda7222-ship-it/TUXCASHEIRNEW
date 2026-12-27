@@ -51,11 +51,14 @@ describe('Admin Round 2 shared visual contract', () => {
       /@media \(prefers-reduced-motion: no-preference\)[\s\S]*?\.admin-detail-panel__content[^}]*animation:[^;]*180ms/,
     );
   });
-  it('uses vertical phone lists and one inset shared dialog surface', () => {
+  it('uses a shared bottom-anchored phone sheet and full-screen form', () => {
     const hardening = source('apps/admin/src/styles/hardening.css');
 
     expect(hardening).toMatch(
-      /\.admin-dialog--sheet\s*\{[^}]*width:\s*calc\(100% - [^)]+\)[^}]*border-radius:\s*var\(--tux-radius-lg\)/s,
+      /\.admin-dialog\s*\{[^}]*margin:\s*auto auto 0;[^}]*width:\s*100%;[^}]*border-radius:\s*16px 16px 0 0/s,
+    );
+    expect(hardening).toMatch(
+      /\.admin-dialog--fullscreen\s*\{[^}]*height:\s*var\(--admin-dialog-viewport-height, 100dvh\)/s,
     );
   });
 });

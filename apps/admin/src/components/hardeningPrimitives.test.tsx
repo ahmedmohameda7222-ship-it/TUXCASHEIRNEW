@@ -98,3 +98,36 @@ describe('Admin hardening primitives', () => {
     expect(confirmationHtml).toContain('Cancel');
   });
 });
+
+it('has a named, explicit dismiss action on the shared sheet without changing the title', () => {
+  const html = renderToStaticMarkup(
+    <AdminDialog
+      open={false}
+      title="Add stock"
+      description="Fries Bulk Bag"
+      variant="sheet"
+      onOpenChange={() => undefined}
+    >
+      <p>Quantity</p>
+    </AdminDialog>,
+  );
+  expect(html).toContain('aria-label="Close dialog"');
+  expect(html).toContain('admin-dialog--sheet');
+  expect(html).toContain('Fries Bulk Bag');
+});
+
+it('supports a full-screen compact form without widening the desktop dialog', () => {
+  const html = renderToStaticMarkup(
+    <AdminDialog
+      open={false}
+      title="Add Employee"
+      variant="sheet"
+      mobilePresentation="fullscreen"
+      onOpenChange={() => undefined}
+    >
+      <p>Form fields</p>
+    </AdminDialog>,
+  );
+  expect(html).toContain('admin-dialog--fullscreen');
+  expect(html).toContain('admin-dialog--default');
+});

@@ -552,6 +552,16 @@ export function ProductEditor({
             </div>
           )}
         </section>
+        {!isNew && canEdit && onDelete ? (
+          <button
+            type="button"
+            className="admin-secondary-button admin-catalog-delete"
+            disabled={readOnly}
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete product
+          </button>
+        ) : null}
         {error ? (
           <p role="alert" className="admin-inline-error">
             {error}
@@ -559,16 +569,6 @@ export function ProductEditor({
         ) : null}
       </div>
       <footer className="admin-catalog-editor__actions">
-        {!isNew && canEdit && onDelete ? (
-          <button
-            type="button"
-            className="admin-destructive-button"
-            disabled={readOnly}
-            onClick={() => setConfirmDelete(true)}
-          >
-            Delete product
-          </button>
-        ) : null}
         {onCancel ? (
           <button
             className="admin-secondary-button"

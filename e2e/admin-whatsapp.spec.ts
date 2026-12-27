@@ -1,3 +1,4 @@
+import { captureAdminSequence } from './adminViewportSequence';
 import { expect, test, type Page } from '@playwright/test';
 
 const SHOP = '11111111-1111-4111-8111-111111111111';
@@ -20,6 +21,8 @@ async function mockWhatsApp(
   page: Page,
   manage = true,
   mode: 'unconfigured' | 'pending' | 'connected' | 'stale' | 'error' = 'unconfigured',
+  displayName = 'Customer with a very long safe display name',
+  ambiguousPreview = false,
 ) {
   const configured = mode !== 'unconfigured';
   const verified = mode === 'connected' || mode === 'stale' || mode === 'error';
@@ -75,7 +78,7 @@ async function mockWhatsApp(
           : [
               {
                 id: CONVERSATION,
-                displayName: 'Customer with a very long safe display name',
+                displayName,
                 maskedPhone: '+20••••••5678',
                 unreadCount: 2,
                 lastMessageAt: '2026-10-22T12:00:00Z',
@@ -88,7 +91,7 @@ async function mockWhatsApp(
         view,
         conversation: {
           id: CONVERSATION,
-          displayName: 'Customer',
+          displayName,
           maskedPhone: '+20••••••5678',
           unreadCount: 2,
           lastMessageAt: '2026-10-22T12:00:00Z',
@@ -121,7 +124,7 @@ async function mockWhatsApp(
                 author: 'Mona',
                 senderKind: 'WORKER',
                 failureCode: null,
-                createdAt: '2026-10-22T11:59:00Z',
+                createdAt: ambiguousPreview ? '2026-10-22T12:00:00Z' : '2026-10-22T11:59:00Z',
               },
               {
                 id: 'm2',
@@ -194,7 +197,7 @@ for (const viewport of widths)
     await page.goto('/whatsapp');
     await expect(page.getByRole('heading', { name: 'WhatsApp', exact: true })).toBeVisible();
     await expect(page.getByText('Not connected', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Connect WhatsApp' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Manage connection' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Conversations' })).toBeVisible();
     await expect(page.getByText('Customer with a very long safe display name')).toBeVisible();
     await expect(
@@ -252,7 +255,7 @@ test('setup is official, owner-only, and never reports an unverified connection 
   await page.goto('/whatsapp');
   await expect(page.getByText('Not connected', { exact: true })).toBeVisible();
   await expect(page.getByText('+20••••••0099')).toBeVisible();
-  await page.getByRole('button', { name: 'Connect WhatsApp' }).click();
+  await page.getByRole('button', { name: 'Manage connection' }).click();
   const setup = page.getByRole('region', { name: 'Connect your business number' });
   await expect(setup).toBeVisible();
   await expect(setup.getByRole('link', { name: 'Open WhatsApp Manager' })).toHaveAttribute(
@@ -265,7 +268,7 @@ test('setup is official, owner-only, and never reports an unverified connection 
   await page.unrouteAll({ behavior: 'wait' });
   await mockWhatsApp(page, false);
   await page.goto('/whatsapp');
-  await expect(page.getByRole('button', { name: 'Connect WhatsApp' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Manage connection' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Quick replies' })).toHaveCount(0);
 });
 
@@ -418,4 +421,155 @@ test('quick replies allow correcting, removing and restoring the same versioned 
   expect(commands).toHaveLength(4);
   expect(row).toMatchObject({ id, enabled: true, version: 4 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWhatsApp(page, true, 'connected');
+  await page.goto('/whatsapp');
+  const row = page.getByRole('link', { name: /Customer with a very long safe display name/ });
+  await expect(row).toBeVisible();
+  await captureAdminSequence(page, info, 'whatsapp');
+  await row.click();
+  await expect(page.getByText('Mona', { exact: true })).toBeVisible();
+  await captureAdminSequence(page, info, 'whatsapp-thread');
+});
+
+// Section 13: normal visual viewport and 200% root text, same synthetic API.
+test('refinement: compact connection and quick replies prioritize the inbox', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWhatsApp(page, true, 'connected');
+  await page.goto('/whatsapp');
+  const row = page.locator(`[data-conversation-id="${CONVERSATION}"]`);
+  await expect(row).toBeVisible();
+  await page.screenshot({ path: info.outputPath('admin-wa-list-390.png') });
+  const connection = page.getByRole('region', { name: 'WhatsApp connection' });
+  const summary = await connection.boundingBox();
+  expect(summary!.height).toBeLessThanOrEqual(110);
+  const quick = page.getByRole('button', { name: 'Quick replies', exact: true });
+  await expect(quick).toBeInViewport();
+  expect((await quick.boundingBox())!.y).toBeLessThan((await row.boundingBox())!.y);
+  await row.click();
+  await expect(page.getByText('Mona', { exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('admin-wa-thread-390.png') });
+  await page.getByRole('link', { name: 'Back to conversations' }).click();
+  await expect(row).toContainText('Automatic update');
+  await expect(row).toBeFocused();
+  await expect(page.getByRole('searchbox', { name: 'Search conversations' })).toHaveValue('');
+  await page.getByRole('button', { name: 'Manage connection' }).click();
+  await expect(page.getByRole('region', { name: 'Connect your business number' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close setup' }).click();
+  await quick.click();
+  await expect(page.getByRole('group', { name: 'Quick reply status' })).toBeVisible();
+});
+
+const refineWidths = [320, 360, 375, 390, 430, 768, 1024, 1280, 1440];
+const longCustomer =
+  'Alexandria Customer with a very long family name أحمد محمد عبد الرحمن عائلة طويلة';
+for (const theme of ['light', 'dark'] as const)
+  for (const width of refineWidths) {
+    test(`refinement matrix ${theme} ${width}px owner inbox and detail`, async ({ page }, info) => {
+      const height = width === 320 ? 640 : width < 600 ? 844 : 900;
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await mockWhatsApp(page, true, 'connected', longCustomer);
+      await page.goto('/whatsapp');
+      const row = page.locator(`[data-conversation-id="${CONVERSATION}"]`);
+      await expect(row).toBeVisible();
+      await expect(row).toContainText(longCustomer);
+      const geometry = await row.evaluate((el) => {
+        const name = el.querySelector('strong')!.getBoundingClientRect();
+        const time = el.querySelector('time')!.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return {
+          width: box.width,
+          height: box.height,
+          overlap:
+            name.left < time.right &&
+            name.right > time.left &&
+            name.top < time.bottom &&
+            name.bottom > time.top,
+          docOverflow: document.documentElement.scrollWidth > innerWidth,
+        };
+      });
+      expect(geometry.overlap).toBe(false);
+      expect(geometry.docOverflow).toBe(false);
+      expect(geometry.height).toBeGreaterThanOrEqual(44);
+      await page.screenshot({ path: info.outputPath(`admin-wa-${theme}-${width}-list.png`) });
+      const more = page.getByRole('button', { name: 'Load more conversations' });
+      await more.scrollIntoViewIfNeeded();
+      expect(
+        await more.evaluate((el) => {
+          const b = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        }),
+      ).toBe(true);
+      if (width === 320)
+        await page.screenshot({ path: info.outputPath(`admin-wa-${theme}-${width}-list-end.png`) });
+      await more.click();
+      await expect(page.getByText('Nour', { exact: true })).toBeVisible();
+      await row.click();
+      await expect(page.getByText('Mona', { exact: true })).toBeVisible();
+      await page
+        .getByRole('region', { name: 'Message history' })
+        .getByText('Automatic update')
+        .scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await page.screenshot({ path: info.outputPath(`admin-wa-${theme}-${width}-detail.png`) });
+      const back = page.getByRole('link', { name: 'Back to conversations' });
+      if (await back.isVisible()) await back.click();
+      else await page.getByRole('button', { name: 'Close conversation' }).click();
+      await expect(row).toContainText('Automatic update');
+    });
+  }
+for (const [label, width, height, font, dpr] of [
+  ['root-text', 390, 844, 32, 1],
+  ['landscape', 844, 390, 16, 1],
+  ['zoom-proxy', 720, 480, 16, 2],
+] as const) {
+  test(`refinement stress ${label}`, async ({ browser }, info) => {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor: dpr,
+      colorScheme: 'light',
+    });
+    const page = await context.newPage();
+    await mockWhatsApp(page, true, 'connected', longCustomer);
+    await page.goto('http://127.0.0.1:' + (process.env.ADMIN_E2E_PORT ?? '4175') + '/whatsapp');
+    await page.evaluate((size) => (document.documentElement.style.fontSize = size + 'px'), font);
+    const row = page.locator(`[data-conversation-id="${CONVERSATION}"]`);
+    await expect(row).toBeVisible();
+    await row.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: info.outputPath(`admin-wa-${label}-list.png`) });
+    await row.click();
+    await expect(page.getByText('Mona', { exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`admin-wa-${label}-detail.png`) });
+    await context.close();
+  });
+}
+
+// The summary exposes no last message ID; tied cached timestamps cannot safely
+// establish which message is the latest, even after reading the history.
+test('refinement: ambiguous cached last-message timestamp falls back to masked phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWhatsApp(page, true, 'connected', 'Customer with tied messages', true);
+  await page.goto('/whatsapp');
+  const row = page.locator(`[data-conversation-id="${CONVERSATION}"]`);
+  await row.click();
+  await expect(page.getByText('Automatic update', { exact: true })).toBeVisible();
+  await expect(page.getByText('<img src=x onerror=alert(1)>', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to conversations' }).click();
+  await expect(row).toContainText('+20••••••5678');
+  await expect(row).not.toContainText('Automatic update');
+  await expect(row).not.toContainText('<img src=x onerror=alert(1)>');
 });

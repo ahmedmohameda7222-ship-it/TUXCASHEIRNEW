@@ -17,6 +17,8 @@ export const queryClient = new QueryClient({
       refetchOnReconnect: true,
     },
     mutations: {
+      // Do not pause a mutation and execute it later after reconnect.
+      networkMode: 'always',
       retry: false,
     },
   },

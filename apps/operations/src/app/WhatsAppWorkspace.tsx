@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
+import './WhatsAppWorkspace.css';
 import type { WhatsAppCustomerOrderContext } from '@tux/application';
 import type { OrderId, WhatsAppConversation, WhatsAppMessage } from '@tux/domain';
 import type { WhatsAppInboxController, WhatsAppInboxUiState } from './whatsappInboxController';
@@ -659,14 +660,21 @@ function ConversationPanel({
         </button>
         <div className="whatsapp-conversation-identity">
           <div>
-            <h2 dir="auto" ref={headingRef} tabIndex={-1}>
+            <h2
+              dir="auto"
+              ref={headingRef}
+              tabIndex={-1}
+              title={whatsAppConversationDisplayName(conversation)}
+            >
               {whatsAppConversationDisplayName(conversation)}
             </h2>
           </div>
-          <p>{conversation.displayPhone}</p>
-          {conversation.linkedOrderId === null ? null : (
-            <span className="whatsapp-linked-order-indicator">Order linked</span>
-          )}
+          <div className="whatsapp-conversation-identity-meta">
+            <p>{conversation.displayPhone}</p>
+            {conversation.linkedOrderId === null ? null : (
+              <span className="whatsapp-linked-order-indicator">Order linked</span>
+            )}
+          </div>
         </div>
         <div className="whatsapp-conversation-actions" aria-label="Conversation actions">
           <details className="whatsapp-conversation-overflow" data-whatsapp-overflow={true}>
@@ -767,13 +775,19 @@ function ConversationPanel({
           className="whatsapp-composer-zone"
           data-whatsapp-region="composer"
           data-whatsapp-policy="FREE_FORM"
+          aria-busy={state.contextBusy}
         >
           <div className="whatsapp-quick-replies" aria-label="Quick replies">
             <button
               type="button"
               className="whatsapp-quick-reply"
               data-whatsapp-send-menu={true}
-              disabled={state.messagingTarget === null || state.networkOffline || state.sendBusy}
+              disabled={
+                state.contextBusy ||
+                state.messagingTarget === null ||
+                state.networkOffline ||
+                state.sendBusy
+              }
               onClick={() => controller.insertMenuReply()}
             >
               Send Menu
@@ -784,7 +798,7 @@ function ConversationPanel({
                 className="whatsapp-quick-reply"
                 key={reply.id}
                 data-quick-reply-id={reply.id}
-                disabled={state.networkOffline || state.sendBusy}
+                disabled={state.contextBusy || state.networkOffline || state.sendBusy}
                 onClick={() => controller.insertQuickReply(reply.text)}
               >
                 {typeof reply.title === 'string' && reply.title.trim() ? reply.title : reply.text}
@@ -792,7 +806,7 @@ function ConversationPanel({
             ))}
           </div>
           <div className="whatsapp-composer-row">
-            {state.networkOffline || state.messagingTarget === null
+            {state.contextBusy || state.networkOffline || state.messagingTarget === null
               ? null
               : FreeFormMediaComposer({ controller, state })}
             <label className="whatsapp-visually-hidden" htmlFor="whatsapp-composer">
@@ -804,14 +818,16 @@ function ConversationPanel({
               data-whatsapp-composer={true}
               rows={Math.min(3, Math.max(1, state.composerText.split('\n').length))}
               value={state.composerText}
+              disabled={state.contextBusy}
               onChange={(event) => controller.setComposerText(event.target.value)}
-              placeholder="Message"
+              placeholder={state.contextBusy ? 'Loading draft…' : 'Message'}
             />
             <button
               type="button"
               className="primary-action whatsapp-send-action"
               data-whatsapp-send={true}
               disabled={
+                state.contextBusy ||
                 state.messagingTarget?.mode !== 'FREE_FORM' ||
                 state.networkOffline ||
                 state.sendBusy ||
@@ -972,6 +988,65 @@ export function WhatsAppWorkspace(props: WhatsAppWorkspaceProps) {
   const chatOpen = selectedId !== null && selectedId === mobileConversationId;
   const selected = state.snapshot?.conversations.find((item) => item.id === selectedId);
   const readAttempt = useRef<string | null>(null);
+
+  // On overlay-mode mobile browsers, the layout viewport can stay tall even
+  // while the keyboard covers its lower part. Fit only the active chat to the
+  // actual visual viewport; do not resize the POS shell or interfere with pinch
+  // zoom. Resize-mode browsers already reduce the viewport naturally.
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    const viewport = window.visualViewport;
+    if (!chatOpen || !workspace || !viewport) return;
+    const compact = window.matchMedia('(max-width: 54rem)');
+    let lastWidth = viewport.width;
+    let unobscuredHeight = viewport.height;
+    let frame = 0;
+    const update = () => {
+      if (Math.abs(viewport.width - lastWidth) > 2) {
+        lastWidth = viewport.width;
+        unobscuredHeight = viewport.height;
+      } else {
+        unobscuredHeight = Math.max(unobscuredHeight, viewport.height);
+      }
+      const focused = document.activeElement;
+      const composing =
+        focused instanceof HTMLElement &&
+        workspace.contains(focused) &&
+        focused.matches('textarea');
+      const keyboard =
+        compact.matches &&
+        Math.abs(viewport.scale - 1) < 0.01 &&
+        (composing || workspace.dataset['keyboardOpen'] === 'true') &&
+        (window.innerHeight - viewport.height > 60 || unobscuredHeight - viewport.height > 60);
+      const followTail = previous.current.nearBottom;
+      workspace.dataset['keyboardOpen'] = String(keyboard);
+      workspace.style.setProperty('--wa-visual-top', `${Math.max(0, viewport.offsetTop)}px`);
+      workspace.style.setProperty('--wa-visual-height', `${viewport.height}px`);
+      cancelAnimationFrame(frame);
+      if (followTail)
+        frame = requestAnimationFrame(() => {
+          const history = historyRef.current;
+          if (history) history.scrollTop = history.scrollHeight;
+        });
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    workspace.addEventListener('focusin', update);
+    workspace.addEventListener('focusout', update);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      workspace.removeEventListener('focusin', update);
+      workspace.removeEventListener('focusout', update);
+      delete workspace.dataset['keyboardOpen'];
+      workspace.style.removeProperty('--wa-visual-top');
+      workspace.style.removeProperty('--wa-visual-height');
+    };
+  }, [chatOpen]);
 
   useLayoutEffect(() => {
     const history = historyRef.current;

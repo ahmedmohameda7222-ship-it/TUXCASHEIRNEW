@@ -1,4 +1,15 @@
 import { lazy } from 'react';
+import {
+  ChevronRight,
+  ClipboardList,
+  UsersRound,
+  Truck,
+  ShoppingBag,
+  Wallet,
+  ChartNoAxesCombined,
+  MessageCircle,
+  type LucideIcon,
+} from 'lucide-react';
 import type { AdminPermission, AdminSessionPrincipal } from '@tux/admin-contracts';
 import { Link, Redirect, useLocation } from 'wouter';
 
@@ -47,6 +58,16 @@ const ReportsPage = lazy(() =>
 const StaffPage = lazy(() =>
   import('../staff/StaffPage').then((module) => ({ default: module.StaffPage })),
 );
+
+const MORE_ICONS: Record<string, LucideIcon> = {
+  '/purchasing': ShoppingBag,
+  '/delivery': Truck,
+  '/staff': UsersRound,
+  '/customers': UsersRound,
+  '/finance': Wallet,
+  '/reports': ChartNoAxesCombined,
+  '/whatsapp': MessageCircle,
+};
 
 export type AdminRouteDefinition = {
   path: string;
@@ -150,11 +171,7 @@ export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal })
         ) && routeIsPermitted(principal, candidate.path),
     );
     return (
-      <PageScaffold
-        eyebrow="TUX Admin"
-        title="More"
-        description="Additional management areas available to your role."
-      >
+      <PageScaffold title="More" className="admin-more-page">
         <div className="admin-more-index">
           {ADMIN_NAV_GROUPS.map((group) => {
             const entries = secondary.filter((candidate) =>
@@ -165,12 +182,20 @@ export function AdminRoutes({ principal }: { principal: AdminSessionPrincipal })
               <section className="admin-more-group" key={group.label}>
                 <h2>{group.label}</h2>
                 <div className="admin-more-grid">
-                  {entries.map((candidate) => (
-                    <Link className="admin-more-card" href={candidate.path} key={candidate.path}>
-                      <strong>{candidate.label}</strong>
-                      <span>Open</span>
-                    </Link>
-                  ))}
+                  {entries.map((candidate) => {
+                    const Icon = MORE_ICONS[candidate.path] ?? ClipboardList;
+                    return (
+                      <Link className="admin-more-card" href={candidate.path} key={candidate.path}>
+                        <Icon size={20} aria-hidden="true" />
+                        <strong>{candidate.label}</strong>
+                        <ChevronRight
+                          className="admin-more-card__chevron"
+                          size={18}
+                          aria-hidden="true"
+                        />
+                      </Link>
+                    );
+                  })}
                 </div>
               </section>
             );

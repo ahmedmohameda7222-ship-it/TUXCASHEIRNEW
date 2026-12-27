@@ -1,3 +1,4 @@
+import { captureAdminSequence } from './adminViewportSequence';
 import { expect, test, type Page } from '@playwright/test';
 import type {
   CatalogCategorySummary,
@@ -70,7 +71,7 @@ async function mockCatalog(
   const commands: CatalogDirectPublishInput[] = [];
   let fail = false,
     delay = 0,
-    readDelay = 0,
+    readGate: Promise<void> | null = null,
     readFail = false;
   const uploaded: string[] = [];
   await page.route('**/api/admin/session', (r) =>
@@ -98,7 +99,7 @@ async function mockCatalog(
       url = new URL(req.url()),
       selected = url.searchParams.get('shopId') ?? shopId;
     if (req.method() === 'GET') {
-      if (readDelay) await new Promise((resolve) => setTimeout(resolve, readDelay));
+      if (readGate) await readGate;
       if (readFail) {
         await r.fulfill({ status: 503, json: { error: 'unavailable' } });
         return;
@@ -270,8 +271,16 @@ async function mockCatalog(
     delay(ms: number) {
       delay = ms;
     },
-    delayReads(ms: number) {
-      readDelay = ms;
+    holdReads() {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      readGate = gate;
+      return () => {
+        if (readGate === gate) readGate = null;
+        release();
+      };
     },
     readFailure(value: boolean) {
       readFail = value;
@@ -507,19 +516,28 @@ test('loading skeleton and background failure preserve confirmed catalog and uns
   page,
 }) => {
   const f = await mockCatalog(page);
-  f.delayReads(800);
-  await page.goto('/catalog/products');
-  await expect(page.getByLabel('Loading catalog')).toBeVisible();
-  expect(
-    await page.getByLabel('Loading catalog').evaluate((el) => parseFloat(getComputedStyle(el).gap)),
-  ).toBeGreaterThanOrEqual(10);
-  if (process.env.TUX_CATALOG_CAPTURE)
-    await page.screenshot({ path: 'test-results/catalog-new-loading.png', animations: 'disabled' });
+  // Hold the initial GET until both skeleton assertions and optional capture
+  // finish; a fixed timer can resolve between visible and geometry assertions.
+  const releaseReads = f.holdReads();
+  try {
+    await page.goto('/catalog/products');
+    const loading = page.getByLabel('Loading catalog');
+    await expect(loading).toBeVisible();
+    expect(
+      await loading.evaluate((el) => parseFloat(getComputedStyle(el).gap)),
+    ).toBeGreaterThanOrEqual(10);
+    if (process.env.TUX_CATALOG_CAPTURE)
+      await page.screenshot({
+        path: 'test-results/catalog-new-loading.png',
+        animations: 'disabled',
+      });
+  } finally {
+    releaseReads();
+  }
   await page.getByRole('button', { name: /TUX Burger/ }).click();
   await page.getByRole('button', { name: /Classic Smash/ }).click();
   const panel = page.getByRole('complementary', { name: 'Catalog editor' });
   await panel.getByLabel('Price (EGP)').fill('175.00');
-  f.delayReads(0);
   f.readFailure(true);
   await expect(
     page.getByText('Could not refresh the catalog. Showing last confirmed data.'),
@@ -644,4 +662,17 @@ test('category delete blocks active products but removes an empty category', asy
   await expect(page.getByRole('button', { name: /Empty category/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /TUX Burger/ })).toBeVisible();
   expect(f.commands[2]?.patch).toMatchObject({ kind: 'delete', entity: 'category' });
+});
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockCatalog(page);
+  await page.goto('/catalog/products');
+  await expect(page.getByRole('button', { name: /TUXIFY/ })).toBeVisible();
+  await captureAdminSequence(page, info, 'catalog');
+  await page.getByRole('button', { name: /TUX Burger/ }).click();
+  await page.getByRole('button', { name: /Classic Smash/ }).click();
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible();
+  await captureAdminSequence(page, info, 'catalog-editor');
 });

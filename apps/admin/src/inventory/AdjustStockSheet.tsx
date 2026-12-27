@@ -1,5 +1,5 @@
 import type { AdminInventoryItem } from '@tux/admin-contracts';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { convertInventoryMicros, inventoryUnitOptions } from '@tux/domain';
 
 import { AdminDialog } from '../components/overlay/AdminDialog';
@@ -35,13 +35,30 @@ export function AdjustStockSheet({
       : convertInventoryMicros(enteredMicros, unit.baseMicrosPerUnit);
   const validReason = reason.trim().length > 0 && reason.trim().length <= 160;
   const exceedsAvailable = micros !== null && micros + item.availableMicros < 0;
+  const exceedsRange =
+    micros !== null &&
+    (!Number.isSafeInteger(item.availableMicros + micros) ||
+      !Number.isSafeInteger(item.onHandMicros + micros));
 
+  const quantityError =
+    quantity.trim() === ''
+      ? null
+      : enteredMicros === null
+        ? 'Enter a nonzero stock change with up to six decimal places.'
+        : micros === null
+          ? 'The quantity cannot be represented exactly in the stock unit.'
+          : exceedsRange
+            ? 'Resulting stock exceeds the supported exact quantity range. Enter a smaller change.'
+            : exceedsAvailable
+              ? `Not enough available stock. Maximum removal: ${formatInventoryQuantity(item.availableMicros, item.unitLabel)}.`
+              : null;
+  const quantityErrorId = useId();
   return (
     <AdminDialog
       open
       variant="sheet"
       title="Adjust stock"
-      description={`${item.name} · Available ${formatInventoryQuantity(item.availableMicros, item.unitLabel)}`}
+      description={item.name}
       onOpenChange={(open) => {
         if (!open && !pending) onCancel();
       }}
@@ -50,9 +67,12 @@ export function AdjustStockSheet({
           <button
             className="admin-primary-button"
             type="button"
-            disabled={pending || micros === null || !validReason || exceedsAvailable}
+            disabled={
+              pending || micros === null || !validReason || exceedsAvailable || exceedsRange
+            }
             onClick={() => {
-              if (pending || micros === null || !validReason || exceedsAvailable) return;
+              if (pending || micros === null || !validReason || exceedsAvailable || exceedsRange)
+                return;
               onSubmit({
                 quantityDeltaMicros: micros,
                 reason: reason.trim(),
@@ -77,12 +97,19 @@ export function AdjustStockSheet({
         <span>Quantity change ({unit?.label ?? item.unitLabel})</span>
         <input
           aria-label="Quantity change"
+          aria-invalid={quantityError ? true : undefined}
+          aria-describedby={quantityError ? quantityErrorId : undefined}
           inputMode="decimal"
           placeholder={`0.5 ${unit?.label ?? item.unitLabel}`}
           value={quantity}
           disabled={pending}
           onChange={(event) => setQuantity(event.target.value)}
         />
+        {quantityError ? (
+          <span id={quantityErrorId} className="inventory-inline-quantity-error" role="alert">
+            {quantityError}
+          </span>
+        ) : null}
       </label>
       {units.length > 1 ? (
         <label className="admin-select-field">
@@ -101,20 +128,33 @@ export function AdjustStockSheet({
           </select>
         </label>
       ) : null}
-      {unit && unit.label !== item.unitLabel && enteredMicros !== null ? (
+      {unit && unit.label !== item.unitLabel && micros !== null ? (
         <p className="admin-inventory-note" role="status">
-          {micros === null
-            ? 'The quantity cannot be represented exactly in the stock unit.'
-            : `Stock change: ${formatInventoryQuantity(micros, item.unitLabel)}`}
+          {`Stock change: ${formatInventoryQuantity(micros, item.unitLabel)}`}
         </p>
       ) : null}
-      {exceedsAvailable ? (
-        <p className="admin-inventory-note" role="alert">
-          Not enough available stock. Enter a quantity that leaves stock at zero or above.
-        </p>
-      ) : null}
+      <dl className="admin-stock-preview" aria-label="Available stock preview">
+        <div>
+          <dt>Current</dt>
+          <dd>{formatInventoryQuantity(item.availableMicros, item.unitLabel)}</dd>
+        </div>
+        <div>
+          <dt>Requested</dt>
+          <dd>{micros === null ? '—' : formatInventoryQuantity(micros, item.unitLabel)}</dd>
+        </div>
+        <div>
+          <dt>Result</dt>
+          <dd>
+            {micros === null || exceedsAvailable || exceedsRange
+              ? '—'
+              : formatInventoryQuantity(item.availableMicros + micros, item.unitLabel)}
+          </dd>
+        </div>
+      </dl>
       <label className="admin-field">
-        <span>Adjustment reason</span>
+        <span>
+          Adjustment reason <small>(required)</small>
+        </span>
         <input
           aria-label="Adjustment reason"
           type="text"

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearch } from 'wouter';
 
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
-import { AdminMetricStrip } from '../components/layout/AdminMetricStrip';
+import { ChevronRight } from 'lucide-react';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
@@ -18,6 +18,7 @@ import {
   inventoryCounts,
   inventoryDisplayRows,
   inventoryStatus,
+  inventoryStatusLabel,
   trackingModeLabel,
   type InventoryFilter,
   type InventorySort,
@@ -423,45 +424,46 @@ export function InventoryPage() {
         </p>
       ) : null}
       {mode === 'detail' ? (
-        <AdminMetricStrip
-          label="Inventory summary"
-          compact
-          className="admin-inventory-summary"
-          metrics={[
-            {
-              id: 'total',
-              label: 'All items',
-              value: workspace ? counts.total : null,
-              selected: statusFilter === 'all',
-              onSelect: () => {
-                setStatusFilter('all');
+        <div
+          className="admin-inventory-summary inventory-filter-chips"
+          role="group"
+          aria-label="Inventory summary"
+        >
+          {(
+            [
+              { key: 'all', label: 'All', name: 'All items', count: counts.total },
+              { key: 'low', label: 'Low stock', name: 'Low stock', count: counts.lowStock },
+              { key: 'out', label: 'Out of stock', name: 'Out of stock', count: counts.outOfStock },
+            ] as const
+          ).map((filter) => (
+            <button
+              key={filter.key}
+              type="button"
+              aria-label={filter.name}
+              aria-pressed={statusFilter === filter.key}
+              aria-describedby={`inventory-filter-count-${filter.key}`}
+              onClick={() => {
+                setStatusFilter(filter.key);
                 setPage(1);
-              },
-            },
-            {
-              id: 'low',
-              label: 'Low stock',
-              value: workspace ? counts.lowStock : null,
-              selected: statusFilter === 'low',
-              onSelect: () => {
-                setStatusFilter('low');
-                setPage(1);
-              },
-              tone: counts.lowStock > 0 ? 'warning' : 'default',
-            },
-            {
-              id: 'out',
-              label: 'Out of stock',
-              value: workspace ? counts.outOfStock : null,
-              selected: statusFilter === 'out',
-              onSelect: () => {
-                setStatusFilter('out');
-                setPage(1);
-              },
-              tone: counts.outOfStock > 0 ? 'critical' : 'default',
-            },
-          ]}
-        />
+              }}
+            >
+              {filter.label}
+              <span
+                id={`inventory-filter-count-${filter.key}`}
+                data-tone={filter.key !== 'all' && filter.count > 0 ? filter.key : undefined}
+              >
+                {workspace ? (
+                  filter.count
+                ) : (
+                  <>
+                    <span aria-hidden="true">—</span>
+                    <span className="sr-only">Count unavailable</span>
+                  </>
+                )}
+              </span>
+            </button>
+          ))}
+        </div>
       ) : null}
       {mode === 'stocktake-history' && canStocktake ? (
         <section className="admin-inventory-workflow" aria-labelledby="stocktake-history-title">
@@ -732,7 +734,7 @@ export function InventoryPage() {
                   <input
                     type="search"
                     value={search}
-                    placeholder="Search inventory items…"
+                    placeholder="Search items"
                     onChange={(event) => {
                       setSearch(event.currentTarget.value);
                       setPage(1);
@@ -749,7 +751,7 @@ export function InventoryPage() {
                     }}
                   >
                     <option value="name">Name (A–Z)</option>
-                    <option value="available-desc">Available (high to low)</option>
+                    <option value="available-desc">Available ↓</option>
                     <option value="priority">Stock priority</option>
                   </select>
                 </label>
@@ -761,6 +763,7 @@ export function InventoryPage() {
                 <span>Low-stock limit</span>
                 <span>Avg. cost / unit</span>
                 <span>Status</span>
+                <span aria-hidden="true" />
               </div>
               {items.length === 0 ? (
                 <EmptyState
@@ -775,16 +778,7 @@ export function InventoryPage() {
               ) : (
                 display.rows.map((item) => {
                   const status = inventoryStatus(item);
-                  const statusText =
-                    status === 'OUT_OF_STOCK'
-                      ? 'Out of stock'
-                      : status === 'LOW_STOCK'
-                        ? 'Low stock'
-                        : status === 'ARCHIVED'
-                          ? 'Unavailable'
-                          : status === 'UNCONFIGURED'
-                            ? 'Threshold not set'
-                            : 'In stock';
+                  const statusText = inventoryStatusLabel(status);
                   const formatted = formatInventoryMicros;
                   return (
                     <button
@@ -824,37 +818,44 @@ export function InventoryPage() {
                       >
                         {statusText}
                       </span>
+                      <ChevronRight
+                        className="admin-inventory-row-chevron"
+                        size={18}
+                        aria-hidden="true"
+                      />
                     </button>
                   );
                 })
               )}
-              <div className="admin-inventory-pagination">
-                <span>
-                  Showing {display.total === 0 ? 0 : (display.page - 1) * 25 + 1}–
-                  {Math.min(display.page * 25, display.total)} of {display.total} items
-                </span>
-                <div>
-                  <button
-                    type="button"
-                    aria-label="Previous inventory page"
-                    disabled={display.page <= 1}
-                    onClick={() => setPage(display.page - 1)}
-                  >
-                    ‹
-                  </button>
+              {display.totalPages > 1 ? (
+                <div className="admin-inventory-pagination">
                   <span>
-                    Page {display.page} of {display.totalPages}
+                    Showing {display.total === 0 ? 0 : (display.page - 1) * 25 + 1}–
+                    {Math.min(display.page * 25, display.total)} of {display.total} items
                   </span>
-                  <button
-                    type="button"
-                    aria-label="Next inventory page"
-                    disabled={display.page >= display.totalPages}
-                    onClick={() => setPage(display.page + 1)}
-                  >
-                    ›
-                  </button>
+                  <div>
+                    <button
+                      type="button"
+                      aria-label="Previous inventory page"
+                      disabled={display.page <= 1}
+                      onClick={() => setPage(display.page - 1)}
+                    >
+                      ‹
+                    </button>
+                    <span>
+                      Page {display.page} of {display.totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Next inventory page"
+                      disabled={display.page >= display.totalPages}
+                      onClick={() => setPage(display.page + 1)}
+                    >
+                      ›
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : null}
             </div>
           }
           detail={
@@ -904,20 +905,28 @@ export function InventoryPage() {
                   purchaseHistoryShopId={
                     principal.permissions.includes('purchasing.view') ? shopId : undefined
                   }
+                  movementHistoryShopId={shopId}
                   actions={
-                    canManageDefinitions || (canAdjust && selectedItem.active) ? (
+                    (canAdjust ||
+                      (canRecordOpeningStock && selectedItem.openingStockEligible === true)) &&
+                    selectedItem.active ? (
                       <>
-                        {canManageDefinitions ? (
+                        {canAdjust && selectedItem.active ? (
+                          <button
+                            className="admin-primary-button"
+                            type="button"
+                            onClick={() => setItemAction('adjust')}
+                          >
+                            Adjust stock
+                          </button>
+                        ) : null}
+                        {canAdjust && selectedItem.active ? (
                           <button
                             className="admin-secondary-button"
                             type="button"
-                            onClick={() => {
-                              setDefinitionDirty(false);
-                              setDefinitionItemId(selectedItem.id);
-                              setDefinitionOpen(true);
-                            }}
+                            onClick={() => setItemAction('waste')}
                           >
-                            Edit item
+                            Record waste
                           </button>
                         ) : null}
                         {canRecordOpeningStock &&
@@ -935,27 +944,28 @@ export function InventoryPage() {
                             Opening stock
                           </button>
                         ) : null}
-                        {canAdjust && selectedItem.active ? (
+                      </>
+                    ) : undefined
+                  }
+                  managementActions={
+                    canManageDefinitions || (canDeleteItem && selectedItem.active) ? (
+                      <>
+                        {canManageDefinitions ? (
                           <button
                             className="admin-secondary-button"
                             type="button"
-                            onClick={() => setItemAction('adjust')}
+                            onClick={() => {
+                              setDefinitionDirty(false);
+                              setDefinitionItemId(selectedItem.id);
+                              setDefinitionOpen(true);
+                            }}
                           >
-                            Adjust stock
-                          </button>
-                        ) : null}
-                        {canAdjust && selectedItem.active ? (
-                          <button
-                            className="admin-secondary-button"
-                            type="button"
-                            onClick={() => setItemAction('waste')}
-                          >
-                            Record waste
+                            Edit item
                           </button>
                         ) : null}
                         {canDeleteItem && selectedItem.active ? (
                           <button
-                            className="admin-destructive-button"
+                            className="admin-secondary-button inventory-delete-action"
                             type="button"
                             disabled={inventory.manageDefinition.isPending}
                             onClick={() => setItemAction('delete')}

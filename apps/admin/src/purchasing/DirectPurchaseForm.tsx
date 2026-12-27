@@ -6,6 +6,7 @@ import type {
   CreateDirectPurchaseInput,
   DirectPurchaseLineInput,
 } from '@tux/admin-contracts';
+import { PurchaseChoice } from './PurchaseChoice';
 import { PurchaseInventoryItemEditor } from './PurchaseInventoryItemEditor';
 import {
   calculateDirectPurchaseTotal,
@@ -134,23 +135,25 @@ export function DirectPurchaseForm({
         </div>
       </header>
       <form className="direct-purchase-form" onSubmit={submit}>
-        <label className="admin-field">
-          Supplier <small>(optional for paid purchases)</small>
-          <select
-            value={supplierId}
-            disabled={pending}
-            onChange={(event) => setSupplierId(event.currentTarget.value)}
-          >
-            <option value="">No supplier</option>
-            {suppliers
-              .filter((s) => s.active)
-              .map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-          </select>
-        </label>
+        <PurchaseChoice
+          label={
+            <>
+              Supplier <small>(optional for paid purchases)</small>
+            </>
+          }
+          name="Supplier"
+          placeholder="No supplier"
+          options={suppliers
+            .filter((s) => s.active)
+            .map((s) => ({
+              id: s.id,
+              label: s.name,
+              searchText: [s.contactName, s.phone].filter(Boolean).join(' '),
+            }))}
+          value={supplierId}
+          disabled={pending}
+          onChange={setSupplierId}
+        />
         <section className="direct-form-section" aria-label="Purchased items">
           <h3>Items purchased</h3>
           {lines.map((row, index) => {
@@ -181,29 +184,22 @@ export function DirectPurchaseForm({
                     </button>
                   )}
                 </div>
-                <label className="admin-field">
-                  Inventory item
-                  <select
-                    aria-label={`Inventory item ${index + 1}`}
-                    value={row.inventoryItemId}
-                    disabled={pending}
-                    onChange={(e) => {
-                      const selected = items.find((i) => i.id === e.currentTarget.value);
-                      update(row.key, {
-                        inventoryItemId: selected?.id ?? '',
-                        purchaseUnitLabel: selected?.purchaseUnits[0]?.label ?? '',
-                        price: '',
-                      });
-                    }}
-                  >
-                    <option value="">Choose item</option>
-                    {items.map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <PurchaseChoice
+                  label="Inventory item"
+                  name={`Inventory item ${index + 1}`}
+                  placeholder="Choose item"
+                  options={items.map((i) => ({ id: i.id, label: i.name }))}
+                  value={row.inventoryItemId}
+                  disabled={pending}
+                  onChange={(id) => {
+                    const selected = items.find((i) => i.id === id);
+                    update(row.key, {
+                      inventoryItemId: selected?.id ?? '',
+                      purchaseUnitLabel: selected?.purchaseUnits[0]?.label ?? '',
+                      price: '',
+                    });
+                  }}
+                />
                 {canAddItem && (
                   <button
                     className="admin-secondary-button direct-inline-add"

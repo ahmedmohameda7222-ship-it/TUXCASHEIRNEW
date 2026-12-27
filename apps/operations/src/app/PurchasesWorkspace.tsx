@@ -5,9 +5,17 @@ import {
   type DirectPurchaseWorkspace,
 } from '@tux/application';
 import { moneyMinor } from '@tux/domain';
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from 'react';
 import { formatMoneyMinor } from './ordersView';
 import type { OperationsPurchasesClient } from './sessionClient';
+import type { MenuLayoutExitController } from './unsavedChangesGuard';
 import './purchases.css';
 
 type DraftLine = { id: string; itemId: string; unit: string; quantity: string; price: string };
@@ -36,9 +44,7 @@ const purchaseDateFormat = new Intl.DateTimeFormat('en-GB', {
 function purchaseMoney(minor: number): string {
   // Format the authoritative integer using bigint-backed shared formatting;
   // grouping and a non-breaking currency label are presentation only.
-  return formatMoneyMinor(moneyMinor(minor))
-    .replace(/(\d)(?=(\d{3})+\.)/g, '$1,')
-    .replace('EGP ', 'EGP\u00a0');
+  return formatMoneyMinor(moneyMinor(minor));
 }
 function usePurchaseViewport(
   workspace: RefObject<HTMLElement | null>,
@@ -111,11 +117,15 @@ export function PurchasesWorkspace({
   shopId,
   workerId,
   workerName,
+  onBack,
+  onExitControllerChange,
 }: {
   client: OperationsPurchasesClient;
   shopId: string;
   workerId: string;
   workerName: string;
+  onBack?: () => void;
+  onExitControllerChange?: (controller: MenuLayoutExitController) => void;
 }) {
   const workspaceRef = useRef<HTMLElement>(null);
   const footerRef = useRef<HTMLElement>(null);
@@ -142,6 +152,34 @@ export function PurchasesWorkspace({
   const lock = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const hasDraft =
+    supplier !== '' ||
+    note.trim() !== '' ||
+    paidFrom !== 'CASH' ||
+    lines.length !== 1 ||
+    lines.some((line) => line.itemId || line.quantity || line.price);
+  useLayoutEffect(() => {
+    if (!onExitControllerChange) return;
+    onExitControllerChange({
+      state: {
+        lifecycle: busy ? 'SAVING' : 'EDITING',
+        dirty: pending === null && Boolean(hasDraft),
+      },
+      discard: () => {
+        if (pending !== null || busy) return;
+        setLines([emptyLine()]);
+        setSupplier('');
+        setNote('');
+        setPaidFrom('CASH');
+        setError(null);
+      },
+    });
+    return () =>
+      onExitControllerChange({
+        state: { lifecycle: 'CLOSED', dirty: false },
+        discard: () => undefined,
+      });
+  }, [busy, hasDraft, pending, onExitControllerChange]);
   const reload = async () => {
     setLoading(true);
     try {
@@ -231,6 +269,17 @@ export function PurchasesWorkspace({
   return (
     <main ref={workspaceRef} className="purchases-workspace">
       <header className="purchase-heading">
+        {onBack ? (
+          <button
+            type="button"
+            className="quiet-action purchase-back"
+            aria-label="Back to Orders"
+            disabled={busy}
+            onClick={onBack}
+          >
+            Back
+          </button>
+        ) : null}
         <div>
           <h1>Purchases</h1>
           <p>Record items already bought and paid for.</p>

@@ -156,7 +156,54 @@ describe('OnlineOrderInboxPanel', () => {
       />,
     );
 
-    expect(html).toContain('Online orders could not refresh. Showing the saved inbox.');
+    expect(html).toContain('Refresh failed. Showing saved inbox.');
     expect(html).toContain('Online Customer');
+  });
+});
+
+describe('compact incoming inbox summary', () => {
+  it('states zero waiting once, provides retry for a saved inbox, and avoids a duplicate empty section', () => {
+    const html = renderToStaticMarkup(
+      <OnlineOrderInboxPanel
+        snapshot={{
+          requests: [],
+          syncState: 'REMOTE_UNAVAILABLE',
+          errorMessage: 'Online orders could not refresh. Showing the saved inbox.',
+        }}
+        busyRequestId={null}
+        onClaim={vi.fn()}
+        onRelease={vi.fn()}
+        onReject={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(html).toContain('0 waiting');
+    expect(html).toContain('Refresh failed. Showing saved inbox.');
+    expect(html).toContain('Retry');
+    expect(html).not.toContain('No incoming web orders.');
+    expect(html).not.toContain('0 in review');
+    expect(html).not.toContain('REMOTE UNAVAILABLE');
+  });
+  it('reports pending separately from processing and exposes expandable details', () => {
+    const html = renderToStaticMarkup(
+      <OnlineOrderInboxPanel
+        snapshot={{
+          requests: [
+            request('PENDING'),
+            { ...request('PROCESSING'), requestId: '44444444-4444-4444-8444-444444444444' },
+          ],
+          syncState: 'SYNCED',
+          errorMessage: null,
+        }}
+        busyRequestId={null}
+        onClaim={vi.fn()}
+        onRelease={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(html).toContain('1 waiting');
+    expect(html).toContain('1 in review');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('aria-controls="online-order-inbox-details"');
   });
 });

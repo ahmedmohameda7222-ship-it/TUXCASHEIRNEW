@@ -1,3 +1,4 @@
+import { captureAdminSequence } from './adminViewportSequence';
 import {
   capturePremiumScreenshot,
   premiumVisualViewports,
@@ -1519,4 +1520,36 @@ test('Home Active orders deep link uses all-date active filter, not today-only o
   const url = new URL((await request).url());
   expect(url.searchParams.has('from')).toBe(false);
   expect(url.searchParams.has('to')).toBe(false);
+});
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockOrders(page, { financeVisible: true });
+  await page.goto('/orders');
+  const row = page.getByRole('button', { name: /Open order #102/ });
+  await expect(row).toBeVisible();
+  await captureAdminSequence(page, info, 'orders');
+  await row.click();
+  await expect(page.getByRole('heading', { name: 'Order #102' })).toBeVisible();
+  await captureAdminSequence(page, info, 'order-detail');
+});
+
+test('incomplete historical item and delivery breakdown keeps recorded total unchanged', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await mockOrders(page);
+  await page.goto('/orders');
+  await page.getByRole('button', { name: /Open order #102/ }).click();
+  const totals = page.getByRole('region', { name: 'Order totals' });
+  await expect(totals).toContainText('125.00');
+  await expect(totals).toContainText('15.00');
+  await expect(totals).toContainText('The price breakdown is incomplete');
+  await totals.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: info.outputPath('historical-order-price-scope.png'),
+    animations: 'disabled',
+  });
+  expect(fixture.commands).toHaveLength(0);
 });

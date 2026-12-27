@@ -157,9 +157,13 @@ async function seedBrowserFallback(page: Page): Promise<void> {
   await page.unroute('**/__tux_whatsapp_e2e_seed__');
 }
 
-async function configureWhatsAppScenario(page: Page, policy: WhatsAppE2ePolicy): Promise<void> {
+async function configureWhatsAppScenario(
+  page: Page,
+  policy: WhatsAppE2ePolicy,
+  customerName?: string,
+): Promise<void> {
   const response = await page.request.post('/__tux_whatsapp_control__', {
-    data: { policy, reset: true },
+    data: { policy, reset: true, customerName },
   });
   expect(response.ok()).toBe(true);
   await expect(response.json()).resolves.toEqual({ ok: true, policy });
@@ -570,3 +574,173 @@ test('manual inbox remains legible in dark mode at phone width', async ({ page }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('manual-inbox-dark.png') });
 });
+
+// Overlay-mode keyboard simulation: the CSS layout viewport remains 844px while
+// visualViewport shrinks. No actual OS keyboard is claimed by this browser test.
+test('refinement: keeps focused composer and Send above overlay keyboard', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const viewport = new EventTarget();
+    let height = innerHeight;
+    let offsetTop = 0;
+    Object.defineProperties(viewport, {
+      width: { get: () => innerWidth },
+      height: { get: () => height },
+      offsetTop: { get: () => offsetTop },
+      offsetLeft: { get: () => 0 },
+      scale: { get: () => 1 },
+    });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    Object.defineProperty(window, '__testWhatsAppViewport', {
+      value: (next: number, top = 0) => {
+        height = next;
+        offsetTop = top;
+        viewport.dispatchEvent(new Event('resize'));
+        viewport.dispatchEvent(new Event('scroll'));
+      },
+    });
+  });
+  await configureWhatsAppScenario(page, 'FREE_FORM');
+  await seedBrowserFallback(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/whatsapp', async (route) => {
+    if (
+      route.request().method() === 'POST' &&
+      route.request().postDataJSON().action === 'RESOLVE_TARGET'
+    )
+      await gate;
+    await route.continue();
+  });
+  await enterActiveShell(page);
+  await page
+    .getByRole('navigation', { name: 'Operations' })
+    .getByRole('button', { name: /^WhatsApp\b/ })
+    .click();
+  await page.locator(`[data-conversation-id="${CONVERSATION}"]`).click();
+  const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  await expect(message).toBeDisabled();
+  await expect(message).toHaveAttribute('placeholder', 'Loading draft…');
+  release();
+  await expect(message).toBeEnabled();
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  await message.fill('Draft remains above keyboard');
+  await page.screenshot({ path: info.outputPath('ops-wa-before-keyboard.png') });
+  await page.evaluate(() =>
+    (
+      window as unknown as { __testWhatsAppViewport: (height: number, top: number) => void }
+    ).__testWhatsAppViewport(420, 20),
+  );
+  await page.screenshot({ path: info.outputPath('ops-wa-keyboard-overlay.png') });
+  await expect
+    .poll(async () => (await send.boundingBox())!.y + (await send.boundingBox())!.height)
+    .toBeLessThanOrEqual(441);
+  await expect
+    .poll(async () => (await message.boundingBox())!.y + (await message.boundingBox())!.height)
+    .toBeLessThanOrEqual(441);
+  await expect(message).toHaveValue('Draft remains above keyboard');
+  await expect(message).toBeFocused();
+  expect(
+    await send.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }),
+  ).toBe(true);
+  await page.evaluate(() =>
+    (
+      window as unknown as { __testWhatsAppViewport: (height: number, top: number) => void }
+    ).__testWhatsAppViewport(844, 0),
+  );
+  await expect(message).toHaveValue('Draft remains above keyboard');
+  await page.evaluate(() =>
+    (
+      window as unknown as { __testWhatsAppViewport: (height: number, top: number) => void }
+    ).__testWhatsAppViewport(420, 20),
+  );
+  await expect
+    .poll(async () => (await send.boundingBox())!.y + (await send.boundingBox())!.height)
+    .toBeLessThanOrEqual(441);
+  await send.click();
+  await expect(page.getByLabel('Message history')).toContainText('Draft remains above keyboard');
+});
+
+const refineWidths = [320, 360, 375, 390, 430, 768, 1024, 1280, 1440];
+const longCustomer =
+  'Alexandria Customer with a very long family name أحمد محمد عبد الرحمن عائلة طويلة';
+for (const theme of ['light', 'dark'] as const)
+  for (const width of refineWidths) {
+    test(`refinement matrix ${theme} ${width}px cashier inbox and detail`, async ({
+      page,
+    }, info) => {
+      const height = width === 320 ? 640 : width < 600 ? 844 : 900;
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await configureWhatsAppScenario(page, 'FREE_FORM', longCustomer);
+      await seedBrowserFallback(page);
+      await enterActiveShell(page);
+      await page
+        .getByRole('navigation', { name: 'Operations' })
+        .getByRole('button', { name: /^WhatsApp\b/ })
+        .click();
+      const row = page.locator(`[data-conversation-id="${CONVERSATION}"]`);
+      await expect(row).toBeVisible();
+      await expect(row).toContainText(longCustomer);
+      await page.screenshot({ path: info.outputPath(`ops-wa-${theme}-${width}-list.png`) });
+      await row.click();
+      const message = page.getByRole('textbox', { name: 'Message', exact: true });
+      const send = page.getByRole('button', { name: 'Send', exact: true });
+      await expect(message).toBeInViewport();
+      await expect(send).toBeInViewport();
+      await expect(page.getByLabel('Message history').getByText('Can I order?')).toBeInViewport();
+      await expect(page.getByRole('button', { name: 'Create Order from Chat' })).toBeVisible();
+      const header = page.locator('[data-whatsapp-region="conversation-header"]');
+      const headerGeometry = await header.evaluate((el) => {
+        const title = el.querySelector('h2')!.getBoundingClientRect();
+        const menu = el.querySelector('summary')!.getBoundingClientRect();
+        return {
+          overlap: title.right > menu.left,
+          fullName: el.querySelector('h2')!.getAttribute('title'),
+        };
+      });
+      expect(headerGeometry.overlap).toBe(false);
+      expect(headerGeometry.fullName).toBe(longCustomer);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      const box = await send.boundingBox();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      await page.screenshot({ path: info.outputPath(`ops-wa-${theme}-${width}-detail.png`) });
+    });
+  }
+for (const [label, width, height, font] of [
+  ['root-text', 390, 844, 32],
+  ['landscape', 844, 390, 16],
+  ['zoom-proxy', 720, 480, 16],
+] as const) {
+  test(`refinement stress ${label}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await configureWhatsAppScenario(page, 'FREE_FORM', longCustomer);
+    await seedBrowserFallback(page);
+    await enterActiveShell(page);
+    await page
+      .getByRole('navigation', { name: 'Operations' })
+      .getByRole('button', { name: /^WhatsApp\b/ })
+      .click();
+    await page.evaluate((size) => (document.documentElement.style.fontSize = size + 'px'), font);
+    const row = page.locator(`[data-conversation-id="${CONVERSATION}"]`);
+    await expect(row).toBeVisible();
+    await row.click();
+    const message = page.getByRole('textbox', { name: 'Message', exact: true });
+    await expect(message).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: info.outputPath(`ops-wa-${label}-detail.png`) });
+  });
+}

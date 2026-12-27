@@ -1,6 +1,11 @@
-import type { WhatsAppAdminMessage, WhatsAppAdminConversationSummary } from '@tux/admin-contracts';
+import type {
+  WhatsAppAdminMessage,
+  WhatsAppAdminConversationSummary,
+  WhatsAppAdminResponse,
+} from '@tux/admin-contracts';
+import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { ChevronRight, RefreshCw, Search } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { EmptyState, ErrorState, LoadingState } from '../components/feedback/AdminStates';
 import { detailPath } from '../components/layout/detailRoute';
@@ -40,11 +45,55 @@ function initials(name: string) {
 export function WhatsAppInbox({
   shopId,
   selectedId,
+  quickReplies,
 }: {
   shopId: string;
   selectedId: string | null;
+  quickReplies?: { open: boolean; toggle(): void; content: ReactNode } | undefined;
 }) {
   const query = useWhatsAppConversations(shopId);
+  const { principal } = useShopScope();
+  const client = useQueryClient();
+  const namespace = `${principal.businessId}:${principal.employeeId}`;
+  // The list contract does not expose a preview. Reuse an already-authorized,
+  // explicitly opened conversation only when its latest timestamp matches this
+  // summary; do not make extra per-row requests or display stale text.
+  const previewFor = (row: WhatsAppAdminConversationSummary) => {
+    if (!row.lastMessageAt) return null;
+    const expected = Date.parse(row.lastMessageAt);
+    if (!Number.isFinite(expected)) return null;
+    const data = client.getQueryData<
+      InfiniteData<Extract<WhatsAppAdminResponse, { view: 'conversation' }>>
+    >(['admin', 'whatsapp', shopId, namespace, 'conversation', row.id]);
+    const pages = data?.pages;
+    const first = pages?.[0];
+    if (!first || !pages || pages.some((page) => page.conversation.id !== row.id)) return null;
+    if (
+      !first.conversation.lastMessageAt ||
+      Date.parse(first.conversation.lastMessageAt) !== expected
+    )
+      return null;
+    const messages = pages.flatMap((page) => page.messages);
+    const matching = messages.filter((message) => Date.parse(message.createdAt) === expected);
+    // The summary identifies a time, not a message. Equal timestamps, newer
+    // cached history, or an unfinished page boundary without an older message
+    // are not enough to prove one latest message. Prefer the masked phone.
+    if (
+      matching.length !== 1 ||
+      messages.some((message) => {
+        const time = Date.parse(message.createdAt);
+        return !Number.isFinite(time) || time > expected;
+      })
+    )
+      return null;
+    if (
+      pages.at(-1)?.nextCursor &&
+      !messages.some((message) => Date.parse(message.createdAt) < expected)
+    )
+      return null;
+    const exact = matching[0]!;
+    return exact.text?.trim() || (exact.kind === 'TEXT' ? null : kindLabels[exact.kind]);
+  };
   const [search, setSearch] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const rows = useMemo(() => {
@@ -68,24 +117,47 @@ export function WhatsAppInbox({
           <h2>Conversations</h2>
           <p>Workers reply in Operations. This inbox is read-only.</p>
         </div>
-        <button
-          type="button"
-          className="admin-icon-button"
-          aria-label="Refresh conversations"
-          title="Refresh conversations"
-          disabled={query.isFetching}
-          onClick={() => void query.refetch()}
-        >
-          <RefreshCw size={18} aria-hidden="true" />
-        </button>
+        <div className="admin-wa-inbox__actions">
+          {quickReplies ? (
+            <button
+              type="button"
+              className="admin-secondary-button"
+              aria-expanded={quickReplies.open}
+              aria-controls="whatsapp-quick-replies"
+              onClick={quickReplies.toggle}
+            >
+              Quick replies
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="admin-icon-button"
+            aria-label="Refresh conversations"
+            title="Refresh conversations"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw size={18} aria-hidden="true" />
+          </button>
+        </div>
       </header>
+      {quickReplies?.open ? (
+        <section
+          id="whatsapp-quick-replies"
+          className="admin-wa-quick-panel"
+          aria-label="Quick replies configuration"
+        >
+          <p>Saved replies for workers. Messages are never sent automatically.</p>
+          {quickReplies.content}
+        </section>
+      ) : null}
       <div className="admin-wa-inbox__toolbar">
         <label className="admin-wa-search">
           <Search size={18} aria-hidden="true" />
           <input
             type="search"
             aria-label="Search conversations"
-            placeholder="Search name or number"
+            placeholder="Search chats"
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
           />
@@ -165,7 +237,13 @@ export function WhatsAppInbox({
                 </span>
                 <div className="admin-wa-row__identity">
                   <strong dir="auto">{displayName(row)}</strong>
-                  <span dir="ltr">{row.maskedPhone}</span>
+                  {previewFor(row) ? (
+                    <span className="admin-wa-row__preview" dir="auto">
+                      {previewFor(row)}
+                    </span>
+                  ) : (
+                    <span dir="ltr">{row.maskedPhone}</span>
+                  )}
                 </div>
                 <div className="admin-wa-row__meta">
                   <time dateTime={row.lastMessageAt ?? undefined}>

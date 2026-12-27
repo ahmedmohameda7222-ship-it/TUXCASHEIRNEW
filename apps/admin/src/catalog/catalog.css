@@ -588,7 +588,7 @@
     padding: 14px;
   }
   .admin-catalog-editor__actions {
-    margin-inline: -16px;
+    margin-inline: calc(-1 * var(--admin-mobile-gutter, 16px));
     padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
   .admin-catalog-fields-two {
@@ -615,4 +615,10 @@
   padding-block: 8px;
   border-top: 1px solid var(--tux-border-subtle);
   font-size: var(--tux-font-size-sm);
+}
+
+.admin-catalog-delete {
+  color: var(--tux-destructive);
+  justify-self: start;
+  min-height: 44px;
 }

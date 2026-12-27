@@ -1,0 +1,128 @@
+/* TUX Operations shell: retain the existing destinations and guards. */
+.operations-more-back {
+  display: none;
+}
+.operations-header .operator-menu-wrap {
+  min-width: 0;
+}
+.operations-header .operator-trigger {
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+.operations-header .operator-name {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  text-align: start;
+  line-height: 1.25;
+}
+.operations-header .operator-trigger > :not(.operator-name) {
+  flex-shrink: 0;
+}
+.operations-header .operator-menu-summary strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+@media (min-width: 54.0625rem) and (max-width: 85rem) {
+  .operations-header {
+    grid-template-areas: 'brand nav actions';
+    grid-template-rows: minmax(0, 1fr);
+    align-items: center;
+  }
+  .operations-header .operations-brand-slot {
+    grid-area: brand;
+  }
+  .operations-header .operations-nav {
+    grid-area: nav;
+  }
+  .operations-header .header-actions {
+    grid-area: actions;
+  }
+}
+@media (max-width: 54rem) {
+  .operations-shell {
+    --ops-nav-height: var(--ops-measured-nav-height, calc(60px + env(safe-area-inset-bottom)));
+  }
+  .operations-header {
+    height: auto;
+    min-height: max(56px, 3.5rem);
+  }
+  .operations-header .operations-nav {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr));
+    min-height: calc(60px + env(safe-area-inset-bottom));
+  }
+  .operations-header .operations-nav > .nav-item {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
+    min-height: max(48px, var(--tux-touch-target));
+  }
+  .operations-nav-label,
+  .mobile-board-label {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .operations-header .nav-unread-badge {
+    font-size: min(0.75rem, 18px);
+  }
+  .operations-shell:is(
+      [data-operations-area='EXPENSES'],
+      [data-operations-area='PURCHASES'],
+      [data-operations-area='BULK_STOCK']
+    )
+    .operations-header
+    .tux-brand {
+    display: none;
+  }
+  .operations-more-back {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 4px;
+    padding-inline: 5px 8px;
+    border: 0;
+    border-radius: var(--tux-radius-md);
+    font-weight: 650;
+    font-size: var(--tux-workspace-secondary);
+    color: var(--tux-text-primary);
+    background: transparent;
+    cursor: pointer;
+  }
+  .operations-more-back:hover {
+    background: var(--tux-surface-selected);
+  }
+  .operations-header .header-actions {
+    min-width: 0;
+  }
+  .operations-header .operator-menu-wrap {
+    flex: 0 1 auto;
+  }
+  .operations-header .operator-trigger {
+    width: 100%;
+  }
+  .operations-header .operations-nav > .nav-item {
+    border-radius: var(--tux-radius-md);
+  }
+  .operations-header
+    .operations-nav
+    > .nav-item:hover:not(.nav-item-active):not(.mobile-more-selected) {
+    color: var(--tux-text-primary);
+    background: var(--tux-surface-selected);
+  }
+}
+
+/* Apply the semantic title ramp at the workspace boundaries without restyling
+   payment values or operational statuses. */
+.operations-shell
+  :is(.expenses-workspace, .bulk-stock-workspace, .orders-board-workspace, .purchases-workspace)
+  h1 {
+  font-size: var(--tux-workspace-page-title);
+  line-height: var(--tux-workspace-title-line);
+}

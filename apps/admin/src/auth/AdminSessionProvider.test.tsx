@@ -30,6 +30,26 @@ describe('Admin session bootstrap', () => {
     await expect(loadAdminSessionBootstrap()).resolves.toEqual({ status: 'unauthenticated' });
   });
 
+  it('distinguishes a network failure and 503 from an expired session', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('network disconnected');
+      }),
+    );
+    await expect(loadAdminSessionBootstrap()).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'connection',
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 503 })),
+    );
+    await expect(loadAdminSessionBootstrap()).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'server',
+    });
+  });
   it('loads the server session exactly once and keeps CSRF in memory state', async () => {
     const fetchMock = vi.fn(
       async () =>

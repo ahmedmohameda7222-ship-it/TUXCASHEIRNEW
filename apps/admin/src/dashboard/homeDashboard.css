@@ -599,3 +599,104 @@
     border-radius: var(--tux-radius-md);
   }
 }
+
+.tux-home-more-payments {
+  margin: 8px;
+  width: calc(100% - 16px);
+  min-height: 44px;
+}
+.tux-conflict-technical {
+  margin: 8px 0;
+  border-top: 1px solid var(--tux-border-subtle);
+  padding-top: 8px;
+}
+.tux-conflict-technical > summary {
+  min-height: 44px;
+  cursor: pointer;
+  padding: 10px 0;
+  color: var(--tux-text-secondary);
+}
+.tux-conflict-technical > button {
+  margin: 8px 0;
+}
+@media (max-width: 767px) {
+  .tux-home-page .admin-page__header {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .tux-home-page .admin-page__header > div:first-child {
+    min-width: 0;
+  }
+  .tux-home-page .admin-page__description {
+    margin-top: 4px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .tux-home-page h1 {
+    font-size: 24px;
+  }
+}
+
+/* DOM order mirrors the mobile reading order: totals, issues, then payments. */
+.tux-home-payments {
+  margin-top: 0;
+}
+.tux-home-payments h2 {
+  font-size: 1.0625rem;
+  font-weight: 650;
+  margin: 0 0 8px;
+}
+.tux-home-attention-count {
+  font-size: 0.8125rem;
+  white-space: normal;
+}
+.tux-home-attention .tux-home-heading {
+  margin-bottom: 6px;
+}
+.tux-home-attention-row {
+  min-height: 44px;
+}
+.tux-home-payment-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) 18px;
+}
+.tux-home-payment-row strong {
+  overflow-wrap: normal;
+}
+@container (min-width:800px) {
+  .tux-home-layout > .tux-home-sales {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .tux-home-layout > .tux-home-attention {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .tux-home-layout > .tux-home-payments {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .tux-home-layout > .tux-home-restaurant {
+    grid-row: 2;
+    grid-column: 2;
+  }
+}
+.tux-home-fact > strong[data-wide-money='true'] {
+  font-size: clamp(1.125rem, 5vw, 1.65rem);
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.tux-home-payment-row:has(strong[data-wide-money='true']) {
+  grid-template-columns: minmax(0, 1fr) 18px;
+}
+.tux-home-payment-row:has(strong[data-wide-money='true']) > strong {
+  grid-row: 2;
+  grid-column: 1;
+  text-align: start;
+}
+.tux-home-payment-row:has(strong[data-wide-money='true']) > svg {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}

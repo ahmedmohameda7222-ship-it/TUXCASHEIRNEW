@@ -31,10 +31,13 @@ describe('Operations WhatsApp ACTIVE-shell integration', () => {
       "'PURCHASES'",
     ]);
 
-    const labels = ['Orders', 'Orders Board', 'WhatsApp', 'Expenses', 'Purchases', 'Bulk Stock'];
-    const positions = labels.map((label) =>
-      indexOrFail(activeShellSource, `\n            ${label}\n`),
+    const nav = activeShellSource.slice(
+      activeShellSource.indexOf('<nav className="operations-nav"'),
+      activeShellSource.indexOf('</nav>'),
     );
+    const labels = ['ORDERS', 'ORDERS_BOARD', 'WHATSAPP', 'EXPENSES', 'PURCHASES', 'BULK_STOCK'];
+    const positions = labels.map((label) => indexOrFail(nav, `setArea('${label}')`));
+    expect(nav).toContain('aria-controls="operations-more-destinations"');
     expect(positions).toEqual([...positions].sort((left, right) => left - right));
   });
 

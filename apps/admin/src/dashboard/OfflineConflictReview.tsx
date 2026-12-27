@@ -19,7 +19,7 @@ const decisions: Record<
   { title: string; description: string; attestation: string }
 > = {
   CONFIRM_CANONICAL: {
-    title: 'Confirm canonical record',
+    title: 'Confirm server record',
     description:
       'Choose only if the server outcome matches what physically happened at the restaurant.',
     attestation: 'I verified that the canonical outcome matches what actually happened.',
@@ -171,6 +171,7 @@ function ConflictDetail({
     [confirmOpen, setConfirmOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState('');
   const busyRef = useRef(false);
   const evidence = JSON.stringify(conflict);
   const previousEvidence = useRef(evidence);
@@ -289,22 +290,37 @@ function ConflictDetail({
           <dd>{dateTime(conflict.detectedAt)}</dd>
         </div>
         <div>
-          <dt>Original local outcome</dt>
+          <dt>Terminal outcome</dt>
           <dd>{outcome(conflict.localStatus)}</dd>
         </div>
         <div>
-          <dt>Canonical outcome</dt>
+          <dt>Server outcome</dt>
           <dd>{outcome(conflict.canonicalStatus)}</dd>
         </div>
         <div>
           <dt>Recorded order total</dt>
           <dd>{conflict.totalMinor === null ? 'Unavailable' : formatEgp(conflict.totalMinor)}</dd>
         </div>
-        <div>
-          <dt>Order reference</dt>
-          <dd className="tux-conflict-reference">{conflict.orderId}</dd>
-        </div>
       </dl>
+      <details className="tux-conflict-technical">
+        <summary>Technical reference</summary>
+        <div className="tux-conflict-reference">{conflict.orderId}</div>
+        <button
+          type="button"
+          className="admin-secondary-button"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(conflict.orderId);
+              setCopyStatus('Reference copied');
+            } catch {
+              setCopyStatus('Copy unavailable. Select the reference to copy manually.');
+            }
+          }}
+        >
+          Copy reference
+        </button>
+        {copyStatus ? <p role="status">{copyStatus}</p> : null}
+      </details>
       <div>
         <h3>Reason</h3>
         <p>{conflict.reason || 'Reason unavailable'}</p>

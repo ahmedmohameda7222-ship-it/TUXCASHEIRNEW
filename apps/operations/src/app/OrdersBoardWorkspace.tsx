@@ -1,8 +1,15 @@
 import { renderOrderReceiptHtml } from '@tux/printing';
-import { orderLifecycle, type OrderId, type OrderSnapshot, type OrderStatus } from '@tux/domain';
+import {
+  moneyMinor,
+  orderLifecycle,
+  type OrderId,
+  type OrderSnapshot,
+  type OrderStatus,
+} from '@tux/domain';
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { OperationsOrdersBoardClient, OperationsOrdersClient } from './sessionClient';
 import { OnlineOrderInboxPanelController } from './OnlineOrderInboxPanel';
+import { formatMoneyMinor } from './ordersView';
 
 type BoardTab = OrderStatus;
 type CancellationReasonMode = 'CONFIGURED' | 'LEGACY_FREE_TEXT';
@@ -51,9 +58,7 @@ function displayStatus(order: OrderSnapshot): string {
 }
 
 function money(minor: number): string {
-  const sign = minor < 0 ? '-' : '';
-  const value = Math.abs(minor);
-  return `${sign}E£${Math.floor(value / 100).toLocaleString()}${value % 100 === 0 ? '' : `.${String(value % 100).padStart(2, '0')}`}`;
+  return formatMoneyMinor(moneyMinor(minor));
 }
 
 function ageLabel(createdAt: string, nowMs: number): string {
@@ -145,6 +150,27 @@ function DetailsDrawer({
           </button>
         </header>
 
+        {returned === null ? null : (
+          <section className="board-detail-section board-exception-detail">
+            <h3>Delivery Failed</h3>
+            <p>{returned.reason}</p>
+            <dl className="board-detail-grid">
+              <dt>Historical order total</dt>
+              <dd>{money(order.totalMinor)}</dd>
+              <dt>Recognized revenue</dt>
+              <dd>{money(0)}</dd>
+              <dt>Net recognized payment</dt>
+              <dd>{money(0)}</dd>
+              <dt>Inventory restored</dt>
+              <dd>No</dd>
+            </dl>
+            <p className="board-note">
+              Original tender allocations are retained below. This status is not a separate record
+              of physical cash returned.
+            </p>
+          </section>
+        )}
+
         <section className="board-detail-section">
           <h3>Items</h3>
           <ul className="board-items board-items-detailed">{productConfiguration(order)}</ul>
@@ -178,7 +204,13 @@ function DetailsDrawer({
         ) : null}
 
         <section className="board-detail-section">
-          <h3>{order.status === 'ACTIVE' && delivery !== null ? 'Expected payment' : 'Payment'}</h3>
+          <h3>
+            {returned !== null
+              ? 'Recorded payment allocations'
+              : order.status === 'ACTIVE' && delivery !== null
+                ? 'Expected payment'
+                : 'Payment'}
+          </h3>
           <dl className="board-detail-grid">
             {order.payments.map((payment) => (
               <div className="board-detail-pair" key={payment.id}>
@@ -210,23 +242,6 @@ function DetailsDrawer({
             <p>
               By {cancellation.workerName} · {timeLabel(cancellation.at)}
             </p>
-          </section>
-        )}
-
-        {returned === null ? null : (
-          <section className="board-detail-section board-exception-detail">
-            <h3>Delivery Failed</h3>
-            <p>{returned.reason}</p>
-            <dl className="board-detail-grid">
-              <dt>Historical order total</dt>
-              <dd>{money(order.totalMinor)}</dd>
-              <dt>Recognized revenue</dt>
-              <dd>E£0</dd>
-              <dt>Payment collected</dt>
-              <dd>E£0</dd>
-              <dt>Inventory restored</dt>
-              <dd>No</dd>
-            </dl>
           </section>
         )}
 
@@ -691,6 +706,7 @@ export function OrdersBoardWorkspace({
       `Order #${order.displayOrderNo} marked Done.`,
     );
     if (changed) {
+      setMessage(null);
       setSelected(null);
       setUndo({ orderId: order.id, expiresAt: Date.now() + 7_000 });
     }
@@ -854,7 +870,7 @@ export function OrdersBoardWorkspace({
 
       {undo === null ? null : (
         <div className="board-undo-toast" role="status">
-          <span>Order marked Done.</span>
+          <span>{`Order #${orders.find((order) => order.id === undo.orderId)?.displayOrderNo ?? '—'} marked Done.`}</span>
           <button type="button" disabled={busy} onClick={() => void undoDone()}>
             Undo
           </button>

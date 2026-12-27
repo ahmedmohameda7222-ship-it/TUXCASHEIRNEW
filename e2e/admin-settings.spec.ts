@@ -1,3 +1,4 @@
+import { captureAdminSequence } from './adminViewportSequence';
 import { expect, test, type Page } from '@playwright/test';
 import type { RestaurantControlWorkspace } from '@tux/admin-contracts';
 const shopId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -160,7 +161,10 @@ for (const width of [390, 1440]) {
     await expect(panel.getByText('Zahraa El Maadi')).toBeVisible();
     await expect(page.getByText('No special hours.')).toBeVisible();
     await expect(panel.getByText('Online orders · Configured not live')).toBeVisible();
-    if (width < 768) await expect(page.locator('[data-admin-mobile-nav]')).toBeHidden();
+    if (width < 768) {
+      await expect(page.locator('[data-admin-mobile-nav]')).toBeHidden();
+      await expect(page.getByRole('button', { name: 'User menu' })).toBeHidden();
+    }
     await page.screenshot({ path: `test-results/restaurant-control-${width}.png`, fullPage: true });
     await panel.getByLabel('Pause online orders').click();
     await expect.poll(() => writes.length).toBe(1);
@@ -208,6 +212,10 @@ for (const width of [390, 1440]) {
     });
     await expect(panel.getByText('2027-01-02')).toBeVisible();
     expect(writes.some((c) => c.type === 'settings.publish')).toBe(false);
+    if (width < 768) {
+      await page.getByRole('link', { name: '← Back to home' }).click();
+      await expect(menu).toBeVisible();
+    }
     await menu.click();
     await page.getByRole('button', { name: 'My profile' }).click();
     await page.getByLabel('New PIN', { exact: true }).fill('781234');
@@ -218,3 +226,13 @@ for (const width of [390, 1440]) {
     await expect(page.getByRole('heading', { name: 'Enter PIN' })).toBeVisible();
   });
 }
+
+// Focused design evidence: synthetic data, native viewport screenshot (not full-page stitching).
+test('visual redesign audit 390x844', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockRestaurant(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manage restaurant' }).click();
+  await expect(page.getByRole('region', { name: 'Restaurant controls' })).toBeVisible();
+  await captureAdminSequence(page, info, 'restaurant');
+});

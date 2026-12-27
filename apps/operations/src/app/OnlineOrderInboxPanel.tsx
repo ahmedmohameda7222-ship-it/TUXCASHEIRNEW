@@ -1,3 +1,4 @@
+import { formatMoneyMinor } from './ordersView';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   OnlineOrderMutationLock,
@@ -53,11 +54,7 @@ let browserAcceptanceClient: OnlineOrderAcceptanceClient | null = null;
 const browserOnlineOrderMutations = new OnlineOrderMutationLock();
 
 function money(minor: number): string {
-  const value = Math.abs(minor);
-  const sign = minor < 0 ? '-' : '';
-  return `${sign}E£${Math.floor(value / 100).toLocaleString()}${
-    value % 100 === 0 ? '' : `.${String(value % 100).padStart(2, '0')}`
-  }`;
+  return formatMoneyMinor(moneyMinor(minor));
 }
 
 function parseMinorInput(value: string): MoneyMinor | null {
@@ -428,9 +425,17 @@ export function OnlineOrderInboxPanel({
   acceptanceErrors = {},
   acceptedRequestIds = new Set<string>(),
   onAccept,
+  onRetry,
+  refreshing = false,
+  loading = false,
+  snapshotUnavailable = false,
 }: {
   readonly snapshot: OnlineOrderInboxSnapshot;
   readonly busyRequestId: string | null;
+  readonly onRetry?: () => void | Promise<void>;
+  readonly refreshing?: boolean;
+  readonly loading?: boolean;
+  readonly snapshotUnavailable?: boolean;
   readonly onClaim: (requestId: string) => void | Promise<void>;
   readonly onRelease: (requestId: string, processingOrderId: string) => void | Promise<void>;
   readonly onReject: (
@@ -448,10 +453,14 @@ export function OnlineOrderInboxPanel({
 }) {
   const [rejectingRequestId, setRejectingRequestId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  // Keep the review form mounted when collapsed; rejection and acceptance drafts survive.
+  const [expandedByWorker, setExpandedByWorker] = useState<boolean | null>(null);
+  const waiting = snapshot.requests.filter((request) => request.status === 'PENDING').length;
   const processing = useMemo(
     () => snapshot.requests.filter((request) => request.status === 'PROCESSING').length,
     [snapshot.requests],
   );
+  const expanded = expandedByWorker ?? processing > 0;
 
   function closeReject(): void {
     setRejectingRequestId(null);
@@ -470,28 +479,52 @@ export function OnlineOrderInboxPanel({
   }
 
   return (
-    <section className="online-order-inbox" aria-labelledby="online-order-inbox-title">
+    <section
+      className="online-order-inbox"
+      data-empty={snapshot.requests.length === 0}
+      aria-labelledby="online-order-inbox-title"
+    >
       <header className="online-order-inbox-heading">
-        <div>
-          <p className="eyebrow">ONLINE</p>
-          <h2 id="online-order-inbox-title">Incoming web orders</h2>
-          <p>
-            {snapshot.requests.length} waiting · {processing} in review
-          </p>
-        </div>
-        <span className="online-order-sync-state">{snapshot.syncState.replace('_', ' ')}</span>
+        <h2 id="online-order-inbox-title">Incoming web orders</h2>
+        <span className="online-order-summary-count" aria-live="polite">
+          {snapshotUnavailable ? 'Unavailable' : loading ? 'Checking…' : waiting + ' waiting'}
+          {!loading && processing > 0 ? ' · ' + processing + ' in review' : null}
+        </span>
+        {snapshot.requests.length > 0 ? (
+          <button
+            type="button"
+            className="online-order-disclosure"
+            aria-controls="online-order-inbox-details"
+            aria-expanded={expanded}
+            onClick={() => setExpandedByWorker(!expanded)}
+          >
+            {expanded ? 'Hide details' : 'Review inbox'}
+          </button>
+        ) : null}
       </header>
-
-      {snapshot.syncState === 'REMOTE_UNAVAILABLE' && snapshot.errorMessage !== null ? (
-        <div className="online-order-warning" role="status">
-          {snapshot.errorMessage}
+      {snapshotUnavailable || snapshot.syncState === 'REMOTE_UNAVAILABLE' ? (
+        <div className="online-order-connection">
+          <span role="status" title={snapshot.errorMessage ?? undefined}>
+            {snapshotUnavailable ? 'Could not load inbox.' : 'Refresh failed. Showing saved inbox.'}
+          </span>
+          {onRetry ? (
+            <button
+              type="button"
+              className="online-order-retry"
+              disabled={refreshing}
+              onClick={() => void onRetry()}
+            >
+              {refreshing ? 'Retrying…' : 'Retry'}
+            </button>
+          ) : null}
         </div>
+      ) : !loading && snapshot.syncState === 'CACHED' ? (
+        <p className="online-order-cached" role="status">
+          Saved inbox · checking connection
+        </p>
       ) : null}
-
-      {snapshot.requests.length === 0 ? (
-        <p className="online-order-empty">No incoming web orders.</p>
-      ) : (
-        <div className="online-order-grid">
+      {snapshot.requests.length > 0 ? (
+        <div className="online-order-grid" id="online-order-inbox-details" hidden={!expanded}>
           {snapshot.requests.map((request) => {
             const isBusy = busyRequestId === request.requestId;
             const isProcessing = request.status === 'PROCESSING';
@@ -655,7 +688,7 @@ export function OnlineOrderInboxPanel({
             );
           })}
         </div>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -676,6 +709,8 @@ export function OnlineOrderInboxPanelController({
     [providedOrdersClient],
   );
   const [snapshot, setSnapshot] = useState<OnlineOrderInboxSnapshot>(EMPTY_SNAPSHOT);
+  const [hasSnapshot, setHasSnapshot] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [acceptanceWorkspaces, setAcceptanceWorkspaces] = useState<
@@ -691,12 +726,18 @@ export function OnlineOrderInboxPanelController({
   useEffect(() => {
     let active = true;
     const unsubscribe = client.subscribe((next) => {
-      if (active) setSnapshot(next);
+      if (active) {
+        setSnapshot(next);
+        setHasSnapshot(true);
+      }
     });
     void client
       .load()
       .then((next) => {
-        if (active) setSnapshot(next);
+        if (active) {
+          setSnapshot(next);
+          setHasSnapshot(true);
+        }
       })
       .catch((error: unknown) => {
         if (active) {
@@ -751,6 +792,23 @@ export function OnlineOrderInboxPanelController({
     };
   }, [ordersClient, snapshot.requests]);
 
+  async function retryInbox(): Promise<void> {
+    if (refreshing) return;
+    setRefreshing(true);
+    setActionError(null);
+    try {
+      const next = await client.load();
+      setSnapshot(next);
+      setHasSnapshot(true);
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Could not refresh incoming web orders.',
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   async function run(requestId: string, action: () => Promise<unknown>): Promise<void> {
     setBusyRequestId(requestId);
     setActionError(null);
@@ -784,6 +842,10 @@ export function OnlineOrderInboxPanelController({
       )}
       <OnlineOrderInboxPanel
         snapshot={snapshot}
+        loading={!hasSnapshot && actionError === null}
+        snapshotUnavailable={!hasSnapshot && actionError !== null}
+        refreshing={refreshing}
+        onRetry={retryInbox}
         busyRequestId={busyRequestId}
         acceptanceWorkspaces={acceptanceWorkspaces}
         acceptanceErrors={acceptanceErrors}

@@ -72,8 +72,10 @@ export function DirectPurchaseDetail({
     <section className="direct-purchase-detail" aria-label="Purchase detail">
       <header className="direct-detail-header">
         <div>
-          <h2>{purchaseReference(purchase)}</h2>
-          <p>{purchaseDate(purchase.createdAt)}</p>
+          <h2>{purchase.supplierName ?? 'Purchase without supplier'}</h2>
+          <p>
+            <span>{purchaseReference(purchase)}</span> · {purchaseDate(purchase.createdAt)}
+          </p>
         </div>
         <span className={`direct-status ${paymentStatusClass(purchase)}`}>
           {paymentLabel(purchase)}
@@ -94,18 +96,6 @@ export function DirectPurchaseDetail({
           <span>{purchase.cancelReason}</span>
         </div>
       )}
-      <dl className="direct-detail-facts">
-        <div>
-          <dt>Supplier</dt>
-          <dd>{purchase.supplierName ?? 'No supplier'}</dd>
-        </div>
-        <div>
-          <dt>Recorded by</dt>
-          <dd>
-            {purchase.actorName} · {purchase.actorKind === 'OPERATIONS' ? 'Operations' : 'Admin'}
-          </dd>
-        </div>
-      </dl>
       <div className="direct-purchase-total">
         <span>Total purchase</span>
         <strong>{purchaseMoney(purchase.totalMinor)}</strong>
@@ -126,6 +116,14 @@ export function DirectPurchaseDetail({
         <div>
           <dt>Remaining</dt>
           <dd>{purchaseMoney(purchase.outstandingMinor)}</dd>
+        </div>
+      </dl>
+      <dl className="direct-detail-facts">
+        <div>
+          <dt>Recorded by</dt>
+          <dd>
+            {purchase.actorName} · {purchase.actorKind === 'OPERATIONS' ? 'Operations' : 'Admin'}
+          </dd>
         </div>
       </dl>
       <h3>Items purchased</h3>

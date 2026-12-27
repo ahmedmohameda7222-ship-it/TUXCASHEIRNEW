@@ -1,11 +1,12 @@
 import { Buffer } from 'node:buffer';
+import process from 'node:process';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
 const HOST = '127.0.0.1';
-const PORT = 4173;
+const PORT = Number(process.env['TUX_WHATSAPP_E2E_PORT'] ?? 4173);
 const ROOT = fileURLToPath(new URL('../apps/operations/dist/', import.meta.url));
 const SHOP = '10000000-0000-4000-8000-000000000001';
 const WORKER = '20000000-0000-4000-8000-000000000001';
@@ -60,13 +61,14 @@ let messages = initialMessages();
 const sentByIntent = new Map();
 const counters = { sendMessage: 0, sendTemplate: 0, markRead: 0 };
 
-function resetScenario(nextPolicy) {
+function resetScenario(nextPolicy, customerName) {
   policy = nextPolicy;
   messages = initialMessages();
   sentByIntent.clear();
   counters.sendMessage = 0;
   counters.sendTemplate = 0;
   counters.markRead = 0;
+  conversation.customerName = typeof customerName === 'string' ? customerName : 'E2E Customer';
   conversation.unreadCount = 1;
   conversation.readVersion = 1;
 }
@@ -167,7 +169,7 @@ async function handleControl(request, response, url) {
     writeJson(response, 400, { error: 'invalid_whatsapp_e2e_policy' });
     return true;
   }
-  resetScenario(body.policy);
+  resetScenario(body.policy, body.customerName);
   writeJson(response, 200, { ok: true, policy });
   return true;
 }

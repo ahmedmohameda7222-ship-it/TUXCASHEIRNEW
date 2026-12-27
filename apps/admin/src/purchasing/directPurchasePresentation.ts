@@ -6,7 +6,7 @@ import type {
   DirectPurchaseLineInput,
 } from '@tux/admin-contracts';
 import { convertInventoryMicros } from '@tux/domain';
-import { formatPurchaseMoneyMinor } from './purchaseQuantity';
+import { formatEgp } from '../finance/money';
 
 /** Search is always visible; count only the disclosed filter categories. */
 export function appliedPurchaseFilterCount(filters: {
@@ -154,8 +154,7 @@ export function paymentStatusClass(purchase: DirectPurchase): string {
 
 export function purchaseMoney(minor: number | null): string {
   if (minor === null || !Number.isFinite(minor)) return '—';
-  if (Number.isSafeInteger(minor))
-    return `${minor < 0 ? '−' : ''}EGP ${formatPurchaseMoneyMinor(Math.abs(minor))}`;
+  if (Number.isSafeInteger(minor)) return formatEgp(minor);
   return new Intl.NumberFormat('en-EG', {
     style: 'currency',
     currency: 'EGP',
