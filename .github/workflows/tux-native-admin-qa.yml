@@ -68,7 +68,24 @@ jobs:
           test -w /dev/kvm
           timeout -k 5s 240s sdkmanager "platform-tools" "platforms;android-35" "emulator" "system-images;android-35;google_apis;x86_64"
           timeout -k 5s 20s "$ANDROID_HOME/emulator/emulator" -accel-check
-          printf 'no\n' | timeout -k 5s 45s avdmanager create avd --force -n tux-native-qa -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+          # An image's optional devices.xml must not prevent AVD creation.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/tux-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          image_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          test -s "$image_dir/system.img"
+          # The installed CLI scans the optional profile metadata; the API35 r09 image lacks it.
+          # Make an empty device-list only when absent, preserving any actual vendor definitions.
+          if [[ ! -e "$image_dir/devices.xml" ]]; then
+            printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<d:devices xmlns:d="http://schemas.android.com/sdk/devices/7"/>' > "$image_dir/devices.xml"
+          fi
+          mkdir -p native-evidence
+          printf 'no\n' | timeout -k 5s 45s "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force -n tux-native-qa -k "system-images;android-35;google_apis;x86_64" -p "$ANDROID_AVD_HOME/tux-native-qa.avd" 2>&1 | tee native-evidence/avd-creation.txt
+          test -s "$ANDROID_AVD_HOME/tux-native-qa.ini"
+          test -s "$ANDROID_AVD_HOME/tux-native-qa.avd/config.ini"
+          timeout -k 5s 15s "$ANDROID_HOME/emulator/emulator" -list-avds | tee native-evidence/avd-list.txt
+          grep -Fxq tux-native-qa native-evidence/avd-list.txt
           timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" start-server
           "$ANDROID_HOME/emulator/emulator" -avd tux-native-qa -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2048 > emulator.log 2>&1 &
           emu=$!
