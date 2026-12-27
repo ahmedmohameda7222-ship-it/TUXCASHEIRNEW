@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.tux.admin.data.*
@@ -58,6 +61,24 @@ class NativeAdminUiTest {
         compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithTag(tag).performScrollToNode(hasText(text))
         compose.onNodeWithText(text).assertIsDisplayed()
+    }
+    /** Observe the actual OS input-method window rather than assuming text injection opens it. */
+    private fun awaitVisibleIme(label:String){
+        val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+        val info=requireNotNull(automation.serviceInfo)
+        info.flags=info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo=info
+        var visible:Rect?=null
+        compose.waitUntil(12000){
+            visible=automation.windows.firstOrNull{window->
+                if(window.type!=AccessibilityWindowInfo.TYPE_INPUT_METHOD)false
+                else Rect().also(window::getBoundsInScreen).let{!it.isEmpty&&it.height()>40}
+            }?.let{window->Rect().also(window::getBoundsInScreen)}
+            visible!=null
+        }
+        checkNotNull(visible){"Actual software keyboard not visible for $label"}
+        android.util.Log.i("TUX_NATIVE_QA","real IME visible: $label $visible")
+        compose.waitForIdle()
     }
     private fun capture(name:String){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
@@ -138,12 +159,23 @@ class NativeAdminUiTest {
         compose.onNodeWithText("Low-stock limit").assertIsDisplayed()
         compose.onAllNodesWithText("Low-stock limit ()").assertCountEquals(0)
         capture("05-inventory-form")
-        compose.onNodeWithText("Item name").performClick()
+        // Use a real touch to request platform IME, then independently verify its OS window.
+        compose.onNodeWithText("Item name").performTouchInput{click()}
+        awaitVisibleIme("inventory item name")
         compose.onNode(hasSetTextAction() and isFocused()).performTextInput("QA draft")
         compose.onNodeWithText("QA draft").assertIsDisplayed()
-        compose.waitForIdle()
+        awaitVisibleIme("inventory draft")
         capture("05-inventory-keyboard")
+        // Scroll the real dialog while the software keyboard is shown; test lower input and footer.
+        compose.onNodeWithText("Unit cost (optional)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Unit cost (optional)").performTouchInput{click()}
+        awaitVisibleIme("inventory unit cost")
+        compose.onNodeWithText("Unit cost (optional)").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsDisplayed()
+        capture("05-inventory-keyboard-lower")
         compose.onNodeWithText("Cancel").performClick()
+        compose.onAllNodesWithText("Add inventory item").assertCountEquals(0)
     }
     @Test fun actualNativeHomeDarkMode()=withDiagnostics("dark"){
         val client=api(90000L)

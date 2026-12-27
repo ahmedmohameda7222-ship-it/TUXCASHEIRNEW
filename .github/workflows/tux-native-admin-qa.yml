@@ -130,6 +130,11 @@ jobs:
           timeout -k 5s 90s "$adb_bin" -s "$serial" install -r -t "$test_apk"
           timeout -k 2s 15s "$adb_bin" -s "$serial" shell pm list instrumentation | tee native-evidence/instrumentation-runners.txt
           grep -Fq 'com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner' native-evidence/instrumentation-runners.txt
+          # Real software keyboard must remain available despite the emulator hardware keyboard.
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings put secure show_ime_with_hard_keyboard 1
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings get secure show_ime_with_hard_keyboard | tr -d '\r' | tee native-evidence/ime-configuration.txt | grep -Fxq 1
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings get secure default_input_method >> native-evidence/ime-configuration.txt
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell ime list -s >> native-evidence/ime-configuration.txt
           # Each fixture method starts from a fresh QA package process/data state.
           # Save its exact screenshots immediately before clearing for the next method.
           run_case() {
@@ -164,7 +169,7 @@ jobs:
           qa_prefix=""
           timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm size > native-evidence/narrow-screen.txt
           timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm density >> native-evidence/narrow-screen.txt
-          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard || result=1
+          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower || result=1
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
           # Real modern handset dimensions (~411 dp) with larger text, not a rescaled screenshot.
@@ -175,7 +180,7 @@ jobs:
           timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm density >> native-evidence/modern-screen.txt
           timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings get system font_scale >> native-evidence/modern-screen.txt
           qa_prefix="modern-"
-          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard || result=1
+          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower || result=1
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
           cat native-evidence/*-instrumentation.txt > native-evidence/instrumentation.txt
@@ -214,7 +219,7 @@ jobs:
           done < native-evidence/screenshots-list.txt
           if [[ -f native-evidence/instrumentation-passed ]]; then
             for prefix in "" modern-; do
-              for name in 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 06-home-dark 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp; do
+              for name in 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower 06-home-dark 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp; do
                 test -s "native-evidence/$prefix$name.png"
               done
             done
