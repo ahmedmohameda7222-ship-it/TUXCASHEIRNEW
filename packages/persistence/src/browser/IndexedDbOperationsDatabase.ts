@@ -398,6 +398,30 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
             };
             return priority(left.eventType) - priority(right.eventType);
           });
+        // Recovered origins can be appended after their pre-existing dependents.
+        // Move only those exact origins ahead of the first matching pending fact;
+        // never change the timestamp of an event already committed remotely.
+        for (const origin of pending
+          .filter((event) => event.recoveryRequested)
+          .sort(
+            (left, right) =>
+              Number(left.eventType === 'BUSINESS_DAY_STARTED') -
+              Number(right.eventType === 'BUSINESS_DAY_STARTED'),
+          )) {
+          const index = pending.indexOf(origin);
+          const dependencyIndex = pending.findIndex(
+            (event) =>
+              event.id !== origin.id &&
+              event.shopId === origin.shopId &&
+              (origin.eventType === 'BUSINESS_DAY_STARTED'
+                ? event.businessDayId === origin.businessDayId
+                : event.aggregateType === 'ORDER' && origin.aggregateId === event.aggregateId),
+          );
+          if (dependencyIndex >= 0 && dependencyIndex < index) {
+            pending.splice(index, 1);
+            pending.splice(dependencyIndex, 0, origin);
+          }
+        }
         const retryBlockedShops = new Set<ShopId>();
         return pending
           .filter((event) => {
@@ -525,24 +549,11 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
           )
           .sort((left, right) => left.createdAt.localeCompare(right.createdAt))[0];
         if (origin === undefined) return 'MISSING';
-        const earliestDependentAt = candidates
-          .filter(
-            (event) =>
-              event.id !== origin.id &&
-              event.shopId === origin.shopId &&
-              event.deliveredAt === null,
-          )
-          .map((event) => event.createdAt)
-          .sort()[0];
-        const recoveredCreatedAt =
-          earliestDependentAt !== undefined && origin.createdAt >= earliestDependentAt
-            ? (new Date(Date.parse(earliestDependentAt) - 1).toISOString() as Instant)
-            : origin.createdAt;
         if (
           origin.deliveredAt === null &&
           origin.quarantinedAt === null &&
           origin.nextAttemptAt === null &&
-          recoveredCreatedAt === origin.createdAt
+          origin.recoveryRequested === true
         ) {
           return 'PRESENT';
         }
@@ -550,7 +561,7 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
           objectStore.put(
             withOutboxReadIndex({
               ...origin,
-              createdAt: recoveredCreatedAt,
+              recoveryRequested: true,
               attemptCount: 0,
               nextAttemptAt: null,
               lastError: null,
@@ -575,26 +586,11 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
           )
           .sort((left, right) => left.createdAt.localeCompare(right.createdAt))[0];
         if (origin === undefined) return 'MISSING';
-        const earliestDependentAt = candidates
-          .filter(
-            (event) =>
-              event.id !== origin.id &&
-              event.shopId === origin.shopId &&
-              event.aggregateType === 'ORDER' &&
-              event.aggregateId === orderId &&
-              event.deliveredAt === null,
-          )
-          .map((event) => event.createdAt)
-          .sort()[0];
-        const recoveredCreatedAt =
-          earliestDependentAt !== undefined && origin.createdAt >= earliestDependentAt
-            ? (new Date(Date.parse(earliestDependentAt) - 1).toISOString() as Instant)
-            : origin.createdAt;
         if (
           origin.deliveredAt === null &&
           origin.quarantinedAt === null &&
           origin.nextAttemptAt === null &&
-          recoveredCreatedAt === origin.createdAt
+          origin.recoveryRequested === true
         ) {
           return 'PRESENT';
         }
@@ -602,7 +598,7 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
           objectStore.put(
             withOutboxReadIndex({
               ...origin,
-              createdAt: recoveredCreatedAt,
+              recoveryRequested: true,
               attemptCount: 0,
               nextAttemptAt: null,
               lastError: null,

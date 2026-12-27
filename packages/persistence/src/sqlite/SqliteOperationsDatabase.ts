@@ -592,9 +592,9 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                          AND earlier.delivered_at IS NULL
                          AND earlier.quarantined_at IS NULL
                          AND earlier.next_attempt_at > ?
-                         AND earlier.rowid < candidate.rowid
+                         AND (COALESCE(earlier.recovery_before_rowid,earlier.rowid), CASE WHEN earlier.recovery_before_rowid IS NULL THEN 2 WHEN earlier.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,earlier.rowid) < (COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid)
                      )
-                   ORDER BY candidate.rowid ASC LIMIT ?`,
+                   ORDER BY COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid LIMIT ?`,
                 )
                 .all(now, now, limit)
             : database
@@ -611,9 +611,9 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                          AND earlier.delivered_at IS NULL
                          AND earlier.quarantined_at IS NULL
                          AND earlier.next_attempt_at > ?
-                         AND earlier.rowid < candidate.rowid
+                         AND (COALESCE(earlier.recovery_before_rowid,earlier.rowid), CASE WHEN earlier.recovery_before_rowid IS NULL THEN 2 WHEN earlier.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,earlier.rowid) < (COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid)
                      )
-                   ORDER BY candidate.rowid ASC LIMIT ?`,
+                   ORDER BY COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid LIMIT ?`,
                 )
                 .all(now, shopId, now, limit);
         return rows
@@ -773,43 +773,43 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
       async recoverMissingBusinessDayStart(businessDayId: BusinessDayId) {
         const row = database
           .prepare(
-            `SELECT id, payload_json, aggregate_revision, delivered_at,
+            `SELECT rowid, recovery_before_rowid, id, payload_json, aggregate_revision, delivered_at,
                     quarantined_at, next_attempt_at
              FROM outbox_events
              WHERE business_day_id = ? AND event_type = 'BUSINESS_DAY_STARTED'
-             ORDER BY created_at ASC LIMIT 1`,
+             ORDER BY rowid ASC LIMIT 1`,
           )
           .get(businessDayId);
         const event = parseOutboxPayload(row);
         if (event === null) return 'MISSING';
         const metadata = row as {
+          readonly rowid: number;
+          readonly recovery_before_rowid: number | null;
           readonly quarantined_at?: string | null;
           readonly next_attempt_at?: string | null;
           readonly delivered_at?: string | null;
         };
         const earliestDependent = database
           .prepare(
-            `SELECT MIN(created_at) AS created_at
+            `SELECT MIN(COALESCE(recovery_before_rowid,rowid)) AS position
              FROM outbox_events
-             WHERE shop_id = ? AND id <> ? AND delivered_at IS NULL`,
+             WHERE shop_id = ? AND id <> ? AND delivered_at IS NULL
+               AND quarantined_at IS NULL AND business_day_id = ?`,
           )
-          .get(event.shopId, event.id) as { readonly created_at?: string | null } | undefined;
-        const earliestDependentAt = earliestDependent?.created_at ?? null;
-        const recoveredCreatedAt =
-          earliestDependentAt !== null && event.createdAt >= earliestDependentAt
-            ? (new Date(Date.parse(earliestDependentAt) - 1).toISOString() as Instant)
-            : event.createdAt;
+          .get(event.shopId, event.id, businessDayId) as { readonly position: number | null };
+        const position = earliestDependent.position;
+        const recoveryBeforeRowid =
+          position !== null && position < metadata.rowid ? position : null;
         if (
           metadata.delivered_at == null &&
           metadata.quarantined_at == null &&
           metadata.next_attempt_at == null &&
-          recoveredCreatedAt === event.createdAt
+          metadata.recovery_before_rowid === recoveryBeforeRowid
         ) {
           return 'PRESENT';
         }
         const recovered: OutboxEvent = {
           ...event,
-          createdAt: recoveredCreatedAt,
           attemptCount: 0,
           nextAttemptAt: null,
           lastError: null,
@@ -821,53 +821,51 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
              SET attempt_count = 0, next_attempt_at = NULL, last_error = NULL,
                  delivered_at = NULL,
                  quarantined_at = NULL, permanent_failure_reason = NULL,
-                 blocked_by_event_id = NULL, created_at = ?, payload_json = ?
+                 blocked_by_event_id = NULL, recovery_before_rowid = ?, payload_json = ?
              WHERE id = ?`,
           )
-          .run(recoveredCreatedAt, serialize(recovered), event.id);
+          .run(recoveryBeforeRowid, serialize(recovered), event.id);
         return 'RECOVERED';
       },
       async recoverMissingOrderPlacement(orderId: OrderId) {
         const row = database
           .prepare(
-            `SELECT id, payload_json, delivered_at, quarantined_at, next_attempt_at
+            `SELECT rowid, recovery_before_rowid, id, payload_json, delivered_at, quarantined_at, next_attempt_at
              FROM outbox_events
              WHERE aggregate_type = 'ORDER' AND aggregate_id = ? AND event_type = 'ORDER_PLACED'
-             ORDER BY created_at ASC LIMIT 1`,
+             ORDER BY rowid ASC LIMIT 1`,
           )
           .get(orderId);
         const event = parseOutboxPayload(row);
         if (event === null) return 'MISSING';
         const metadata = row as {
+          readonly rowid: number;
+          readonly recovery_before_rowid: number | null;
           readonly quarantined_at?: string | null;
           readonly next_attempt_at?: string | null;
           readonly delivered_at?: string | null;
         };
         const earliestDependent = database
           .prepare(
-            `SELECT MIN(created_at) AS created_at
+            `SELECT MIN(COALESCE(recovery_before_rowid,rowid)) AS position
              FROM outbox_events
-             WHERE shop_id = ? AND aggregate_type = 'ORDER' AND aggregate_id = ?
-               AND id <> ? AND delivered_at IS NULL`,
+             WHERE shop_id = ? AND id <> ? AND delivered_at IS NULL
+               AND quarantined_at IS NULL AND aggregate_type = 'ORDER' AND aggregate_id = ?`,
           )
-          .get(event.shopId, orderId, event.id) as
-          { readonly created_at?: string | null } | undefined;
-        const earliestDependentAt = earliestDependent?.created_at ?? null;
-        const recoveredCreatedAt =
-          earliestDependentAt !== null && event.createdAt >= earliestDependentAt
-            ? (new Date(Date.parse(earliestDependentAt) - 1).toISOString() as Instant)
-            : event.createdAt;
+          .get(event.shopId, event.id, orderId) as { readonly position: number | null };
+        const position = earliestDependent.position;
+        const recoveryBeforeRowid =
+          position !== null && position < metadata.rowid ? position : null;
         if (
           metadata.delivered_at == null &&
           metadata.quarantined_at == null &&
           metadata.next_attempt_at == null &&
-          recoveredCreatedAt === event.createdAt
+          metadata.recovery_before_rowid === recoveryBeforeRowid
         ) {
           return 'PRESENT';
         }
         const recovered: OutboxEvent = {
           ...event,
-          createdAt: recoveredCreatedAt,
           attemptCount: 0,
           nextAttemptAt: null,
           lastError: null,
@@ -881,7 +879,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                  permanent_failure_reason = NULL, blocked_by_event_id = NULL,
                  created_at = ?, payload_json = ? WHERE id = ?`,
           )
-          .run(recoveredCreatedAt, serialize(recovered), event.id);
+          .run(recoveryBeforeRowid, serialize(recovered), event.id);
         return 'RECOVERED';
       },
     },

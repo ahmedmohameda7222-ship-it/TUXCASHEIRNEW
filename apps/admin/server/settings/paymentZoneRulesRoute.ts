@@ -17,7 +17,7 @@ import {
 import { readAdminSessionToken } from '../session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 
 export const paymentZoneRuleCommandSchema = z
   .object({

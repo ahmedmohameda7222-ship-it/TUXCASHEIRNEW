@@ -28,9 +28,9 @@ begin
    'aggregateType','TEST','aggregateId',p_day,'eventType',p_type,'idempotencyKey',p_event::text,
    'payloadVersion',1,'payload',jsonb_build_object('eventType',p_type),'createdAt','2026-10-10T09:00:00Z');
  if p_type = 'ORDER_PLACED' then
-   env := jsonb_set(env,'{payload}',jsonb_build_object(
+   env := jsonb_set(env||jsonb_build_object('aggregateType','ORDER','aggregateId',p_row->>'id'),'{payload}',jsonb_build_object(
      'eventType',p_type,'configurationVersion',1,
-     'order',jsonb_build_object('items',jsonb_build_array(
+     'order',jsonb_build_object('id',p_row->>'id','items',jsonb_build_array(
        jsonb_build_object('productId','58000000-0000-4000-8000-000000000010',
          'quantity',1,'modifiers','[]'::jsonb,'comboBeverages','[]'::jsonb))),
      'inventoryMovements','[]'::jsonb));

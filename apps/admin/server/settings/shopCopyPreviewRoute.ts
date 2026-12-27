@@ -17,8 +17,8 @@ import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 
 export const shopCopyPreviewSchema = z
   .object({
-    sourceShopId: z.string().uuid(),
-    targetShopId: z.string().uuid(),
+    sourceShopId: z.guid(),
+    targetShopId: z.guid(),
     selectedDomains: z
       .array(z.enum(['checkout', 'receipts']))
       .min(1)
@@ -41,8 +41,8 @@ const validCopyKeys = z.enum([
 export const shopSettingsCopyApplySchema = z
   .object({
     type: z.literal('settings-copy.apply'),
-    sourceShopId: z.string().uuid(),
-    targetShopId: z.string().uuid(),
+    sourceShopId: z.guid(),
+    targetShopId: z.guid(),
     selectedDomains: z
       .array(z.enum(['checkout', 'receipts']))
       .min(1)

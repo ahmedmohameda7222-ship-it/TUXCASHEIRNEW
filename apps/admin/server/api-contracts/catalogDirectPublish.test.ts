@@ -35,6 +35,29 @@ describe('direct Catalog publish contract', () => {
       }).success,
     ).toBe(true);
   });
+  it('preserves canonical imported PostgreSQL IDs without accepting malformed identifiers', () => {
+    const legacy = '10000000-0000-0000-0000-000000000022';
+    const patch = { kind: 'product', create: false, product: { ...product, id: legacy } };
+    expect(catalogCommandSchema.safeParse({ ...base, patch }).success).toBe(true);
+    expect(
+      catalogCommandSchema.safeParse({
+        ...base,
+        patch: { ...patch, product: { ...patch.product, id: legacy.slice(0, -1) + 'g' } },
+      }).success,
+    ).toBe(false);
+  });
+  it('keeps the legacy draft record string-keyed and strict without enabling retired execution', () => {
+    const draft = { type: 'draft.save', draftId: commandId, shopId, expectedDraftRevision: 1 };
+    const record = { kind: 'bundle.replace', bundleJson: { arbitrary: { nested: [1, null] } } };
+    expect(catalogCommandSchema.safeParse({ ...draft, changes: [record] }).success).toBe(true);
+    expect(
+      catalogCommandSchema.safeParse({ ...draft, changes: [{ ...record, bundleJson: [] }] })
+        .success,
+    ).toBe(false);
+    expect(
+      catalogCommandSchema.safeParse({ ...draft, changes: [{ ...record, extra: true }] }).success,
+    ).toBe(false);
+  });
   it('rejects a full arbitrary replacement and wrong scoped product', () => {
     expect(
       catalogCommandSchema.safeParse({ ...base, patch: { kind: 'bundle.replace', bundleJson: {} } })

@@ -426,7 +426,7 @@ async function directoryOrders(
 }
 
 const directoryEntrySchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   displayName: z.string().nullable(),
   normalizedPhone: z.string(),
   orderCount: z.number().int().safe().nonnegative(),
@@ -437,7 +437,7 @@ const directoryEntrySchema = z.object({
 });
 const directoryResponseSchema = z.object({
   ok: z.literal(true),
-  shopId: z.string().uuid(),
+  shopId: z.guid(),
   customers: z.array(directoryEntrySchema),
   topCustomer: directoryEntrySchema.nullable(),
   totalCustomers: z.number().int().safe().nonnegative(),

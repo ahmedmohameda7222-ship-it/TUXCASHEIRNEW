@@ -3,6 +3,7 @@ import {
   inventoryCommandSchema,
   executeInventoryCommand,
   loadInventoryItemRows,
+  loadInventoryWorkspace,
 } from '../../api/admin/inventory.js';
 import type { AdminSessionContext } from '../adminAuthService.js';
 import type { AdminSupabaseClient } from '../supabaseAdmin.js';
@@ -60,6 +61,33 @@ describe('Inventory delete authority', () => {
         p_command_id: command.commandId,
       }),
     );
+  });
+  it('does not present absent canonical cost as a known zero in the Inventory directory', async () => {
+    const item = (id: string) => ({
+      id,
+      shop_id: shopId,
+      name: id,
+      unit_label: 'kg',
+      tracking_mode: 'RECIPE_TRACKED',
+      active: true,
+      definition_version: 1,
+      low_stock_threshold_micros: null,
+    });
+    const select = vi.fn(async (table: string, query: URLSearchParams) => {
+      if (Number(query.get('offset') ?? '0') > 0) return [];
+      if (table === 'inventory_items') return [item('unknown'), item('free')];
+      if (table === 'inventory_cost_state')
+        return [{ inventory_item_id: 'free', weighted_unit_cost_minor: 0 }];
+      return [];
+    });
+    const rpc = vi.fn().mockResolvedValue([]);
+    const result = await loadInventoryWorkspace(
+      { select, rpc } as unknown as AdminSupabaseClient,
+      context('OWNER'),
+      shopId,
+      'directory',
+    );
+    expect(result.items.map((row) => row.weightedUnitCostMinor)).toEqual([null, 0]);
   });
   it('omits deleted identities from current stock directory without removing historic lookup', async () => {
     const select = vi.fn().mockResolvedValue([]);

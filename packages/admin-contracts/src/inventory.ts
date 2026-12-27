@@ -48,7 +48,7 @@ export interface AdminInventoryItem extends InventoryBalance {
   readonly definitionVersion: number;
   readonly lowStockThresholdMicros: number | null;
   readonly conversions: readonly AdminInventoryUnitConversion[];
-  readonly weightedUnitCostMinor: number;
+  readonly weightedUnitCostMinor: number | null;
   readonly history: readonly AdminInventoryMovement[];
 }
 

@@ -135,7 +135,45 @@ describe('SqliteOperationsDatabase', () => {
         )
       ).map((event) => event.id),
     ).toEqual([outboxId, dependent.id]);
+    const pending = await database.transaction((transaction) =>
+      transaction.outbox.listPending(instant('2026-08-17T14:00:00Z'), 10, shopId),
+    );
+    expect(pending[0]?.createdAt).toBe(outboxEvent().createdAt);
     await database.close();
+  });
+
+  it('schedules a late reconstructed start before its exact dependency without changing the envelope timestamp', async () => {
+    const database = new SqliteOperationsDatabase(':memory:');
+    await database.initialize();
+    await seedFoundation(database);
+    const dependent = {
+      ...outboxEvent(),
+      id: parseEntityId<OutboxEventId>('44444444-4444-4444-8444-444444444446'),
+      eventType: 'WORKER_SIGNED_IN' as const,
+      idempotencyKey: 'worker-dependency',
+      createdAt: instant('2026-08-17T12:59:59Z'),
+    };
+    try {
+      await database.transaction(async (tx) => {
+        await tx.outbox.append(dependent);
+        await tx.outbox.append(outboxEvent());
+        expect(await tx.outbox.recoverMissingBusinessDayStart(businessDayId)).toBe('RECOVERED');
+      });
+      const now = instant('2026-08-17T14:00:00Z');
+      const pending = await database.transaction((tx) => tx.outbox.listPending(now, 10, shopId));
+      expect(pending.map((event) => [event.id, event.createdAt])).toEqual([
+        [outboxId, outboxEvent().createdAt],
+        [dependent.id, dependent.createdAt],
+      ]);
+      await database.transaction((tx) =>
+        tx.outbox.recordFailure(outboxId, 1, instant('2026-08-17T14:00:02Z'), 'offline'),
+      );
+      expect(await database.transaction((tx) => tx.outbox.listPending(now, 10, shopId))).toEqual(
+        [],
+      );
+    } finally {
+      await database.close();
+    }
   });
 
   it('rolls back all writes when a transaction fails', async () => {

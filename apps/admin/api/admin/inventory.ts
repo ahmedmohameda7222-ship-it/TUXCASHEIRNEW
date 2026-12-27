@@ -40,7 +40,7 @@ import { readAdminSessionToken } from '../../server/session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAdmin.js';
 import { adminRequestOperation } from '../../server/observability.js';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 const microsSchema = z.number().int().safe();
 const positiveMicrosSchema = microsSchema.positive();
 const commandIdSchema = z.string().trim().min(1).max(160);
@@ -807,7 +807,7 @@ export async function loadInventoryWorkspace(
       onHandMicros,
       reservedMicros,
       availableMicros,
-      weightedUnitCostMinor: costs.get(row.id) ?? 0,
+      weightedUnitCostMinor: costs.get(row.id) ?? null,
       history: [],
     };
   });

@@ -77,6 +77,20 @@ begin
  exception when raise_exception then if sqlerrm<>'TUX_PROTOCOL_CONFLICT' then raise;end if;end;
  if (select count(*) from public.operations_sync_event_receipts where shop_id=s)<>1 or
  (select unit_price_minor from public.order_items where id=line)<>10000 then raise exception 'conflicting placement wrote partial state';end if;
+ -- A deliberately imported legacy order has no placement receipt. A distinct
+ -- incoming envelope must not overwrite it or manufacture acceptance.
+ insert into public.orders(id,shop_id,business_day_id,display_order_no,idempotency_key,source,status,
+ operator_worker_id,operator_name_snapshot,order_type_id,order_type_label_snapshot,order_type_behavior_snapshot,
+ items_subtotal_minor,discount_minor,total_minor,created_at,updated_at,configuration_version,operational_revision)
+ values(o2,s,bd,99,'imported-order','POS','ACTIVE',w,'Worker',ot,'Take away','TAKE_AWAY',9000,0,9000,stamp,stamp,ver,0);
+ begin
+ perform public.ingest_tux_operations_materialization_v1(a,d,jsonb_set(env||jsonb_build_object('eventId',ev2,'idempotencyKey','imported-attempt','aggregateId',o2),'{payload,order,id}',to_jsonb(o2)),repeat('e',64),
+  plan||jsonb_build_object('eventId',ev2,'idempotencyKey','imported-attempt','mutations',jsonb_set(mut,'{0,row}',rowdata||jsonb_build_object('id',o2,'display_order_no',99,'idempotency_key','imported-order'))));
+ raise exception 'imported order overwritten';
+ exception when raise_exception then if sqlerrm<>'TUX_PROTOCOL_CONFLICT' then raise;end if;end;
+ if (select total_minor from public.orders where id=o2)<>9000 or exists(select 1 from public.operations_sync_event_receipts where event_id=ev2) then raise exception 'legacy order or receipt modified';end if;
+ -- Use a different identity for the later independent offline sale.
+ o2:=gen_random_uuid();
  -- Missing placement must be recoverable (425, NOT permanent generic 400).
  begin
  perform private.assert_order_transition_precondition_v1(s,jsonb_build_object('payload',jsonb_build_object('order',jsonb_build_object('id',ev2),'transition',jsonb_build_object('fromStatus','ACTIVE','revision',1))));

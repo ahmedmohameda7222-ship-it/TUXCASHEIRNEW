@@ -66,6 +66,16 @@ const item = {
 };
 
 describe('authorized Inventory item inspector', () => {
+  it('shows missing cost as unavailable instead of EGP zero', () => {
+    const html = renderToStaticMarkup(
+      <InventoryItemPage item={{ ...item, weightedUnitCostMinor: null }} />,
+    );
+    expect(html).toContain('Not recorded');
+    const free = renderToStaticMarkup(
+      <InventoryItemPage item={{ ...item, weightedUnitCostMinor: 0 }} />,
+    );
+    expect(free).not.toContain('Not recorded');
+  });
   it('shows only overview and authorized purchase history, not stock movements', () => {
     const html = renderToStaticMarkup(
       <InventoryItemPage item={item} shopName="TUX North" purchaseHistoryShopId="shop" />,

@@ -20,7 +20,7 @@ import { executeOwnerWithdrawalCommand } from './financeOwnerWithdrawalRoute.js'
 import { executeCashierReconciliationCommand } from './financeCashierReconciliationRoute.js';
 import { readOperationsPhysicalReconciliation } from './operationsPhysicalReconciliation.js';
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const commandId = uuid;
 const minor = z.number().int().safe().positive();
 const signedMinor = z

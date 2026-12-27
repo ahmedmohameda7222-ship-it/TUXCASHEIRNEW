@@ -573,6 +573,14 @@ ON outbox_events(shop_id, created_at DESC)
 WHERE delivered_at IS NULL AND last_error IS NOT NULL;
 `,
   },
+  {
+    version: 16,
+    name: 'outbox_recovery_scheduling',
+    sql: `
+-- Scheduling metadata is not part of the immutable wire envelope.
+ALTER TABLE outbox_events ADD COLUMN recovery_before_rowid INTEGER;
+`,
+  },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

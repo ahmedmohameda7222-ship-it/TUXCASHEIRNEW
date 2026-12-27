@@ -33,7 +33,7 @@ import {
 import { readAdminSessionToken } from '../../server/session.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../../server/supabaseAdmin.js';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.guid();
 const nullableText = z.string().trim().max(240).nullable();
 const commandIdSchema = z.string().trim().min(1).max(160);
 const microsSchema = z.number().int().safe().positive();

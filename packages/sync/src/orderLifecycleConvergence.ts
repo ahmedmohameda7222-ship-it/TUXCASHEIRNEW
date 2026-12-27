@@ -227,6 +227,61 @@ function reasonText(event: OrderLifecycleFeedEvent): string {
   return value;
 }
 
+export class OrderLifecycleConflictError extends Error {
+  constructor(order: OrderSnapshot, event: OrderLifecycleFeedEvent) {
+    super(
+      `Order ${order.displayOrderNo} has conflicting local ${order.status} and canonical ${event.status} lifecycle at revision ${event.operationalRevision}. Owner reconciliation is required; the local order, outbox, and canonical feed are preserved.`,
+    );
+    this.name = 'OrderLifecycleConflictError';
+  }
+}
+
+function sameInstant(left: Instant | null | undefined, right: Instant): boolean {
+  return left != null && Date.parse(left) === Date.parse(right);
+}
+
+/** Equal revision can be an exact receipt echo or a different real action. */
+function sameCanonicalLifecycle(order: OrderSnapshot, event: OrderLifecycleFeedEvent): boolean {
+  if (order.status !== event.status) return false;
+  const lifecycle = order.lifecycle;
+  if (event.eventType === 'PLACED') return true;
+  if (lifecycle === undefined) return false;
+  switch (event.eventType) {
+    case 'DISPATCHED':
+      return sameInstant(lifecycle.dispatchedAt, event.occurredAt);
+    case 'MARKED_DONE':
+      return sameInstant(lifecycle.doneAt, event.occurredAt);
+    case 'DONE_UNDONE':
+      return lifecycle.doneAt === null;
+    case 'CANCELLED': {
+      const local = lifecycle.cancellation;
+      return (
+        local !== null &&
+        local !== undefined &&
+        sameInstant(local.at, event.occurredAt) &&
+        local.workerId === event.workerId &&
+        (local.adminEmployeeId ?? null) === event.adminEmployeeId &&
+        local.foodPrepared === (event.foodPrepared ?? false) &&
+        local.stockRestored === (event.stockRestored ?? !(event.foodPrepared ?? false)) &&
+        local.reason === reasonText(event) &&
+        (local.note ?? null) === event.note
+      );
+    }
+    case 'DELIVERY_RETURNED': {
+      const local = lifecycle.returned;
+      return (
+        local !== null &&
+        local !== undefined &&
+        sameInstant(local.at, event.occurredAt) &&
+        local.workerId === event.workerId &&
+        (local.adminEmployeeId ?? null) === event.adminEmployeeId &&
+        local.reason === reasonText(event) &&
+        (local.note ?? null) === event.note
+      );
+    }
+  }
+}
+
 function applyCanonicalEvent(order: OrderSnapshot, event: OrderLifecycleFeedEvent): OrderSnapshot {
   const current = order.lifecycle ?? {
     revision: 0,
@@ -346,7 +401,15 @@ export class OrderLifecycleConvergenceService {
         for (const event of page.events) {
           const existing = await transaction.orders.getById(event.orderId);
           if (existing === null || existing.shopId !== shopId) continue;
-          if (event.operationalRevision <= currentRevision(existing)) continue;
+          if (event.operationalRevision < currentRevision(existing)) continue;
+          if (event.operationalRevision === currentRevision(existing)) {
+            if (!sameCanonicalLifecycle(existing, event)) {
+              // No blind local overwrite or cursor advance. The whole page rolls
+              // back, preserving the exact canonical fact for explicit recovery.
+              throw new OrderLifecycleConflictError(existing, event);
+            }
+            continue;
+          }
           const updated = applyCanonicalEvent(existing, event);
           if (updated !== existing) {
             await transaction.orders.updateOperationalState(updated);

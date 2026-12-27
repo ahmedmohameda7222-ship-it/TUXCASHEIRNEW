@@ -40,6 +40,18 @@ describe('shop selective settings copy preview contract', () => {
     expect(
       shopSettingsCopyApplySchema.safeParse({
         ...command,
+        expectedChanges: [{ ...command.expectedChanges[0], targetValue: null }],
+      }).success,
+    ).toBe(true);
+    const incompleteChange: Record<string, unknown> = { ...command.expectedChanges[0] };
+    delete incompleteChange['targetValue'];
+    expect(
+      shopSettingsCopyApplySchema.safeParse({ ...command, expectedChanges: [incompleteChange] })
+        .success,
+    ).toBe(false);
+    expect(
+      shopSettingsCopyApplySchema.safeParse({
+        ...command,
         expectedChanges: [{ ...command.expectedChanges[0], settingKey: 'checkout.unsupported' }],
       }).success,
     ).toBe(false);

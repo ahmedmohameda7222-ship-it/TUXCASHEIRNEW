@@ -17,7 +17,7 @@ import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 
 export const shopCreateCommandSchema = z
   .object({
-    contextShopId: z.string().uuid(),
+    contextShopId: z.guid(),
     name: z.string().trim().min(1).max(120),
     address: z.string().trim().max(500).nullable(),
     contactPhone: z.string().trim().max(80).nullable(),
@@ -39,10 +39,7 @@ function parseCreateResult(
     if (typeof value['code'] !== 'string') throw new Error('backend_contract_invalid');
     return { ok: false, code: value['code'] };
   }
-  if (
-    typeof value['shopId'] !== 'string' ||
-    !z.string().uuid().safeParse(value['shopId']).success
-  ) {
+  if (typeof value['shopId'] !== 'string' || !z.guid().safeParse(value['shopId']).success) {
     throw new Error('backend_contract_invalid');
   }
   return {

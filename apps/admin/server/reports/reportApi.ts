@@ -25,7 +25,7 @@ import { maskDashboardMetrics } from './dashboardAuthorization.js';
 import { enrichReportDrilldowns } from './reportDrilldowns.js';
 import { handleSimpleReportRead, handleSimpleReportPdf } from './simpleReportApi.js';
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const area = z.enum([
   'sales',

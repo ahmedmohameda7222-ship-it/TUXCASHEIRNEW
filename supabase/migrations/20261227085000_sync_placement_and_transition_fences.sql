@@ -160,10 +160,16 @@ begin
   -- Receipt replay above is the only allowed replay of an already accepted
   -- ORDER_PLACED fact. The aggregate lock is held, so another delivery with
   -- a fresh eventId/idempotencyKey cannot rewrite order items or debit stock
-  -- a second time. Historical imported records with no receipt are not altered.
-  if v_event_type = 'ORDER_PLACED' and p_envelope #>> '{payload,order,id}' is not null then
+  -- a second time. Existing imported records with no receipt are fenced too.
+  if v_event_type = 'ORDER_PLACED' then
     v_order_id := (p_envelope #>> '{payload,order,id}')::uuid;
-    if exists (
+    if v_order_id is null or p_envelope->>'aggregateType' is distinct from 'ORDER'
+       or p_envelope->>'aggregateId' is distinct from v_order_id::text then
+      raise exception 'TUX_SYNC_PLAN_IDENTITY_MISMATCH';
+    end if;
+    -- Imported/legacy Orders without receipts are not safe to overwrite either.
+    -- Do not synthesize a receipt without proving complete immutable equivalence.
+    if exists (select 1 from public.orders o where o.id = v_order_id) or exists (
       select 1 from public.operations_sync_event_receipts receipt
       where receipt.shop_id = v_shop_id
         and receipt.event_type = 'ORDER_PLACED'

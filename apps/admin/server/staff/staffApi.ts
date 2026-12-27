@@ -1,5 +1,6 @@
 import type { AdminPermission, StaffCommandResult } from '@tux/admin-contracts';
 import { z } from 'zod';
+import { adminIsoTimestamp } from '../adminValidation.js';
 
 import {
   AdminAuthError,
@@ -29,11 +30,11 @@ import { createSupabaseEmployeePinStore } from './employeePinStore.js';
 import { createStaffService, createSupabaseStaffStore, StaffServiceError } from './staffService.js';
 import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 
-const uuidSchema = z.string().uuid();
-const commandIdSchema = z.string().uuid();
+const uuidSchema = z.guid();
+const commandIdSchema = z.guid();
 export const staffPinSchema = z.string().regex(/^\d{4,12}$/);
 const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const isoTimestampSchema = z.string().datetime({ offset: true });
+const isoTimestampSchema = adminIsoTimestamp(true);
 const nullableTextSchema = z.string().trim().max(500).nullable();
 const roleSchema = z.enum(['OWNER', 'ADMIN', 'MANAGER', 'STAFF']);
 const compensationTypeSchema = z.enum(['HOURLY', 'PER_SHIFT', 'MONTHLY']);

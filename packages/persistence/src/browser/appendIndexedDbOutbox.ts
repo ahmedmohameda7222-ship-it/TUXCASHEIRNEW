@@ -2,6 +2,7 @@ import type { Instant, OutboxEvent, OutboxEventId } from '@tux/domain';
 
 export type StoredOutboxEvent = OutboxEvent & {
   readonly appendOrdinal?: number;
+  readonly recoveryRequested?: boolean;
   readonly outstandingAt?: Instant | null;
   readonly quarantinedAt: Instant | null;
   readonly permanentFailureReason: string | null;

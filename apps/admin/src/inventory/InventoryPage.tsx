@@ -11,7 +11,7 @@ import { detailIdFromPath, detailPath } from '../components/layout/detailRoute';
 import { AdminApiError } from '../lib/adminApi';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { AdjustStockSheet } from './AdjustStockSheet';
-import { formatInventoryMicros, InventoryItemPage } from './InventoryItemPage';
+import { formatInventoryCost, formatInventoryMicros, InventoryItemPage } from './InventoryItemPage';
 import { InventoryDefinitionEditor } from './InventoryDefinitionEditor';
 import {
   inventoryCounts,
@@ -811,13 +811,7 @@ export function InventoryPage() {
                           ? '—'
                           : formatted(item.lowStockThresholdMicros)}
                       </span>
-                      <span>
-                        {new Intl.NumberFormat('en-EG', {
-                          style: 'currency',
-                          currency: 'EGP',
-                          maximumFractionDigits: 6,
-                        }).format(item.weightedUnitCostMinor / 100)}
-                      </span>
+                      <span>{formatInventoryCost(item.weightedUnitCostMinor)}</span>
                       <span
                         className={`admin-inventory-status admin-inventory-status--${status.toLowerCase()}`}
                       >

@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { adminIsoTimestamp } from '../adminValidation.js';
 import type { AdminHomeSnapshot, AdminSessionPrincipal } from '@tux/admin-contracts';
 
 const integer = z.number().int().safe();
 const count = integer.nonnegative();
 const date = z.string().date();
-const timestamp = z.string().datetime({ offset: true });
-const id = z.string().uuid();
+const timestamp = adminIsoTimestamp(true);
+const id = z.guid();
 const homeSchema = z.object({
   ok: z.literal(true),
   shopId: id,

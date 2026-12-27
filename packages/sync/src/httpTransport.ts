@@ -234,6 +234,13 @@ export class HttpOutboxTransport implements OutboxTransport {
           } catch {
             // Do not retry a stale mutation forever; periodic convergence remains active.
           }
+          if (conflict.error === 'stale_operational_revision') {
+            throw new OutboxDeliveryError(
+              `Order ${event.aggregateId} was rejected at canonical status ${conflict.canonicalStatus ?? 'unknown'} revision ${conflict.canonicalOperationalRevision ?? 'unknown'}. Preserve the local event and ask an owner to reconcile the conflicting action.`,
+              'PERMANENT',
+              response.status,
+            );
+          }
         }
         throw responseFailure(response.status);
       }
