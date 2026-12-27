@@ -18,10 +18,28 @@ jobs:
         working-directory: android/native-admin
     steps:
       - uses: actions/checkout@v7
-      - name: Check Java and Android tools
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install verified Android SDK command-line tools
         run: |
           java -version
+          sdk="$RUNNER_TEMP/tux-android-sdk"
+          mkdir -p "$sdk/cmdline-tools" "$RUNNER_TEMP/tux-sdk-unzip"
+          curl --fail --location --retry 3 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/tux-sdk.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/tux-sdk.zip" -d "$RUNNER_TEMP/tux-sdk-unzip"
+          mv "$RUNNER_TEMP/tux-sdk-unzip/cmdline-tools" "$sdk/cmdline-tools/latest"
+          export ANDROID_HOME="$sdk"
+          export ANDROID_SDK_ROOT="$sdk"
+          export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$sdk/emulator:$PATH"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk/cmdline-tools/latest/bin" "$sdk/platform-tools" "$sdk/emulator" >> "$GITHUB_PATH"
           sdkmanager --version
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           adb version
       - name: Build native APK and instrumentation APK (no production keys)
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
