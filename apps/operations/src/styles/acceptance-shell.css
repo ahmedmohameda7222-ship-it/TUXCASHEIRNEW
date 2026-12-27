@@ -126,3 +126,49 @@
   font-size: var(--tux-workspace-page-title);
   line-height: var(--tux-workspace-title-line);
 }
+
+/* Safe top edge for every compact workspace and fixed overlay, including when
+   the current route has no application header (WhatsApp conversation). */
+@media (max-width: 54rem) {
+  .operations-shell {
+    padding-block-start: calc(var(--tux-safe-top) + var(--tux-safe-top-gap));
+  }
+  .entry-shell,
+  .greeting-shell {
+    padding-block-start: max(var(--tux-space-6), calc(var(--tux-safe-top) + 12px));
+    padding-block-end: max(var(--tux-space-6), var(--tux-safe-bottom));
+  }
+  .mobile-cart-overlay {
+    padding-block-start: calc(var(--tux-safe-top) + var(--tux-safe-top-gap));
+  }
+  .board-drawer {
+    padding-block-start: calc(12px + var(--tux-safe-top));
+    scroll-padding-block-start: calc(var(--tux-safe-top) + 12px);
+  }
+  .board-drawer-heading {
+    top: var(--tux-safe-top);
+  }
+  .orders-overlay {
+    padding-block-start: var(--tux-safe-top);
+  }
+  .product-customizer {
+    max-height: calc(100dvh - var(--tux-safe-top));
+  }
+  .modal-backdrop:not(:has(.bulk-stock-dialog)),
+  .system-color-backdrop,
+  .system-color-dialog-backdrop {
+    padding-block-start: max(var(--tux-space-6), calc(var(--tux-safe-top) + 8px));
+  }
+  .system-color-dialog {
+    max-height: calc(
+      100dvh - max(24px, var(--tux-safe-top)) - max(24px, var(--tux-safe-bottom)) - 8px
+    );
+  }
+  .undo-toast,
+  .success-toast,
+  .orders-error,
+  .print-notice,
+  .global-error {
+    bottom: calc(var(--ops-nav-height, 60px + var(--tux-safe-bottom)) + 8px);
+  }
+}

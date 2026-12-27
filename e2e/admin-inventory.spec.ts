@@ -2024,3 +2024,42 @@ if (process.env['TUX_REFINEMENT_MATRIX'] === '1') {
       await captureAdminSequence(page, info, 'inventory-adjust');
     });
 }
+
+test('safe-area protects loaded Inventory list, Beef detail and adjustment sheet', async ({
+  page,
+}, info) => {
+  const { emulateSafeArea, expectSafeSurface } = await import('./mobileSafeArea');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const verify = await emulateSafeArea(page, 59);
+  const fixture = await mockInventory(page, { manyItems: true });
+  await page.goto('/inventory');
+  await verify();
+  const row = page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ });
+  await expect(row).toBeVisible();
+  const title = page.getByRole('heading', { name: 'Inventory', exact: true });
+  expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(63);
+  await expectSafeSurface(page, 59);
+  await page.screenshot({
+    path: info.outputPath('inventory-list-390-safe59.png'),
+    animations: 'disabled',
+  });
+  await row.click();
+  const back = page.getByRole('link', { name: /Back to inventory items/i });
+  await expect(back).toBeVisible();
+  expect((await back.boundingBox())!.y).toBeGreaterThanOrEqual(63);
+  await page.screenshot({
+    path: info.outputPath('inventory-detail-390-safe59.png'),
+    animations: 'disabled',
+  });
+  await page.getByRole('button', { name: 'Adjust stock' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Adjust stock' });
+  await expect(sheet).toBeVisible();
+  expect((await sheet.boundingBox())!.y).toBeGreaterThanOrEqual(59);
+  await page.screenshot({
+    path: info.outputPath('inventory-adjust-390-safe59.png'),
+    animations: 'disabled',
+  });
+  expect(fixture.commands).toHaveLength(0);
+});

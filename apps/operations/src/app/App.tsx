@@ -70,6 +70,7 @@ type ScreenState =
 
 type AppProps = {
   readonly initialAuthenticatedSession?: ActiveSession;
+  readonly initialResumedSession?: ActiveSession;
 };
 
 type ThemePreference = 'system' | 'light' | 'dark';
@@ -319,6 +320,7 @@ function ActiveShell({
         createOperationsWhatsAppClient(),
         createBrowserWhatsAppInboxEnvironment(),
         new WhatsAppMediaComposer(createBrowserWhatsAppMediaComposerEnvironment()),
+        { deferInitialConversationSelection: true },
       ),
     [],
   );
@@ -727,6 +729,7 @@ function ActiveShell({
               className="operator-trigger"
               type="button"
               aria-expanded={menuOpen}
+              disabled={busy}
               aria-haspopup="menu"
               onClick={() => setMenuOpen((open) => !open)}
             >
@@ -787,6 +790,7 @@ function ActiveShell({
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={busy}
                   onClick={() =>
                     requestProtectedTransition(() => {
                       setSwitchOpen(true);
@@ -811,7 +815,7 @@ function ActiveShell({
                     })
                   }
                 >
-                  Sign out
+                  {busy ? 'Signing out…' : 'Sign out'}
                 </button>
                 <div className="menu-divider" />
                 <button
@@ -974,7 +978,12 @@ function ActiveShell({
                 <p className="eyebrow">Current operator</p>
                 <h2 id="switch-title">Switch worker</h2>
               </div>
-              <button type="button" className="quiet-action" onClick={() => setSwitchOpen(false)}>
+              <button
+                type="button"
+                className="quiet-action"
+                disabled={busy}
+                onClick={() => setSwitchOpen(false)}
+              >
                 Cancel
               </button>
             </div>
@@ -1053,7 +1062,7 @@ function ActiveShell({
   );
 }
 
-export function App({ initialAuthenticatedSession }: AppProps = {}) {
+export function App({ initialAuthenticatedSession, initialResumedSession }: AppProps = {}) {
   const client = useMemo(() => createOperationsSessionClient(), []);
   const ordersClient = useMemo(() => createOperationsOrdersClient(), []);
   const ordersBoardClient = useMemo(() => createOperationsOrdersBoardClient(), []);
@@ -1067,8 +1076,15 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
     return { kind: 'GREETING' as const, session: initialAuthenticatedSession, copy };
   }, [initialAuthenticatedSession]);
   const previousWelcomeCopy = useRef<WelcomeCopy | null>(initialGreeting?.copy ?? null);
-  const [screen, setScreen] = useState<ScreenState>(() => initialGreeting ?? { kind: 'LOADING' });
+  const [screen, setScreen] = useState<ScreenState>(
+    () =>
+      initialGreeting ??
+      (initialResumedSession
+        ? { kind: 'SESSION', session: initialResumedSession }
+        : { kind: 'LOADING' }),
+  );
   const [busy, setBusy] = useState(false);
+  const sessionActionInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1078,7 +1094,7 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
   }, []);
 
   useEffect(() => {
-    if (initialAuthenticatedSession !== undefined) return;
+    if (initialAuthenticatedSession !== undefined || initialResumedSession !== undefined) return;
     let cancelled = false;
     void client.getState().then((result) => {
       if (cancelled) return;
@@ -1088,51 +1104,59 @@ export function App({ initialAuthenticatedSession }: AppProps = {}) {
     return () => {
       cancelled = true;
     };
-  }, [client, initialAuthenticatedSession]);
+  }, [client, initialAuthenticatedSession, initialResumedSession]);
 
   async function applyPin(pin: string): Promise<boolean> {
-    setBusy(true);
-    setError(null);
-    const result = await client.submitPin(pin);
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error.message);
-      return false;
-    }
-    if (result.value.status === 'ACTIVE') {
-      const active = result.value;
-      const copy = chooseWelcomeCopy({
-        previousLine: previousWelcomeCopy.current?.line ?? null,
-        previousButton: previousWelcomeCopy.current?.button ?? null,
-      });
-      previousWelcomeCopy.current = copy;
-      setScreen({ kind: 'GREETING', session: active, copy });
-      return true;
-    }
-    setScreen({ kind: 'SESSION', session: result.value });
-    return true;
-  }
-
-  async function signOut(): Promise<'END_DAY_REQUIRED' | 'DONE'> {
+    if (sessionActionInFlight.current) return false;
+    sessionActionInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
-      if ((await client.shouldCloseDayOnSignOut?.()) ?? true) {
-        setBusy(false);
-        return 'END_DAY_REQUIRED';
+      const result = await client.submitPin(pin);
+      if (!result.ok) {
+        setError(result.error.message);
+        return false;
       }
-    } catch (cause) {
+      if (result.value.status === 'ACTIVE') {
+        const active = result.value;
+        const copy = chooseWelcomeCopy({
+          previousLine: previousWelcomeCopy.current?.line ?? null,
+          previousButton: previousWelcomeCopy.current?.button ?? null,
+        });
+        previousWelcomeCopy.current = copy;
+        setScreen({ kind: 'GREETING', session: active, copy });
+        return true;
+      }
+      setScreen({ kind: 'SESSION', session: result.value });
+      return true;
+    } catch {
+      setError('Sign-in is temporarily unavailable. Try again.');
+      return false;
+    } finally {
+      sessionActionInFlight.current = false;
       setBusy(false);
+    }
+  }
+
+  async function signOut(): Promise<'END_DAY_REQUIRED' | 'DONE'> {
+    if (sessionActionInFlight.current) return 'DONE';
+    sessionActionInFlight.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      if ((await client.shouldCloseDayOnSignOut?.()) ?? true) return 'END_DAY_REQUIRED';
+      const result = await client.signOut();
+      if (!result.ok) {
+        setError(result.error.message);
+        return 'DONE';
+      }
+      presentSessionExit(result.value);
+    } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Worker session status is unavailable.');
-      return 'DONE';
+    } finally {
+      sessionActionInFlight.current = false;
+      setBusy(false);
     }
-    const result = await client.signOut();
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error.message);
-      return 'DONE';
-    }
-    presentSessionExit(result.value);
     return 'DONE';
   }
 

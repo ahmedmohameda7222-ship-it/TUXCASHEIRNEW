@@ -105,9 +105,72 @@ export function useStaff(shopId: string | undefined, employeeId: string | null) 
   }
   const command = useMutation({
     mutationFn: (draft: StaffApiCommandDraft) => postCommand(draft),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['admin', 'staff', shopId] });
+    onSuccess: async (result, draft) => {
+      const staffKey = ['admin', 'staff', shopId];
+      // A fresh versioned profile receipt confirms exactly these non-financial
+      // values. Display them now; a slow readback must not extend save latency.
+      // Replays, mismatched versions and sensitive commands retain the original
+      // authoritative refresh path. Never advance a newer cached revision.
+      if (
+        draft.type === 'employee.update' &&
+        typeof draft.employeeId === 'string' &&
+        typeof draft.expectedVersion === 'number' &&
+        typeof draft.displayName === 'string' &&
+        (typeof draft.phone === 'string' || draft.phone === null) &&
+        (typeof draft.hireDate === 'string' || draft.hireDate === null) &&
+        (typeof draft.notes === 'string' || draft.notes === null) &&
+        result.ok &&
+        result.replayed === false &&
+        !isPendingApprovalResult(result) &&
+        result.employeeId === draft.employeeId &&
+        result.profileVersion === draft.expectedVersion + 1
+      ) {
+        const detailKey = [...staffKey, 'employee', draft.employeeId];
+        const workspaceKey = [...staffKey, 'workspace'];
+        await queryClient.cancelQueries({ queryKey: staffKey });
+        const current = queryClient.getQueryData<EmployeeDetail>(detailKey);
+        if (current?.id === draft.employeeId && current.profileVersion === draft.expectedVersion) {
+          const profile = {
+            displayName: draft.displayName.trim(),
+            phone: draft.phone?.trim() || null,
+          };
+          queryClient.setQueryData<EmployeeDetail>(detailKey, {
+            ...current,
+            ...profile,
+            hireDate: draft.hireDate,
+            notes: draft.notes?.trim() || null,
+            profileVersion: result.profileVersion,
+          });
+          queryClient.setQueryData<StaffWorkspace>(workspaceKey, (old) =>
+            old
+              ? {
+                  ...old,
+                  employees: {
+                    ...old.employees,
+                    rows: old.employees.rows.map((row) =>
+                      row.id === draft.employeeId ? { ...row, ...profile } : row,
+                    ),
+                  },
+                }
+              : old,
+          );
+          void queryClient.invalidateQueries({ queryKey: staffKey });
+          return;
+        }
+      }
+      await queryClient.invalidateQueries({ queryKey: staffKey });
     },
   });
-  return { workspaceQuery, detailQuery, command };
+  // Setup is a composed sequence of independently confirmed, idempotent writes.
+  // Refetching the whole workspace between steps does not authorize the next step
+  // and multiplies network round trips. The caller must reconcile once at the end.
+  function reconcileSetup(employee?: EmployeeDetail) {
+    if (employee && shopId) {
+      queryClient.setQueryData(['admin', 'staff', shopId, 'employee', employee.id], employee);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'staff', shopId, 'workspace'] });
+    } else {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'staff', shopId] });
+    }
+  }
+  return { workspaceQuery, detailQuery, command, setupCommand: postCommand, reconcileSetup };
 }

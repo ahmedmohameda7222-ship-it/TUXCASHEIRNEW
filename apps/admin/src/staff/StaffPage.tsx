@@ -152,10 +152,14 @@ export function StaffPage() {
     inFlight.current = true;
     setBusy(true);
     setError(null);
+    let confirmedEmployee: EmployeeDetail | undefined;
+    async function setupVerified(draft: StaffApiCommandDraft) {
+      return assertApplied(await staff.setupCommand(draft));
+    }
     try {
       let id = pendingId;
       if (!id) {
-        const result = await verified({
+        const result = await setupVerified({
           type: 'employee.create',
           shopId,
           displayName: name.trim(),
@@ -174,7 +178,7 @@ export function StaffPage() {
         );
       }
       if (!completed.pay.current) {
-        await verified({
+        await setupVerified({
           type: 'compensation.set',
           employeeId: id,
           shopId,
@@ -186,7 +190,7 @@ export function StaffPage() {
         completed.pay.current = true;
       }
       if (!completed.pin.current) {
-        await verified({
+        await setupVerified({
           type: 'employee.pin',
           employeeId: id,
           shopId,
@@ -196,7 +200,7 @@ export function StaffPage() {
         completed.pin.current = true;
       }
       const employeeId = id;
-      await ensureEmployeeOperationsAccess(
+      confirmedEmployee = await ensureEmployeeOperationsAccess(
         employeeId,
         shopId,
         async () => {
@@ -205,8 +209,9 @@ export function StaffPage() {
           );
           return employee;
         },
-        verified,
+        setupVerified,
       );
+      staff.reconcileSetup(confirmedEmployee);
       setPendingId(null);
       setCreateOpen(false);
       clearCreate();
@@ -214,6 +219,7 @@ export function StaffPage() {
       navigate(detailPath('/staff', id));
       setNotice('Employee added.');
     } catch (e) {
+      staff.reconcileSetup();
       setError(errorText(e));
     } finally {
       setBusy(false);

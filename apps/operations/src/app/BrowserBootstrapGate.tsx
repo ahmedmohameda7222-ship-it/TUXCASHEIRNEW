@@ -17,16 +17,21 @@ export function BrowserBootstrapGate() {
     window.tuxDesktop !== undefined || LEGACY_BROWSER_E2E ? 'READY' : 'LOADING',
   );
   const [freshSession, setFreshSession] = useState<ActiveSession>();
+  const [resumedSession, setResumedSession] = useState<ActiveSession>();
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const submitInFlight = useRef(false);
   useEffect(() => {
     if (window.tuxDesktop !== undefined || LEGACY_BROWSER_E2E) return;
     let cancelled = false;
     void client.getState().then((result) => {
       if (cancelled) return;
-      setState(result.ok && result.value.status === 'ACTIVE' ? 'READY' : 'PIN_REQUIRED');
+      if (result.ok && result.value.status === 'ACTIVE') {
+        setResumedSession(result.value);
+        setState('READY');
+      } else setState('PIN_REQUIRED');
       if (!result.ok) setError(result.error.message);
     });
     return () => {
@@ -38,7 +43,8 @@ export function BrowserBootstrapGate() {
   }, [state]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || pin.length === 0) return;
+    if (submitInFlight.current || pin.length === 0) return;
+    submitInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -58,12 +64,16 @@ export function BrowserBootstrapGate() {
     } catch {
       setError('Sign-in is temporarily unavailable. Try again.');
     } finally {
+      submitInFlight.current = false;
       setBusy(false);
       setPin('');
     }
   }
-  if (state === 'READY')
-    return freshSession ? <App initialAuthenticatedSession={freshSession} /> : <App />;
+  if (state === 'READY') {
+    if (freshSession) return <App initialAuthenticatedSession={freshSession} />;
+    if (resumedSession) return <App initialResumedSession={resumedSession} />;
+    return <App />;
+  }
   if (state === 'LOADING')
     return <main className="loading-shell" aria-label="Loading TUX Operations" />;
   return (

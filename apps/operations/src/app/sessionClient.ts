@@ -404,16 +404,6 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         if (menuLayoutRetryStarted) retryMenuLayout();
       };
 
-      let recoveredShopId: ShopId | null = null;
-      try {
-        const remoteSession = await remoteGateway.currentSession();
-        if (remoteSession !== null) {
-          recoveredShopId = remoteSession.shopId;
-        }
-      } catch {
-        // Browser Operations stays usable from the last known-good local snapshot.
-      }
-
       const pinVerifier = new BrowserPbkdf2PinVerifier();
       const session = new CoordinatedOperationsSessionService(
         database,
@@ -425,16 +415,16 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         // remote bootstrap authority. Catalog hydration is NOT a login gate.
         { requireActivatedConfiguration: false },
       );
-      // Do not start background syncing cached restaurant data on a signed-out
-      // browser. Resume only a matching authenticated session.
-      if (recoveredShopId !== null) {
-        const recovered = await session.getState();
-        if (
-          recovered.ok &&
-          recovered.value.status === 'ACTIVE' &&
-          recovered.value.shopId === recoveredShopId
-        ) {
-          startRemoteRuntime(recoveredShopId);
+      // The public getState() performs the remote fence before starting runtime
+      // for an ACTIVE local session. Do not query the same cookie or start sync
+      // here before that fence. Signed-out installations still recover their
+      // existing browser device identity before PIN enrollment (e.g. cleared IDB).
+      const startupState = await session.getState();
+      if (!startupState.ok || startupState.value.status !== 'ACTIVE') {
+        try {
+          await remoteGateway.currentSession();
+        } catch {
+          // Offline installations retain the stable local device identity.
         }
       }
       const workerCredentialStore: WorkerCredentialStore = {

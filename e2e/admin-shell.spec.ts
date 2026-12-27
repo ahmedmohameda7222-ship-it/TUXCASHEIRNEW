@@ -522,3 +522,128 @@ test('enlarged Admin text reflows five stable tab destinations without clipping 
     }),
   ).toBe(true);
 });
+
+for (const [width, inset] of [
+  [320, 47],
+  [360, 47],
+  [390, 59],
+  [430, 62],
+] as const) {
+  test(`mobile safe-area Admin ${width}px protects route titles and actual notification`, async ({
+    page,
+    context,
+  }, info) => {
+    const { emulateSafeArea, expectSafeSurface } = await import('./mobileSafeArea');
+    const { blockExternal } = await import('./ui-redesign-visual-fixtures');
+    await blockExternal(context);
+    await page.setViewportSize({ width, height: 844 });
+    const verifyEnv = await emulateSafeArea(page, inset);
+    await mockSession(page);
+    await page.route('**/api/admin/logout', (r) =>
+      r.fulfill({ status: 503, json: { error: 'unavailable' } }),
+    );
+    for (const [route, title] of [
+      ['/inventory', 'Inventory'],
+      ['/catalog/products', 'Catalog'],
+      ['/staff', 'Staff'],
+      ['/more', 'More'],
+    ] as const) {
+      await page.goto(route);
+      await verifyEnv();
+      const heading = page.getByRole('heading', { name: title, exact: true });
+      await expect(heading).toBeVisible();
+      expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(inset + 4);
+      await page.screenshot({
+        path: info.outputPath(`${title.toLowerCase()}-${width}-inset-${inset}.png`),
+        animations: 'disabled',
+      });
+      await expectSafeSurface(page, inset);
+    }
+    await page.getByRole('button', { name: 'User menu' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    const toast = page.getByText('Sign-out could not complete. Reconnect and try again.');
+    await expect(toast).toBeVisible();
+    const toaster = page.locator('[data-sonner-toaster][data-y-position="top"]');
+    expect((await toaster.boundingBox())!.y).toBeGreaterThanOrEqual(inset + 16);
+    // Sonner enters from above; wait for its real transition to settle. The
+    // opaque status-bar surface also masks the transition while it enters.
+    await expect.poll(async () => (await toast.boundingBox())!.y).toBeGreaterThanOrEqual(inset + 8);
+    await page.screenshot({
+      path: info.outputPath(`notice-${width}-inset-${inset}.png`),
+      animations: 'disabled',
+    });
+  });
+}
+
+test('safe-area stays opaque during scroll and has no zero-inset phone spacer', async ({
+  page,
+  context,
+}, info) => {
+  const { emulateSafeArea, expectSafeSurface } = await import('./mobileSafeArea');
+  const { blockExternal, setupAdmin } = await import('./ui-redesign-visual-fixtures');
+  await blockExternal(context);
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const verify = await emulateSafeArea(page, 59);
+  await setupAdmin(page, info.project.use.baseURL as string);
+  await verify();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(80);
+  await expectSafeSurface(page, 59);
+  await page.screenshot({
+    path: info.outputPath('purchasing-scroll-dark-59.png'),
+    animations: 'disabled',
+  });
+  await page.locator('.direct-purchase-row').last().click();
+  const back = page.getByRole('link', { name: /Back to purchases/i });
+  await expect(back).toBeVisible();
+  expect((await back.boundingBox())!.y).toBeGreaterThanOrEqual(63);
+  await page.screenshot({
+    path: info.outputPath('purchase-detail-dark-59.png'),
+    animations: 'disabled',
+  });
+  const verifyZero = await emulateSafeArea(page, 0, 0);
+  await verifyZero();
+  await back.click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expectSafeSurface(page, 0);
+  const heading = page.getByRole('heading', { name: 'Purchasing', exact: true });
+  expect((await heading.boundingBox())!.y).toBeLessThan(32);
+  await page.screenshot({
+    path: info.outputPath('purchasing-zero-inset-dark.png'),
+    animations: 'disabled',
+  });
+});
+
+test('safe-area protects every remaining Admin workspace heading on a notched phone', async ({
+  page,
+  context,
+}, info) => {
+  const { emulateSafeArea, expectSafeSurface } = await import('./mobileSafeArea');
+  const { blockExternal } = await import('./ui-redesign-visual-fixtures');
+  await blockExternal(context);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const verify = await emulateSafeArea(page, 59);
+  await mockSession(page);
+  for (const [route, title] of [
+    ['/', 'Home'],
+    ['/orders', 'Orders'],
+    ['/customers', 'Customers'],
+    ['/purchasing', 'Purchasing'],
+    ['/delivery', 'Delivery'],
+    ['/finance', 'Finance'],
+    ['/reports', 'Reports'],
+    ['/whatsapp', 'WhatsApp'],
+  ] as const) {
+    await page.goto(route);
+    await verify();
+    const heading = page.getByRole('heading', { name: title, exact: true });
+    await expect(heading).toBeVisible();
+    expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(63);
+    await expectSafeSurface(page, 59);
+    await page.screenshot({
+      path: info.outputPath(`${title.toLowerCase()}-390-inset-59.png`),
+      animations: 'disabled',
+    });
+  }
+});

@@ -16,6 +16,7 @@ import './styles/final-pos-corrections.css';
 import './styles/menu-edit-stability.css';
 import './styles/system-color-picker.css';
 import './styles/acceptance-shell.css';
+import '../../../packages/ui/src/mobile-safe-area.css';
 import { BrowserBootstrapGate } from './app/BrowserBootstrapGate';
 
 const rootElement = document.getElementById('root');

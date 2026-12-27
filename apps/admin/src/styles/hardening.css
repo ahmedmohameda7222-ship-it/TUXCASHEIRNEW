@@ -324,7 +324,7 @@
     padding-bottom: 8px;
   }
   .admin-dialog--fullscreen .admin-dialog__header {
-    padding-top: max(12px, env(safe-area-inset-top));
+    padding-top: calc(12px + var(--tux-safe-top));
   }
   .admin-dialog__footer {
     padding-block: 12px max(12px, env(safe-area-inset-bottom));

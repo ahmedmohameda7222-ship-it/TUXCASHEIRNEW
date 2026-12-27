@@ -320,6 +320,47 @@ describe('WhatsAppInboxController refresh lifecycle', () => {
     expect(controller.getState().snapshot?.conversations.map((item) => item.id)).toEqual(['a']);
   });
 
+  it('loads the unread badge but defers conversation detail until WhatsApp is opened', async () => {
+    const env = new TestEnvironment();
+    const client = createClient(snapshot([conversation('a', { unreadCount: 3 })]));
+    const controller = new WhatsAppInboxController(client.api, env, null, {
+      deferInitialConversationSelection: true,
+    });
+
+    controller.start();
+    await settle();
+    expect(controller.getState().snapshot?.conversations.map((item) => item.id)).toEqual(['a']);
+    expect(controller.getState().selectedConversationId).toBeNull();
+    expect(controller.getState().totalUnread).toBe(3);
+    expect(client.loadConversation).not.toHaveBeenCalled();
+    expect(client.getDraft).not.toHaveBeenCalled();
+    expect(client.resolveCustomerOrderContext).not.toHaveBeenCalled();
+
+    controller.onAreaSelected();
+    await controller.refresh();
+    expect(controller.getState().selectedConversationId).toBe('a');
+    expect(client.loadConversation).toHaveBeenCalledWith('a');
+    expect(client.getDraft).toHaveBeenCalledWith('a');
+    expect(client.resolveCustomerOrderContext).toHaveBeenCalledWith('a');
+  });
+
+  it('opens deferred cached conversation detail when the workspace is first visited offline', async () => {
+    const env = new TestEnvironment();
+    env.online = false;
+    const client = createClient(snapshot([conversation('cached')]));
+    const controller = new WhatsAppInboxController(client.api, env, null, {
+      deferInitialConversationSelection: true,
+    });
+    controller.start();
+    await settle();
+    expect(controller.getState().selectedConversationId).toBeNull();
+    controller.onAreaSelected();
+    await settle();
+    expect(client.loadInbox).toHaveBeenCalledTimes(1);
+    expect(client.loadConversation).toHaveBeenCalledWith('cached');
+    expect(controller.getState().selectedConversationId).toBe('cached');
+  });
+
   it('polls bounded changes rather than retransmitting history, preserving both old and updated messages', async () => {
     const selected = conversation('active');
     const initial = message('old', selected.id);
