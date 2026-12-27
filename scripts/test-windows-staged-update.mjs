@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from '@playwright/test';
-import { extractFile } from '@electron/asar';
+import { extractFile, uncache } from '@electron/asar';
 import { signedUpdatePayload } from '../apps/operations-desktop/src/main/startupUpdater.ts';
 import { canUpdateBeforeStartup } from '../apps/operations-desktop/src/main/startupUpdateDatabase.ts';
 
@@ -34,6 +34,9 @@ await mkdir(profile, { recursive: false });
 const fixtureMain = 'apps/operations-desktop/dist/main/fixture-profile.cjs';
 const fixtureSource = `const { app } = require('electron');\napp.setPath('userData', ${JSON.stringify(profile)});\napp.setPath('sessionData', ${JSON.stringify(profile)});\nrequire('./index.js');\n`;
 function verifyFixtureAsar(asarPath, version) {
+  // The installed archive is replaced at the same path during an NSIS upgrade.
+  // @electron/asar caches header offsets by path; always inspect the fresh file.
+  uncache(asarPath);
   const metadata = JSON.parse(extractFile(asarPath, 'package.json').toString('utf8'));
   assert.equal(metadata.name, 'tux-operations-update-fixture');
   assert.equal(metadata.main, fixtureMain);
