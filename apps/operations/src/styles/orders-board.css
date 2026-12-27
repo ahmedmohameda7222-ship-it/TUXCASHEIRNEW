@@ -487,6 +487,8 @@
 }
 @media (max-width: 360px) {
   .orders-board-shell .board-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* Keep two columns at ordinary text size, but allow a full-width status
+       when enlarged text needs more room than a fixed half-width cell. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   }
 }

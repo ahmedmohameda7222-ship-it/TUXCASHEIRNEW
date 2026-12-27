@@ -354,10 +354,16 @@ test('Board at 320px dark and 200% root text keeps all status words and controls
   await page.setViewportSize({ width: 320, height: 640 });
   await setup(page);
   await go(page, 'Orders Board');
+  const statusGrid = page.locator('.orders-board-shell .board-tabs');
+  const columnCount = () =>
+    statusGrid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  expect(await columnCount()).toBe(2);
   await page.evaluate(() => {
     document.documentElement.setAttribute('data-theme', 'dark');
     document.documentElement.style.fontSize = '32px';
   });
+  // At double-size text, reserve a full row per status rather than depend on font metrics.
+  expect(await columnCount()).toBe(1);
   const main = page.locator('.orders-board-shell');
   const metrics = await main.evaluate((el) => {
     const r = el.getBoundingClientRect();
