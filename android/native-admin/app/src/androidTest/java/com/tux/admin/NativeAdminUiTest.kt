@@ -83,24 +83,41 @@ class NativeAdminUiTest {
         compose.waitForIdle()
         return bounds
     }
-    // Semantics can report a node displayed even when an independent IME window covers it.
-    // Verify actual screen-space accessibility bounds against the visible keyboard.
+    // Compare the actual Compose layout's screen coordinates with the OS IME rectangle.
+    // positionOnScreen is a physical-screen coordinate, unlike assertIsDisplayed/boundsInRoot.
     private fun footerBoundsAboveIme(label:String,ime:Rect):Rect{
-        val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
-        var visible:Rect?=null
-        compose.waitUntil(10000){
-            visible=automation.windows.asSequence()
-                .filter{it.type==AccessibilityWindowInfo.TYPE_APPLICATION}
-                .mapNotNull{it.root}
-                .flatMap{it.findAccessibilityNodeInfosByText(label).asSequence()}
-                .filter{it.text?.toString()==label&&it.isVisibleToUser}
-                .map{node->Rect().also(node::getBoundsInScreen)}
-                .firstOrNull{!it.isEmpty&&it.bottom<=ime.top&&it.top>=0}
-            visible!=null
+        val node=compose.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode()
+        val bounds=compose.runOnIdle{
+            val p=node.positionOnScreen
+            check(p.x.isFinite()&&p.y.isFinite()){"Missing actual screen coordinates for $label"}
+            Rect(kotlin.math.floor(p.x).toInt(),kotlin.math.floor(p.y).toInt(),
+                kotlin.math.ceil(p.x+node.size.width).toInt(),kotlin.math.ceil(p.y+node.size.height).toInt())
         }
-        val bounds=checkNotNull(visible){"$label is occluded by software keyboard $ime"}
+        check(!bounds.isEmpty&&bounds.top>=0&&bounds.left>=0&&bounds.right<=ime.right&&bounds.bottom<=ime.top){
+            "$label screen bounds $bounds overlap software keyboard $ime"
+        }
         android.util.Log.i("TUX_NATIVE_QA","real footer above IME: $label $bounds vs $ime")
         return bounds
+    }
+    // Independently verify the real screenshot has visible rendered content in both measured
+    // button rectangles; a blank / fully occluded uniform region cannot satisfy this check.
+    private fun captureImeFooter(name:String,vararg buttons:Rect){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val directory=File(context.filesDir,"native-qa").apply{mkdirs()}
+        val bitmap=requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        buttons.forEach{bounds->
+            check(bounds.left>=0&&bounds.top>=0&&bounds.right<=bitmap.width&&bounds.bottom<=bitmap.height)
+            val colors=mutableMapOf<Int,Int>()
+            for(y in bounds.top until bounds.bottom)for(x in bounds.left until bounds.right){
+                val color=bitmap.getPixel(x,y)
+                colors[color]=(colors[color]?:0)+1
+            }
+            val area=bounds.width()*bounds.height()
+            val foreground=area-(colors.values.maxOrNull()?:area)
+            check(foreground>=maxOf(8,area/400)){"Rendered footer missing at $bounds in $name"}
+            android.util.Log.i("TUX_NATIVE_QA","real footer screenshot pixels: $name $bounds non-background=$foreground")
+        }
+        File(directory,name+".png").outputStream().use{out->check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out))}
     }
     private fun tapScreen(bounds:Rect){
         val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -196,9 +213,9 @@ class NativeAdminUiTest {
         compose.onNode(hasSetTextAction() and isFocused()).performTextInput("QA draft")
         compose.onNodeWithText("QA draft").assertIsDisplayed()
         val draftIme=awaitVisibleIme("inventory draft")
-        footerBoundsAboveIme("Cancel",draftIme)
-        footerBoundsAboveIme("Save",draftIme)
-        capture("05-inventory-keyboard")
+        val draftCancel=footerBoundsAboveIme("Cancel",draftIme)
+        val draftSave=footerBoundsAboveIme("Save",draftIme)
+        captureImeFooter("05-inventory-keyboard",draftCancel,draftSave)
         // Scroll the real dialog while the software keyboard is shown; test lower input and footer.
         compose.onNodeWithText("Unit cost (optional)").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Unit cost (optional)").performTouchInput{click()}
@@ -207,8 +224,8 @@ class NativeAdminUiTest {
         compose.onNodeWithText("Cancel").assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsDisplayed()
         val cancelBounds=footerBoundsAboveIme("Cancel",lowerIme)
-        footerBoundsAboveIme("Save",lowerIme)
-        capture("05-inventory-keyboard-lower")
+        val saveBounds=footerBoundsAboveIme("Save",lowerIme)
+        captureImeFooter("05-inventory-keyboard-lower",cancelBounds,saveBounds)
         tapScreen(cancelBounds)
         compose.waitForIdle()
         compose.onAllNodesWithText("Add inventory item").assertCountEquals(0)
