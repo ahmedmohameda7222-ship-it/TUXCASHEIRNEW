@@ -103,6 +103,12 @@ async function mockFinance(
     cashVarianceMinor?: number;
     digitalVarianceMinor?: number;
     lateAdjustmentState?: DailyCloseLateAdjustmentState;
+    unresolvedFinanceEffects?: {
+      paymentCount: number;
+      paymentMinor: number | null;
+      refundCount: number;
+      refundMinor: number | null;
+    };
   } = {},
 ) {
   const postedCommands: Array<Record<string, unknown>> = [];
@@ -168,6 +174,9 @@ async function mockFinance(
     expect(url.searchParams.get('shopId')).toBe(shopId);
     let data: unknown = {
       ...workspace,
+      ...(options.unresolvedFinanceEffects !== undefined
+        ? { unresolvedFinanceEffects: options.unresolvedFinanceEffects }
+        : {}),
       ...(options.pendingMoney
         ? {
             moneyPosition: {
@@ -860,3 +869,65 @@ test('Daily Close unavailable late adjustments remains explicit and recovers on 
   await expect(region).toContainText('No late offline adjustments recorded.');
   expect(posts).toHaveLength(0);
 });
+
+for (const width of [390, 1440]) {
+  test(`Finance unresolved historical account attribution warns without inflating tracked balances at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    const posts = await mockFinance(page, 'CLOSED', {
+      unresolvedFinanceEffects: {
+        paymentCount: 1,
+        paymentMinor: 10000,
+        refundCount: 1,
+        refundMinor: 2000,
+      },
+    });
+    await page.goto('/finance');
+    const warning = page.getByRole('status').filter({ hasText: 'Unresolved account attribution' });
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('1 payment(s) totaling EGP 100.00');
+    await expect(warning).toContainText('1 refund(s) totaling EGP 20.00');
+    await expect(warning).toContainText('no account effect is verified');
+    const available = page.locator('.tux-finance-balance').filter({ hasText: 'Available money' });
+    await expect(available.getByText('EGP 3,720.00', { exact: true })).toBeVisible();
+    const accounts = page.getByRole('region', { name: 'Financial accounts' });
+    await expect(accounts.getByRole('button', { name: /Till cash/ })).toContainText('EGP 720.00');
+    await expect(accounts.getByRole('button', { name: /InstaPay/ })).toContainText('EGP 3,000.00');
+    await expect(available).not.toContainText('EGP 3,800.00');
+    await expect(available).not.toContainText('EGP 3,820.00');
+    await expect(accounts).not.toContainText('EGP 100.00');
+    await expect(accounts).not.toContainText('EGP 20.00');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await warning.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await page.screenshot({
+      path: info.outputPath(`finance-unresolved-history-${width}.png`),
+      animations: 'disabled',
+    });
+    expect(posts).toHaveLength(0);
+  });
+}
+for (const mode of ['zero', 'old-server'] as const) {
+  test(`Finance has no unresolved historical account warning when ${mode}`, async ({ page }) => {
+    const posts = await mockFinance(
+      page,
+      'CLOSED',
+      mode === 'zero'
+        ? {
+            unresolvedFinanceEffects: {
+              paymentCount: 0,
+              paymentMinor: 0,
+              refundCount: 0,
+              refundMinor: 0,
+            },
+          }
+        : {},
+    );
+    await page.goto('/finance');
+    await expect(page.getByText('EGP 3,720.00', { exact: true })).toBeVisible();
+    await expect(page.getByText('Unresolved account attribution', { exact: true })).toHaveCount(0);
+    expect(posts).toHaveLength(0);
+  });
+}

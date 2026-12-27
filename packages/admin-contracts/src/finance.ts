@@ -75,4 +75,10 @@ export type FinanceWorkspace = {
   readonly moneyPosition: MoneyPosition | null;
   readonly profitSummary: ProfitSummary | null;
   readonly unmappedPaymentMethodCount: number;
+  readonly unresolvedFinanceEffects?: {
+    readonly paymentCount: number;
+    readonly paymentMinor: number | null;
+    readonly refundCount: number;
+    readonly refundMinor: number | null;
+  };
 };

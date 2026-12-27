@@ -143,7 +143,7 @@ function value<T>(result: { ok: true; value: T } | { ok: false; error: { message
   return result.value;
 }
 
-describe('Seven consecutive restaurant business days, actual SQLite', () => {
+describe.each([false, true])('7 days, SQLite, normal=%s', (normalSingleTerminal) => {
   it('signs in, places and completes three mixed-payment orders daily, retries safely, closes all days and proves totals/stock/history', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'tux-strict-week-'));
     const file = join(dir, 'week.sqlite');
@@ -159,7 +159,11 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
       await drafts.initialize();
       await expense.initialize();
       await db.transaction(async (tx) => {
-        await tx.shops.put({ id: shopId, name: 'Synthetic independent restaurant', active: true });
+        await tx.shops.put({
+          id: shopId,
+          name: 'Synthetic independent restaurant',
+          active: true,
+        });
         await tx.workers.put({
           id: workerId,
           shopId,
@@ -253,7 +257,14 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
                   unitPriceMinor: moneyMinor(16000),
                   quantity: 1,
                   modifiers: hasExtra
-                    ? [{ modifierId, label: 'Extra', unitPriceMinor: moneyMinor(500), quantity: 1 }]
+                    ? [
+                        {
+                          modifierId,
+                          label: 'Extra',
+                          unitPriceMinor: moneyMinor(500),
+                          quantity: 1,
+                        },
+                      ]
                     : [],
                   comboBeverages: [],
                   itemNote: null,
@@ -332,6 +343,26 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
             expect((await board.dispatchDelivery(placed.order.id)).ok).toBe(false);
           }
           expect(value(await board.markDone(placed.order.id)).status).toBe('DONE');
+          if (normalSingleTerminal && day === 1 && i === 0) {
+            now = instant(`${date}T11:00:04Z`);
+            expect(value(await board.undoDone(placed.order.id)).status).toBe('ACTIVE');
+            now = instant(`${date}T11:00:05Z`);
+            expect(value(await board.markDone(placed.order.id)).status).toBe('DONE');
+          }
+          if (normalSingleTerminal && isDelivery) {
+            expect(
+              value(
+                await board.returnDelivery({
+                  orderId: placed.order.id,
+                  reason: 'Courier returned without settlement',
+                }),
+              ).status,
+            ).toBe('RETURNED');
+            expect(
+              (await board.returnDelivery({ orderId: placed.order.id, reason: 'Repeated click' }))
+                .ok,
+            ).toBe(false);
+          }
         }
         now = instant(`${date}T20:00:00Z`);
         const expenseInput = {
@@ -389,7 +420,10 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
           businessDayId: dayId,
           draftScopeId: scope,
           actualPayments: [
-            { paymentMethodId: cash, actualMinor: moneyMinor(day === 4 ? 25000 : 22000) },
+            {
+              paymentMethodId: cash,
+              actualMinor: moneyMinor(day === 4 ? (normalSingleTerminal ? 6000 : 25000) : 22000),
+            },
             { paymentMethodId: digital, actualMinor: moneyMinor(day === 2 ? 25500 : 25000) },
           ],
           varianceReasons: [
@@ -409,12 +443,16 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
       expect(
         scalar(file, 'SELECT COUNT(*) AS value FROM worker_sessions WHERE ended_at IS NOT NULL'),
       ).toBe(7);
-      expect(scalar(file, "SELECT COUNT(*) AS value FROM orders WHERE status='DONE'")).toBe(21);
+      expect(scalar(file, "SELECT COUNT(*) AS value FROM orders WHERE status='DONE'")).toBe(
+        normalSingleTerminal ? 20 : 21,
+      );
       expect(scalar(file, "SELECT sum(total_minor) AS value FROM orders WHERE status='DONE'")).toBe(
-        339500,
+        normalSingleTerminal ? 320500 : 339500,
       );
       expect(scalar(file, 'SELECT COUNT(*) AS value FROM reconciliations')).toBe(7);
-      expect(scalar(file, 'SELECT COUNT(*) AS value FROM expenses')).toBe(7);
+      expect(scalar(file, 'SELECT COUNT(*) AS value FROM expenses')).toBe(
+        normalSingleTerminal ? 8 : 7,
+      );
       expect(scalar(file, 'SELECT SUM(amount_minor) AS value FROM expenses')).toBe(7000);
       expect(
         scalar(file, 'SELECT sum(quantity_delta_micros) AS value FROM inventory_movements'),
@@ -448,7 +486,7 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
         .filter(
           (m) => m.table === 'inventory_movements' && m.row.movement_type === 'ORDER_CONSUMPTION',
         );
-      expect(consumed).toHaveLength(21);
+      expect(consumed).toHaveLength(normalSingleTerminal ? 22 : 21);
       expect(consumed.every((m) => m.row.unit_cost_minor === null)).toBe(true);
       expect(
         plans.some((plan) => plan.mutations.some((m) => m.row.modifier_id === modifierId)),
@@ -461,6 +499,67 @@ describe('Seven consecutive restaurant business days, actual SQLite', () => {
       const receipts = new Map<string, string>();
       const attempts: string[] = [];
       const lostEventId = pending.find((event) => event.eventType === 'ORDER_PLACED')!.id;
+      if (normalSingleTerminal) {
+        // Real persisted sender, ordinary queued lifecycle and end-day events, no conflicting writer.
+        const transport = new HttpOutboxTransport({
+          endpoint: 'https://sync.example.test/events',
+          fetcher: (async (_url, init) => {
+            const body = String(init?.body);
+            const plan = buildRemoteMaterializationPlanV1(JSON.parse(body));
+            attempts.push(plan.eventId);
+            const prior = receipts.get(plan.eventId);
+            if (prior !== undefined) {
+              expect(body).toBe(prior);
+              return new Response(JSON.stringify({ status: 'REPLAY' }));
+            }
+            receipts.set(plan.eventId, body);
+            if (plan.eventId === lostEventId) throw new TypeError('connection reset after commit');
+            return new Response(JSON.stringify({ status: 'APPLIED' }));
+          }) as typeof fetch,
+        });
+        const sender = () => new OutboxSyncService(db, transport, runtime, shopId);
+        expect((await sender().syncOnce(500)).failed).toBe(1);
+        const receiverCount = receipts.size;
+        expect(
+          scalar(
+            file,
+            'SELECT COUNT(*) AS value FROM outbox_events WHERE delivered_at IS NOT NULL',
+          ),
+        ).toBe(receiverCount - 1);
+        await db.close();
+        db = new SqliteOperationsDatabase(file);
+        await db.initialize();
+        expect((await sender().syncOnce(500)).attempted).toBe(0);
+        now = instant('2026-12-27T06:00:00Z');
+        expect(await sender().syncOnce(500)).toMatchObject({
+          failed: 0,
+          quarantined: 0,
+          pendingCount: 0,
+          quarantinedCount: 0,
+        });
+        expect(attempts.filter((id) => id === lostEventId)).toHaveLength(2);
+        expect([...receipts.keys()]).toEqual(pending.map((event) => event.id));
+        expect(
+          scalar(
+            file,
+            'SELECT COUNT(*) AS value FROM outbox_events WHERE delivered_at IS NOT NULL',
+          ),
+        ).toBe(pending.length);
+        expect(
+          scalar(
+            file,
+            "SELECT COUNT(*) AS value FROM expenses WHERE kind='DELIVERY_FAILED' AND amount_minor IS NULL",
+          ),
+        ).toBe(1);
+        expect(
+          scalar(file, 'SELECT SUM(reserved_delta_micros) AS value FROM inventory_movements'),
+        ).toBe(0);
+        expect(
+          scalar(file, 'SELECT SUM(quantity_delta_micros) AS value FROM inventory_movements'),
+        ).toBe(89500000);
+        expect((await sender().syncOnce(500)).attempted).toBe(0);
+        return;
+      }
       const conflictEvent = pending.filter((event) => event.eventType === 'ORDER_PLACED')[1]!;
       const conflictEvents = pending.filter(
         (event) =>

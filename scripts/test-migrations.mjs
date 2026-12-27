@@ -588,6 +588,7 @@ for (const fixture of [
   'admin_delivery_zones_v2.sql',
   'admin_direct_purchases.sql',
   'admin_finance_unknown_consumption_cost.sql',
+  'admin_payment_mapping_noop.sql',
   'admin_inventory_opening_stock.sql',
   'admin_inventory_stocktake_unknown_cost.sql',
   'admin_inventory_delete.sql',
@@ -596,6 +597,7 @@ for (const fixture of [
   'admin_owner_credentials.sql',
   'admin_inventory_units.sql',
   'admin_inventory_free_text_reasons.sql',
+  'admin_finance_mapping_history.sql',
   'admin_client_table_grants.sql',
 ]) {
   psql(['-f', resolve('supabase/tests', fixture)], `Current SQL fixture ${fixture}`);
