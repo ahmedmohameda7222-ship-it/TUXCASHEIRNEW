@@ -1437,7 +1437,7 @@
   display: none;
 }
 .product-grid {
-  align-items: stretch;
+  align-items: start;
 }
 .product-card:not(.menu-edit-product-card) {
   display: flex;
