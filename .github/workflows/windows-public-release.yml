@@ -14,6 +14,9 @@ jobs:
     outputs:
       version: ${{ steps.package.outputs.version }}
       sha256: ${{ steps.package.outputs.sha256 }}
+      prior-version: ${{ steps.baseline.outputs.version }}
+      prior-sha256: ${{ steps.baseline.outputs.sha256 }}
+      prior-bytes: ${{ steps.baseline.outputs.bytes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -25,8 +28,11 @@ jobs:
       - run: npm ci
       - name: Verify release configuration and updater tests
         run: |
-          node --test scripts/test-windows-public-release-workflow.mjs
+          node --test scripts/test-windows-public-release-workflow.mjs scripts/test-windows-public-update-baseline.mjs
           npx vitest run apps/operations-desktop/src/main/startupUpdater.test.ts apps/operations-desktop/src/main/desktopPublicConfig.test.ts
+      - name: Capture verified actual previous immutable public release
+        id: baseline
+        run: node scripts/windows-public-update-baseline.mjs
       - name: Build exact feed-enabled Windows package
         id: package
         shell: pwsh
@@ -110,6 +116,9 @@ jobs:
         env:
           APPROVED_VERSION: ${{ needs.build.outputs.version }}
           APPROVED_SHA256: ${{ needs.build.outputs.sha256 }}
+          PRIOR_VERSION: ${{ needs.build.outputs.prior-version }}
+          PRIOR_SHA256: ${{ needs.build.outputs.prior-sha256 }}
+          PRIOR_BYTES: ${{ needs.build.outputs.prior-bytes }}
         run: node scripts/test-windows-public-update.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
