@@ -756,6 +756,10 @@
     padding: 12px 16px;
     box-shadow: var(--tux-shadow-xs);
   }
+  /* Selected KPI is a filled surface, never a competing shadow indicator. */
+  .admin-orders-page .admin-metric-strip--featured .admin-metric-strip__tile[data-selected='true'] {
+    box-shadow: none;
+  }
   .admin-orders-page .admin-metric-strip__tile[data-featured='true'] {
     grid-column: 1;
     grid-row: auto;
