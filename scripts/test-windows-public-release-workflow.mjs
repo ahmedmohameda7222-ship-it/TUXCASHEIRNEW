@@ -41,3 +41,23 @@ test('canonical binary verification and immutable release precede manifest publi
   );
   assert.match(s, /release-assets\.githubusercontent\.com|verify-windows-update/);
 });
+
+test('captures a verified prior immutable release before publishing and installs that exact asset after publishing', () => {
+  const text = source();
+  const build = text.split('  publish:')[0];
+  const acceptance = text.split('  public-update-acceptance:')[1];
+  assert.match(build, /id: baseline\s*\n\s*run: node scripts\/windows-public-update-baseline\.mjs/);
+  for (const field of ['version', 'sha256', 'bytes']) {
+    assert.ok(build.includes(`prior-${field}: \${{ steps.baseline.outputs.${field} }}`));
+    assert.ok(acceptance.includes(`\${{ needs.build.outputs.prior-${field} }}`));
+  }
+  const script = readFileSync(new URL('./test-windows-public-update.mjs', import.meta.url), 'utf8');
+  assert.match(script, /await downloadPriorInstaller\(priorPin, bootstrap\)/);
+  assert.match(script, /assert.equal\(await canUpdateBeforeStartup\(db\), false\)/);
+  assert.match(script, /assert.equal\(await canUpdateBeforeStartup\(db\), true\)/);
+  assert.match(script, /assert.deepEqual\(facts\(db, true\), before\)/);
+  assert.doesNotMatch(
+    script,
+    /oldPackage\.version|run\(process\.execPath, \[npmCli, 'run', 'package:win'\]/,
+  );
+});
