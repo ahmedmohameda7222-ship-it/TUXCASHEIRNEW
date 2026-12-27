@@ -4,6 +4,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,15 +51,13 @@ import java.time.temporal.TemporalAdjusters
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){areas.entries.forEach{entry->
             FilterChip(selected=area==entry.key,onClick={area=entry.key},label={Text(entry.value)})
         }}
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){listOf("Today","Week","Month","Year","Custom").forEach{p->
-            FilterChip(selected=period==p,onClick={
+        PeriodPicker(period,listOf("Today","Week","Month","Year","Custom")){p->
                 period=p
                 if(p!="Custom"){
                     to=today.toString()
                     from=when(p){"Week"->today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));"Month"->today.withDayOfMonth(1);"Year"->today.withDayOfYear(1);else->today}.toString()
                 }
-            },label={Text(p)})
-        }}
+        }
         if(period=="Custom"){
             OutlinedTextField(from,{from=it.take(10)},label={Text("From (YYYY-MM-DD)")},singleLine=true,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(to,{to=it.take(10)},label={Text("To (YYYY-MM-DD)")},singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -92,6 +92,22 @@ import java.time.temporal.TemporalAdjusters
             Button(enabled=!exporting,onClick={exporting=true;error=null;scope.launch{
                 try{file=repo.api.reportPdf(area,from,to);launcher.launch("TUX-$area-$from-$to.pdf")}catch(e:Exception){error=readableError(e);exporting=false}
             }},modifier=Modifier.fillMaxWidth()){Text(if(exporting)"Preparing PDF…" else "Download PDF")}
+        }
+    }
+}
+
+/** Compact, accessible period picker; preserves every preset and the existing date calculation. */
+@Composable fun PeriodPicker(selected:String,periods:List<String>,onSelect:(String)->Unit){
+    var expanded by remember{mutableStateOf(false)}
+    Box {
+        OutlinedButton(onClick={expanded=true}){
+            Text("Period: $selected")
+            Icon(Icons.Default.ArrowDropDown,contentDescription=null)
+        }
+        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+            periods.forEach{period->
+                DropdownMenuItem(text={Text(period)},onClick={expanded=false;onSelect(period)})
+            }
         }
     }
 }

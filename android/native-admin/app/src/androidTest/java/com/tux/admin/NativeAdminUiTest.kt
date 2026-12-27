@@ -119,7 +119,12 @@ class NativeAdminUiTest {
         capture("01-home-light")
         compose.onNodeWithText("Orders").performClick()
         scrollToLoadedWorkspace(Destination.ORDERS,"#12")
-        compose.onNodeWithText("#12").assertIsDisplayed();capture("02-orders")
+        compose.onNodeWithText("#12").assertIsDisplayed()
+        capturePopulatedWorkspace("02-orders")
+        compose.onNodeWithText("#12").assertIsDisplayed()
+        compose.onNodeWithTag("workspace-ready-ORDERS").performScrollToIndex(0)
+        compose.onNodeWithText("Order history").assertIsDisplayed()
+        capturePopulatedWorkspace("02-orders-top")
         compose.onNodeWithText("Catalog").performClick()
         scrollToLoadedWorkspace(Destination.CATALOG,"Burgers")
         compose.onNodeWithText("Burgers").performClick()
@@ -133,6 +138,11 @@ class NativeAdminUiTest {
         compose.onNodeWithText("Low-stock limit").assertIsDisplayed()
         compose.onAllNodesWithText("Low-stock limit ()").assertCountEquals(0)
         capture("05-inventory-form")
+        compose.onNodeWithText("Item name").performClick()
+        compose.onNode(hasSetTextAction() and isFocused()).performTextInput("QA draft")
+        compose.onNodeWithText("QA draft").assertIsDisplayed()
+        compose.waitForIdle()
+        capture("05-inventory-keyboard")
         compose.onNodeWithText("Cancel").performClick()
     }
     @Test fun actualNativeHomeDarkMode()=withDiagnostics("dark"){
@@ -152,6 +162,7 @@ class NativeAdminUiTest {
     private fun capturePopulatedWorkspace(name:String){
         compose.waitForIdle()
         val bitmap=compose.onRoot().captureToImage().asAndroidBitmap()
+        checkBrandPixels(bitmap,name)
         var dark=0;var light=0;var samples=0
         val colors=mutableSetOf<Int>()
         for(y in 0 until bitmap.height step 3)for(x in 0 until bitmap.width step 3){
@@ -188,6 +199,8 @@ class NativeAdminUiTest {
         openMoreWorkspace(Destination.CUSTOMERS)
         scrollToLoadedWorkspace(Destination.CUSTOMERS,"QA Customer")
         compose.onNodeWithText("QA Customer").assertIsDisplayed()
+        compose.onNodeWithText("1 order").assertIsDisplayed()
+        compose.onAllNodesWithText("1 orders").assertCountEquals(0)
         capturePopulatedWorkspace("08-customers")
         openMoreWorkspace(Destination.STAFF)
         scrollToLoadedWorkspace(Destination.STAFF,"QA Worker")
@@ -206,10 +219,14 @@ class NativeAdminUiTest {
         scrollToLoadedWorkspace(Destination.REPORTS,"Net sales")
         compose.onNodeWithText("Net sales").assertIsDisplayed()
         capturePopulatedWorkspace("12-reports")
+        compose.onNodeWithTag("workspace-ready-REPORTS").performScrollToIndex(0)
+        compose.onNodeWithText("Sales").assertIsDisplayed()
+        capturePopulatedWorkspace("12-reports-top")
         openMoreWorkspace(Destination.WHATSAPP)
         compose.waitUntil(10000){compose.onAllNodesWithText("Not connected").fetchSemanticsNodes().isNotEmpty()}
         scrollToLoadedWorkspace(Destination.WHATSAPP,"Not connected")
         compose.onNodeWithText("Not connected").assertIsDisplayed()
+        compose.onAllNodesWithText("No results").assertCountEquals(0)
         capturePopulatedWorkspace("13-whatsapp")
     }
 }

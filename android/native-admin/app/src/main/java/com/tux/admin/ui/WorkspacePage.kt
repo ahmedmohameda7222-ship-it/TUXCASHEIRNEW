@@ -173,15 +173,13 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         }
         if(destination==Destination.ORDERS)item{
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-              FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){listOf("Today","Yesterday","Week","Month","All","Custom").forEach{p->
-                FilterChip(selected=orderPeriod==p,onClick={
+              PeriodPicker(orderPeriod,listOf("Today","Yesterday","Week","Month","All","Custom")){p->
                     orderPeriod=p
                     if(p !in listOf("All","Custom")){
                         orderTo=(if(p=="Yesterday")today.minusDays(1)else today).toString()
                         orderFrom=when(p){"Yesterday"->today.minusDays(1);"Week"->today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.SUNDAY));"Month"->today.withDayOfMonth(1);else->today}.toString()
                     }
-                },label={Text(p)})
-              }}
+              }
               if(orderPeriod=="Custom"){Input(orderFrom,"From (YYYY-MM-DD)",{orderFrom=it.take(10)},true);Input(orderTo,"To (YYYY-MM-DD)",{orderTo=it.take(10)},true)}
               if(!orderValid)Text("Choose a valid date range.",color=MaterialTheme.colorScheme.error)
             }
@@ -218,7 +216,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                 Destination.HOME -> item { HomeContent(data!!.summary,onNavigate,if(session.permits("settings.manage")){{restaurantEditor=true}}else null) }
                 Destination.REPORTS -> item { ReportsContent(repo,data!!.summary) }
                 else -> {
-                    if(rows.isEmpty()&&!loading)item{EmptyState("No results",if(query.isNotBlank())"Try a different search." else "No records to display.")}
+                    if(rows.isEmpty()&&!loading&&destination!=Destination.WHATSAPP)item{EmptyState("No results",if(query.isNotBlank())"Try a different search." else "No records to display.")}
                     items(rows,key={it.string("id")?:it.string("employeeId")?:it.string("businessDayId")?:it.string("batchId")?:it.toString()}){row->
                         when(destination){
                             Destination.DELIVERY->ListRow(row.string("name")?:"Zone",amount=money(row.long("feeMinor")),
@@ -240,7 +238,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                                 ListRow(row.string("supplierName")?:"Purchase",row.string("createdAt"),money(row.long("totalMinor")),
                                     row.string("status")?.let(::humanize),onClick={row.string("id")?.let(onDetail)})
                             Destination.CUSTOMERS->ListRow(row.string("displayName")?:row.string("normalizedPhone")?:"Customer",row.string("normalizedPhone"),
-                                money(row.long("lifetimeSpendMinor")),"${row.long("orderCount")?:0} orders",onClick={row.string("id")?.let(onDetail)})
+                                money(row.long("lifetimeSpendMinor")),"${row.long("orderCount")?:0} ${if(row.long("orderCount")==1L) "order" else "orders"}",onClick={row.string("id")?.let(onDetail)})
                             Destination.STAFF->if(tab=="Owners")TuxCard{
                                 Text(row.string("displayName")?:"Owner",style=MaterialTheme.typography.titleMedium)
                                 StatusPill(if(row.bool("active")==true&&row.bool("loginConfigured")==true)"Active" else "Inactive",row.bool("active")==true&&row.bool("loginConfigured")==true)

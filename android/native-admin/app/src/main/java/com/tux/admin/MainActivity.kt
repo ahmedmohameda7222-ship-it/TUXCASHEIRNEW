@@ -147,7 +147,7 @@ private fun icon(d:Destination): ImageVector=when(d){
             Surface(color=MaterialTheme.colorScheme.surface){
                 Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
                     if(chosenDetail!=null)IconButton(onClick={chosenDetail=null}){Icon(Icons.Default.ArrowBack,"Back")}
-                    TuxBrandLogo(32.dp)
+                    TuxBrandLogo(44.dp)
                     Spacer(Modifier.width(10.dp))
                     Text("TUX Admin",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
                     Box {

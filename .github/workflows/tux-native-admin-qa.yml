@@ -134,36 +134,51 @@ jobs:
           # Save its exact screenshots immediately before clearing for the next method.
           run_case() {
             local method="$1"; shift
+            local prefix="${qa_prefix:-}"
             local rc=0 name
             timeout -k 2s 15s "$adb_bin" -s "$serial" shell am force-stop com.tux.admin.nativeqa.test || return 1
             timeout -k 2s 15s "$adb_bin" -s "$serial" shell pm clear com.tux.admin.nativeqa || return 1
             timeout -k 2s 10s "$adb_bin" -s "$serial" logcat -c || true
-            if ! timeout -k 5s 240s "$adb_bin" -s "$serial" shell am instrument -w -r -e class "com.tux.admin.NativeAdminUiTest#$method" com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner | tee "native-evidence/$method-instrumentation.txt"; then rc=1; fi
-            if ! tr -d '\r' < "native-evidence/$method-instrumentation.txt" | grep -Eq '^OK \(1 test\)$'; then rc=1; fi
-            if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS_CODE: -[12]' "native-evidence/$method-instrumentation.txt"; then rc=1; fi
+            if ! timeout -k 5s 240s "$adb_bin" -s "$serial" shell am instrument -w -r -e class "com.tux.admin.NativeAdminUiTest#$method" com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner | tee "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
+            if ! tr -d '\r' < "native-evidence/$prefix$method-instrumentation.txt" | grep -Eq '^OK \(1 test\)$'; then rc=1; fi
+            if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS_CODE: -[12]' "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
             for name in "$@"; do
-              if timeout -k 2s 15s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name.png" > "native-evidence/$name.png.partial" &&
-                 python3 -c 'import sys; assert open(sys.argv[1],"rb").read(8)==b"\x89PNG\r\n\x1a\n"' "native-evidence/$name.png.partial"; then
-                mv "native-evidence/$name.png.partial" "native-evidence/$name.png"
+              if timeout -k 2s 15s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name.png" > "native-evidence/$prefix$name.png.partial" &&
+                 python3 -c 'import sys; assert open(sys.argv[1],"rb").read(8)==b"\x89PNG\r\n\x1a\n"' "native-evidence/$prefix$name.png.partial"; then
+                mv "native-evidence/$prefix$name.png.partial" "native-evidence/$prefix$name.png"
               else
-                rm -f "native-evidence/$name.png.partial"
+                rm -f "native-evidence/$prefix$name.png.partial"
                 rc=1
               fi
             done
             if ((rc!=0)); then
               local diag
               for diag in failure-light.txt failure-dark.txt failure-light.png failure-dark.png failure-extended.txt failure-extended.png; do
-                timeout -k 2s 10s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$diag" > "native-evidence/$diag" 2>/dev/null || rm -f "native-evidence/$diag"
+                timeout -k 2s 10s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$diag" > "native-evidence/$prefix$diag" 2>/dev/null || rm -f "native-evidence/$prefix$diag"
               done
             fi
-            timeout -k 2s 15s "$adb_bin" -s "$serial" logcat -d > "native-evidence/$method-logcat.txt" 2>&1 || true
+            timeout -k 2s 15s "$adb_bin" -s "$serial" logcat -d > "native-evidence/$prefix$method-logcat.txt" 2>&1 || true
             return "$rc"
           }
           result=0
-          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 03-catalog 04-inventory 05-inventory-form || result=1
+          qa_prefix=""
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm size > native-evidence/narrow-screen.txt
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm density >> native-evidence/narrow-screen.txt
+          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard || result=1
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
-          run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 13-whatsapp || result=1
-          cat native-evidence/loginAndOpenRealNativeWorkspaces-instrumentation.txt native-evidence/actualNativeHomeDarkMode-instrumentation.txt native-evidence/remainingNativeWorkspaces-instrumentation.txt > native-evidence/instrumentation.txt
+          run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
+          # Real modern handset dimensions (~411 dp) with larger text, not a rescaled screenshot.
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm size 1080x2400
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm density 420
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell settings put system font_scale 1.15
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm size > native-evidence/modern-screen.txt
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm density >> native-evidence/modern-screen.txt
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings get system font_scale >> native-evidence/modern-screen.txt
+          qa_prefix="modern-"
+          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard || result=1
+          run_case actualNativeHomeDarkMode 06-home-dark || result=1
+          run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
+          cat native-evidence/*-instrumentation.txt > native-evidence/instrumentation.txt
           test "$result" = 0
           touch native-evidence/instrumentation-passed
       - name: Collect native screenshots and device logs
@@ -186,6 +201,7 @@ jobs:
           while IFS= read -r name; do
             name="${name%$'\r'}"
             [[ "$name" =~ ^[A-Za-z0-9._-]+[.]png$ ]] || continue
+            [[ ! -s "native-evidence/$name" ]] || continue
             if ! timeout -k 2s 15s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name" > "native-evidence/$name.partial"; then
               rm -f "native-evidence/$name.partial"
               continue
@@ -197,8 +213,10 @@ jobs:
             fi
           done < native-evidence/screenshots-list.txt
           if [[ -f native-evidence/instrumentation-passed ]]; then
-            for name in 01-home-light 02-orders 03-catalog 04-inventory 05-inventory-form 06-home-dark 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 13-whatsapp; do
-              test -s "native-evidence/$name.png"
+            for prefix in "" modern-; do
+              for name in 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 06-home-dark 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp; do
+                test -s "native-evidence/$prefix$name.png"
+              done
             done
           fi
       - name: Upload QA only artifacts
