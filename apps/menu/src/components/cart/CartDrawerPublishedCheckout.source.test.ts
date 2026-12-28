@@ -12,9 +12,11 @@ describe('CartDrawer published checkout policy integration', () => {
     expect(source).toContain('Tax/VAT');
     expect(source).toContain("checkoutPolicy.orderTypes.includes('Pick up')");
     expect(source).toContain('Delivery – Currently unavailable');
-    expect(source).toContain("fulfillmentPreference: 'PICKUP'");
-    expect(source).not.toContain('deliveryAddress');
-    expect(source).toContain('checkoutPolicy.paymentMethods');
+    expect(source).toContain('fulfillmentPreference: fulfillment');
+    expect(source).toContain('deliveryAddressId: selectedAddress.id');
+    expect(source).toContain('selectedAccountId && validDeliveryQuote');
+    expect(source).toContain('deliveryPublished');
+    expect(source).toContain('checkoutPolicy?.paymentMethods');
     expect(source).toContain("'minimum_order'");
     expect(source).toContain('Online ordering is temporarily unavailable.');
     expect(source).toContain('Minimum order is');
@@ -23,13 +25,17 @@ describe('CartDrawer published checkout policy integration', () => {
   });
 
   it('guards pickup with the current published policy and clears disallowed payment choices', () => {
-    expect(source).toContain('!hasAllowedPickup');
+    expect(source).toContain('!hasAllowedFulfillment');
     expect(source).toContain('availablePaymentMethods.includes(paymentMethod)');
     expect(source).toContain("setPaymentMethod('');");
   });
 
-  it('collects and submits pickup phone when the published policy requires it', () => {
-    expect(source).toContain('checkoutPolicy?.requireCustomerPhone');
-    expect(source).toContain('phoneRequiredForCheckout ? customerPhone.trim() : null');
+  it('always requires contact and submits exact requested pickup payment intent, not settlement', () => {
+    expect(source).toContain('checkoutContactNumber(customerPhone)');
+    expect(source).toContain('normalizedContact === null');
+    expect(source).toContain('phone: normalizedContact');
+    expect(source).toContain('quotedTotalMinor: checkoutEstimate.totalMinor');
+    expect(source).toContain('paymentAllocations,');
+    expect(source).not.toContain('phoneRequiredForCheckout');
   });
 });

@@ -17,7 +17,12 @@ async function exists(file: string): Promise<boolean> {
 export async function canUpdateBeforeStartup(file: string): Promise<boolean> {
   let db: DatabaseSync | undefined;
   try {
-    if (!(await exists(file))) return true;
+    if (!(await exists(file))) {
+      // A missing main file with sidecars is recovery evidence, not a fresh install.
+      for (const suffix of ['-journal', '-wal', '-shm'])
+        if (await exists(file + suffix)) return false;
+      return true;
+    }
     db = new DatabaseSync(file, { readOnly: true, timeout: 1000 });
     const tables = new Set(
       (

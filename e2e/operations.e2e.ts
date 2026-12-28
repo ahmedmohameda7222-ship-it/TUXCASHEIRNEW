@@ -616,7 +616,52 @@ async function closeMobileCartIfOpen(page: Page, testInfo: TestInfo): Promise<vo
 }
 
 async function expectOrderPlaced(page: Page): Promise<void> {
-  await expect(page.getByRole('status').filter({ hasText: /Placed order #\d+/ })).toBeVisible();
+  const status = page.getByRole('status').filter({ hasText: /Placed order POS-[1-9]\d*/ });
+  await expect(status).toBeVisible();
+  const facts = await page.evaluate(async (databaseName) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(databaseName);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      const tx = db.transaction(['orders', 'outboxEvents', 'businessDays'], 'readonly');
+      const read = (store: string) =>
+        new Promise<Record<string, unknown>[]>((resolve, reject) => {
+          const request = tx.objectStore(store).getAll();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const [orders, outbox, days] = await Promise.all([
+        read('orders'),
+        read('outboxEvents'),
+        read('businessDays'),
+      ]);
+      const day = days.find((d) => d.status === 'OPEN');
+      const modern = orders
+        .filter((o) => o.businessDayId === day?.id && typeof o.posOrderNumber === 'number')
+        .sort((a, b) => Number(a.posOrderNumber) - Number(b.posOrderNumber));
+      const latest = modern.at(-1);
+      return {
+        latest,
+        modern,
+        placements: outbox.filter(
+          (e) => e.aggregateId === latest?.id && e.eventType === 'ORDER_PLACED',
+        ),
+      };
+    } finally {
+      db.close();
+    }
+  }, DATABASE);
+  expect(facts.latest).toBeDefined();
+  const number = facts.latest?.posOrderNumber;
+  expect(Number.isSafeInteger(number)).toBe(true);
+  const label = `POS-${number}`;
+  expect(facts.latest?.displayOrderLabel).toBe(label);
+  expect(facts.modern.filter((o) => o.displayOrderLabel === label)).toHaveLength(1);
+  expect(facts.placements).toHaveLength(1);
+  expect(facts.placements[0]).toMatchObject({ payload: { order: facts.latest } });
+  await expect(status).toContainText(`Placed order ${label}`);
 }
 
 async function addClassicWithModifier(page: Page): Promise<void> {
@@ -644,8 +689,8 @@ async function placeDeliveryInstapayOrder(page: Page, testInfo: TestInfo): Promi
   await openCartIfMobile(page, testInfo);
   const cart = currentOrderCart(page, testInfo);
   await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
-  await cart.getByLabel('Phone').fill('01012345678');
-  await cart.getByLabel('Phone').blur();
+  await cart.getByLabel('Contact number', { exact: true }).fill('01012345678');
+  await cart.getByLabel('Contact number', { exact: true }).blur();
   await cart.getByLabel('Customer name').fill('Mona Adel');
   await cart.getByLabel('Customer name').blur();
   await cart.getByLabel('Zone').selectOption({ value: uuid('90000000', 1) });
@@ -691,8 +736,14 @@ async function resolveBoardAndExerciseExceptions(page: Page): Promise<void> {
   await expect(active).toBeVisible();
 
   const firstCancel = active.getByRole('button', { name: 'Cancel', exact: true }).first();
+  const cancelLabel = await firstCancel
+    .locator('xpath=ancestor::*[contains(@class,"active-order-card")][1]')
+    .locator('strong')
+    .first()
+    .textContent();
+  expect(cancelLabel).toMatch(/^POS-[1-9]\d*$/);
   await firstCancel.click();
-  const cancelDialog = page.getByRole('dialog', { name: /Order #/ });
+  const cancelDialog = page.getByRole('dialog', { name: `Order ${cancelLabel}`, exact: true });
   await cancelDialog.getByRole('button', { name: 'No · Restore Stock' }).click();
   await cancelDialog.getByLabel('Reason').selectOption({ label: 'Customer changed mind' });
   await cancelDialog.getByLabel('Note (optional)').fill('E2E customer cancellation');
@@ -703,7 +754,7 @@ async function resolveBoardAndExerciseExceptions(page: Page): Promise<void> {
   );
   const cancelledRow = page.locator('.history-row').filter({ hasText: 'Take Away' }).first();
   await cancelledRow.click();
-  const cancelledDetails = page.getByRole('dialog', { name: /Order #/ });
+  const cancelledDetails = page.getByRole('dialog', { name: cancelLabel!, exact: true });
   await expect(cancelledDetails.getByText('Customer changed mind', { exact: true })).toBeVisible();
   await expect(
     cancelledDetails.getByText('Note: E2E customer cancellation', { exact: true }),
@@ -726,6 +777,12 @@ async function resolveBoardAndExerciseExceptions(page: Page): Promise<void> {
       .getByRole('button', { name: 'Mark Done' })
       .first();
     await expect(button).toBeEnabled({ timeout: 10_000 });
+    const doneLabel = await button
+      .locator('xpath=ancestor::*[contains(@class,"active-order-card")][1]')
+      .locator('strong')
+      .first()
+      .textContent();
+    expect(doneLabel).toMatch(/^POS-[1-9]\d*$/);
     const priorCount = await page
       .getByLabel('Active orders')
       .getByRole('button', { name: 'Mark Done' })
@@ -737,17 +794,19 @@ async function resolveBoardAndExerciseExceptions(page: Page): Promise<void> {
       )
       .toBe(priorCount - 1);
     await expect(
-      page.getByRole('status').filter({ hasText: /Order #\d+ marked Done\./ }),
+      page.getByRole('status').filter({ hasText: `Order ${doneLabel} marked Done.` }),
     ).toBeVisible();
   }
   await expect(page.getByText('No active orders', { exact: true })).toBeVisible();
 
   await page.getByRole('tab', { name: /Done/ }).click();
   const deliveryDoneRow = page.locator('.history-row').filter({ hasText: 'Delivery' }).first();
+  const deliveryLabel = await deliveryDoneRow.locator('.history-order-reference').textContent();
+  expect(deliveryLabel).toMatch(/^POS-[1-9]\d*$/);
   await deliveryDoneRow.click();
-  const details = page.getByRole('dialog', { name: /Order #/ });
+  const details = page.getByRole('dialog', { name: deliveryLabel!, exact: true });
   await details.getByRole('button', { name: 'Delivery Failed' }).click();
-  const returnDialog = page.getByRole('dialog', { name: /Order #/ }).last();
+  const returnDialog = page.getByRole('dialog', { name: `Order ${deliveryLabel}`, exact: true });
   await returnDialog.getByLabel('Reason').fill('E2E customer unavailable');
   await returnDialog.getByRole('button', { name: 'Confirm Delivery Failed' }).click();
   await expect(page.getByRole('tab', { name: /Returned/ })).toHaveAttribute(
@@ -880,6 +939,35 @@ async function enterActiveOrdersForCategoryTests(page: Page): Promise<void> {
   if (await welcomeAction.isVisible().catch(() => false)) await welcomeAction.click();
   await waitForActiveShell(page);
 }
+
+test('an overnight opened day has only End Previous Day after 06:00 Cairo', async ({
+  page,
+}, testInfo) => {
+  await page.clock.setFixedTime(new Date('2026-12-28T00:46:03Z'));
+  await enterActiveOrdersForCategoryTests(page);
+  await page.clock.setFixedTime(new Date('2026-12-28T03:59:59Z'));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Business Day is open' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue existing day' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create new day' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('before-cutoff.png') });
+  await page.clock.setFixedTime(new Date('2026-12-28T04:00:00Z'));
+  await expect(page.getByRole('button', { name: 'Continue existing day' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Create new day' })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'End previous day & start new day' }),
+  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Previous day is still open' })).toBeVisible();
+  await expect(page.getByRole('status')).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('after-cutoff.png') });
+  await page.reload();
+  await expect(
+    page.getByRole('button', { name: 'End previous day & start new day' }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue existing day' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'End previous day & start new day' }).click();
+  await expect(page.getByRole('dialog', { name: /End Day/ })).toBeVisible();
+});
 
 test('category search is progressive and keyboard accessible', async ({ page }) => {
   await enterActiveOrdersForCategoryTests(page);
@@ -2502,7 +2590,7 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
 
   cart = currentOrderCart(page, testInfo);
   await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
-  await cart.getByLabel('Phone').fill('01000000000');
+  await cart.getByLabel('Contact number', { exact: true }).fill('01000000000');
   await cart.getByLabel('Customer name').fill('Evidence Customer');
   await cart.getByLabel('Zone').selectOption({ index: 1 });
   await cart.getByLabel('Full address').fill('Evidence address');
@@ -2806,7 +2894,33 @@ test('confirmed catalog revision refreshes idle POS and never replaces an active
     cart.locator('.cart-line').filter({ hasText: 'Single Smashed Patty' }),
   ).toContainText('135');
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expectOrderPlaced(page);
+  await expect(page.getByRole('status').filter({ hasText: 'Placed order POS-1' })).toBeVisible();
+  const persisted = await page.evaluate(async (databaseName) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(databaseName);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const tx = db.transaction(['orders', 'outboxEvents'], 'readonly');
+    const read = (store: string) =>
+      new Promise<unknown[]>((resolve, reject) => {
+        const request = tx.objectStore(store).getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const [orders, outbox] = await Promise.all([read('orders'), read('outboxEvents')]);
+    db.close();
+    return { orders, outbox };
+  }, DATABASE);
+  expect(persisted.orders).toHaveLength(1);
+  expect(persisted.orders[0]).toMatchObject({ displayOrderLabel: 'POS-1', totalMinor: 13500 });
+  const placement = persisted.outbox.filter(
+    (event) => (event as { eventType: string }).eventType === 'ORDER_PLACED',
+  );
+  expect(placement).toHaveLength(1);
+  expect(placement[0]).toMatchObject({
+    payload: { order: persisted.orders[0], configurationVersion: 3 },
+  });
 });
 
 test('stock alerts show low and out stock in the till and recover on receipt', async ({
@@ -3160,7 +3274,7 @@ test('manual Delivery uses zone fee and dispatches before settlement or failed r
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath('delivery-dispatched.png'), fullPage: true });
   await card.getByRole('button', { name: 'Delivery Failed', exact: true }).click();
-  const failure = page.getByRole('dialog', { name: /Order #/ }).last();
+  const failure = page.getByRole('dialog', { name: 'Order POS-1', exact: true });
   await failure.getByLabel('Reason').fill('Courier returned with order');
   await failure.getByRole('button', { name: 'Confirm Delivery Failed' }).click();
   await expect(page.getByRole('tab', { name: /Returned/ })).toHaveAttribute(
@@ -3174,7 +3288,7 @@ test('manual Delivery uses zone fee and dispatches before settlement or failed r
     fullPage: true,
   });
   await page
-    .getByRole('dialog', { name: /Order #/ })
+    .getByRole('dialog', { name: 'POS-1', exact: true })
     .getByRole('button', { name: 'Close', exact: true })
     .click();
   await page.getByRole('button', { name: 'Orders', exact: true }).click();
@@ -3293,4 +3407,152 @@ test('Windows mid-width navigation never intersects worker or stock status hit t
     }
     await page.screenshot({ path: testInfo.outputPath(`windows-mid-width-${width}.png`) });
   }
+});
+
+test('confirmed catalog direct extra appears only on linked POS product and retains pricing', async ({
+  page,
+}, testInfo) => {
+  await enterActiveOrdersForCategoryTests(page);
+  await page.evaluate(
+    async ({ databaseName, shopId }) => {
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open(databaseName);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction('configurationSnapshots', 'readwrite');
+          const store = tx.objectStore('configurationSnapshots');
+          const get = store.get(shopId);
+          get.onsuccess = () => {
+            const snapshot = get.result;
+            const modifierId = '82000000-0000-4000-8000-000000000001';
+            const productId = snapshot.products.find(
+              (p: { name: string }) => p.name === 'Single Smashed Patty',
+            ).id;
+            store.put({
+              ...snapshot,
+              version: 2,
+              modifiers: [
+                ...snapshot.modifiers,
+                {
+                  id: modifierId,
+                  shopId,
+                  name: 'Fresh direct extra',
+                  priceMinor: 1500,
+                  standaloneProductId: null,
+                  active: true,
+                  sortOrder: 99,
+                },
+              ],
+              productModifierLinks: [
+                ...snapshot.productModifierLinks,
+                { shopId, productId, modifierId, maxQuantity: null, sortOrder: 99 },
+              ],
+            });
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => {
+            db.close();
+            reject(tx.error);
+          };
+        };
+      });
+      window.dispatchEvent(
+        new CustomEvent('tux:operations-menu-ready', { detail: { shopId, version: 2 } }),
+      );
+    },
+    { databaseName: DATABASE, shopId: SHOP },
+  );
+  const double = page.locator('.product-card').filter({ hasText: 'Double Smashed Patty' }).first();
+  await double.getByRole('button', { name: 'Extra', exact: true }).click();
+  const unrelated = page.getByRole('dialog', { name: 'Double Smashed Patty' });
+  await expect(unrelated.getByRole('button', { name: 'Add one Fresh direct extra' })).toHaveCount(
+    0,
+  );
+  await unrelated.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(unrelated).toBeHidden();
+  const single = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' }).first();
+  await single.getByRole('button', { name: 'Extra', exact: true }).click();
+  const linked = page.getByRole('dialog', { name: 'Single Smashed Patty' });
+  await linked.getByRole('button', { name: 'Add one Fresh direct extra' }).click();
+  await linked.getByRole('button', { name: 'Add to order' }).click();
+  await openCartIfMobile(page, testInfo);
+  const cart = currentOrderCart(page, testInfo);
+  const line = cart.locator('.cart-line').filter({ hasText: 'Single Smashed Patty' });
+  await expect(line).toContainText('1× Fresh direct extra');
+  await expect(line).toContainText('135.00');
+  await page.screenshot({ path: testInfo.outputPath('confirmed-direct-extra-pos.png') });
+});
+
+test('previous delivery contact lookup is exact, staff-confirmed and preserves manual entry', async ({
+  page,
+}, testInfo) => {
+  await enterActiveOrdersForCategoryTests(page);
+  const calls: unknown[] = [];
+  await page.route('**/api/operations-inventory?route=customer-contact', async (route) => {
+    const request = route.request();
+    const body = request.postDataJSON();
+    calls.push(body);
+    expect(request.method()).toBe('POST');
+    expect(body.shopId).toBe(SHOP);
+    expect(body.workerId).toBe(WORKER);
+    expect(body.workerSessionId).toBeTruthy();
+    expect(body.businessDayId).toBeTruthy();
+    return route.fulfill({
+      json:
+        body.phone === '01012345678'
+          ? {
+              status: 'MATCH',
+              contact: {
+                id: uuid('90000000', 10),
+                shopId: SHOP,
+                normalizedPhone: body.phone,
+                displayPhone: body.phone,
+                name: 'Previous customer',
+                latestAddress: 'Previous address',
+                latestZoneId: null,
+                lastOrderAt: '2026-12-28T15:00:00Z',
+              },
+            }
+          : { status: 'NO_MATCH' },
+    });
+  });
+  await page.getByRole('button', { name: 'Add one Double Smashed Patty' }).click();
+  await openCartIfMobile(page, testInfo);
+  const cart = currentOrderCart(page, testInfo);
+  await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await cart.getByLabel('Contact number').fill('01012345678');
+  await cart.getByLabel('Contact number').blur();
+  const use = cart.getByRole('button', { name: 'Use saved contact' });
+  await expect(use).toBeVisible();
+  await expect(cart.getByLabel('Customer name')).toHaveValue('');
+  await cart.getByLabel('Full address').fill('Manual address');
+  await cart.getByLabel('Full address').blur();
+  await use.click();
+  await expect(cart.getByLabel('Customer name')).toHaveValue('Previous customer');
+  await expect(cart.getByLabel('Full address')).toHaveValue('Manual address');
+  await expect(cart.getByLabel('Zone')).toHaveValue('');
+  await cart.getByLabel('Contact number').fill('01011111111');
+  await cart.getByLabel('Contact number').blur();
+  await expect(use).toHaveCount(0);
+  await expect(cart.getByLabel('Customer name')).toHaveValue('');
+  await expect(cart.getByLabel('Full address')).toHaveValue('Manual address');
+  await expect.poll(() => calls.length).toBe(2);
+  await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
+  await waitForActiveShell(page);
+  await openCartIfMobile(page, testInfo);
+  const resumedCart = currentOrderCart(page, testInfo);
+  await resumedCart.getByLabel('Contact number').fill('01012345678');
+  await resumedCart.getByLabel('Contact number').blur();
+  await expect(resumedCart.getByRole('button', { name: 'Use saved contact' })).toBeVisible();
+  await expect(resumedCart.getByLabel('Full address')).toHaveValue('Manual address');
+  await expect.poll(() => calls.length).toBe(3);
+  await page.screenshot({
+    path: testInfo.outputPath('verified-contact-suggestion.png'),
+    animations: 'disabled',
+  });
 });

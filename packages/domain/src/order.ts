@@ -1,11 +1,21 @@
+import { parseRequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
 import { DomainInvariantError } from './errors';
 import type { OrderSnapshot } from './models';
 import { addMoney, assertNonNegativeMoney, subtractMoney, ZERO_MONEY } from './money';
+import { calculateDraftLineTotal } from './pricing';
 
 export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
   if (!Number.isSafeInteger(order.displayOrderNo) || order.displayOrderNo <= 0) {
     throw new DomainInvariantError('Order display number must be a positive safe integer.');
   }
+  if (
+    order.posOrderNumber !== undefined &&
+    (order.source !== 'POS' ||
+      !Number.isSafeInteger(order.posOrderNumber) ||
+      order.posOrderNumber <= 0 ||
+      order.displayOrderLabel !== `POS-${order.posOrderNumber}`)
+  )
+    throw new DomainInvariantError('Invalid visible POS order identity.');
   if (
     order.onlineOrderNumber !== undefined &&
     (order.source !== 'ONLINE' || !/^ON-[1-9][0-9]{0,18}$/.test(order.onlineOrderNumber))
@@ -17,6 +27,15 @@ export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
   if (order.items.length === 0) {
     throw new DomainInvariantError('A placed order must contain at least one item.');
   }
+  if (new Set(order.items.map((item) => item.id)).size !== order.items.length) {
+    throw new DomainInvariantError('Order snapshot contains a duplicate item identity.');
+  }
+  if (new Set(order.payments.map((payment) => payment.id)).size !== order.payments.length) {
+    throw new DomainInvariantError('Order snapshot contains a duplicate payment identity.');
+  }
+  if (new Set(order.payments.map((payment) => payment.method.id)).size !== order.payments.length) {
+    throw new DomainInvariantError('Order snapshot contains a duplicate payment method.');
+  }
 
   const serviceChargeMinor = order.serviceChargeMinor ?? ZERO_MONEY;
   const taxMinor = order.taxMinor ?? ZERO_MONEY;
@@ -27,6 +46,13 @@ export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
   assertNonNegativeMoney(serviceChargeMinor, 'Service charge');
   assertNonNegativeMoney(taxMinor, 'Tax');
   assertNonNegativeMoney(order.totalMinor, 'Order total');
+
+  // Validate immutable item + modifier facts, not merely a total and
+  // payment allocation that happen to agree after stale local data.
+  const lineSubtotal = addMoney(...order.items.map(calculateDraftLineTotal));
+  if (lineSubtotal !== order.itemsSubtotalMinor) {
+    throw new DomainInvariantError('Order subtotal does not match item line totals.');
+  }
 
   if (order.discountMinor > order.itemsSubtotalMinor) {
     throw new DomainInvariantError('Discount cannot exceed items subtotal.');
@@ -125,8 +151,59 @@ export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
     }
   }
 
+  const intent = order.onlinePaymentIntent,
+    settlement = order.onlinePaymentSettlement;
+  if (intent !== undefined) {
+    const parsed = parseRequestedOnlinePaymentIntent(intent);
+    if (
+      order.source !== 'ONLINE' ||
+      (order.fulfillment.behavior !== 'TAKE_AWAY' && order.fulfillment.behavior !== 'DELIVERY') ||
+      parsed.requestedTotalMinor !== order.totalMinor ||
+      !order.onlineCustomer ||
+      !order.onlineCustomer.name.trim() ||
+      !/^01[0-9]{9}$/.test(order.onlineCustomer.normalizedPhone)
+    )
+      throw new DomainInvariantError('Invalid pending online payment intent.');
+    if (
+      order.fulfillment.behavior === 'DELIVERY' &&
+      (!order.fulfillment.delivery ||
+        order.fulfillment.delivery.customerName !== order.onlineCustomer.name ||
+        order.fulfillment.delivery.normalizedPhone !== order.onlineCustomer.normalizedPhone)
+    )
+      throw new DomainInvariantError('Online delivery contact must match the immutable request.');
+    const failedBeforeCollection =
+      order.fulfillment.behavior === 'DELIVERY' &&
+      order.lifecycle?.dispatchedAt != null &&
+      order.lifecycle?.returned != null &&
+      order.lifecycle?.doneAt == null;
+    if (
+      settlement === undefined &&
+      (order.payments.length !== 0 ||
+        order.status === 'DONE' ||
+        (order.status === 'RETURNED' && !failedBeforeCollection))
+    )
+      throw new DomainInvariantError('Online payment must be settled exactly at first collection.');
+    if (
+      settlement !== undefined &&
+      (order.payments.some(
+        (p) =>
+          p.allocatedMinor <= 0 ||
+          (p.method.logicType !== 'CASH' && p.method.logicType !== 'DIGITAL'),
+      ) ||
+        new Set(order.payments.map((p) => p.method.logicType)).size !== order.payments.length)
+    )
+      throw new DomainInvariantError('Invalid actual online payment allocation.');
+    if (
+      settlement !== undefined &&
+      (!settlement.workerId ||
+        settlement.settledAt < order.createdAt ||
+        order.payments.length === 0)
+    )
+      throw new DomainInvariantError('Invalid online payment settlement evidence.');
+  } else if (settlement !== undefined || order.onlineCustomer !== undefined)
+    throw new DomainInvariantError('Missing original online payment intent.');
   const allocated = addMoney(...order.payments.map((payment) => payment.allocatedMinor));
-  if (allocated !== order.totalMinor) {
+  if (!(intent !== undefined && settlement === undefined) && allocated !== order.totalMinor) {
     throw new DomainInvariantError('Payment allocation must exactly equal order total.');
   }
 

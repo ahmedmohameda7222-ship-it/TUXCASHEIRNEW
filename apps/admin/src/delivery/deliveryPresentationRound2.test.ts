@@ -12,7 +12,7 @@ describe('delivery zone presentation', () => {
     for (const file of ['RidersPage.tsx', 'DeliveryOrderPanel.tsx'])
       expect(existsSync(join(directory, file))).toBe(false);
   });
-  it('only exposes name, fee, availability and guarded deletion', () => {
+  it('exposes name, fee, availability, geographic coverage and guarded deletion', () => {
     const editor = read('ZoneEditor.tsx');
     for (const text of [
       'Zone name',
@@ -22,7 +22,7 @@ describe('delivery zone presentation', () => {
       'Save zone',
     ])
       expect(editor).toContain(text);
-    for (const text of ['Minimum order', 'Fallback shop', 'Coverage type', 'Latitude', 'Priority'])
+    for (const text of ['Minimum order', 'Fallback shop', 'Coverage type', 'Priority'])
       expect(editor).not.toContain(text);
     expect(read('DeliveryPage.tsx')).toContain('<ConfirmationDialog');
   });

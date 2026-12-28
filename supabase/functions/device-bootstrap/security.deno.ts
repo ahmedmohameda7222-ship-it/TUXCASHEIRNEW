@@ -123,7 +123,9 @@ Deno.test(
             headers: { 'content-type': 'application/json' },
           });
         }
-        if (url.pathname.endsWith('/rest/v1/rpc/claim_tux_worker_pin_bootstrap_attempt')) {
+        if (
+          url.pathname.endsWith('/rest/v1/rpc/claim_tux_public_worker_pin_bootstrap_attempt_v1')
+        ) {
           return new Response(
             JSON.stringify([{ allowed: permitScopedShopLookup, retry_after_seconds: 900 }]),
             {
@@ -243,7 +245,7 @@ Deno.test(
           throw new Error('trusted request did not claim its replay nonce first');
         }
         const rateCall = calls.find((call) =>
-          call.pathname.endsWith('/rest/v1/rpc/claim_tux_worker_pin_bootstrap_attempt'),
+          call.pathname.endsWith('/rest/v1/rpc/claim_tux_public_worker_pin_bootstrap_attempt_v1'),
         );
         if (rateCall?.body?.['p_rate_key'] !== RATE_KEY_A) {
           throw new Error('trusted request did not use the signed abuse identity');
@@ -378,7 +380,7 @@ Deno.test(
           call.pathname.endsWith('/rest/v1/rpc/claim_tux_bootstrap_request_nonce'),
         );
         const rateClaims = calls.filter((call) =>
-          call.pathname.endsWith('/rest/v1/rpc/claim_tux_worker_pin_bootstrap_attempt'),
+          call.pathname.endsWith('/rest/v1/rpc/claim_tux_public_worker_pin_bootstrap_attempt_v1'),
         );
         if (nonceClaims.length !== 2 || rateClaims.length !== 1) {
           throw new Error('replayed proof was not stopped before a second rate-limit claim');

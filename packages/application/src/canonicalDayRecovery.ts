@@ -30,6 +30,8 @@ export interface CanonicalBusinessDayRecoveryState {
   openWorkerCount: number;
   localDayStatus?: 'OPEN' | 'CLOSED' | null;
   snapshot?: CanonicalDayRecoverySnapshot | null;
+  openingConfigurationAuthority?: 'NONE' | 'LEGACY' | 'MISSING' | 'CAPTURED';
+  openingConfigurationVersion?: number | null;
 }
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
@@ -57,10 +59,33 @@ export function parseCanonicalDayState(
     (localDayStatus !== null && localDayStatus !== 'OPEN' && localDayStatus !== 'CLOSED')
   )
     throw new Error('Invalid canonical Business Day state.');
+  const authority = body.openingConfigurationAuthority,
+    version = body.openingConfigurationVersion;
+  let opening: Pick<
+    CanonicalBusinessDayRecoveryState,
+    'openingConfigurationAuthority' | 'openingConfigurationVersion'
+  > = {};
+  if (authority !== undefined || version !== undefined) {
+    if (
+      (authority !== 'NONE' &&
+        authority !== 'LEGACY' &&
+        authority !== 'MISSING' &&
+        authority !== 'CAPTURED') ||
+      (authority === 'CAPTURED'
+        ? typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1
+        : version !== null) ||
+      (authority === 'NONE') !== (body.openDayId === null)
+    )
+      throw new Error('Invalid canonical opening configuration authority.');
+    opening = {
+      openingConfigurationAuthority: authority,
+      openingConfigurationVersion: version as number | null,
+    };
+  }
   if (body.openDayId === null) {
     if (body.openDay !== null || count !== 0 || body.snapshot != null)
       throw new Error('Inconsistent canonical closed Business Day state.');
-    return { day: null, openWorkerCount: count, localDayStatus };
+    return { day: null, openWorkerCount: count, localDayStatus, ...opening };
   }
   const raw = object(body.openDay),
     id = parseEntityId<BusinessDayId>(string(body.openDayId));
@@ -123,11 +148,58 @@ export function parseCanonicalDayState(
     if (snapshot.sessions.filter((s) => s.endedAt === null).length !== count)
       throw new Error('Incomplete canonical worker session snapshot.');
   }
-  return { day, openWorkerCount: count, localDayStatus, snapshot };
+  return { day, openWorkerCount: count, localDayStatus, snapshot, ...opening };
 }
 
 export class CanonicalTransportUnavailableError extends Error {}
 export class CanonicalPendingEventsError extends Error {}
+
+const canonicalSnapshotConflicts = {
+  active_orders_need_original_device:
+    'This Business Day has active orders that must be recovered on the original device. Open Operations there to continue and synchronize. Do not clear local records or pending events.',
+  unsupported_financial_history:
+    'This Business Day has financial history that needs review on the original device. Contact an owner before continuing. Do not clear local records or pending events.',
+  missing_or_stale_canonical_records:
+    'The server could not verify complete Business Day history. Reconnect the original device and synchronize, or contact an owner. Do not clear local records or pending events.',
+} as const;
+
+export class CanonicalSnapshotIncompleteError extends Error {
+  constructor(public readonly reason: keyof typeof canonicalSnapshotConflicts) {
+    super(canonicalSnapshotConflicts[reason]);
+    this.name = 'CanonicalSnapshotIncompleteError';
+  }
+}
+
+async function readCanonicalSnapshotConflict(
+  response: Response,
+): Promise<CanonicalSnapshotIncompleteError | null> {
+  if (response.status !== 409) return null;
+  try {
+    const body = object(await response.json());
+    if (body.error !== 'canonical_snapshot_incomplete') return null;
+    const reason = body.reason;
+    // Never echo arbitrary backend fields or reinterpret a conflict as offline.
+    if (
+      reason === 'active_orders_need_original_device' ||
+      reason === 'unsupported_financial_history' ||
+      reason === 'missing_or_stale_canonical_records'
+    ) {
+      return new CanonicalSnapshotIncompleteError(reason);
+    }
+  } catch {
+    // Malformed/unrecognized responses retain the generic fail-closed diagnostic.
+  }
+  return null;
+}
+export class CanonicalConfigurationPendingError extends Error {
+  constructor(public readonly minimumVersion?: number) {
+    super(
+      minimumVersion === undefined
+        ? 'Updated Business Day configuration authority is required. Reconnect after the server update; keep local data.'
+        : 'Could not refresh restaurant data. Reconnect and try again. Your local records are safe.',
+    );
+  }
+}
 /** Only genuine transport failures permit verified offline work. Any malformed or
  * authoritative response revokes the prior offline verification. */
 export async function fetchCanonicalResponse(fetcher: () => Promise<Response>): Promise<Response> {
@@ -144,12 +216,15 @@ export async function fetchCanonicalResponse(fetcher: () => Promise<Response>): 
     throw new CanonicalTransportUnavailableError(
       'Canonical Business Day authority is temporarily unavailable.',
     );
-  if (!response.ok)
+  if (!response.ok) {
+    const conflict = await readCanonicalSnapshotConflict(response);
+    if (conflict !== null) throw conflict;
     throw new Error(
       'Canonical Business Day verification failed (HTTP ' +
         response.status +
         '). Preserve local events.',
     );
+  }
   return response;
 }
 const CONFLICT =
@@ -178,11 +253,68 @@ function historicalWorkerSession(session: WorkerSession): WorkerSession {
     endedAt: session.endedAt,
   };
 }
-function sameRecords<T extends { id: string }>(local: readonly T[], remote: readonly T[]): boolean {
-  return (
-    stable([...local].sort((a, b) => a.id.localeCompare(b.id))) ===
-    stable([...remote].sort((a, b) => a.id.localeCompare(b.id)))
-  );
+function mismatchGroups<T extends { id: string }>(
+  kind: string,
+  local: readonly T[],
+  remote: readonly T[],
+  classify: (left: T, right: T) => string = () => kind + ' facts',
+): string[] {
+  const localById = new Map(local.map((record) => [record.id, record]));
+  const remoteById = new Map(remote.map((record) => [record.id, record]));
+  const result: string[] = [];
+  for (const id of [...new Set([...localById.keys(), ...remoteById.keys()])].sort()) {
+    const left = localById.get(id);
+    const right = remoteById.get(id);
+    if (!left) result.push('missing local ' + kind + ': ' + id);
+    else if (!right) result.push('local-only ' + kind + ': ' + id);
+    else if (stable(left) !== stable(right)) result.push(classify(left, right) + ': ' + id);
+  }
+  if (localById.size !== local.length || remoteById.size !== remote.length)
+    result.push('duplicate ' + kind + ' identities');
+  return result;
+}
+function classifyOrderMismatch(left: OrderSnapshot, right: OrderSnapshot): string {
+  const categories: string[] = [];
+  const groups = (order: OrderSnapshot) => {
+    const {
+      payments,
+      items,
+      itemsSubtotalMinor,
+      discountMinor,
+      deliveryFeeMinor,
+      serviceChargeMinor,
+      taxMinor,
+      totalMinor,
+      checkoutSnapshot,
+      rewardReservationId,
+      appliedRewardSnapshot,
+      status,
+      lifecycle,
+      ...metadata
+    } = order;
+    return {
+      'order payments': payments,
+      'order items': items,
+      'order totals/checkout': {
+        itemsSubtotalMinor,
+        discountMinor,
+        deliveryFeeMinor,
+        serviceChargeMinor,
+        taxMinor,
+        totalMinor,
+        checkoutSnapshot,
+        rewardReservationId,
+        appliedRewardSnapshot,
+      },
+      'order lifecycle': { status, lifecycle },
+      'order metadata': metadata,
+    };
+  };
+  const lhs = groups(left),
+    rhs = groups(right);
+  for (const key of Object.keys(lhs) as (keyof typeof lhs)[])
+    if (stable(lhs[key]) !== stable(rhs[key])) categories.push(key);
+  return categories.join(', ') || 'order facts';
 }
 const FAR_FUTURE = instant('9999-12-31T23:59:59Z');
 export async function assertSafeOfflineDay(
@@ -222,6 +354,7 @@ export async function reconcileCanonicalDayRecovery(input: {
     localDayId: BusinessDayId | null,
   ) => Promise<CanonicalBusinessDayRecoveryState>;
   drainLocalOutbox: () => Promise<void>;
+  requireOpeningAuthority?: boolean;
 }): Promise<{ existingDay: boolean }> {
   const { database, shopId } = input;
   const local = await database.transaction((tx) => tx.businessDays.getOpenForShop(shopId));
@@ -233,6 +366,25 @@ export async function reconcileCanonicalDayRecovery(input: {
       if ((current?.id ?? null) !== (local?.id ?? null)) throw new Error(CONFLICT);
       const remote = canonical.day;
       const delivery = await tx.outbox.getDeliveryStatus(shopId);
+      const verifyOpeningConfiguration = async () => {
+        if (!input.requireOpeningAuthority) return;
+        const authority = canonical.openingConfigurationAuthority;
+        if (authority === 'MISSING') throw new CanonicalConfigurationPendingError();
+        if (authority === undefined) {
+          const prior =
+            current === null ? null : await tx.businessDays.getCanonicalVerification(current.id);
+          if (!prior || !/^(?:RECOVERY_ONLY:)?[a-f0-9]{64}$/i.test(prior))
+            throw new CanonicalConfigurationPendingError();
+        }
+        if (authority === 'CAPTURED') {
+          const minimumVersion = canonical.openingConfigurationVersion;
+          if (!minimumVersion || !Number.isSafeInteger(minimumVersion) || minimumVersion < 1)
+            throw new Error('Invalid opening configuration version.');
+          const configuration = await tx.configuration.getForShop(shopId);
+          if (!configuration || configuration.version < minimumVersion)
+            throw new CanonicalConfigurationPendingError(minimumVersion);
+        }
+      };
       if (current !== null) {
         if (remote === null || remote.id !== current.id) throw new Error(CONFLICT);
         // A shared ID is not a license to overwrite unsynced or historical records.
@@ -258,18 +410,34 @@ export async function reconcileCanonicalDayRecovery(input: {
           })),
           reconciliation: null,
         });
-        if (
-          remote.lastAllocatedDisplayOrderNo !== current.lastAllocatedDisplayOrderNo ||
-          !sameRecords(parsedLocal.orders, snapshot.orders) ||
-          !sameRecords(parsedLocal.expenses, snapshot.expenses) ||
-          !sameRecords(
+        const mismatches = [
+          ...(remote.lastAllocatedDisplayOrderNo !== current.lastAllocatedDisplayOrderNo
+            ? ['receipt sequence']
+            : []),
+          ...mismatchGroups('order', parsedLocal.orders, snapshot.orders, classifyOrderMismatch),
+          ...mismatchGroups('expense', parsedLocal.expenses, snapshot.expenses),
+          ...mismatchGroups(
+            'worker session',
             parsedLocal.sessions.map(historicalWorkerSession),
             snapshot.sessions.map(historicalWorkerSession),
-          )
-        )
+          ),
+        ];
+        if (mismatches.length > 0) {
+          // Diagnostic contains internal record identifiers and categories only, never raw
+          // customer/operator details, credentials, notes or monetary values.
+          const detail =
+            mismatches.slice(0, 5).join('; ') +
+            (mismatches.length > 5 ? '; plus ' + (mismatches.length - 5) + ' more' : '');
           throw new Error(
-            'Local Business Day history differs from the canonical snapshot. Reconnect the original device or contact an owner. Do not reconcile incomplete totals.',
+            'Local Business Day history differs from the canonical snapshot. Day ' +
+              remote.id +
+              '; ' +
+              detail +
+              '. Contact an owner with these identifiers for review. ' +
+              'Keep all local records and pending events. Do not reset or reconcile incomplete totals.',
           );
+        }
+        await verifyOpeningConfiguration();
         const prior = await tx.businessDays.getCanonicalVerification(remote.id);
         await tx.businessDays.putCanonicalVerification(
           remote.id,
@@ -283,6 +451,7 @@ export async function reconcileCanonicalDayRecovery(input: {
         throw new Error(
           'Synchronize all pending local Business Day events before starting or recovering another day. Do not clear local events.',
         );
+      await verifyOpeningConfiguration();
       if (remote === null) return { existingDay: false };
       if ((await tx.businessDays.getById(remote.id)) !== null)
         throw new Error(
@@ -333,7 +502,8 @@ export async function reconcileCanonicalDayRecovery(input: {
     if (
       local !== null &&
       !(cause instanceof CanonicalTransportUnavailableError) &&
-      !(cause instanceof CanonicalPendingEventsError)
+      !(cause instanceof CanonicalPendingEventsError) &&
+      !(cause instanceof CanonicalConfigurationPendingError)
     ) {
       await database.transaction(async (tx) => {
         const current = await tx.businessDays.getOpenForShop(shopId);

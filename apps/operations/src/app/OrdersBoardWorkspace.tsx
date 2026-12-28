@@ -6,13 +6,23 @@ import {
   type OrderId,
   type OrderSnapshot,
   type OrderStatus,
+  type PaymentDraft,
 } from '@tux/domain';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { OperationsOrdersBoardClient, OperationsOrdersClient } from './sessionClient';
 import { OnlineOrderInboxPanelController } from './OnlineOrderInboxPanel';
-import { formatMoneyMinor } from './ordersView';
+import { RejectedOnlineOrderList, useRejectedOnlineOrders } from './RejectedOnlineOrders';
+import {
+  OnlinePaymentAllocationList,
+  OnlinePaymentPlanEditor,
+  readOnlinePaymentPlan,
+  type OnlinePaymentPlanView,
+  type OnlinePaymentAllocationView,
+} from './OnlinePaymentPlan';
+import { OnlinePaymentCollection } from './OnlinePaymentCollection';
+import { formatMoneyMinor, formatOrderReference } from './ordersView';
 
-type BoardTab = OrderStatus;
+type BoardTab = OrderStatus | 'REJECTED';
 type CancellationReasonMode = 'CONFIGURED' | 'LEGACY_FREE_TEXT';
 type CancellationReasonOption = {
   readonly id: string;
@@ -33,7 +43,7 @@ type ReturnSubmission = {
   readonly note?: string;
 };
 
-const TABS: readonly { status: BoardTab; label: string }[] = [
+const TABS: readonly { status: OrderStatus; label: string }[] = [
   { status: 'ACTIVE', label: 'Active' },
   { status: 'DONE', label: 'Done' },
   { status: 'CANCELLED', label: 'Cancelled' },
@@ -114,11 +124,7 @@ function productConfiguration(order: OrderSnapshot): ReactNode {
 
 function orderNoMatches(order: OrderSnapshot, query: string): boolean {
   const normalized = query.trim().replace(/^#/, '').toUpperCase();
-  return (
-    normalized.length === 0 ||
-    String(order.displayOrderNo).includes(normalized) ||
-    (order.onlineOrderNumber?.includes(normalized) ?? false)
-  );
+  return !normalized || formatOrderReference(order).toUpperCase().includes(normalized);
 }
 
 function DetailsDrawer({
@@ -132,7 +138,11 @@ function DetailsDrawer({
   onReturn,
   onReprint,
   onWhatsAppCustomer,
+  intendedPlan,
+  onEditPlan,
 }: {
+  readonly intendedPlan?: OnlinePaymentPlanView | undefined;
+  readonly onEditPlan: (allocations: readonly OnlinePaymentAllocationView[]) => void;
   readonly order: OrderSnapshot;
   readonly busy: boolean;
   readonly onClose: () => void;
@@ -147,6 +157,13 @@ function DetailsDrawer({
     | undefined;
 }) {
   const [receiptPreview, setReceiptPreview] = useState(false);
+  const [editingPlan, setEditingPlan] = useState(false);
+  const originalPlan = order.onlinePaymentIntent
+    ? readOnlinePaymentPlan(order.onlinePaymentIntent)
+    : null;
+  const pendingPlan =
+    order.status === 'ACTIVE' && !order.onlinePaymentSettlement ? originalPlan : null;
+  const currentPlan = intendedPlan ?? pendingPlan;
   const lifecycle = orderLifecycle(order);
   const cancellation = lifecycle.cancellation;
   const returned = lifecycle.returned;
@@ -163,10 +180,7 @@ function DetailsDrawer({
         <header className="board-drawer-heading">
           <div>
             <p className="eyebrow">{displayStatus(order)}</p>
-            <h2 id="board-details-title">
-              {order.onlineOrderNumber ?? `Order #${order.displayOrderNo}`}
-            </h2>
-            {order.onlineOrderNumber ? <p>POS #{order.displayOrderNo}</p> : null}
+            <h2 id="board-details-title">{formatOrderReference(order)}</h2>
             <p>
               {order.fulfillment.orderTypeLabel} · {timeLabel(order.createdAt)}
             </p>
@@ -197,6 +211,23 @@ function DetailsDrawer({
           </section>
         )}
 
+        {order.source === 'ONLINE' && order.fulfillment.behavior !== 'DELIVERY' ? (
+          <section className="board-detail-section">
+            <h3>Customer</h3>
+            <dl className="board-detail-grid">
+              <dt>Name</dt>
+              <dd>
+                {order.onlineCustomer?.name ?? order.fulfillment.customerName ?? 'Not provided'}
+              </dd>
+              <dt>Contact number</dt>
+              <dd>
+                {order.onlineCustomer?.normalizedPhone ??
+                  order.fulfillment.customerPhone ??
+                  'Not provided'}
+              </dd>
+            </dl>
+          </section>
+        ) : null}
         <section className="board-detail-section">
           <h3>Items</h3>
           <ul className="board-items board-items-detailed">{productConfiguration(order)}</ul>
@@ -229,29 +260,60 @@ function DetailsDrawer({
           </section>
         ) : null}
 
-        <section className="board-detail-section">
-          <h3>
-            {returned !== null
-              ? 'Recorded payment allocations'
-              : order.status === 'ACTIVE' && delivery !== null
-                ? 'Expected payment'
-                : 'Payment'}
-          </h3>
-          <dl className="board-detail-grid">
-            {order.payments.map((payment) => (
-              <div className="board-detail-pair" key={payment.id}>
-                <dt>{payment.method.label}</dt>
-                <dd>{money(payment.allocatedMinor)}</dd>
-              </div>
-            ))}
-            <dt>Total</dt>
-            <dd>
-              <strong>{money(order.totalMinor)}</strong>
-            </dd>
-            <dt>Worker</dt>
-            <dd>{order.operatorName}</dd>
-          </dl>
-        </section>
+        {pendingPlan && currentPlan ? (
+          <section className="board-detail-section">
+            <h3>Customer payment plan</h3>
+            <OnlinePaymentAllocationList plan={pendingPlan} />
+            {intendedPlan ? (
+              <>
+                <h3>Current intended payment</h3>
+                <OnlinePaymentAllocationList plan={currentPlan} />
+              </>
+            ) : null}
+            <p className="board-note">Payment not collected yet.</p>
+            {editingPlan ? (
+              <OnlinePaymentPlanEditor
+                plan={currentPlan}
+                busy={busy}
+                onChange={onEditPlan}
+                onCancel={() => setEditingPlan(false)}
+              />
+            ) : (
+              <button
+                type="button"
+                className="board-secondary-button"
+                onClick={() => setEditingPlan(true)}
+                disabled={busy}
+              >
+                Edit payment
+              </button>
+            )}
+          </section>
+        ) : (
+          <section className="board-detail-section">
+            <h3>
+              {returned !== null
+                ? 'Recorded payment allocations'
+                : order.status === 'ACTIVE' && delivery !== null
+                  ? 'Expected payment'
+                  : 'Payment'}
+            </h3>
+            <dl className="board-detail-grid">
+              {order.payments.map((payment) => (
+                <div className="board-detail-pair" key={payment.id}>
+                  <dt>{payment.method.label}</dt>
+                  <dd>{money(payment.allocatedMinor)}</dd>
+                </div>
+              ))}
+              <dt>Total</dt>
+              <dd>
+                <strong>{money(order.totalMinor)}</strong>
+              </dd>
+              <dt>Worker</dt>
+              <dd>{order.operatorName}</dd>
+            </dl>
+          </section>
+        )}
 
         {cancellation === null ? null : (
           <section className="board-detail-section board-exception-detail">
@@ -355,7 +417,7 @@ function DetailsDrawer({
         {receiptPreview ? (
           <iframe
             className="board-receipt-preview"
-            title={`Receipt preview for order ${order.displayOrderNo}`}
+            title={`Receipt preview for order ${formatOrderReference(order)}`}
             sandbox=""
             srcDoc={renderOrderReceiptHtml(order)}
           />
@@ -399,7 +461,7 @@ function CancelDialog({
         <header>
           <div>
             <p className="eyebrow">Cancel order</p>
-            <h2 id="cancel-order-title">Order #{order.displayOrderNo}</h2>
+            <h2 id="cancel-order-title">Order {formatOrderReference(order)}</h2>
           </div>
           <button className="board-quiet-button" type="button" onClick={onClose}>
             Close
@@ -523,7 +585,7 @@ function ReturnDialog({
         <header>
           <div>
             <p className="eyebrow">Delivery Failed</p>
-            <h2 id="return-order-title">Order #{order.displayOrderNo}</h2>
+            <h2 id="return-order-title">Order {formatOrderReference(order)}</h2>
           </div>
           <button className="board-quiet-button" type="button" onClick={onClose}>
             Close
@@ -617,6 +679,11 @@ export function OrdersBoardWorkspace({
   }) => void;
 }) {
   const [orders, setOrders] = useState<readonly OrderSnapshot[]>([]);
+  const justAccepted = useRef(new Map<OrderId, OrderSnapshot>());
+  function adoptBoardOrders(incoming: readonly OrderSnapshot[]): readonly OrderSnapshot[] {
+    for (const order of incoming) justAccepted.current.delete(order.id);
+    return [...incoming, ...justAccepted.current.values()];
+  }
   const [cancellationReasonMode, setCancellationReasonMode] =
     useState<CancellationReasonMode>('LEGACY_FREE_TEXT');
   const [cancellationReasons, setCancellationReasons] = useState<
@@ -626,9 +693,18 @@ export function OrdersBoardWorkspace({
     useState<CancellationReasonMode>('LEGACY_FREE_TEXT');
   const [returnReasons, setReturnReasons] = useState<readonly CancellationReasonOption[]>([]);
   const [tab, setTab] = useState<BoardTab>('ACTIVE');
+  const rejected = useRejectedOnlineOrders(shopId);
+  useEffect(() => {
+    if (tab === 'REJECTED' && rejected.requests.length === 0 && !rejected.unavailable)
+      setTab('ACTIVE');
+  }, [tab, rejected.requests.length, rejected.unavailable]);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [editedPlans, setEditedPlans] = useState<ReadonlyMap<OrderId, OnlinePaymentPlanView>>(
+    new Map(),
+  );
+  const [collectionTarget, setCollectionTarget] = useState<OrderSnapshot | null>(null);
   const [selected, setSelected] = useState<OrderSnapshot | null>(null);
   const [cancelTarget, setCancelTarget] = useState<OrderSnapshot | null>(null);
   const [returnTarget, setReturnTarget] = useState<OrderSnapshot | null>(null);
@@ -643,7 +719,7 @@ export function OrdersBoardWorkspace({
       setError(result.error.message);
       return;
     }
-    setOrders(result.value.orders);
+    setOrders(adoptBoardOrders(result.value.orders));
     setCancellationReasonMode(result.value.cancellationReasonMode);
     setCancellationReasons(result.value.cancellationReasons);
     setReturnReasonMode(result.value.returnReasonMode);
@@ -659,7 +735,12 @@ export function OrdersBoardWorkspace({
   useEffect(() => {
     void refresh();
   }, [client]);
-  const canonicalReady = !busy && cancelTarget === null && returnTarget === null && undo === null;
+  const canonicalReady =
+    !busy &&
+    cancelTarget === null &&
+    returnTarget === null &&
+    collectionTarget === null &&
+    undo === null;
   const readiness = useRef({ ready: canonicalReady, revision: 0 });
   if (readiness.current.ready !== canonicalReady)
     readiness.current = { ready: canonicalReady, revision: readiness.current.revision + 1 };
@@ -671,7 +752,7 @@ export function OrdersBoardWorkspace({
       read: () => client.loadBoard(),
       apply: (result) => {
         if (!result.ok) return;
-        setOrders(result.value.orders);
+        setOrders(adoptBoardOrders(result.value.orders));
         setCancellationReasonMode(result.value.cancellationReasonMode);
         setCancellationReasons(result.value.cancellationReasons);
         setReturnReasonMode(result.value.returnReasonMode);
@@ -746,6 +827,17 @@ export function OrdersBoardWorkspace({
     );
   }, [orders, deferredQuery, tab]);
 
+  function acceptedOnlineOrder(order: OrderSnapshot): void {
+    justAccepted.current.set(order.id, order);
+    readiness.current = { ...readiness.current, revision: readiness.current.revision + 1 };
+    setOrders((current) => [...current.filter((row) => row.id !== order.id), order]);
+    setTab('ACTIVE');
+    setQuery('');
+    setSelected(null);
+    setError(null);
+    setMessage(`${formatOrderReference(order)} accepted. Preparing.`);
+    canonicalGate.current?.request();
+  }
   async function mutate(
     action: () => ReturnType<OperationsOrdersBoardClient['markDone']>,
     success: string,
@@ -759,6 +851,8 @@ export function OrdersBoardWorkspace({
       setError(result.error.message);
       return false;
     }
+    if (justAccepted.current.has(result.value.id))
+      justAccepted.current.set(result.value.id, result.value);
     setOrders((current) =>
       current.map((order) => (order.id === result.value.id ? result.value : order)),
     );
@@ -770,22 +864,35 @@ export function OrdersBoardWorkspace({
   async function dispatch(order: OrderSnapshot): Promise<void> {
     await mutate(
       () => client.dispatchDelivery(order.id),
-      `Order #${order.displayOrderNo} out for delivery. Awaiting payment settlement.`,
+      `Order ${formatOrderReference(order)} out for delivery. Awaiting payment settlement.`,
     );
   }
 
   async function readyForPickup(order: OrderSnapshot): Promise<void> {
     await mutate(
       () => client.readyForPickup(order.id),
-      `Order #${order.displayOrderNo} ready for pickup.`,
+      `Order ${formatOrderReference(order)} ready for pickup.`,
     );
   }
-  async function markDone(order: OrderSnapshot): Promise<void> {
+  async function markDone(order: OrderSnapshot, finalPayment?: PaymentDraft): Promise<void> {
+    if (order.onlinePaymentIntent && !order.onlinePaymentSettlement && finalPayment === undefined) {
+      setCollectionTarget(order);
+      return;
+    }
     const changed = await mutate(
-      () => client.markDone(order.id),
-      `Order #${order.displayOrderNo} marked Done.`,
+      () =>
+        finalPayment === undefined
+          ? client.markDone(order.id)
+          : client.markDone(order.id, finalPayment),
+      `Order ${formatOrderReference(order)} marked Done.`,
     );
     if (changed) {
+      setCollectionTarget(null);
+      setEditedPlans((current) => {
+        const next = new Map(current);
+        next.delete(order.id);
+        return next;
+      });
       setMessage(null);
       setSelected(null);
       setUndo({ orderId: order.id, expiresAt: Date.now() + 7_000 });
@@ -799,7 +906,7 @@ export function OrdersBoardWorkspace({
       () => client.undoDone(undo.orderId),
       target === undefined
         ? 'Order returned to Active.'
-        : `Order #${target.displayOrderNo} returned to Active.`,
+        : `Order ${formatOrderReference(target)} returned to Active.`,
     );
     if (changed) {
       setUndo(null);
@@ -814,7 +921,7 @@ export function OrdersBoardWorkspace({
     const result = await ordersClient.reprintOrder(orderId);
     setBusy(false);
     if (!result.ok) setError(result.error.message);
-    else setMessage(`Receipt for order #${result.value.displayOrderNo} sent to print.`);
+    else setMessage(`Receipt for order ${formatOrderReference(result.value)} sent to print.`);
   }
 
   return (
@@ -832,13 +939,16 @@ export function OrdersBoardWorkspace({
             placeholder="Search order #"
             value={query}
             onChange={(event) =>
-              setQuery(event.target.value.replace(/[^0-9ON#-]/gi, '').toUpperCase())
+              setQuery(event.target.value.replace(/[^0-9POSN#-]/gi, '').toUpperCase())
             }
           />
         </label>
       </header>
 
-      <OnlineOrderInboxPanelController />
+      <OnlineOrderInboxPanelController
+        onAccepted={acceptedOnlineOrder}
+        onRejected={() => void rejected.refresh()}
+      />
 
       <div className="board-tabs" role="tablist" aria-label="Order status">
         {TABS.map(({ status, label }) => (
@@ -853,6 +963,21 @@ export function OrdersBoardWorkspace({
             {label} <span>{counts[status]}</span>
           </button>
         ))}
+        {rejected.requests.length > 0 ? (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'REJECTED'}
+            className={tab === 'REJECTED' ? 'board-tab active' : 'board-tab'}
+            onClick={() => {
+              setTab('REJECTED');
+              setSelected(null);
+            }}
+          >
+            Rejected{' '}
+            <span>{rejected.requests.length === 100 ? '100+' : rejected.requests.length}</span>
+          </button>
+        ) : null}
       </div>
 
       {error === null ? null : (
@@ -866,7 +991,14 @@ export function OrdersBoardWorkspace({
         </div>
       )}
 
-      {visible.length === 0 ? (
+      {tab === 'REJECTED' ? (
+        <RejectedOnlineOrderList
+          requests={rejected.requests}
+          query={deferredQuery}
+          unavailable={rejected.unavailable}
+          onRetry={() => void rejected.refresh()}
+        />
+      ) : visible.length === 0 ? (
         <section className="board-empty">
           <h2>{searching ? 'No matching order' : `No ${tab.toLowerCase()} orders`}</h2>
           <p>
@@ -882,8 +1014,7 @@ export function OrdersBoardWorkspace({
               <button className="active-card-main" type="button" onClick={() => setSelected(order)}>
                 <header>
                   <div>
-                    <strong>{order.onlineOrderNumber ?? `#${order.displayOrderNo}`}</strong>
-                    {order.onlineOrderNumber ? <span>POS #{order.displayOrderNo}</span> : null}
+                    <strong>{formatOrderReference(order)}</strong>
                     <span>{order.fulfillment.orderTypeLabel}</span>
                   </div>
                   <time>{ageLabel(order.createdAt, nowMs)}</time>
@@ -902,6 +1033,9 @@ export function OrdersBoardWorkspace({
                 {order.source === 'ONLINE' && order.fulfillment.behavior === 'TAKE_AWAY' ? (
                   <div className="delivery-card-meta">
                     <strong className="board-dispatch-status">{displayStatus(order)}</strong>
+                    {order.fulfillment.customerName ? (
+                      <span>{order.fulfillment.customerName}</span>
+                    ) : null}
                   </div>
                 ) : null}
                 <ul className="board-items">{productConfiguration(order)}</ul>
@@ -951,10 +1085,7 @@ export function OrdersBoardWorkspace({
               type="button"
               onClick={() => setSelected(order)}
             >
-              <strong className="history-order-reference">
-                {order.onlineOrderNumber ?? `#${order.displayOrderNo}`}
-                {order.onlineOrderNumber ? <small>POS #{order.displayOrderNo}</small> : null}
-              </strong>
+              <strong className="history-order-reference">{formatOrderReference(order)}</strong>
               <span>
                 {searching
                   ? `${displayStatus(order)} · ${order.fulfillment.orderTypeLabel}`
@@ -971,7 +1102,7 @@ export function OrdersBoardWorkspace({
 
       {undo === null ? null : (
         <div className="board-undo-toast" role="status">
-          <span>{`Order #${orders.find((order) => order.id === undo.orderId)?.displayOrderNo ?? '—'} marked Done.`}</span>
+          <span>{`Order ${orders.find((order) => order.id === undo.orderId) ? formatOrderReference(orders.find((order) => order.id === undo.orderId)!) : '—'} marked Done.`}</span>
           <button type="button" disabled={busy} onClick={() => void undoDone()}>
             Undo
           </button>
@@ -989,6 +1120,24 @@ export function OrdersBoardWorkspace({
           onReturn={(order) => setReturnTarget(order)}
           onReprint={reprint}
           onWhatsAppCustomer={onWhatsAppCustomer}
+          intendedPlan={editedPlans.get(selected.id)}
+          onEditPlan={(allocations) =>
+            setEditedPlans((current) =>
+              new Map(current).set(selected.id, { totalMinor: selected.totalMinor, allocations }),
+            )
+          }
+        />
+      )}
+      {collectionTarget === null ? null : (
+        <OnlinePaymentCollection
+          key={collectionTarget.id}
+          order={collectionTarget}
+          plan={editedPlans.get(collectionTarget.id)}
+          ordersClient={ordersClient}
+          busy={busy}
+          error={error}
+          onClose={() => setCollectionTarget(null)}
+          onConfirm={(payment) => markDone(collectionTarget, payment)}
         />
       )}
       {cancelTarget === null ? null : (
@@ -1001,7 +1150,7 @@ export function OrdersBoardWorkspace({
           onConfirm={async (submission) => {
             const changed = await mutate(
               () => client.cancelOrder({ orderId: cancelTarget.id, ...submission }),
-              `Order #${cancelTarget.displayOrderNo} cancelled.`,
+              `Order ${formatOrderReference(cancelTarget)} cancelled.`,
             );
             if (changed) {
               setCancelTarget(null);
@@ -1021,7 +1170,7 @@ export function OrdersBoardWorkspace({
           onConfirm={async (submission) => {
             const changed = await mutate(
               () => client.returnDelivery({ orderId: returnTarget.id, ...submission }),
-              `Order #${returnTarget.displayOrderNo} marked Delivery Failed.`,
+              `Order ${formatOrderReference(returnTarget)} marked Delivery Failed.`,
             );
             if (changed) {
               setReturnTarget(null);

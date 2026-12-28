@@ -46,7 +46,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify checkout commit identity
         shell: bash
         run: |
@@ -54,7 +54,7 @@ jobs:
           echo "github_sha=$GITHUB_SHA"
           echo "git_head=$(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -64,6 +64,8 @@ jobs:
         run: npm run format:check
       - name: Lint
         run: npm run lint
+      - name: Verify immutable workflow action references
+        run: node --test scripts/test-workflow-action-pins.mjs
       - name: Fast CI selector Node regression
         run: node --test scripts/ci-fast-scope.test.mjs
       - name: Unit and integration tests
@@ -82,6 +84,8 @@ jobs:
         run: npm run typecheck
       - name: Production builds
         run: npm run build
+      - name: Menu client build security fixture
+        run: node scripts/test-menu-public-build-security.mjs
       - name: Development provisioning safety smoke
         shell: bash
         run: |
@@ -98,31 +102,25 @@ jobs:
           sudo apt-get install -y --no-install-recommends postgresql-client
       - name: Migration-chain smoke
         run: npm run test:migrations
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v1.46.3
       - name: Supabase function auth deployment contract
         run: deno test --allow-read scripts/supabaseFunctionAuthConfig.deno.ts
-      - name: Edge Function typecheck
+      - name: Edge Function typecheck with immutable locks
         run: |
-          deno check --config supabase/functions/device-enroll/deno.json supabase/functions/device-enroll/index.ts
-          deno check --config supabase/functions/device-bootstrap/deno.json supabase/functions/device-bootstrap/index.ts
-          deno check --config supabase/functions/operations-config/deno.json supabase/functions/operations-config/index.ts
-          deno check --config supabase/functions/operations-inventory/deno.json supabase/functions/operations-inventory/index.ts
-          deno check --config supabase/functions/operations-purchases/deno.json supabase/functions/operations-purchases/index.ts
-          deno check --config supabase/functions/operations-sync/deno.json supabase/functions/operations-sync/index.ts
-          deno check --config supabase/functions/worker-auth/deno.json supabase/functions/worker-auth/index.ts
-          deno check --config supabase/functions/catalog-public/deno.json supabase/functions/catalog-public/index.ts
-          deno check --config supabase/functions/catalog-admin/deno.json supabase/functions/catalog-admin/index.ts
-          deno check --config supabase/functions/order-intake/deno.json supabase/functions/order-intake/index.ts
-          deno check --config supabase/functions/online-order-operations/deno.json supabase/functions/online-order-operations/index.ts
+          for config in supabase/functions/*/deno.json; do
+            fn="$(dirname "$config")"
+            deno check --config "$config" --lock "$fn/deno.lock" "$fn/index.ts"
+          done
+          git diff --exit-code -- supabase/functions
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
       - name: Rendered browser E2E
         run: npm run test:e2e
       - name: Upload rendered QA evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: operations-rendered-e2e
           path: |
@@ -138,7 +136,7 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify checkout commit identity
         shell: bash
         run: |
@@ -146,7 +144,7 @@ jobs:
           echo "github_sha=$GITHUB_SHA"
           echo "git_head=$(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -165,10 +163,12 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
       - name: Admin auth, shop isolation, and responsive shell E2E
+        env:
+          VITE_GEOAPIFY_API_KEY: fixture-geoapify
         run: npm run test:e2e:admin
       - name: Upload Admin rendered QA evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: admin-rendered-e2e
           path: |
@@ -182,14 +182,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: denoland/setup-deno@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v1.46.3
       - name: Device bootstrap provenance behavioral tests
         run: >-
           deno test --allow-env --allow-net --allow-run --allow-read
           supabase/functions/device-bootstrap/security.deno.ts
+      - name: Worker PIN canonical compatibility behavioral tests
+        run: >-
+          deno test --allow-read --allow-env --allow-net=127.0.0.1
+          --config supabase/functions/worker-auth/deno.json
+          supabase/functions/worker-auth/worker-auth.deno.ts
       - name: Catalog public/admin boundary behavioral tests
         run: >-
           deno test
@@ -207,8 +212,8 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -233,14 +238,14 @@ jobs:
           node scripts/test-windows-installer-smoke.mjs
       - name: Upload Windows launch evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tux-windows-installed-login-evidence
           path: test-results/windows-installed-pin.png
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload unsigned Windows package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tux-operations-windows-x64-unsigned
           path: release/windows/*.exe
@@ -254,8 +259,8 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -266,7 +271,7 @@ jobs:
         run: TUX_OPERATIONS_BRANCH_E2E=1 npx playwright test e2e/operations-branch-login.e2e.ts e2e/operations-sync-delivery.e2e.ts --project=desktop-browser-fallback --reporter=line
       - name: Upload browser failure evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: branch-pin-browser-evidence
           path: |
@@ -282,7 +287,7 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify checkout commit identity
         shell: bash
         run: |
@@ -290,7 +295,7 @@ jobs:
           echo "github_sha=$GITHUB_SHA"
           echo "git_head=$(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -306,7 +311,7 @@ jobs:
         run: npm run test:e2e:menu
       - name: Upload Menu rendered QA evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: menu-rendered-e2e
           path: |
@@ -320,8 +325,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
       - name: Monorepo architecture guards

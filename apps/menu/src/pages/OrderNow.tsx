@@ -4,7 +4,6 @@ import { useMenu } from '@/context/MenuContext';
 import { ProductOrderCard } from '@/components/order/ProductOrderCard';
 import { RestaurantInfo } from '@/components/order/RestaurantInfo';
 import { DesktopBag } from '@/components/order/DesktopBag';
-import { NavLink } from '@/components/NavLink';
 import { getOrderProductElementId, isOrderProductElementId } from '@/lib/product-routes';
 import { STORE_HOURS } from '@/lib/menu-presentation';
 
@@ -85,12 +84,11 @@ export default function OrderNow({
     }))
     .filter(({ items }) => items.length > 0);
   const available = checkoutPolicy?.available === true;
+  const hasDelivery = available && checkoutPolicy.orderTypes.includes('Delivery');
+  const hasPickup = available && checkoutPolicy.orderTypes.includes('Pick up');
   return (
     <main className="shell menu-shell" data-page="menu">
       <div className="menu-heading">
-        <NavLink href="/" className="crumb">
-          Home <span aria-hidden="true">/</span>
-        </NavLink>
         <h1>Our menu</h1>
       </div>
       <div className="pickup">
@@ -100,14 +98,20 @@ export default function OrderNow({
               <span className={`dot${available ? '' : ' closed'}`} />
               {loading
                 ? 'Checking pickup availability'
-                : available
-                  ? 'Accepting pickup orders'
-                  : 'Pickup currently unavailable'}
+                : hasPickup
+                  ? hasDelivery
+                    ? 'Accepting pickup and delivery orders'
+                    : 'Accepting pickup orders'
+                  : hasDelivery
+                    ? 'Accepting delivery orders'
+                    : 'Pickup currently unavailable'}
             </strong>
             <p>{STORE_HOURS}</p>
           </div>
           <div className="separator" />
-          <span className="tiny delivery">Delivery currently unavailable</span>
+          <span className="tiny delivery">
+            {hasDelivery ? 'Delivery for account customers' : 'Delivery currently unavailable'}
+          </span>
         </div>
         <RestaurantInfo />
       </div>

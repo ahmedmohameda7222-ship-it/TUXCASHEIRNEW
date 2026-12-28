@@ -8,6 +8,8 @@ describe('published menu refresh lifecycle', () => {
     let timerDelay: number | undefined;
     let clearedTimer: number | undefined;
     let refreshCount = 0;
+    const reasons: string[] = [];
+    const pauses: string[] = [];
     const windowListeners = new Map<string, () => void>();
     const documentListeners = new Map<string, () => void>();
 
@@ -40,24 +42,33 @@ describe('published menu refresh lifecycle', () => {
       },
     } as unknown as Parameters<typeof startMenuRefreshLifecycle>[1];
 
-    const stop = startMenuRefreshLifecycle(hostWindow, hostDocument, () => {
-      refreshCount += 1;
-    });
+    const stop = startMenuRefreshLifecycle(
+      hostWindow,
+      hostDocument,
+      (reason) => {
+        refreshCount += 1;
+        reasons.push(reason);
+      },
+      (reason) => pauses.push(reason),
+    );
 
     expect(timerDelay).toBe(MENU_REFRESH_INTERVAL_MS);
     tick?.();
     expect(refreshCount).toBe(1);
+    expect(reasons).toEqual(['interval']);
 
     visible = 'hidden';
     tick?.();
     windowListeners.get('focus')?.();
     documentListeners.get('visibilitychange')?.();
     expect(refreshCount).toBe(1);
+    expect(reasons).toEqual(['interval']);
 
     visible = 'visible';
     documentListeners.get('visibilitychange')?.();
     windowListeners.get('online')?.();
     expect(refreshCount).toBe(3);
+    expect(reasons).toEqual(['interval', 'wake', 'wake']);
 
     stop();
     expect(clearedTimer).toBe(42);

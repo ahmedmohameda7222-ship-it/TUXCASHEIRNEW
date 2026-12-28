@@ -1,5 +1,6 @@
 import {
   OnlineOrderOperationsStoreError,
+  classifyOnlineOrderOperationsStoreError,
   handleOnlineOrderOperationsRequest,
   type OnlineOrderOperationsStore,
 } from '../supabase/functions/online-order-operations/online-order-operations.ts';
@@ -220,4 +221,18 @@ Deno.test('online-order operations maps device authorization and claim conflicts
   );
   assert(conflictResponse.status === 409, 'claim conflict must be 409');
   assert((await body(conflictResponse)).error === 'online_order_conflict', 'wrong conflict error');
+});
+
+Deno.test('old Operations protocol upgrade fence returns definite conflict without exposing request data', async () => {
+  const store = new MemoryStore();
+  store.failure = classifyOnlineOrderOperationsStoreError('TUX_ONLINE_ORDER_CLIENT_UPGRADE_REQUIRED');
+  for (const payload of [
+    { action: 'CLAIM', requestId: REQUEST_ID },
+    { action: 'RELEASE', requestId: REQUEST_ID, processingOrderId: ORDER_ID },
+    { action: 'REJECT', requestId: REQUEST_ID, processingOrderId: ORDER_ID, reason: 'Wrong client' },
+  ]) {
+    const response = await handleOnlineOrderOperationsRequest(request('POST', payload), { authenticate, store });
+    assert(response.status === 409, 'protocol fence returned server error instead of conflict');
+    assert(JSON.stringify(await body(response)) === JSON.stringify({ error: 'online_order_client_upgrade_required' }), 'unexpected protocol fence response');
+  }
 });

@@ -195,6 +195,7 @@ function handleFailure(response: AdminResponse, error: unknown): void {
   }
   if (error instanceof AdminSupabaseError) {
     if (
+      error.responseBody.includes('TUX_ADMIN_CUSTOMER_PERMISSION_REQUIRED') ||
       error.responseBody.includes('TUX_ADMIN_LOYALTY_PERMISSION_REQUIRED') ||
       error.responseBody.includes('TUX_ADMIN_LOYALTY_SHOP_FORBIDDEN')
     ) {
@@ -234,6 +235,86 @@ export async function handleCrmRequest(
       const shopId = uuidSchema.parse(url.searchParams.get('shopId'));
       const context = await loadContext(request, client, false);
       switch (url.searchParams.get('view')) {
+        case 'online-accounts':
+        case 'online-account': {
+          requirePermission(context.principal, 'customers.view', shopId);
+          if (context.principal.role !== 'OWNER')
+            throw new AdminAuthorizationError('permission_forbidden');
+          const limit = z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .parse(url.searchParams.get('limit') ?? '10');
+          const offset = z.coerce
+            .number()
+            .int()
+            .min(0)
+            .max(2147483647)
+            .parse(url.searchParams.get('offset') ?? '0');
+          const common = {
+            p_employee_id: context.principal.employeeId,
+            p_shop_id: shopId,
+            p_offset: offset,
+            p_limit: limit,
+          };
+          const detail = url.searchParams.get('view') === 'online-account';
+          const result = detail
+            ? await client.rpc('admin_menu_customer_account_v1', {
+                ...common,
+                p_account_id: uuidSchema.parse(url.searchParams.get('accountId')),
+              })
+            : await client.rpc('admin_menu_customer_accounts_v1', {
+                ...common,
+                p_query: (url.searchParams.get('q') ?? '').slice(0, 80),
+              });
+          if (result === null) {
+            sendJson(response, 404, { error: 'customer_not_found' });
+            return;
+          }
+          // Project only expected fields; malformed backend data must not expose
+          // private Auth records or silently turn into a plausible account list.
+          const account = z.object({
+            id: uuidSchema,
+            name: z.string(),
+            contactNumber: z.string().regex(/^01[0125][0-9]{8}$/),
+          });
+          const directory = z.object({
+            total: z.number().int().safe().nonnegative(),
+            matching: z.number().int().safe().nonnegative(),
+            accounts: z.array(account).max(limit),
+          });
+          const profile = account.extend({
+            addresses: z
+              .array(
+                z.object({
+                  id: uuidSchema,
+                  address: z.string(),
+                  buildingNumber: z.string(),
+                  apartmentNumber: z.string().nullable(),
+                  landmark: z.string().nullable(),
+                }),
+              )
+              .max(20),
+            orderCount: z.number().int().safe().nonnegative().nullable(),
+            orders: z
+              .array(
+                z.object({
+                  id: uuidSchema,
+                  orderId: uuidSchema.nullable(),
+                  createdAt: z.string(),
+                  orderNumber: z.string(),
+                  status: z.string(),
+                  totalMinor: z.number().int().safe().nonnegative().nullable(),
+                }),
+              )
+              .max(limit),
+          });
+          const parsed = (detail ? profile : directory).safeParse(result);
+          if (!parsed.success) throw new Error('online_account_backend_contract_invalid');
+          sendJson(response, 200, parsed.data);
+          return;
+        }
         case 'directory': {
           requirePermission(context.principal, 'customers.view', shopId);
           const sort = z

@@ -227,3 +227,81 @@ button.tux-delivery-zone-row:focus-visible {
     grid-row: 2;
   }
 }
+.delivery-boundary {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--tux-border, #ddd);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+.delivery-boundary legend {
+  font-weight: 600;
+}
+.delivery-boundary > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.delivery-map {
+  position: relative;
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.delivery-map > img,
+.delivery-map > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.delivery-map svg {
+  cursor: crosshair;
+}
+.delivery-map-controls,
+.delivery-coordinate-fields {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: end;
+}
+.delivery-coordinate-fields label {
+  min-width: 100px;
+  flex: 1;
+}
+.delivery-coordinate-fields input {
+  width: 100%;
+  display: block;
+}
+.delivery-boundary button {
+  min-height: var(--tux-touch-target, 44px);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-control);
+  padding: 4px 8px;
+  background: var(--tux-surface-panel);
+}
+.delivery-boundary ol {
+  margin: 0;
+  padding-left: 20px;
+  max-height: 160px;
+  overflow: auto;
+}
+.delivery-zone-coverage-label {
+  display: block;
+  color: var(--tux-text-muted, #667085);
+  font-size: 0.75rem;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.delivery-map-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 16px;
+  background: var(--tux-surface, #fff);
+  color: var(--tux-text, #1d2939);
+}

@@ -15,7 +15,9 @@ export interface OrderPricing {
   readonly totalMinor: MoneyMinor;
 }
 
-export function calculateDraftLineTotal(line: DraftOrderLine): MoneyMinor {
+export function calculateDraftLineTotal(
+  line: Pick<DraftOrderLine, 'quantity' | 'unitPriceMinor' | 'modifiers'>,
+): MoneyMinor {
   if (!Number.isSafeInteger(line.quantity) || line.quantity <= 0) {
     throw new DomainInvariantError('Draft line quantity must be a positive safe integer.');
   }

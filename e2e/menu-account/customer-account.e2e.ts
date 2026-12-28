@@ -3,6 +3,8 @@ import catalog from '../menu/fixtures/approved-v14-catalog.json';
 
 const uid = 'c3300000-0000-4000-8000-000000000001';
 const email = 'fixture@example.invalid';
+const secondUid = 'c3300000-0000-4000-8000-000000000002';
+const secondEmail = 'second@example.invalid';
 const now = '2026-12-27T15:00:00Z';
 const user = {
   id: uid,
@@ -29,12 +31,30 @@ const jwt =
     .map((value) => Buffer.from(value).toString('base64url'))
     .join('.') + '.fixture';
 
+const secondUser = { ...user, id: secondUid, email: secondEmail };
+const secondJwt =
+  [
+    JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
+    JSON.stringify({
+      sub: secondUid,
+      role: 'authenticated',
+      aud: 'authenticated',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    }),
+  ]
+    .map((value) => Buffer.from(value).toString('base64url'))
+    .join('.') + '.fixture';
+
 test('actual Menu customer flow: registration, confirmed login, profile and isolated history', async ({
   page,
 }, info) => {
   let profile: { user_id: string; name: string; contact_number: string } | null = null;
   let historyRequests = 0;
   let profileWrites = 0;
+  let signupMetadata: Record<string, unknown> = {};
+  let saved: Record<string, unknown>[] = [];
+  let passwordChanges = 0;
+  let resetRequests = 0;
   let signedOut = false;
   const accountOrders: unknown[] = [];
   const unexpected: string[] = [];
@@ -46,16 +66,119 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-headers': '*',
-        'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
+        'access-control-allow-methods': 'GET, POST, PUT, PATCH, OPTIONS',
       },
     });
+  const directGeoapify = process.env.TEST_GEOAPIFY_BROWSER === '1';
+  let reverseRequests = 0;
+  let providerUnavailable = false;
+  await page.route('https://api.geoapify.com/**', async (route) => {
+    reverseRequests++;
+    const url = new URL(route.request().url());
+    expect(url.pathname).toBe('/v1/geocode/reverse');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      lat: '29.95',
+      lon: '31.25',
+      limit: '1',
+      apiKey: 'fixture-geoapify',
+    });
+    const headers = await route.request().allHeaders();
+    expect(headers.referer).toBe('http://127.0.0.1:4179/');
+    expect(headers.authorization).toBeUndefined();
+    expect(headers.cookie).toBeUndefined();
+    return respond(
+      route,
+      { features: [{ properties: { formatted: 'Fixture Cairo Street' } }] },
+      providerUnavailable ? 429 : 200,
+    );
+  });
+  let failingTile: string | null = null;
+  let failTiles = true;
+  let slowTiles = false;
+  await page.route(
+    directGeoapify ? 'https://maps.geoapify.com/**' : 'https://tiles.test/**',
+    async (route) => {
+      if (directGeoapify)
+        expect((await route.request().allHeaders()).referer).toBe('http://127.0.0.1:4179/');
+      failingTile ??= route.request().url();
+      if (failTiles && route.request().url() === failingTile)
+        return route.fulfill({
+          status: 404,
+          headers: { 'cache-control': 'no-store' },
+          body: 'not found',
+        });
+      if (slowTiles) await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.fulfill({
+        status: 200,
+        contentType: 'image/svg+xml',
+        headers: { 'cache-control': 'no-store' },
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e7e6da"/></svg>',
+      });
+    },
+  );
   await page.route('https://customer-auth.test/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const method = request.method();
     if (method === 'OPTIONS') return respond(route, {});
-    if (url.pathname === '/auth/v1/signup')
+    if (url.pathname === '/auth/v1/signup') {
+      signupMetadata = request.postDataJSON().data;
+      expect(signupMetadata).toEqual({
+        tux_name: 'Test Customer',
+        tux_contact_number: '01012345678',
+      });
       return respond(route, { ...user, email_confirmed_at: null });
+    }
+    if (url.pathname === '/auth/v1/recover') {
+      resetRequests++;
+      return respond(route, {});
+    }
+    if (url.pathname === '/rest/v1/menu_customer_saved_addresses')
+      return respond(route, request.headers()['authorization'] === 'Bearer ' + jwt ? saved : []);
+    if (url.pathname === '/rest/v1/rpc/save_tux_menu_customer_address_v1') {
+      expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
+      const p = request.postDataJSON();
+      const row = {
+        id: p.p_id,
+        auth_user_id: uid,
+        revision: p.p_expected_revision + 1,
+        address: p.p_address,
+        building_number: p.p_building_number,
+        apartment_number: p.p_apartment_number,
+        landmark: p.p_landmark,
+        latitude: p.p_latitude,
+        longitude: p.p_longitude,
+      };
+      saved = [row, ...saved.filter((r) => r.id !== row.id)];
+      return respond(route, row);
+    }
+    if (url.pathname === '/rest/v1/rpc/remove_tux_menu_customer_address_v1') {
+      expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
+      saved = saved.filter((r) => r.id !== request.postDataJSON().p_id);
+      return respond(route, null);
+    }
+    if (
+      url.pathname === '/auth/v1/token' &&
+      url.searchParams.get('grant_type') === 'password' &&
+      request.postDataJSON().email === secondEmail
+    ) {
+      return respond(route, {
+        access_token: secondJwt,
+        refresh_token: 'fixture-refresh-second',
+        token_type: 'bearer',
+        expires_in: 3600,
+        user: secondUser,
+      });
+    }
+    if (request.headers()['authorization'] === 'Bearer ' + secondJwt) {
+      if (url.pathname === '/auth/v1/user') return respond(route, secondUser);
+      if (url.pathname === '/rest/v1/menu_customer_profiles')
+        return respond(route, [
+          { user_id: secondUid, name: 'Second customer', contact_number: '01098765432' },
+        ]);
+      if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1')
+        return respond(route, { schemaVersion: 1, orders: [], nextCursor: null });
+    }
     if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
       return respond(route, {
         access_token: jwt,
@@ -66,8 +189,15 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       });
     }
     if (url.pathname === '/auth/v1/user') {
+      if (method === 'PUT') {
+        const p = request.postDataJSON();
+        if (p.current_password !== 'example-fixture-password')
+          return respond(route, { message: 'Invalid current password' }, 400);
+        expect(p.password).toBe('new-fixture-password');
+        passwordChanges++;
+      }
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
-      return respond(route, user);
+      return respond(route, { ...user, user_metadata: signupMetadata });
     }
     if (url.pathname === '/auth/v1/logout') {
       signedOut = true;
@@ -99,6 +229,15 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
             estimatedItemsSubtotalMinor: 19000,
             items: [{ productName: 'Double', quantity: 1 }],
           },
+          {
+            orderNumber: 'ON-6',
+            status: 'REJECTED',
+            createdAt: now,
+            updatedAt: now,
+            estimatedItemsSubtotalMinor: 12000,
+            items: [],
+            rejectionReason: 'Sorry, the kitchen is closed.',
+          },
         ],
         nextCursor: null,
       });
@@ -109,8 +248,19 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await page.route('https://catalog.test/**', (route) => respond(route, catalog));
   await page.route('https://orders.test/**', (route) => {
     if (route.request().method() === 'OPTIONS') return respond(route, {});
+    const requestBody = route.request().postDataJSON();
+    if (requestBody.action === 'TRACK_ORDER') {
+      expect(route.request().headers().authorization).toBeUndefined();
+      expect(requestBody.trackingToken).toBe('b'.repeat(64));
+      return respond(route, {
+        schemaVersion: 1,
+        orderNumber: 'ON-5',
+        status: 'READY_FOR_PICKUP',
+        updatedAt: now,
+      });
+    }
     expect(route.request().headers().authorization).toBe('Bearer ' + jwt);
-    accountOrders.push(route.request().postDataJSON());
+    accountOrders.push(requestBody);
     return respond(
       route,
       {
@@ -126,8 +276,26 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await page.goto('/account');
   const account = page.getByRole('region', { name: 'Customer account' });
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(account.getByRole('link', { name: 'Back to menu' })).toHaveCount(0);
+  await expect(account.getByRole('link', { name: 'Continue as guest' })).toHaveCount(1);
   await page.screenshot({ path: info.outputPath('account-sign-in.png') });
+  await account.getByRole('button', { name: 'Forgot password?' }).click();
+  await expect(
+    account.getByText('Enter your account email to receive a password reset link.'),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath('account-reset.png'), fullPage: true });
+  await account.getByLabel('Email', { exact: true }).fill(email);
+  await account.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(
+    account.getByText('If the email belongs to an account', { exact: false }),
+  ).toBeVisible();
+  expect(resetRequests).toBe(1);
+  await account.getByRole('button', { name: 'Back to sign in' }).click();
   await account.getByRole('button', { name: 'Create account' }).click();
+  await expect(account.getByRole('button', { name: 'Forgot password?' })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('account-signup.png'), fullPage: true });
+  await account.getByLabel('Your name').fill('Test Customer');
+  await account.getByLabel('Contact number').fill('+20 1012345678');
   await account.getByLabel('Email', { exact: true }).fill(email);
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByLabel('Confirm password', { exact: true }).fill('example-fixture-password');
@@ -141,15 +309,23 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByLabel('Email', { exact: true }).fill(email);
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(account.getByRole('heading', { name: 'Your contact details' })).toBeVisible();
-  await account.getByLabel('Your name').fill('Test Customer');
-  await account.getByLabel('Contact number').fill('+20 1012345678');
-  await account.getByRole('button', { name: 'Save profile' }).click();
   await expect(account.getByRole('heading', { name: 'My account' })).toBeVisible();
   await expect(account.getByText('Ready for pickup')).toBeVisible();
   await expect(account.getByText('ON-4')).toBeVisible();
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toBeVisible();
   await expect(account.getByText('01012345678')).toBeVisible();
   expect(profileWrites).toBe(1);
+  expect(
+    await account
+      .getByRole('heading', { name: 'Order history' })
+      .evaluate((node) =>
+        Boolean(
+          node.compareDocumentPosition(
+            [...document.querySelectorAll('h2')].find((x) => x.textContent === 'Password')!,
+          ) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ),
+  ).toBe(true);
   await page.screenshot({ path: info.outputPath('account-history.png') });
   expect(historyRequests).toBeGreaterThan(0);
   await account.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -157,12 +333,96 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByRole('button', { name: 'Save profile' }).click();
   await expect(account.getByText('Changed name')).toBeVisible();
   expect(profileWrites).toBe(2);
+  await account.getByRole('button', { name: 'Change password' }).click();
+  await page.screenshot({ path: info.outputPath('account-change-password.png'), fullPage: true });
+  await account.getByLabel('Current password').fill('wrong-password');
+  await account.getByLabel('New password').fill('new-fixture-password');
+  await account.getByLabel('Confirm password').fill('new-fixture-password');
+  await account.getByRole('button', { name: 'Update password' }).click();
+  await expect(
+    account.getByText('Could not change your password.', { exact: false }),
+  ).toBeVisible();
+  await account.getByLabel('Current password').fill('example-fixture-password');
+  await account.getByRole('button', { name: 'Update password' }).click();
+  await expect(account.getByText('Your password has been updated.')).toBeVisible();
+  expect(passwordChanges).toBe(1);
+  await page.context().grantPermissions(['geolocation']);
+  await page.context().setGeolocation({ latitude: 29.95, longitude: 31.25 });
+  await account.getByRole('button', { name: 'Create new address' }).click();
+  await account.getByLabel('Address', { exact: true }).fill('Test Street');
+  await account.getByLabel('Building number').fill('12');
+  await account.getByRole('button', { name: 'Choose location on map' }).click();
+  await expect(account.getByText('Map unavailable.', { exact: false })).toBeVisible();
+  await expect(account.getByRole('button', { name: 'Use map centre' })).toBeDisabled();
+  await account.getByRole('group', { name: 'Delivery location map' }).click({ force: true });
+  await account.getByRole('button', { name: 'Save address' }).click();
+  await expect(
+    account.getByText('Detect your location or place the delivery pin first.'),
+  ).toBeVisible();
+  expect(saved).toHaveLength(0);
+  if (directGeoapify) {
+    await expect(account.getByText('Geoapify', { exact: false }).first()).toBeVisible();
+    expect(reverseRequests).toBe(0);
+    await account.getByLabel('Address', { exact: true }).clear();
+  }
+  await account.getByRole('button', { name: 'Detect my location' }).click();
+  await expect(account.getByText('Delivery location detected.', { exact: false })).toBeVisible();
+  if (directGeoapify) {
+    await expect(account.getByLabel('Address', { exact: true })).toHaveValue(
+      'Fixture Cairo Street',
+    );
+    await account.getByLabel('Address', { exact: true }).fill('Test Street');
+    expect(reverseRequests).toBe(1);
+    providerUnavailable = true;
+    await account.getByRole('button', { name: 'Detect my location' }).click();
+    await expect(account.getByText('Address lookup unavailable.', { exact: false })).toBeVisible();
+    await expect(account.getByLabel('Address', { exact: true })).toHaveValue('Test Street');
+    expect(reverseRequests).toBe(2);
+    await expect(
+      account.getByRole('button', { name: 'Location lookup cooling down' }),
+    ).toBeDisabled();
+  }
+  failTiles = false;
+  slowTiles = true;
+  await account.getByRole('button', { name: 'Retry map' }).click();
+  await expect(account.getByText('Loading map…')).toBeVisible();
+  await expect(account.getByRole('button', { name: 'Use map centre' })).toBeDisabled();
+  await expect(account.getByRole('button', { name: 'Use map centre' })).toBeEnabled();
+  slowTiles = false;
+  const mapNorth = await account.getByRole('button', { name: 'Move map north' }).boundingBox();
+  expect(mapNorth?.width).toBeGreaterThanOrEqual(44);
+  expect(mapNorth?.height).toBeGreaterThanOrEqual(44);
+  await account.getByRole('button', { name: 'Hide map' }).click();
+  await account.getByRole('button', { name: 'Choose location on map' }).click();
+  await expect(account.getByRole('button', { name: 'Use map centre' })).toBeEnabled();
+  await account.getByRole('button', { name: 'Use map centre' }).click();
+  await page.screenshot({ path: info.outputPath('account-address-editor.png'), fullPage: true });
+  await expect(account.getByText('Delivery location selected.', { exact: false })).toBeVisible();
+  await account.getByRole('button', { name: 'Save address' }).click();
+  await expect(account.getByText('Test Street')).toBeVisible();
+  const savedAddress = saved[0];
+  if (!savedAddress) throw new Error('Expected a saved address after confirmation.');
+  expect(savedAddress.latitude).toBeCloseTo(29.95, 5);
+  expect(savedAddress.longitude).toBeCloseTo(31.25, 5);
+  await account.getByRole('button', { name: 'Edit address' }).click();
+  await account.getByLabel('Apartment number (optional)').fill('3');
+  await account.getByRole('button', { name: 'Save address' }).click();
+  await expect(account.getByText('Building 12, apartment 3')).toBeVisible();
+  await account.getByRole('heading', { name: 'Saved addresses' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('account-saved-address.png'), fullPage: true });
+  await account.getByRole('button', { name: 'Remove address' }).click();
+  await account.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(account.getByText('No saved addresses yet.', { exact: false })).toBeVisible();
   await page.getByRole('link', { name: 'Menu', exact: true }).click();
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();
-  await page.getByRole('button', { name: 'View bag' }).click();
+  const viewBag = page.getByRole('button', { name: 'View bag' });
+  if (await viewBag.isVisible()) await viewBag.click();
+  else await page.getByRole('button', { name: 'Cart', exact: true }).click();
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   const checkout = page.getByRole('dialog', { name: 'Checkout' });
+  await expect(checkout.getByRole('heading', { name: 'Order as' })).toBeVisible();
+  await expect(checkout.getByText('No account needed', { exact: true })).toHaveCount(0);
   await expect(checkout.getByRole('button', { name: /Continue as guest/ })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -178,13 +438,43 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(accountOrders[0]).toMatchObject({
     customer: { name: 'Changed name', phone: '01012345678' },
     paymentPreference: 'CASH',
+    quotedTotalMinor: 18000,
+    paymentAllocations: [{ method: 'CASH', amountMinor: 18000 }],
   });
-  await page.getByRole('button', { name: 'Close cart' }).click();
+  expect(
+    await page.evaluate(() => localStorage.getItem('tux-tracked-orders-v1') ?? ''),
+  ).not.toContain('b'.repeat(64));
+  await expect(page.getByRole('button', { name: 'Contact TUX on WhatsApp' })).toBeVisible();
+  await expect(page.getByText('Continue on WhatsApp')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('account-confirmation.png') });
+  await page.getByRole('button', { name: 'Track your order' }).click();
+  await expect(page.locator('.status-label')).toBeVisible();
+  await expect(page.getByText('Home /', { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('account-tracking.png'), fullPage: true });
+  await expect(page.getByText('ON-5', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'My account', exact: true }).click();
   await account.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(account.getByRole('link', { name: 'Back to menu' })).toHaveCount(0);
+  await expect(account.getByRole('link', { name: 'Continue as guest' })).toHaveCount(1);
   await expect(account.getByText('ON-4')).toHaveCount(0);
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
   expect(signedOut).toBe(true);
+  await page.getByRole('link', { name: 'Track order', exact: true }).click();
+  await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
+  await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'My account', exact: true }).click();
+  await account.getByLabel('Email', { exact: true }).fill(secondEmail);
+  await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
+  await account.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(account.getByText('Second customer')).toBeVisible();
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Track order', exact: true }).click();
+  await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View my orders' })).toBeVisible();
+  await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);
   expect(unexpected).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
 });

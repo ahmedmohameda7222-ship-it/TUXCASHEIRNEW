@@ -1,4 +1,4 @@
-import type { MoneyMinor, OrderDraft } from '@tux/domain';
+import type { MoneyMinor, OrderDraft, OrderSnapshot } from '@tux/domain';
 
 const poundsFormatter = new Intl.NumberFormat('en-EG', { maximumFractionDigits: 0 });
 
@@ -43,4 +43,10 @@ export function resolveOrdersDraftScopeId(): string {
   } catch {
     return `browser-tab:${crypto.randomUUID()}`;
   }
+}
+
+export function formatOrderReference(
+  order: Pick<OrderSnapshot, 'displayOrderNo' | 'displayOrderLabel' | 'onlineOrderNumber'>,
+): string {
+  return order.displayOrderLabel ?? order.onlineOrderNumber ?? `#${order.displayOrderNo}`;
 }

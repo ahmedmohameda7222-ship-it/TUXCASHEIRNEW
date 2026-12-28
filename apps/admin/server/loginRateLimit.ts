@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { trustedClientNetwork } from '../../../server/trustedClientNetwork.js';
 
 export type AdminClientFingerprint = {
   ip: string;
@@ -30,8 +31,8 @@ export async function deriveAdminRateKey(
   secret: string,
 ): Promise<string> {
   if (secret.trim().length < 16) throw new Error('rate_limit_secret_too_short');
-  const normalizedIp = client.ip.trim().toLowerCase();
-  return createHmac('sha256', secret).update(`tux-admin-rate-v2:${normalizedIp}`).digest('hex');
+  const network = trustedClientNetwork(client.ip);
+  return createHmac('sha256', secret).update(`tux-admin-rate-v2:${network}`).digest('hex');
 }
 
 export function createAdminPinRateLimitRpc(client: AdminPinRateLimitClient): AdminPinRateLimitRpc {

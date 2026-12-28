@@ -123,6 +123,24 @@ begin
     raise exception 'Expected ACTIVE recovery refusal';
   exception when raise_exception then if sqlerrm<>'TUX_CANONICAL_SNAPSHOT_INCOMPLETE:active_orders_need_original_device' then raise; end if; end;
   raise notice 'PASS: missing/stale order, mismatched items/payment, fresh ACTIVE fail closed';
+  -- Same original laptop carries the exact local day identity through reboot.
+  -- Existing Active order and its immutable tender must be readable, unlike
+  -- an empty/new installation. Roll back only this synthetic lifecycle branch.
+  begin
+    update public.orders set status='ACTIVE',done_at=null,operational_revision=2,
+      snapshot_json=jsonb_set(jsonb_set(jsonb_set(order_json,'{status}','"ACTIVE"'::jsonb),'{lifecycle,doneAt}','null'::jsonb),'{lifecycle,revision}','2'::jsonb)
+      where id=o;
+    update public.worker_sessions set ended_at=null where id=ws;
+    second_snap:=public.read_tux_operations_business_day_snapshot_v4(a,d,bd);
+    if second_snap->>'openDayId' is distinct from bd::text or second_snap->>'openWorkerCount' is distinct from '1'
+      or second_snap#>>'{snapshot,orders,0,status}' is distinct from 'ACTIVE'
+      or second_snap#>>'{snapshot,orders,0,payments,0,allocatedMinor}' is distinct from '94000'
+      or second_snap#>>'{snapshot,sessions,0,deviceId}' is distinct from d::text
+      or second_snap#>>'{snapshot,fingerprint}' is distinct from public.read_tux_operations_business_day_snapshot_v4(a,d,bd)#>>'{snapshot,fingerprint}'
+      then raise exception 'Original-device ACTIVE restart snapshot mismatch'; end if;
+    raise exception 'fixture_active_replay_rollback';
+  exception when raise_exception then if sqlerrm<>'fixture_active_replay_rollback' then raise; end if; end;
+  raise notice 'PASS: original-device Active order and exact immutable tender survives canonical v4 restart read';
 
   begin
     insert into public.admin_reason_codes(id,business_id,shop_id,reason_key,family,label,active,version,updated_by_employee_id)

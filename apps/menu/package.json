@@ -33,6 +33,7 @@
     "wouter": "^3.3.5"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.121.0"
+    "@supabase/supabase-js": "2.121.0",
+    "@tux/printing": "*"
   }
 }

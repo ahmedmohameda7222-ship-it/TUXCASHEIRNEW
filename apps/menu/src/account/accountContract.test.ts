@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   accountConfiguration,
+  googleRedirect,
   parseHistory,
   parseProfile,
   validatedProfile,
@@ -44,6 +45,26 @@ describe('Menu customer account boundaries', () => {
         VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
       }),
     ).not.toBeNull();
+  });
+  it('Google requires explicit enablement and the exact trusted HTTPS or loopback origin', () => {
+    const origin = 'https://tux-menu.vercel.app';
+    const options = { enabled: 'true', origin };
+    expect(googleRedirect(options, origin)).toBe(origin + '/account/google');
+    expect(googleRedirect({ origin }, origin)).toBeNull();
+    expect(googleRedirect(options, 'https://untrusted.example')).toBeNull();
+    for (const invalid of [
+      'https://tux-menu.vercel.app/path',
+      'https://a:b@tux-menu.vercel.app',
+      'https://tux-menu.vercel.app?next=x',
+      'http://tux-menu.vercel.app',
+      'https://*.vercel.app',
+    ]) {
+      expect(googleRedirect({ enabled: 'true', origin: invalid }, invalid)).toBeNull();
+    }
+    const loopback = 'http://127.0.0.1:4179';
+    expect(googleRedirect({ enabled: 'true', origin: loopback }, loopback)).toBe(
+      loopback + '/account/google',
+    );
   });
   it('normalizes contact without treating it as account identity', () => {
     expect(validatedProfile('Ahmed ', '+20 1012345678')).toEqual({
@@ -101,4 +122,37 @@ describe('Menu customer account boundaries', () => {
       }),
     ).toThrow();
   });
+});
+
+it('preserves only safe explicitly customer-visible rejection and fulfillment status in history', () => {
+  const base = {
+    orderNumber: 'ON-9',
+    createdAt: '2026-12-27T00:00:00Z',
+    updatedAt: '2026-12-27T00:10:00Z',
+    estimatedItemsSubtotalMinor: 12000,
+    items: [],
+  };
+  const page = (row: unknown) =>
+    parseHistory({ schemaVersion: 1, orders: [row], nextCursor: null });
+  expect(
+    page({
+      ...base,
+      status: 'REJECTED',
+      rejectionReason: 'Sorry, sold out.',
+      internalReason: 'private',
+    }).orders[0],
+  ).toMatchObject({ status: 'REJECTED', rejectionReason: 'Sorry, sold out.' });
+  expect(
+    JSON.stringify(page({ ...base, status: 'REJECTED', internalReason: 'private' })),
+  ).not.toContain('private');
+  expect(
+    page({ ...base, status: 'DELIVERED', fulfillmentPreference: 'DELIVERY' }).orders[0],
+  ).toMatchObject({ status: 'DELIVERED', fulfillmentPreference: 'DELIVERY' });
+  expect(() =>
+    page({ ...base, status: 'READY_FOR_PICKUP', fulfillmentPreference: 'DELIVERY' }),
+  ).toThrow();
+  expect(() =>
+    page({ ...base, status: 'REJECTED', rejectionReason: '<script>private</script>' }),
+  ).toThrow();
+  expect(() => page({ ...base, status: 'PREPARING', rejectionReason: 'private' })).toThrow();
 });

@@ -1,10 +1,13 @@
 import {
   OnlineOrderIntakeContractError,
   parseOnlineOrderRequestV1,
+  parseOnlineDeliveryQuoteRequestV1,
+  type OnlineDeliveryQuoteRequestV1,
   isOnlineOrderTrackingToken,
   parseOnlineOrderTrackingV1,
   parseOnlineOrderIntakeSuccessV1,
   type OnlineOrderRequestV1,
+  type OnlineOrderPaymentAllocationV1,
 } from '../../../packages/order-intake-contracts/src/index.ts';
 import { normalizeEgyptianPhone } from '../../../packages/domain/src/phone.ts';
 
@@ -73,6 +76,7 @@ export type OnlineOrderDeliveryRouteResult =
       shopId: string;
       zoneId: string;
       zoneName: string;
+      zoneVersion?: number;
       feeMinor: number;
       minimumOrderMinor: number;
       fallbackUsed: boolean;
@@ -94,6 +98,8 @@ export interface OnlineOrderPendingInsert {
   status: 'PENDING';
   fulfillmentPreference: 'DELIVERY' | 'PICKUP';
   paymentPreference: 'CASH' | 'INSTAPAY' | 'MIXED';
+  requestedTotalMinor?: number | null;
+  paymentAllocations?: OnlineOrderPaymentAllocationV1[] | null;
   customerName: string;
   normalizedPhone: string | null;
   deliveryAddress: string | null;
@@ -169,9 +175,17 @@ export interface OnlineOrderPublishedCheckoutAuthority {
 
 export interface OnlineOrderIntakeStore {
   loadCatalog(shopId: string): Promise<OnlineOrderCatalogAuthority | null>;
+  /** Production uses a service-only, installation-wide admission budget. */
+  claimPublicWorkBudget?(
+    kind: 'INTAKE' | 'QUOTE',
+  ): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
   loadPublishedCheckoutAuthority?(
     shopId: string,
   ): Promise<OnlineOrderPublishedCheckoutAuthority | null>;
+  loadOwnedDeliveryAddress?(
+    userId: string,
+    addressId: string,
+  ): Promise<{ revision: number; address: string; latitude: number; longitude: number } | null>;
   resolveDeliveryRoute?(input: {
     requestedShopId: string;
     latitude: number;
@@ -214,8 +228,67 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
-function errorResponse(status: number, code: string): Response {
-  return jsonResponse(status, { schemaVersion: 1, error: { code } });
+function errorResponse(status: number, code: string, currentTotalMinor?: number): Response {
+  return jsonResponse(status, {
+    schemaVersion: 1,
+    error: { code, ...(currentTotalMinor === undefined ? {} : { currentTotalMinor }) },
+  });
+}
+
+// Accumulate at most the accepted byte limit rather than calling text() on
+// the unrestricted incoming stream. A transport-supplied oversized single
+// chunk is rejected without copying or decoding it.
+async function boundedRequestText(
+  request: Request,
+): Promise<{ text: string } | { error: 400 | 413 }> {
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return { error: 413 };
+  if (!request.body) return { text: '' };
+  const reader = request.body.getReader();
+  let count = 0;
+  const buffer = new Uint8Array(MAX_BODY_BYTES);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > MAX_BODY_BYTES - count) {
+        void reader.cancel().catch(() => undefined);
+        return { error: 413 };
+      }
+      buffer.set(value, count);
+      count += value.byteLength;
+    }
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, count)) };
+  } catch {
+    return { error: 400 };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function admitPublicWork(
+  store: OnlineOrderIntakeStore,
+  kind: 'INTAKE' | 'QUOTE',
+  required: boolean,
+): Promise<Response | null> {
+  if (!store.claimPublicWorkBudget)
+    return required ? errorResponse(503, 'intake_unavailable') : null;
+  try {
+    const result = await store.claimPublicWorkBudget(kind);
+    if (result.allowed === true && result.retryAfterSeconds === 0) return null;
+    if (
+      result.allowed !== false ||
+      !Number.isSafeInteger(result.retryAfterSeconds) ||
+      result.retryAfterSeconds < 1 ||
+      result.retryAfterSeconds > 60
+    )
+      return errorResponse(503, 'intake_unavailable');
+    const response = errorResponse(429, 'intake_rate_limited');
+    response.headers.set('retry-after', String(result.retryAfterSeconds));
+    return response;
+  } catch {
+    return errorResponse(503, 'intake_unavailable');
+  }
 }
 
 async function successResponse(
@@ -353,6 +426,12 @@ function canonicalRequest(request: OnlineOrderRequestV1, normalizedPhone: string
     },
     fulfillmentPreference: request.fulfillmentPreference,
     paymentPreference: request.paymentPreference,
+    ...(request.quotedTotalMinor === undefined
+      ? {}
+      : {
+          quotedTotalMinor: request.quotedTotalMinor,
+          paymentAllocations: request.paymentAllocations,
+        }),
     items: request.items.map((item) => ({
       productId: item.productId,
       quantity: item.quantity,
@@ -366,6 +445,13 @@ function canonicalRequest(request: OnlineOrderRequestV1, normalizedPhone: string
     })),
     orderNote: request.orderNote,
     ...(request.reward === undefined ? {} : { reward: request.reward }),
+    ...(request.deliveryAddressId === undefined
+      ? {}
+      : {
+          deliveryAddressId: request.deliveryAddressId,
+          deliveryAddressRevision: request.deliveryAddressRevision,
+          deliveryQuote: request.deliveryQuote,
+        }),
     ...(request.deliveryLocation === undefined
       ? {}
       : {
@@ -790,10 +876,106 @@ function publishedCheckoutPolicyError(
   return paymentAvailable ? null : errorResponse(409, 'payment_method_unavailable');
 }
 
+async function quoteDelivery(
+  raw: unknown,
+  httpRequest: Request,
+  store: OnlineOrderIntakeStore,
+  enabled: boolean,
+  requireWorkBudget: boolean,
+): Promise<Response> {
+  if (!enabled) return errorResponse(409, 'public_delivery_temporarily_disabled');
+  const request: OnlineDeliveryQuoteRequestV1 = parseOnlineDeliveryQuoteRequestV1(raw);
+  const token = /^Bearer ([^\s]+)$/i.exec(httpRequest.headers.get('authorization') ?? '')?.[1];
+  if (!token || !store.authenticateCustomer) return errorResponse(401, 'customer_auth_required');
+  const budget = await admitPublicWork(store, 'QUOTE', requireWorkBudget);
+  if (budget) return budget;
+  const auth = await store.authenticateCustomer(token);
+  if ('status' in auth) return errorResponse(auth.status, 'customer_auth_required');
+  if (
+    !store.loadOwnedDeliveryAddress ||
+    !store.resolveDeliveryRoute ||
+    !store.loadPublishedCheckoutAuthority
+  )
+    return errorResponse(503, 'delivery_configuration_unavailable');
+  const address = await store.loadOwnedDeliveryAddress(auth.userId, request.deliveryAddressId);
+  if (!address) return errorResponse(404, 'delivery_address_unavailable');
+  if (address.revision !== request.deliveryAddressRevision)
+    return errorResponse(409, 'delivery_address_changed');
+  const before = await store.loadPublishedCheckoutAuthority(request.shopId);
+  const catalog = await store.loadCatalog(request.shopId);
+  if (!catalog?.shop.active) return errorResponse(404, 'shop_not_found');
+  validateCatalogTenant(catalog, request.shopId);
+  const base: OnlineOrderRequestV1 = {
+    schemaVersion: 1,
+    shopId: request.shopId,
+    idempotencyKey: request.deliveryAddressId,
+    customer: { name: 'Customer', phone: null, address: null },
+    fulfillmentPreference: 'DELIVERY',
+    paymentPreference: 'CASH',
+    items: request.items,
+    orderNote: null,
+  };
+  const items = buildTrustedItems(base, catalog);
+  if (items instanceof Response) return items;
+  const authority = await store.loadPublishedCheckoutAuthority(request.shopId);
+  if (!authority || !before) return errorResponse(503, 'published_configuration_unavailable');
+  if (before.configurationVersion !== authority.configurationVersion)
+    return errorResponse(409, 'delivery_quote_changed');
+  const route = await store.resolveDeliveryRoute({
+    requestedShopId: request.shopId,
+    latitude: address.latitude,
+    longitude: address.longitude,
+    subtotalMinor: items.itemsSubtotalMinor,
+    at: new Date().toISOString(),
+  });
+  if (!route.ok) return errorResponse(409, route.code);
+  if (route.shopId !== request.shopId || route.fallbackUsed)
+    return errorResponse(409, 'delivery_unavailable');
+  const preferences = ['CASH', 'INSTAPAY', 'MIXED'] as const;
+  const allowedPaymentPreferences = preferences.filter(
+    (paymentPreference) =>
+      !publishedCheckoutPolicyError(
+        { ...base, paymentPreference },
+        items.itemsSubtotalMinor,
+        'verified-contact',
+        authority,
+        route.zoneId,
+      ),
+  );
+  if (!allowedPaymentPreferences.length)
+    return (
+      publishedCheckoutPolicyError(
+        base,
+        items.itemsSubtotalMinor,
+        'verified-contact',
+        authority,
+        route.zoneId,
+      ) ?? errorResponse(409, 'payment_method_unavailable')
+    );
+  const pricing = calculatePublishedCheckoutPricing(items.itemsSubtotalMinor, authority);
+  const totalMinor = pricing.totalMinor + route.feeMinor;
+  assertTrustedMoney(totalMinor, 'delivery total');
+  return jsonResponse(200, {
+    schemaVersion: 1,
+    deliveryAddressId: request.deliveryAddressId,
+    deliveryAddressRevision: address.revision,
+    zoneId: route.zoneId,
+    zoneName: route.zoneName,
+    feeMinor: route.feeMinor,
+    ...pricing,
+    totalMinor,
+    allowedPaymentPreferences,
+  });
+}
+
 export async function handleOrderIntakeRequest(
   httpRequest: Request,
   store: OnlineOrderIntakeStore,
-  options: { readonly publicDeliveryEnabled?: boolean } = {},
+  options: {
+    readonly publicDeliveryEnabled?: boolean;
+    readonly requireRequestedPaymentAllocation?: boolean;
+    readonly requireWorkBudget?: boolean;
+  } = {},
 ): Promise<Response> {
   if (httpRequest.method === 'OPTIONS') {
     return new Response(null, {
@@ -807,17 +989,14 @@ export async function handleOrderIntakeRequest(
   }
   if (httpRequest.method !== 'POST') return errorResponse(405, 'method_not_allowed');
 
-  const declaredLength = Number(httpRequest.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-    return errorResponse(413, 'payload_too_large');
-  }
-
   let parsed: OnlineOrderRequestV1;
   try {
-    const rawBody = await httpRequest.text();
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
-      return errorResponse(413, 'payload_too_large');
-    }
+    const body = await boundedRequestText(httpRequest);
+    if ('error' in body)
+      return body.error === 413
+        ? errorResponse(413, 'payload_too_large')
+        : errorResponse(400, 'invalid_request');
+    const rawBody = body.text;
     const raw: unknown = JSON.parse(rawBody);
     if (
       raw &&
@@ -826,6 +1005,19 @@ export async function handleOrderIntakeRequest(
       (raw as Record<string, unknown>).action === 'TRACK_ORDER'
     )
       return trackRequest(raw as Record<string, unknown>, httpRequest, store);
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      (raw as Record<string, unknown>).action === 'QUOTE_DELIVERY'
+    )
+      return await quoteDelivery(
+        raw,
+        httpRequest,
+        store,
+        options.publicDeliveryEnabled === true,
+        options.requireWorkBudget === true,
+      );
     parsed = parseOnlineOrderRequestV1(raw);
   } catch (error) {
     if (error instanceof OnlineOrderIntakeContractError || error instanceof SyntaxError) {
@@ -846,8 +1038,22 @@ export async function handleOrderIntakeRequest(
   }
 
   const requestSha256 = await sha256Hex(canonicalRequest(parsed, normalizedPhone));
-  const requestSourceFingerprint = await sourceFingerprint(httpRequest);
   try {
+    // The indexed lookup is intentionally before admission: a lost response
+    // must remain recoverable even while the new-work budget is exhausted.
+    let existing = await store.findByIdempotency(parsed.shopId, parsed.idempotencyKey);
+    if (!existing) {
+      const budget = await admitPublicWork(store, 'INTAKE', options.requireWorkBudget === true);
+      if (budget) {
+        // A concurrent already-committed submission can race the first lookup.
+        existing = await store.findByIdempotency(parsed.shopId, parsed.idempotencyKey);
+        if (!existing) return budget;
+      }
+    }
+    // Changed payloads are never replays and cannot justify Auth/catalog work.
+    // This generic conflict contains no order data or tracking capability.
+    if (existing && existing.requestSha256 !== requestSha256)
+      return errorResponse(409, 'idempotency_conflict');
     let customerAuthUserId: string | null = null;
     const authorization = httpRequest.headers.get('authorization');
     if (authorization !== null) {
@@ -858,7 +1064,6 @@ export async function handleOrderIntakeRequest(
       if ('status' in auth) return errorResponse(auth.status, 'customer_auth_required');
       customerAuthUserId = auth.userId;
     }
-    const existing = await store.findByIdempotency(parsed.shopId, parsed.idempotencyKey);
     if (existing) {
       if (
         existing.requestSha256 !== requestSha256 ||
@@ -895,31 +1100,90 @@ export async function handleOrderIntakeRequest(
       return errorResponse(409, 'public_delivery_temporarily_disabled');
     }
 
+    // Old requests remain exactly replayable, even if the shop's current
+    // policy changed. Fresh public pickup must contain customer contact and
+    // explicit payment intent; a stale client must reload before creating one.
+    if (
+      parsed.fulfillmentPreference === 'PICKUP' &&
+      options.requireRequestedPaymentAllocation === true
+    ) {
+      if (normalizedPhone === null) return errorResponse(400, 'customer_phone_required');
+      if (parsed.quotedTotalMinor === undefined && parsed.paymentAllocations === undefined) {
+        // Pre-intent Menu releases only understand the definite invalid_request
+        // rejection. Do not leave their first failed checkout uncertain, and
+        // never infer customer approval from a server price or split amount.
+        // Existing exact idempotent retries are resolved above this guard.
+        return jsonResponse(409, {
+          schemaVersion: 1,
+          error: {
+            code: 'invalid_request',
+            message: 'Reload the menu to review your order total and payment before submitting.',
+          },
+        });
+      }
+      if (parsed.quotedTotalMinor === undefined || parsed.paymentAllocations === undefined)
+        return errorResponse(409, 'checkout_details_required');
+    }
+    if (
+      parsed.quotedTotalMinor !== undefined &&
+      (normalizedPhone === null ||
+        (parsed.fulfillmentPreference !== 'PICKUP' && parsed.deliveryAddressId === undefined) ||
+        (parsed.reward &&
+          (parsed.reward.promotionId !== null || parsed.reward.loyaltyPointsToRedeem !== 0)))
+    ) {
+      return errorResponse(
+        normalizedPhone === null ? 400 : 409,
+        normalizedPhone === null ? 'customer_phone_required' : 'checkout_details_required',
+      );
+    }
+
     const requestedShopId = parsed.shopId;
-    let finalShopId = requestedShopId;
-    let finalRequest = parsed;
-    let finalCatalog = await store.loadCatalog(requestedShopId);
+    const finalShopId = requestedShopId;
+    const finalRequest = parsed;
+    const before =
+      parsed.fulfillmentPreference === 'DELIVERY'
+        ? await store.loadPublishedCheckoutAuthority?.(requestedShopId)
+        : null;
+    const finalCatalog = await store.loadCatalog(requestedShopId);
     if (!finalCatalog) return errorResponse(404, 'shop_not_found');
-    if (!finalCatalog.shop.active && parsed.fulfillmentPreference !== 'DELIVERY') {
+    if (!finalCatalog.shop.active) {
       return errorResponse(404, 'shop_not_found');
     }
     validateCatalogTenant(finalCatalog, requestedShopId);
 
-    let finalTrusted = buildTrustedItems(finalRequest, finalCatalog);
+    const finalTrusted = buildTrustedItems(finalRequest, finalCatalog);
     if (finalTrusted instanceof Response) return finalTrusted;
 
     const loadPublishedCheckoutAuthority = store.loadPublishedCheckoutAuthority;
     if (!loadPublishedCheckoutAuthority) {
       return errorResponse(503, 'published_configuration_unavailable');
     }
-    let checkoutAuthority = await loadPublishedCheckoutAuthority.call(store, requestedShopId);
+    const checkoutAuthority = await loadPublishedCheckoutAuthority.call(store, requestedShopId);
     if (!checkoutAuthority) return errorResponse(503, 'published_configuration_unavailable');
+    if (
+      parsed.fulfillmentPreference === 'DELIVERY' &&
+      (!before || before.configurationVersion !== checkoutAuthority.configurationVersion)
+    )
+      return errorResponse(409, 'delivery_quote_changed');
 
+    let ownedAddress: Awaited<
+      ReturnType<NonNullable<OnlineOrderIntakeStore['loadOwnedDeliveryAddress']>>
+    > = null;
     let deliveryRoute: Extract<OnlineOrderDeliveryRouteResult, { ok: true }> | null = null;
     if (parsed.fulfillmentPreference === 'DELIVERY') {
-      if (parsed.deliveryLocation === undefined) {
-        return errorResponse(409, 'delivery_location_required');
-      }
+      if (!customerAuthUserId) return errorResponse(401, 'customer_auth_required');
+      if (!parsed.deliveryAddressId || !parsed.deliveryAddressRevision || !parsed.deliveryQuote)
+        return errorResponse(409, 'delivery_address_required');
+      if (!store.loadOwnedDeliveryAddress)
+        return errorResponse(503, 'delivery_configuration_unavailable');
+      ownedAddress = await store.loadOwnedDeliveryAddress(
+        customerAuthUserId,
+        parsed.deliveryAddressId,
+      );
+      if (!ownedAddress) return errorResponse(404, 'delivery_address_unavailable');
+      if (ownedAddress.revision !== parsed.deliveryAddressRevision)
+        return errorResponse(409, 'delivery_address_changed');
+      const coordinates = ownedAddress;
       const resolveDeliveryRoute = store.resolveDeliveryRoute;
       if (!resolveDeliveryRoute) {
         return errorResponse(503, 'delivery_configuration_unavailable');
@@ -928,51 +1192,21 @@ export async function handleOrderIntakeRequest(
       const resolve = (subtotalMinor: number) =>
         resolveDeliveryRoute.call(store, {
           requestedShopId,
-          latitude: parsed.deliveryLocation!.latitude,
-          longitude: parsed.deliveryLocation!.longitude,
+          latitude: coordinates.latitude,
+          longitude: coordinates.longitude,
           subtotalMinor,
           at: routingAt,
         });
-      let resolved = await resolve(finalTrusted.itemsSubtotalMinor);
+      const resolved = await resolve(finalTrusted.itemsSubtotalMinor);
       if (!resolved.ok) return errorResponse(409, resolved.code);
 
-      if (resolved.shopId !== requestedShopId) {
-        finalShopId = resolved.shopId;
-        const translateRequestToShop = store.translateRequestToShop;
-        if (!translateRequestToShop) {
-          return errorResponse(503, 'delivery_configuration_unavailable');
-        }
-        const translated = await translateRequestToShop.call(store, {
-          requestedShopId,
-          targetShopId: finalShopId,
-          request: parsed,
-        });
-        if (!translated) return errorResponse(409, 'delivery_unavailable');
-        finalRequest = translated;
-
-        finalCatalog = await store.loadCatalog(finalShopId);
-        if (!finalCatalog || !finalCatalog.shop.active) {
-          return errorResponse(409, 'delivery_unavailable');
-        }
-        validateCatalogTenant(finalCatalog, finalShopId);
-        finalTrusted = buildTrustedItems(finalRequest, finalCatalog);
-        if (finalTrusted instanceof Response) return errorResponse(409, 'delivery_unavailable');
-
-        checkoutAuthority = await loadPublishedCheckoutAuthority.call(store, finalShopId);
-        if (!checkoutAuthority) return errorResponse(503, 'published_configuration_unavailable');
-
-        const revalidated = await resolve(finalTrusted.itemsSubtotalMinor);
-        if (
-          !revalidated.ok ||
-          revalidated.shopId !== finalShopId ||
-          revalidated.zoneId !== resolved.zoneId ||
-          !revalidated.fallbackUsed
-        ) {
-          return errorResponse(409, revalidated.ok ? 'delivery_unavailable' : revalidated.code);
-        }
-        resolved = revalidated;
-      }
-
+      if (resolved.shopId !== requestedShopId || resolved.fallbackUsed)
+        return errorResponse(409, 'delivery_unavailable');
+      if (
+        resolved.zoneId !== parsed.deliveryQuote.zoneId ||
+        resolved.feeMinor !== parsed.deliveryQuote.feeMinor
+      )
+        return errorResponse(409, 'delivery_quote_changed');
       const policyError = publishedCheckoutPolicyError(
         finalRequest,
         finalTrusted.itemsSubtotalMinor,
@@ -992,6 +1226,20 @@ export async function handleOrderIntakeRequest(
       if (policyError) return policyError;
     }
 
+    // Price and tender are a requested allocation, never evidence of payment.
+    // Validate exact server-calculated total (including published tax/service
+    // charge) and reject stale displayed quotes instead of silently repricing.
+    if (parsed.quotedTotalMinor !== undefined) {
+      const currentTotalMinor =
+        calculatePublishedCheckoutPricing(finalTrusted.itemsSubtotalMinor, checkoutAuthority)
+          .totalMinor + (deliveryRoute?.feeMinor ?? 0);
+      assertTrustedMoney(currentTotalMinor, 'delivery total');
+      if (parsed.quotedTotalMinor !== currentTotalMinor)
+        return parsed.fulfillmentPreference === 'DELIVERY'
+          ? errorResponse(409, 'delivery_quote_changed')
+          : errorResponse(409, 'quote_changed', currentTotalMinor);
+    }
+
     const catalogRevision = await sha256Hex(canonicalCatalogForRevision(finalCatalog));
     const record: OnlineOrderPendingInsert = {
       id: crypto.randomUUID(),
@@ -1000,16 +1248,18 @@ export async function handleOrderIntakeRequest(
       idempotencyKey: parsed.idempotencyKey,
       requestSha256,
       customerAuthUserId,
-      sourceFingerprint: requestSourceFingerprint,
+      sourceFingerprint: await sourceFingerprint(httpRequest),
       catalogRevision,
       status: 'PENDING',
       fulfillmentPreference: parsed.fulfillmentPreference,
       paymentPreference: parsed.paymentPreference,
+      requestedTotalMinor: parsed.quotedTotalMinor ?? null,
+      paymentAllocations: parsed.paymentAllocations ?? null,
       customerName: parsed.customer.name,
       normalizedPhone,
-      deliveryAddress: parsed.customer.address,
-      deliveryLatitude: parsed.deliveryLocation?.latitude ?? null,
-      deliveryLongitude: parsed.deliveryLocation?.longitude ?? null,
+      deliveryAddress: ownedAddress?.address ?? parsed.customer.address,
+      deliveryLatitude: ownedAddress?.latitude ?? null,
+      deliveryLongitude: ownedAddress?.longitude ?? null,
       deliveryZoneId: deliveryRoute?.zoneId ?? null,
       deliveryZoneName: deliveryRoute?.zoneName ?? null,
       deliveryFeeMinor: deliveryRoute?.feeMinor ?? null,
@@ -1019,6 +1269,10 @@ export async function handleOrderIntakeRequest(
         deliveryRoute === null
           ? null
           : {
+              deliveryAddressId: parsed.deliveryAddressId,
+              deliveryAddressRevision: parsed.deliveryAddressRevision,
+              zoneVersion: deliveryRoute.zoneVersion,
+              configurationVersion: checkoutAuthority.configurationVersion,
               requestedShopId: parsed.shopId,
               resolvedShopId: deliveryRoute.shopId,
               zoneId: deliveryRoute.zoneId,
@@ -1046,6 +1300,13 @@ export async function handleOrderIntakeRequest(
       ) {
         return errorResponse(409, 'public_delivery_temporarily_disabled');
       }
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'message' in error &&
+        String(error.message).includes('TUX_DELIVERY_QUOTE_CHANGED')
+      )
+        return errorResponse(409, 'delivery_quote_changed');
       if (isIntakeRateLimitError(error)) {
         return errorResponse(429, 'intake_rate_limited');
       }
@@ -1073,7 +1334,7 @@ export async function handleOrderIntakeRequest(
         return errorResponse(409, 'request_resolved');
       }
       if (raced) return errorResponse(409, 'idempotency_conflict');
-      throw new Error('pending insert failed');
+      throw new Error('pending insert failed', { cause: error });
     }
     return await successResponse(
       202,

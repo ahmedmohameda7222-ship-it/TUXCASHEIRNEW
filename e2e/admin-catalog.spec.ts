@@ -74,6 +74,13 @@ async function mockCatalog(
       },
     ];
   let recipeLines = [{ shopId, productId, inventoryItemId: ingredient, quantityMicros: 250000 }];
+  let productModifierLinks: Array<{
+    shopId: string;
+    productId: string;
+    modifierId: string;
+    maxQuantity: number | null;
+    sortOrder: number;
+  }> = [];
   const commands: CatalogDirectPublishInput[] = [];
   let fail = false,
     delay = 0,
@@ -122,7 +129,7 @@ async function mockCatalog(
               modifiers,
               recipeLines,
               comboBeverageOptions: [],
-              productModifierLinks: [],
+              productModifierLinks,
             },
             inventoryItems: [
               {
@@ -205,10 +212,14 @@ async function mockCatalog(
     const p: CatalogDirectPatch = c.patch;
     if (p.kind === 'product') {
       products = products.filter((row) => row.id !== p.product.id).concat(p.product);
-      if (p.advanced)
+      if (p.advanced) {
         recipeLines = recipeLines
           .filter((row) => row.productId !== p.product.id)
           .concat(p.advanced.recipeLines);
+        productModifierLinks = productModifierLinks
+          .filter((row) => row.productId !== p.product.id)
+          .concat(p.advanced.modifierLinks);
+      }
     }
     if (p.kind === 'category')
       categories = categories.filter((row) => row.id !== p.definition.id).concat(p.definition);
@@ -300,6 +311,9 @@ async function mockCatalog(
     },
     get recipeLines() {
       return recipeLines;
+    },
+    get productModifierLinks() {
+      return productModifierLinks;
     },
   };
 }
@@ -483,6 +497,8 @@ test('read-only viewer cannot publish or add products and old work is not auto-p
 });
 
 test('Extras uses the same direct editor and canonical price', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
   const f = await mockCatalog(page);
   await page.goto('/catalog/products');
   await page.getByRole('button', { name: 'Extras', exact: true }).click();
@@ -774,4 +790,139 @@ for (const enlarged of [false, true]) {
       await page.screenshot({ path: info.outputPath('catalog-rich-reorder-' + enlarged + '.png') });
     },
   );
+}
+
+test('new direct extra and newly added burger publish exact selected link, then edit removes it', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  const f = await mockCatalog(page);
+  await page.goto('/catalog/products');
+  await page.getByRole('button', { name: 'Extras', exact: true }).click();
+  await page.getByRole('button', { name: 'Add extra' }).click();
+  const panel = page.getByRole('complementary', { name: 'Catalog editor' });
+  await panel.getByLabel('Extra name').fill('Fresh direct extra');
+  await panel.getByLabel('Price (EGP)').fill('15');
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByText('Fresh direct extra', { exact: true })).toBeVisible();
+  const extra = f.commands.at(-1)?.patch;
+  if (extra?.kind !== 'modifier') throw Error('Missing modifier publish payload');
+  const extraId = extra.definition.id;
+  await page.getByRole('button', { name: 'Categories', exact: true }).click();
+  await page.getByRole('button', { name: /TUX Burger/ }).click();
+  await page.getByRole('button', { name: 'Add product' }).click();
+  await panel.getByLabel('Name', { exact: true }).fill('Fresh QA Burger');
+  await panel.getByLabel('Price (EGP)').fill('200');
+  await panel.getByRole('checkbox', { name: 'Fresh direct extra' }).click();
+  expect(pageErrors).toEqual([]);
+  await expect(panel.getByRole('checkbox', { name: 'Fresh direct extra' })).toBeChecked({
+    timeout: 3000,
+  });
+  const maxQuantity = panel.getByLabel('Max quantity (optional)');
+  await maxQuantity.fill('2');
+  await expect(maxQuantity).toHaveValue('2');
+  await maxQuantity.fill('');
+  await expect(maxQuantity).toHaveValue('');
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByText('Fresh QA Burger', { exact: true })).toBeVisible();
+  const command = f.commands.at(-1)?.patch;
+  if (command?.kind !== 'product') throw Error('Missing direct product publish');
+  expect(command.create).toBe(true);
+  expect(command.advanced?.modifierLinks).toEqual([
+    {
+      shopId,
+      productId: command.product.id,
+      modifierId: extraId,
+      maxQuantity: null,
+      sortOrder: expect.any(Number),
+    },
+  ]);
+  expect(f.productModifierLinks).toEqual(command.advanced?.modifierLinks);
+  await page.getByRole('button', { name: /Fresh QA Burger/ }).click();
+  await expect(panel.getByRole('checkbox', { name: 'Fresh direct extra' })).toBeChecked();
+  await panel.getByRole('checkbox', { name: 'Fresh direct extra' }).uncheck();
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+  const edited = f.commands.at(-1)?.patch;
+  if (edited?.kind !== 'product') throw Error('Missing edit payload');
+  expect(edited.advanced?.modifierLinks).toEqual([]);
+  expect(f.productModifierLinks).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+for (const width of [1440, 390]) {
+  test('existing sandwich extra selection roundtrip at ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => {
+      pageErrors.push(error.message);
+      console.log('BROWSER ERROR:', error.message);
+    });
+    const f = await mockCatalog(page);
+    const panel = await openBurger(page);
+    const extra = panel.getByRole('checkbox', { name: 'Extra cheese' });
+    await extra.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('before.png') });
+    await extra.click();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: info.outputPath('after-click.png') });
+    expect(pageErrors).toEqual([]);
+    await expect(extra).toBeChecked();
+    const max = panel.getByLabel('Max quantity (optional)');
+    await max.fill('3');
+    await expect(max).toHaveValue('3');
+    await page.screenshot({ path: info.outputPath('quantity.png') });
+    await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(panel).toBeHidden();
+    expect(f.commands).toHaveLength(1);
+    expect(f.commands[0]?.patch).toMatchObject({
+      kind: 'product',
+      product: { id: productId },
+      advanced: {
+        modifierLinks: [
+          { productId, modifierId: '44444444-4444-4444-8444-444444444444', maxQuantity: 3 },
+        ],
+      },
+    });
+    await page.getByRole('button', { name: /Classic Smash/ }).click();
+    await expect(extra).toBeChecked();
+    await expect(max).toHaveValue('3');
+    await extra.uncheck();
+    await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(panel).toBeHidden();
+    expect(f.commands).toHaveLength(2);
+    expect(f.commands[1]?.patch).toMatchObject({
+      kind: 'product',
+      advanced: { modifierLinks: [] },
+    });
+    await page.getByRole('button', { name: /Classic Smash/ }).click();
+    await expect(extra).not.toBeChecked();
+    await page.screenshot({ path: info.outputPath('roundtrip.png') });
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+for (const width of [1440, 390]) {
+  test('existing sandwich checkbox twice at ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => {
+      pageErrors.push(error.message);
+      console.log('BROWSER ERROR:', error.message);
+    });
+    await mockCatalog(page);
+    const panel = await openBurger(page);
+    const extra = panel.getByRole('checkbox', { name: 'Extra cheese' });
+    await extra.scrollIntoViewIfNeeded();
+    await extra.check();
+    await expect(extra).toBeChecked();
+    await page.screenshot({ path: info.outputPath('before-second-click.png') });
+    await extra.click();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: info.outputPath('after-second-click.png') });
+    expect(pageErrors).toEqual([]);
+    await expect(extra).not.toBeChecked();
+    await expect(panel).toBeVisible();
+  });
 }

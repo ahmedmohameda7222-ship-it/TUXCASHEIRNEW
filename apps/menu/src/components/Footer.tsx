@@ -3,7 +3,7 @@ import { useMenu } from '@/context/MenuContext';
 import { STORE_HOURS, storeContact } from '@/lib/menu-presentation';
 export function Footer() {
   const [location] = useLocation();
-  const { shop } = useMenu();
+  const { shop, checkoutPolicy } = useMenu();
   const contact = storeContact(shop);
   const home = location === '/';
   return (
@@ -11,7 +11,13 @@ export function Footer() {
       <div className={`shell footer-layout${home ? ' home-footer' : ''}`}>
         <div>
           <strong>TUX BURGER</strong>
-          {!home && <p>Pickup orders only</p>}
+          {!home && (
+            <p>
+              {checkoutPolicy?.available && checkoutPolicy.orderTypes.includes('Delivery')
+                ? 'Pickup & account delivery'
+                : 'Pickup orders only'}
+            </p>
+          )}
         </div>
         {!home && (
           <>

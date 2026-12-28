@@ -526,7 +526,7 @@ export function FinanceReconciliationPage() {
                   <li key={order.orderId}>
                     <Link href={'/orders/' + encodeURIComponent(order.orderId)}>
                       <span>
-                        <strong>Order #{order.orderNo}</strong>
+                        <strong>Order {order.displayOrderLabel ?? `#${order.orderNo}`}</strong>
                         <small>
                           {new Date(order.createdAt).toLocaleTimeString('en-EG', {
                             timeZone: 'Africa/Cairo',

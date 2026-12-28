@@ -52,6 +52,7 @@ export type CustomerDirectoryResult = {
 export type CustomerOrderEntry = {
   id: string;
   displayOrderNo: number;
+  displayOrderLabel?: string | null;
   status: AdminOrderStatus;
   totalMinor: number;
   createdAt: string;

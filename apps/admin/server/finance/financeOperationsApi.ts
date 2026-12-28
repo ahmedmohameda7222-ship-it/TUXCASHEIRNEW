@@ -19,6 +19,7 @@ import { executeFinanceSnapshotCommand } from './financeSnapshotRoute.js';
 import { executeOwnerWithdrawalCommand } from './financeOwnerWithdrawalRoute.js';
 import { executeCashierReconciliationCommand } from './financeCashierReconciliationRoute.js';
 import { readOperationsPhysicalReconciliation } from './operationsPhysicalReconciliation.js';
+import { attachOrderDisplayLabels } from '../orders/orderIdentityLabels.js';
 import { readDailyCloseWithLateAdjustments } from './lateOfflineAdjustments.js';
 
 const uuid = z.guid();
@@ -343,7 +344,7 @@ export async function handleAdvancedFinance(
             .max(100000)
             .parse(query.get('offset') ?? '0'),
         });
-        sendCommandResponse(response, result);
+        sendCommandResponse(response, await attachOrderDisplayLabels(client, shopId, result));
         return;
       }
       if (view === 'days') {

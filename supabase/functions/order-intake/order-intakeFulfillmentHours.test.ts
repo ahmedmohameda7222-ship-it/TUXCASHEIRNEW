@@ -76,6 +76,12 @@ function authority(
 }
 
 class MemoryStore implements OnlineOrderIntakeStore {
+  async authenticateCustomer() {
+    return { userId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' };
+  }
+  async loadOwnedDeliveryAddress() {
+    return { revision: 1, address: 'Saved', latitude: 30, longitude: 31 };
+  }
   readonly inserted: OnlineOrderPendingInsert[] = [];
   readonly rows = new Map<string, OnlineOrderStoredRequest>();
 
@@ -125,7 +131,10 @@ class MemoryStore implements OnlineOrderIntakeStore {
 function request(fulfillmentPreference: 'DELIVERY' | 'PICKUP', keySuffix: string): Request {
   return new Request('https://example.test/functions/v1/order-intake', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(fulfillmentPreference === 'DELIVERY' ? { authorization: 'Bearer test-token' } : {}),
+    },
     body: JSON.stringify({
       schemaVersion: 1,
       shopId: SHOP_ID,
@@ -133,7 +142,7 @@ function request(fulfillmentPreference: 'DELIVERY' | 'PICKUP', keySuffix: string
       customer: {
         name: 'Round 16 Customer',
         phone: fulfillmentPreference === 'DELIVERY' ? '01012345678' : null,
-        address: fulfillmentPreference === 'DELIVERY' ? 'Maadi, Cairo' : null,
+        address: null,
       },
       fulfillmentPreference,
       paymentPreference: 'CASH',
@@ -149,7 +158,13 @@ function request(fulfillmentPreference: 'DELIVERY' | 'PICKUP', keySuffix: string
       ],
       orderNote: null,
       ...(fulfillmentPreference === 'DELIVERY'
-        ? { deliveryLocation: { latitude: 30, longitude: 31 } }
+        ? {
+            deliveryAddressId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+            deliveryAddressRevision: 1,
+            deliveryQuote: { zoneId: '66666666-6666-4666-8666-666666666161', feeMinor: 1500 },
+            quotedTotalMinor: 20500,
+            paymentAllocations: [{ method: 'CASH', amountMinor: 20500 }],
+          }
         : {}),
     }),
   });

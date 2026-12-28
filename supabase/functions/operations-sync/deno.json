@@ -1,6 +1,6 @@
 {
   "imports": {
-    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2",
+    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2.121.0",
     "@tux/domain": "../../../packages/domain/src/index.ts",
     "@tux/remote-materializer": "../../../packages/sync/src/remoteMaterializer.ts",
     "../../../packages/domain/src/brand": "../../../packages/domain/src/brand.ts",
@@ -37,6 +37,10 @@
     "../../../packages/domain/src/models.js": "../../../packages/domain/src/models.ts",
     "../../../packages/domain/src/money": "../../../packages/domain/src/money.ts",
     "../../../packages/domain/src/money.js": "../../../packages/domain/src/money.ts",
+    "../../../packages/domain/src/onlinePaymentIntent": "../../../packages/domain/src/onlinePaymentIntent.ts",
+    "../../../packages/domain/src/onlinePaymentIntent.js": "../../../packages/domain/src/onlinePaymentIntent.ts",
+    "../../../packages/domain/src/onlinePaymentPlan": "../../../packages/domain/src/onlinePaymentPlan.ts",
+    "../../../packages/domain/src/onlinePaymentPlan.js": "../../../packages/domain/src/onlinePaymentPlan.ts",
     "../../../packages/domain/src/order": "../../../packages/domain/src/order.ts",
     "../../../packages/domain/src/order.js": "../../../packages/domain/src/order.ts",
     "../../../packages/domain/src/orderDraft": "../../../packages/domain/src/orderDraft.ts",

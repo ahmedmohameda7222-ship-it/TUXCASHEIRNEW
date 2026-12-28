@@ -97,7 +97,11 @@ async function exchangeMessage(authClient, email, callbackPath) {
   assert.equal(callback.pathname, callbackPath, 'Auth redirect route mismatch');
   const code = callback.searchParams.get('code');
   assert.ok(code, 'PKCE authorization code missing');
-  const exchange = await authClient.auth.exchangeCodeForSession(code);
+  const flowId = callback.searchParams.get('sb_flow_id');
+  const exchange = await authClient.auth.exchangeCodeForSession(
+    code,
+    flowId ? { flowId } : undefined,
+  );
   assert.ok(!exchange.error && exchange.data.session, 'PKCE code exchange failed');
   const user = await authClient.auth.getUser();
   assert.ok(
@@ -161,14 +165,57 @@ const probe = await b.rpc('read_tux_operations_revision_probe_v1', {
 });
 assert.ok(probe.error, 'Customer can execute privileged Operations RPC');
 
+// Verify GoTrue itself enforces current-password proof, not only the Menu UI.
+// Direct PUT mirrors the application's pinned bearer rather than relying on SDK target selection.
+async function pinnedPasswordUpdate(authClient, expectedUser, values) {
+  const { data, error } = await authClient.auth.getSession();
+  assert.ok(!error && data.session?.user.id === expectedUser.id, 'Local password session changed');
+  return fetch(api + '/auth/v1/user', {
+    method: 'PUT',
+    headers: {
+      apikey: key,
+      Authorization: 'Bearer ' + data.session.access_token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(values),
+    cache: 'no-store',
+    redirect: 'error',
+  });
+}
+const bPassword = 'Local-Change-' + randomUUID();
+const bNoProof = await pinnedPasswordUpdate(b, bUser, { password: bPassword });
+assert.ok(
+  !bNoProof.ok,
+  'Server accepted password change without current password; configure auth.email.require_current_password',
+);
+const bWrong = await pinnedPasswordUpdate(b, bUser, {
+  password: bPassword,
+  current_password: 'incorrect-' + randomUUID(),
+});
+assert.ok(!bWrong.ok, 'Server accepted wrong current password');
+const bChanged = await pinnedPasswordUpdate(b, bUser, {
+  password: bPassword,
+  current_password: password,
+});
+assert.ok(bChanged.ok, 'Server rejected correct current password');
+assert.ok(!(await b.auth.signOut({ scope: 'local' })).error);
+assert.ok(
+  (await b.auth.signInWithPassword({ email: emailB, password })).error,
+  'Old password still works for normal change',
+);
+assert.ok(
+  !(await b.auth.signInWithPassword({ email: emailB, password: bPassword })).error,
+  'New normal password failed',
+);
+
 const logout = await a.auth.signOut({ scope: 'local' });
 assert.ok(!logout.error, 'Local sign-out failed');
 const reset = await a.auth.resetPasswordForEmail(emailA, { redirectTo: menu + '/account/reset' });
 assert.ok(!reset.error, 'Local password reset request failed');
 await exchangeMessage(a, emailA, '/account/reset');
 const newPassword = 'Local-Reset-' + randomUUID();
-const changed = await a.auth.updateUser({ password: newPassword });
-assert.ok(!changed.error, 'Password update failed');
+const changed = await pinnedPasswordUpdate(a, aUser, { password: newPassword });
+assert.ok(changed.ok, 'Recovery password update failed without current password');
 assert.ok(!(await a.auth.signOut({ scope: 'local' })).error);
 const oldLogin = await a.auth.signInWithPassword({ email: emailA, password });
 assert.ok(oldLogin.error && !oldLogin.data.session, 'Old password still works');
@@ -177,5 +224,5 @@ assert.ok(!newLogin.error && newLogin.data.user?.id === aUser.id, 'New password 
 assert.ok(!(await a.auth.signOut({ scope: 'local' })).error);
 assert.ok(!(await b.auth.signOut({ scope: 'local' })).error);
 console.log(
-  'PASS: real local email confirmation, PKCE sign-in, same-number profile isolation, anonymous history denial, outsider RPC denial, password recovery and sign-out. No order created.',
+  'PASS: real local email confirmation, PKCE sign-in, same-number profile isolation, anonymous history denial, outsider RPC denial, server-enforced current-password changes, password recovery and sign-out. No order created.',
 );

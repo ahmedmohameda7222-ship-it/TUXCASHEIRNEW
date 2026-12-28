@@ -303,3 +303,142 @@ test('global top spender stays actionable during search and lifetime sort goes t
   await page.getByRole('button', { name: 'Top spender' }).click();
   await expect(page).toHaveURL(new RegExp(`/customers/${otherId}$`));
 });
+
+test('modern ON receipt is named ON across Customer history, not internal #83', async ({
+  page,
+}, info) => {
+  await mock(page);
+  await page.route('**/api/admin/customers**', (route) => {
+    const p = new URL(route.request().url()).searchParams;
+    if (p.get('view') !== 'profile') return route.fallback();
+    return route.fulfill({
+      json: {
+        customer: {
+          ...detail,
+          orders: [{ ...detail.orders[0], displayOrderNo: 83, displayOrderLabel: 'ON-7' }],
+        },
+      },
+    });
+  });
+  await page.goto('/customers');
+  await page.getByRole('button', { name: /Mona Saleh/ }).click();
+  await expect(page.getByRole('link', { name: /ON-7/ })).toHaveAttribute(
+    'href',
+    '/orders/' + orderId,
+    { timeout: 3000 },
+  );
+  await expect(page.getByRole('link', { name: /#83/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('customer-identity.png') });
+});
+
+for (const width of [390, 768, 1440])
+  test(`Owner online accounts are independent and usable at ${width}px`, async ({ page }) => {
+    await mock(page);
+    await page.route('**/api/admin/customers**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.get('view') === 'online-accounts')
+        return route.fulfill({
+          json: {
+            total: 10,
+            matching: 10,
+            accounts: [
+              { id: otherId, name: 'Online Nour', contactNumber: '01012345678' },
+              ...Array.from({ length: 8 }, (_, index) => ({
+                id: `00000000-0000-4000-8000-00000000000${index}`,
+                name: `Online customer ${index + 1}`,
+                contactNumber: '01012345678',
+              })),
+              { id: customerId, name: 'Online Mona', contactNumber: '01012345678' },
+            ],
+          },
+        });
+      if (query.get('view') === 'online-account')
+        return route.fulfill({
+          json: {
+            id: customerId,
+            name: 'Online Mona',
+            contactNumber: '01012345678',
+            addresses: [
+              {
+                id: 'one',
+                address: 'First street',
+                buildingNumber: '12',
+                apartmentNumber: '5',
+                landmark: null,
+              },
+              {
+                id: 'two',
+                address: 'Second street',
+                buildingNumber: '14',
+                apartmentNumber: null,
+                landmark: 'Near hospital',
+              },
+            ],
+            orderCount: 1,
+            orders: [
+              {
+                id: 'request',
+                orderId,
+                createdAt: '2026-12-26T12:00:00Z',
+                orderNumber: 'ON-12',
+                status: 'COLLECTED',
+                totalMinor: 42500,
+              },
+            ],
+          },
+        });
+      return route.fallback();
+    });
+    await page.setViewportSize({ width, height: width < 1101 ? 720 : 900 });
+    await page.goto('/customers');
+    await page.getByRole('button', { name: 'Online Accounts', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Online accounts' });
+    await expect(panel.getByRole('button', { name: /Online Mona/ })).toBeVisible();
+    await expect(panel.getByRole('button', { name: /Online Nour/ })).toBeVisible();
+    const search = panel.getByRole('searchbox', { name: 'Search online accounts' });
+    await search.fill('Online');
+    await page.waitForResponse((r) => r.url().includes('q=Online'));
+    const target = panel.getByRole('button', { name: /Online Mona/ });
+    await target.scrollIntoViewIfNeeded();
+    const scrollBefore = await page.evaluate(() => scrollY);
+    await target.click();
+    const detail = page.getByRole('complementary', { name: 'Online account details' });
+    await expect(detail.getByText('First street')).toBeVisible();
+    await expect(detail.getByText('Second street')).toBeVisible();
+    await expect(detail.getByRole('heading', { name: 'Online Mona' })).toBeInViewport();
+    await expect(detail.getByRole('link', { name: 'ON-12' })).toHaveAttribute(
+      'href',
+      `/orders/${orderId}`,
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: test.info().outputPath(`online-accounts-${width}.png`),
+      fullPage: true,
+    });
+    if (width < 1101) {
+      await expect(panel).toBeHidden();
+      const backToMore = page.getByRole('link', { name: 'Back to More', exact: true });
+      // Compact details use the same dedicated mobile header as ordinary customers.
+      if (width < 768) await expect(backToMore).toBeHidden();
+      await detail.getByRole('link', { name: /Back to online accounts/ }).click();
+      await expect(panel).toBeVisible();
+      if (width < 768) await expect(backToMore).toBeVisible();
+      await expect(search).toHaveValue('Online');
+      await expect
+        .poll(async () => Math.abs((await page.evaluate(() => scrollY)) - scrollBefore))
+        .toBeLessThanOrEqual(5);
+      await expect(target).toBeInViewport();
+      await expect(target).toBeFocused();
+    } else {
+      await expect(panel).toBeVisible();
+      await expect(
+        page.locator('.admin-record-panel[data-panel-owner="admin-online-accounts"]'),
+      ).toHaveAttribute('data-panel-mode', 'split');
+      await detail.getByRole('button', { name: 'Close online account details' }).click();
+      await expect(detail).toBeHidden();
+      await expect(search).toHaveValue('Online');
+      await expect(target).toBeFocused();
+    }
+  });

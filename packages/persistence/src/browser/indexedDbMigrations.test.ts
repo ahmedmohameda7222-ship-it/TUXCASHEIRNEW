@@ -4,6 +4,7 @@ import {
   parseEntityId,
   parseSystemAccentColor,
   type MenuCategoryId,
+  type OrderSnapshot,
   type ProductId,
   type ShopId,
   type WorkerId,
@@ -125,9 +126,9 @@ afterEach(async () => {
 describe('IndexedDB migration registry', () => {
   it('declares a contiguous production migration chain', () => {
     expect(indexedDbMigrationVersions()).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
     ]);
-    expect(INDEXED_DB_VERSION).toBe(17);
+    expect(INDEXED_DB_VERSION).toBe(18);
   });
 
   it('retries legacy quarantined order lifecycle events once on v10 while preserving evidence', async () => {
@@ -488,6 +489,47 @@ describe('IndexedDB migration registry', () => {
     }
   });
 
+  it('reserves legacy POS numbers without mutating receipts and atomically rejects duplicate visible identities', async () => {
+    const name = `tux-pos-identities-${crypto.randomUUID()}`;
+    const legacy = {
+      id: crypto.randomUUID(),
+      shopId: preferenceShopId,
+      businessDayId: crypto.randomUUID(),
+      source: 'POS',
+      displayOrderNo: 5,
+      displayOrderLabel: 'OLD-5',
+    } as unknown as OrderSnapshot;
+    const old = await openAtVersion(name, 17);
+    const write = old.transaction('orders', 'readwrite');
+    write.objectStore('orders').add(legacy);
+    await new Promise<void>((resolve, reject) => {
+      write.oncomplete = () => resolve();
+      write.onabort = () => reject(write.error);
+    });
+    old.close();
+    const db = new IndexedDbOperationsDatabase(name);
+    await db.initialize();
+    try {
+      expect(await db.transaction((tx) => tx.orders.getById(legacy.id))).toEqual(legacy);
+      const modern = {
+        ...legacy,
+        id: parseEntityId<OrderSnapshot['id']>(crypto.randomUUID()),
+        displayOrderNo: 6,
+        posOrderNumber: 5,
+        displayOrderLabel: 'POS-5',
+      };
+      await expect(db.transaction((tx) => tx.orders.insert(modern))).rejects.toThrow();
+      expect(await db.transaction((tx) => tx.orders.getById(modern.id))).toBeNull();
+      await db.transaction((tx) =>
+        tx.orders.insert({ ...modern, posOrderNumber: 6, displayOrderLabel: 'POS-6' }),
+      );
+      expect(await db.transaction((tx) => tx.orders.getById(modern.id))).toMatchObject({
+        posOrderNumber: 6,
+      });
+    } finally {
+      await db.close();
+    }
+  });
   it('creates every production store and operational index on a fresh install', async () => {
     const name = `tux-indexeddb-fresh-${crypto.randomUUID()}`;
     const database = await openAtVersion(name, INDEXED_DB_VERSION);

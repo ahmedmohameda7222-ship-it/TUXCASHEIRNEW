@@ -89,6 +89,24 @@ describe('owner-only Admin session authority', () => {
       });
     });
   }
+  it('denies before owner PIN lookup when the shared budget is exhausted', async () => {
+    const fixture = db('OWNER');
+    fixture.rpc.mockResolvedValueOnce([{ allowed: false, retry_after_seconds: 321 }]);
+    await expect(
+      loginAdmin(pin, { ip: '192.0.2.1', userAgent: 'test' }, fixture.client, env, now),
+    ).rejects.toMatchObject({ code: 'too_many_pin_attempts', retryAfterSeconds: 321 });
+    expect(fixture.select).not.toHaveBeenCalled();
+    expect(fixture.insert).not.toHaveBeenCalled();
+  });
+  it('fails closed before owner lookup if the rate-limit RPC is unavailable', async () => {
+    const fixture = db('OWNER');
+    fixture.rpc.mockRejectedValueOnce(new Error('synthetic limiter unavailable'));
+    await expect(
+      loginAdmin(pin, { ip: '192.0.2.1', userAgent: 'test' }, fixture.client, env, now),
+    ).rejects.toThrow('synthetic limiter unavailable');
+    expect(fixture.select).not.toHaveBeenCalled();
+    expect(fixture.insert).not.toHaveBeenCalled();
+  });
   it('creates an owner session with the exact verified credential generation', async () => {
     const fixture = db('OWNER');
     await expect(

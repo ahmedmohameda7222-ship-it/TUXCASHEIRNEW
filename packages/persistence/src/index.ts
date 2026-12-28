@@ -1,5 +1,6 @@
 export type { BulkStockMovementCommit, BulkStockStore } from './bulkStockStore';
 export type * from './contracts';
+export { OUTBOX_MAX_RETRY_DELAY_MS } from './contracts';
 export type { ExpenseLedgerMutation, ExpenseLedgerStore } from './expenseLedgerStore';
 export { parseCachedOnlineOrderRequest } from './onlineOrderInboxStore';
 export type {

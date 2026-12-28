@@ -122,3 +122,29 @@ describe('Operations foreground scoped revisions', () => {
     }
   });
 });
+
+it('a burst of socket hints dirties the in-flight authoritative read without full refresh or retry hammer', async () => {
+  let resolve!: (r: ReturnType<typeof map>) => void;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(map())
+    .mockImplementationOnce(() => new Promise((r) => (resolve = r)))
+    .mockResolvedValue(map('2'));
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const probe = createOperationsRevisionProbe({ read, refresh, isVisible: () => true });
+  await probe.tick();
+  const active = probe.tick();
+  await probe.wake();
+  await probe.wake();
+  expect(read).toHaveBeenCalledTimes(2);
+  resolve(map());
+  await active;
+  await vi.waitFor(() => expect(refresh).toHaveBeenLastCalledWith(['orders']));
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(refresh).toHaveBeenCalledTimes(2);
+  read.mockRejectedValue(Error('offline'));
+  await probe.wake();
+  await probe.wake();
+  await probe.wake();
+  expect(read).toHaveBeenCalledTimes(4);
+});

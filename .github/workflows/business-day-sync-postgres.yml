@@ -7,6 +7,10 @@ on:
       - 'scripts/operations-sync-conflicts-postgres.sql'
       - 'scripts/offline-conflict-owner-review-postgres.sql'
       - 'scripts/test-operations-business-day-sync-postgres.mjs'
+      - 'scripts/test-admin-pin-audience-postgres.mjs'
+      - 'scripts/test-worker-pin-public-audience-postgres.mjs'
+      - 'scripts/test-menu-public-work-budget-postgres.mjs'
+      - 'scripts/catalog-admin-receipt-role-hardening-postgres.sql'
       - '.github/workflows/business-day-sync-postgres.yml'
   workflow_dispatch:
 permissions:
@@ -33,11 +37,18 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
       - name: Real RPC regression
         run: node scripts/test-operations-business-day-sync-postgres.mjs
+      - name: Independent security RPC regression (disposable databases)
+        run: |
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE tux_admin_pin_rate_qa TEMPLATE postgres;'
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE tux_menu_work_budget_qa TEMPLATE postgres;'
+          TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/tux_admin_pin_rate_qa node scripts/test-admin-pin-audience-postgres.mjs
+          TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/tux_admin_pin_rate_qa node scripts/test-worker-pin-public-audience-postgres.mjs
+          TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/tux_menu_work_budget_qa node scripts/test-menu-public-work-budget-postgres.mjs
       - name: Inventory independent PostgreSQL acceptance (PR 159 only)
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 159 }}
         run: |
@@ -67,7 +78,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Build local-only serial three-stream integration preview
@@ -87,7 +98,7 @@ jobs:
           git merge --no-ff --no-edit refs/remotes/origin/preview-orders-158
           echo "Three-stream preview HEAD: $(git rev-parse HEAD)"
           git status --short
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -129,7 +140,7 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Build local-only serial integration preview
@@ -145,7 +156,7 @@ jobs:
           git merge --no-ff --no-edit refs/remotes/origin/preview-catalog-157
           git merge --no-ff --no-edit refs/remotes/origin/preview-orders-158
           echo "Throwaway local preview SHA: $(git rev-parse HEAD)"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -161,7 +172,7 @@ jobs:
         run: npx playwright test e2e/admin-inventory.spec.ts --config playwright.admin.config.ts
       - name: Upload reproducible browser failure artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: inventory-three-stream-rendered-preview
           path: |

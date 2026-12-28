@@ -21,6 +21,9 @@ const ADDON_MODIFIER_ID = '66666666-6666-4666-8666-666666666666';
 const COMBO_ID = '77777777-7777-4777-8777-777777777777';
 const BEVERAGE_ID = '88888888-8888-4888-8888-888888888888';
 const CATEGORY_ID = '99999999-9999-4999-8999-999999999999';
+const CUSTOMER_ID = 'abababab-abab-4bab-8bab-abababababab';
+const ADDRESS_ID = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+const ZONE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -155,11 +158,25 @@ class MemoryStore implements OnlineOrderIntakeStore {
     return shopId === SHOP_ID ? publishedCheckoutAuthority() : null;
   }
 
+  async authenticateCustomer(token: string) {
+    return token === 'fixture-customer-token' ? { userId: CUSTOMER_ID } : { status: 401 as const };
+  }
+  async loadOwnedDeliveryAddress(userId: string, addressId: string) {
+    return userId === CUSTOMER_ID && addressId === ADDRESS_ID
+      ? {
+          revision: 1,
+          address: 'Nasr City, Cairo, Building 1',
+          latitude: 30.0444,
+          longitude: 31.2357,
+        }
+      : null;
+  }
   async resolveDeliveryRoute(input: { requestedShopId: string; subtotalMinor: number }) {
     return {
       ok: true as const,
       shopId: input.requestedShopId,
-      zoneId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+      zoneId: ZONE_ID,
+      zoneVersion: 1,
       zoneName: 'Canonical Test Zone',
       feeMinor: 2_500,
       minimumOrderMinor: 0,
@@ -181,6 +198,7 @@ class MemoryStore implements OnlineOrderIntakeStore {
       shopId: record.shopId,
       idempotencyKey: record.idempotencyKey,
       requestSha256: record.requestSha256,
+      customerAuthUserId: record.customerAuthUserId,
       status: 'PENDING',
     };
     this.rows.set(`${record.shopId}:${record.idempotencyKey}`, stored);
@@ -195,10 +213,17 @@ function payload(overrides: Record<string, unknown> = {}): Record<string, unknow
     customer: {
       name: 'Ahmed Mohamed',
       phone: '+20 100 123 4567',
-      address: 'Nasr City, Cairo',
+      address: null,
     },
     fulfillmentPreference: 'DELIVERY',
-    deliveryLocation: { latitude: 30.0444, longitude: 31.2357 },
+    deliveryAddressId: ADDRESS_ID,
+    deliveryAddressRevision: 1,
+    deliveryQuote: { zoneId: ZONE_ID, feeMinor: 2500 },
+    quotedTotalMinor: 45500,
+    paymentAllocations: [
+      { method: 'CASH', amountMinor: 20000 },
+      { method: 'INSTAPAY', amountMinor: 25500 },
+    ],
     paymentPreference: 'MIXED',
     items: [
       {
@@ -218,7 +243,11 @@ function payload(overrides: Record<string, unknown> = {}): Record<string, unknow
 function request(body: unknown = payload(), method = 'POST', headers: HeadersInit = {}): Request {
   return new Request('https://example.test/order-intake', {
     method,
-    headers: { 'content-type': 'application/json', ...headers },
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer fixture-customer-token',
+      ...headers,
+    },
     body: method === 'POST' ? JSON.stringify(body) : undefined,
   });
 }
@@ -270,6 +299,15 @@ Deno.test(
     assert(inserted.normalizedPhone === '01001234567', 'Egyptian phone was not canonicalized');
     assert(inserted.itemsSubtotalMinor === 43000, 'trusted subtotal was not recomputed');
     assert(inserted.paymentPreference === 'MIXED', 'payment preference intent was lost');
+    assert(
+      inserted.requestedTotalMinor === 45500 && inserted.deliveryFeeMinor === 2500,
+      'trusted delivery total/fee was not snapshotted',
+    );
+    assert(
+      inserted.customerAuthUserId === CUSTOMER_ID &&
+        inserted.deliveryAddress === 'Nasr City, Cairo, Building 1',
+      'owned immutable address was not used',
+    );
     assert(inserted.status === 'PENDING', 'browser intake created a final order');
     assert(inserted.acceptedOrderId === null, 'browser intake invented a final order id');
 
@@ -370,6 +408,11 @@ Deno.test(
   'order-intake validates combo beverage relationships without charging beverage retail price',
   async () => {
     const comboPayload = payload({
+      quotedTotalMinor: 32500,
+      paymentAllocations: [
+        { method: 'CASH', amountMinor: 20000 },
+        { method: 'INSTAPAY', amountMinor: 12500 },
+      ],
       items: [
         {
           productId: COMBO_ID,
@@ -408,7 +451,7 @@ Deno.test(
     equivalent.customer = {
       name: 'Ahmed Mohamed',
       phone: '01001234567',
-      address: 'Nasr City, Cairo',
+      address: null,
     };
     const replay = await handleOrderIntakeRequest(request(equivalent), store);
     const replayBody = await json(replay);
@@ -429,7 +472,7 @@ Deno.test(
   'order-intake rejects invalid delivery phone and fails closed on cross-shop authority',
   async () => {
     const badPhone = payload();
-    badPhone.customer = { name: 'Ahmed', phone: '+4912345', address: 'Cairo' };
+    badPhone.customer = { name: 'Ahmed', phone: '+4912345', address: null };
     const badPhoneResponse = await handleOrderIntakeRequest(request(badPhone), new MemoryStore());
     assert(badPhoneResponse.status === 400, 'invalid Egyptian delivery phone must be rejected');
     assert(errorCode(await json(badPhoneResponse)) === 'invalid_phone', 'wrong phone code');
@@ -442,5 +485,47 @@ Deno.test(
     const crossShopResponse = await handleOrderIntakeRequest(request(), new MemoryStore(crossShop));
     assert(crossShopResponse.status === 500, 'cross-shop authority must fail closed');
     assert(errorCode(await json(crossShopResponse)) === 'intake_failed', 'wrong cross-shop code');
+  },
+);
+
+Deno.test(
+  'order-intake does not accept a guest, unknown address, stale revision or forged delivery fee',
+  async () => {
+    const store = new MemoryStore();
+    const guest = new Request('https://example.test/order-intake', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload()),
+    });
+    const denied = await handleOrderIntakeRequest(guest, store);
+    assert(
+      denied.status === 401 && errorCode(await json(denied)) === 'customer_auth_required',
+      'guest delivery accepted',
+    );
+    const unknown = await handleOrderIntakeRequest(
+      request(payload({ deliveryAddressId: 'abababab-abab-4bab-8bab-abababababab' })),
+      store,
+    );
+    assert(
+      unknown.status === 404 && errorCode(await json(unknown)) === 'delivery_address_unavailable',
+      'unowned address accepted',
+    );
+    const stale = await handleOrderIntakeRequest(
+      request(payload({ deliveryAddressRevision: 2 })),
+      store,
+    );
+    assert(
+      stale.status === 409 && errorCode(await json(stale)) === 'delivery_address_changed',
+      'stale address accepted',
+    );
+    const forged = await handleOrderIntakeRequest(
+      request(payload({ deliveryQuote: { zoneId: ZONE_ID, feeMinor: 1 } })),
+      store,
+    );
+    assert(
+      forged.status === 409 && errorCode(await json(forged)) === 'delivery_quote_changed',
+      'forged fee accepted',
+    );
+    assert(store.inserted.length === 0, 'rejected delivery persisted');
   },
 );

@@ -12,6 +12,11 @@ import type {
 import { z } from 'zod';
 import { AdminAuthorizationError } from '../authorization.js';
 import type { AdminSupabaseClient } from '../supabaseAdmin.js';
+import {
+  identitySelect,
+  labelsForAuthorizedRows,
+  type OrderIdentityRow,
+} from '../orders/orderIdentityLabels.js';
 import type { CrmCustomerFacts, CrmStore } from './crmService.js';
 
 type CustomerRow = {
@@ -363,7 +368,7 @@ async function loadCustomerSearchMatches(
     .slice(0, CUSTOMER_SEARCH_RESULT_LIMIT);
 }
 
-type DirectoryOrderRow = {
+type DirectoryOrderRow = OrderIdentityRow & {
   id: string;
   customer_contact_id: string;
   display_order_no: number | string;
@@ -394,8 +399,7 @@ async function directoryOrders(
       const rows = await client.select<DirectoryOrderRow[]>(
         'orders',
         new URLSearchParams({
-          select:
-            'id,customer_contact_id,display_order_no,status,total_minor,created_at,order_type_label_snapshot',
+          select: `${identitySelect},customer_contact_id,status,total_minor,created_at,order_type_label_snapshot`,
           shop_id: `eq.${shopId}`,
           customer_contact_id: inFilter(batch),
           order: 'created_at.desc,id.desc',
@@ -403,6 +407,7 @@ async function directoryOrders(
           offset: String(offset),
         }),
       );
+      const labels = await labelsForAuthorizedRows(client, shopId, rows);
       for (const row of rows) {
         const customer = contacts.get(row.customer_contact_id);
         if (!customer) continue;
@@ -410,6 +415,7 @@ async function directoryOrders(
         group.push({
           id: row.id,
           displayOrderNo: safeInteger(row.display_order_no),
+          displayOrderLabel: labels.get(row.id) ?? null,
           status: row.status,
           totalMinor: safeInteger(row.total_minor),
           createdAt: row.created_at,

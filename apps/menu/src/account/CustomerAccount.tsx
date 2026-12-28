@@ -5,11 +5,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import {
   accountConfiguration,
+  googleRedirect,
   parseHistory,
   parseProfile,
   validatedProfile,
@@ -18,9 +20,31 @@ import {
   type HistoryPage,
 } from './accountContract';
 
+import {
+  parseSavedAddress,
+  validateSavedAddress,
+  type SavedAddress,
+  type SavedAddressDraft,
+} from './savedAddressContract';
+
 type Identity = { token: string; user: User; verified: boolean; profile: AccountProfile | null };
+// Recovery authority is ephemeral and scoped to the precise authenticated session.
+// A different login for the same subject is not a continuation of recovery.
+type RecoveryAuthority = { userId: string; accessToken: string; refreshToken: string };
+function matchesRecovery(authority: RecoveryAuthority, session: Session | null | undefined) {
+  return Boolean(
+    session &&
+    session.user.id === authority.userId &&
+    session.access_token === authority.accessToken &&
+    session.refresh_token === authority.refreshToken,
+  );
+}
 type AccountState = {
   configured: boolean;
+  googleEnabled: boolean;
+  googleError: string | null;
+  googleOnly: boolean;
+  signInWithGoogle(): Promise<void>;
   loading: boolean;
   verified: boolean;
   userId: string | null;
@@ -30,7 +54,16 @@ type AccountState = {
   recovery: boolean;
   emailConfirmationPending: boolean;
   signIn(email: string, password: string): Promise<void>;
-  signUp(email: string, password: string): Promise<void>;
+  signUp(email: string, password: string, name: string, contactNumber: string): Promise<void>;
+  changePassword(currentPassword: string, password: string): Promise<void>;
+  getSavedAddresses(expectedUserId: string): Promise<SavedAddress[]>;
+  saveAddress(
+    expectedUserId: string,
+    id: string,
+    expectedRevision: number,
+    draft: SavedAddressDraft,
+  ): Promise<SavedAddress>;
+  removeAddress(expectedUserId: string, id: string, revision: number): Promise<void>;
   signOut(): Promise<void>;
   saveProfile(name: string, contactNumber: string): Promise<void>;
   requestPasswordReset(email: string): Promise<void>;
@@ -45,6 +78,10 @@ const notAvailable = async (): Promise<never> => {
 };
 const disabled: AccountState = {
   configured: false,
+  googleEnabled: false,
+  googleError: null,
+  googleOnly: false,
+  signInWithGoogle: notAvailable,
   loading: false,
   verified: false,
   userId: null,
@@ -55,6 +92,10 @@ const disabled: AccountState = {
   emailConfirmationPending: false,
   signIn: notAvailable,
   signUp: notAvailable,
+  changePassword: notAvailable,
+  getSavedAddresses: notAvailable,
+  saveAddress: notAvailable,
+  removeAddress: notAvailable,
   signOut: notAvailable,
   saveProfile: notAvailable,
   requestPasswordReset: notAvailable,
@@ -71,6 +112,44 @@ const trustedConfig = accountConfiguration({
   VITE_SUPABASE_PUBLISHABLE_KEY: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
 });
 
+const googleCallbackPath = '/account/google';
+const googleIntentKey = 'tux-menu-google-intent-v1';
+const googleErrorMessage = 'Could not sign in with Google. Try again or use your email.';
+const googleCallback =
+  typeof window !== 'undefined' && window.location.pathname === googleCallbackPath;
+const googleReturnTo =
+  typeof window !== 'undefined' && trustedConfig
+    ? googleRedirect(
+        {
+          enabled: import.meta.env.VITE_MENU_GOOGLE_AUTH_ENABLED,
+          origin: import.meta.env.VITE_MENU_GOOGLE_AUTH_ORIGIN,
+        },
+        window.location.origin,
+      )
+    : null;
+// Distinguish this tab's explicit Google attempt from an unrelated email/recovery PKCE verifier.
+// This marker is not an identity credential; the SDK and Auth server still validate PKCE/state.
+function hasGoogleIntent() {
+  try {
+    const value = Number(window.sessionStorage.getItem(googleIntentKey));
+    const age = Date.now() - value;
+    return value > 0 && age >= 0 && age <= 15 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
+const googleCallbackAllowed = Boolean(googleReturnTo && googleCallback && hasGoogleIntent());
+function scrubGoogleCallback() {
+  if (window.location.pathname === googleCallbackPath) {
+    window.history.replaceState(window.history.state, '', googleCallbackPath);
+    try {
+      window.sessionStorage.removeItem(googleIntentKey);
+    } catch {
+      /* blocked storage */
+    }
+  }
+}
+
 let singletonPromise: Promise<SupabaseClient> | null = null;
 async function getClient(): Promise<SupabaseClient | null> {
   const config = trustedConfig;
@@ -81,7 +160,9 @@ async function getClient(): Promise<SupabaseClient | null> {
       createClient(config.url, config.key, {
         auth: {
           flowType: 'pkce',
-          detectSessionInUrl: true,
+          detectSessionInUrl:
+            window.location.pathname !== '/account/email-action' &&
+            (!googleCallback || googleCallbackAllowed),
           persistSession: true,
           autoRefreshToken: true,
           storageKey: 'tux-menu-customer-auth-v1',
@@ -93,6 +174,15 @@ async function getClient(): Promise<SupabaseClient | null> {
       throw error;
     });
   return singletonPromise;
+}
+
+/** Email-link actions deliberately use an isolated session. Inspect the main
+ * browser session immediately before verification/reset, never mutate it. */
+export async function assertCustomerSessionAbsent(): Promise<void> {
+  const localClient = await getClient();
+  if (!localClient) throw new Error('customer_auth_unavailable');
+  const result = await localClient.auth.getSession();
+  if (result.error || result.data.session) throw new Error('customer_session_present');
 }
 
 async function verifiedUser(client: SupabaseClient, expected: Session): Promise<User> {
@@ -124,21 +214,43 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null | undefined>(
     trustedConfig ? undefined : null,
   );
+  const [googleError, setGoogleError] = useState<string | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [checking, setChecking] = useState(Boolean(trustedConfig));
   const [error, setError] = useState<string | null>(null);
-  const [recovery, setRecovery] = useState(false);
+  const [recoveryAuthority, setRecoveryAuthority] = useState<RecoveryAuthority | null>(null);
+  const recoveryRef = useRef<RecoveryAuthority | null>(null);
+  const clearRecovery = useCallback(() => {
+    recoveryRef.current = null;
+    setRecoveryAuthority(null);
+  }, []);
+  const recovery = Boolean(recoveryAuthority && matchesRecovery(recoveryAuthority, session));
   const [emailConfirmationPending, setEmailConfirmationPending] = useState(false);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    if (!trustedConfig) return;
+    if (!trustedConfig) {
+      if (googleCallback) scrubGoogleCallback();
+      return;
+    }
     let active = true;
     void getClient()
-      .then((value) => {
+      .then(async (value) => {
+        if (googleCallback && value) {
+          const initial = new URL(window.location.href);
+          const hadPayload = Boolean(initial.search || initial.hash);
+          const result = await value.auth.initialize();
+          // Successful PKCE exchange removes the code. A missing verifier, an
+          // OAuth error, an implicit token or an unrelated payload cannot be considered success.
+          const leftover = Boolean(window.location.search || window.location.hash);
+          if (hadPayload && (!googleCallbackAllowed || result.error || leftover) && active)
+            setGoogleError(googleErrorMessage);
+          scrubGoogleCallback();
+        }
         if (active) setClient(value);
       })
       .catch(() => {
+        if (googleCallback) scrubGoogleCallback();
         if (active) {
           setSession(null);
           setChecking(false);
@@ -157,12 +269,24 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     const { data } = client.auth.onAuthStateChange((event, next) => {
       if (!active) return;
       observed = true;
-      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+      if (event === 'PASSWORD_RECOVERY' && next) {
+        if (!recoveryRef.current || !matchesRecovery(recoveryRef.current, next)) {
+          const authority = {
+            userId: next.user.id,
+            accessToken: next.access_token,
+            refreshToken: next.refresh_token,
+          };
+          recoveryRef.current = authority;
+          setRecoveryAuthority(authority);
+        }
+      } else if (recoveryRef.current && !matchesRecovery(recoveryRef.current, next)) {
+        clearRecovery();
+      }
       if (!next) {
         setIdentity(null);
         setError(null);
         setChecking(false);
-        setRecovery(false);
+        clearRecovery();
       }
       setSession(next);
     });
@@ -184,7 +308,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       active = false;
       data.subscription.unsubscribe();
     };
-  }, [client]);
+  }, [client, clearRecovery]);
 
   useEffect(() => {
     if (!client || !session) return;
@@ -196,7 +320,50 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       try {
         const user = await verifiedUser(client, expected);
         const verified = isVerified(user);
-        const profile = verified ? await readProfile(client, user.id) : null;
+        let profile = verified ? await readProfile(client, user.id) : null;
+        if (
+          verified &&
+          !profile &&
+          user.app_metadata?.provider === 'email' &&
+          !googleCallback &&
+          trustedConfig &&
+          typeof user.user_metadata?.tux_name === 'string' &&
+          typeof user.user_metadata?.tux_contact_number === 'string'
+        ) {
+          // Editable signup metadata is only an optional prefill, never identity or authorization.
+          // Invalid metadata from a legacy or malicious account must not block profile completion.
+          let initial: AccountProfile | null = null;
+          try {
+            initial = validatedProfile(
+              user.user_metadata.tux_name,
+              user.user_metadata.tux_contact_number,
+            );
+          } catch {
+            /* fall back to manual profile */
+          }
+          if (initial) {
+            const response = await fetch(
+              trustedConfig.url + '/rest/v1/menu_customer_profiles?select=' + profileColumns,
+              {
+                method: 'POST',
+                headers: {
+                  apikey: trustedConfig.key,
+                  Authorization: 'Bearer ' + expected.access_token,
+                  'Content-Type': 'application/json',
+                  Prefer: 'return=representation',
+                },
+                cache: 'no-store',
+                body: JSON.stringify({ name: initial.name, contact_number: initial.contactNumber }),
+              },
+            );
+            if (response.status === 409) profile = await readProfile(client, user.id);
+            else if (response.ok) {
+              const rows: unknown = await response.json();
+              if (Array.isArray(rows) && rows.length === 1)
+                profile = parseProfile(rows[0], user.id);
+            }
+          }
+        }
         if (active) {
           setIdentity({ token: expected.access_token, user, verified, profile });
           if (verified) setEmailConfirmationPending(false);
@@ -229,25 +396,59 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     async (email: string, password: string) => {
       const auth = requireClient().auth;
       setError(null);
+      setGoogleError(null);
       const result = await auth.signInWithPassword({ email: email.trim(), password });
       if (result.error) {
         // Do not distinguish a non-existent account from a rejected credential.
         throw new Error('Could not sign in. Check your email, password and email confirmation.');
       }
-      setRecovery(false);
+      clearRecovery();
       setEmailConfirmationPending(false);
       setSession(result.data.session);
     },
-    [requireClient],
+    [requireClient, clearRecovery],
   );
 
+  const signInWithGoogle = useCallback(async () => {
+    if (!googleReturnTo || recoveryRef.current || session) throw new Error(googleErrorMessage);
+    setGoogleError(null);
+    setError(null);
+    try {
+      const auth = requireClient().auth;
+      const latest = await auth.getSession();
+      if (latest.error || latest.data.session) throw new Error(googleErrorMessage);
+      window.sessionStorage.setItem(googleIntentKey, String(Date.now()));
+      const { error } = await auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: googleReturnTo,
+          scopes: 'openid email profile',
+          queryParams: { prompt: 'select_account' },
+        },
+      });
+      if (error) throw error;
+    } catch {
+      try {
+        window.sessionStorage.removeItem(googleIntentKey);
+      } catch {
+        /* blocked storage */
+      }
+      throw new Error(googleErrorMessage);
+    }
+  }, [requireClient, session]);
+
   const signUp = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, name: string, contactNumber: string) => {
+      const profile = validatedProfile(name, contactNumber);
+      setGoogleError(null);
       requirePassword(password);
       const result = await requireClient().auth.signUp({
         email: email.trim(),
         password,
-        options: { emailRedirectTo: redirectTo('/account/confirm') },
+        options: {
+          emailRedirectTo: redirectTo('/account/confirm'),
+          data: { tux_name: profile.name, tux_contact_number: profile.contactNumber },
+        },
       });
       if (result.error) throw new Error('Could not start account registration. Please try later.');
       setEmailConfirmationPending(true);
@@ -257,19 +458,21 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    setError(null);
+    setGoogleError(null);
+    setEmailConfirmationPending(false);
+    // The SDK removes the local session and emits SIGNED_OUT before revoking
+    // its original refresh token remotely. The subscription above owns identity
+    // and recovery state; a late logout result must not clear a newer login.
     const result = await requireClient().auth.signOut({ scope: 'local' });
     if (result.error) throw new Error('Could not sign out. Please try again.');
-    setSession(null);
-    setIdentity(null);
-    setRecovery(false);
-    setError(null);
-    setEmailConfirmationPending(false);
   }, [requireClient]);
 
   const verifiedSession = useCallback(
     async (expectedUserId: string) => {
       const localClient = requireClient();
-      if (recovery) throw new Error('Finish password recovery before using your account.');
+      if (recoveryRef.current)
+        throw new Error('Finish password recovery before using your account.');
       const { data, error } = await localClient.auth.getSession();
       const expected = data.session;
       if (error || !expected || expected.user.id !== expectedUserId)
@@ -278,7 +481,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (!isVerified(user)) throw new Error('Confirm your email before using your account.');
       return { localClient, expected, user };
     },
-    [requireClient, recovery],
+    [requireClient],
   );
 
   const saveProfile = useCallback(
@@ -381,6 +584,103 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     [getVerifiedAccessToken, requireClient],
   );
 
+  const addressRequest = useCallback(
+    async (subject: string, path: string, body?: Record<string, unknown>) => {
+      const token = await getVerifiedAccessToken(subject);
+      if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
+      const response = await fetch(trustedConfig.url + path, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          apikey: trustedConfig.key,
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+        },
+        cache: 'no-store',
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const latest = await requireClient().auth.getSession();
+      if (latest.error || latest.data.session?.user.id !== subject)
+        throw new Error('The selected account changed.');
+      if (!response.ok)
+        throw new Error(
+          response.status === 409
+            ? 'Address changed. Refresh your saved addresses and try again.'
+            : 'Could not save or load your address. Please retry.',
+        );
+      return response;
+    },
+    [getVerifiedAccessToken, requireClient],
+  );
+  const getSavedAddresses = useCallback(
+    async (subject: string) => {
+      const response = await addressRequest(
+        subject,
+        '/rest/v1/menu_customer_saved_addresses?select=id,auth_user_id,address,building_number,apartment_number,landmark,latitude,longitude,revision&auth_user_id=eq.' +
+          encodeURIComponent(subject) +
+          '&order=created_at.desc,id&limit=20',
+      );
+      const rows: unknown = await response.json();
+      if (!Array.isArray(rows) || rows.length > 20) throw new Error('Invalid saved addresses.');
+      return rows.map((row) => parseSavedAddress(row, subject));
+    },
+    [addressRequest],
+  );
+  const saveAddress = useCallback(
+    async (subject: string, id: string, expectedRevision: number, draft: SavedAddressDraft) => {
+      const a = validateSavedAddress(draft);
+      const response = await addressRequest(
+        subject,
+        '/rest/v1/rpc/save_tux_menu_customer_address_v1',
+        {
+          p_id: id,
+          p_expected_revision: expectedRevision,
+          p_address: a.address,
+          p_building_number: a.buildingNumber,
+          p_apartment_number: a.apartmentNumber,
+          p_landmark: a.landmark,
+          p_latitude: a.latitude,
+          p_longitude: a.longitude,
+        },
+      );
+      return parseSavedAddress(await response.json(), subject);
+    },
+    [addressRequest],
+  );
+  const removeAddress = useCallback(
+    async (subject: string, id: string, revision: number) => {
+      await addressRequest(subject, '/rest/v1/rpc/remove_tux_menu_customer_address_v1', {
+        p_id: id,
+        p_expected_revision: revision,
+      });
+    },
+    [addressRequest],
+  );
+  const changePassword = useCallback(
+    async (currentPassword: string, password: string) => {
+      if (!current?.verified || !currentPassword) throw new Error('Enter your current password.');
+      requirePassword(password);
+      const { localClient, expected } = await verifiedSession(current.user.id);
+      const latest = await localClient.auth.getSession();
+      if (latest.error || latest.data.session?.access_token !== expected.access_token)
+        throw new Error('The selected account changed.');
+      if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
+      // Pin the verified bearer explicitly; GoTrue validates current_password on the same account.
+      const response = await fetch(trustedConfig.url + '/auth/v1/user', {
+        method: 'PUT',
+        headers: {
+          apikey: trustedConfig.key,
+          Authorization: 'Bearer ' + expected.access_token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ current_password: currentPassword, password }),
+        cache: 'no-store',
+      });
+      if (!response.ok)
+        throw new Error('Could not change your password. Check your current password.');
+    },
+    [current, verifiedSession],
+  );
+
   const requestPasswordReset = useCallback(
     async (email: string) => {
       const result = await requireClient().auth.resetPasswordForEmail(email.trim(), {
@@ -394,16 +694,45 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
 
   const updatePassword = useCallback(
     async (password: string) => {
-      if (!recovery) throw new Error('Open the password reset link from your email first.');
+      const grant = recoveryAuthority;
+      if (!grant || recoveryRef.current !== grant)
+        throw new Error('Open the password reset link from your email first.');
       requirePassword(password);
       const localClient = requireClient();
-      const result = await localClient.auth.updateUser({ password });
-      if (result.error)
+      const assertRecovery = async () => {
+        const { data, error } = await localClient.auth.getSession();
+        if (
+          error ||
+          recoveryRef.current !== grant ||
+          !matchesRecovery(grant, data.session) ||
+          !data.session
+        )
+          throw new Error('The recovery session changed. Request a new reset link.');
+        return data.session;
+      };
+      const expected = await assertRecovery();
+      const user = await verifiedUser(localClient, expected);
+      if (!isVerified(user)) throw new Error('Confirm your email before resetting your password.');
+      await assertRecovery();
+      if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
+      // Never use mutable SDK storage to choose the target of an in-flight recovery.
+      const response = await fetch(trustedConfig.url + '/auth/v1/user', {
+        method: 'PUT',
+        headers: {
+          apikey: trustedConfig.key,
+          Authorization: 'Bearer ' + grant.accessToken,
+          'Content-Type': 'application/json',
+        },
+        cache: 'no-store',
+        body: JSON.stringify({ password }),
+      });
+      if (!response.ok)
         throw new Error('Could not update your password. Request a new reset link.');
-      setRecovery(false);
+      if (recoveryRef.current !== grant) throw new Error('The selected account changed.');
+      clearRecovery();
       setRevision((value) => value + 1);
     },
-    [recovery, requireClient],
+    [recoveryAuthority, requireClient, clearRecovery],
   );
 
   const retry = useCallback(() => setRevision((value) => value + 1), []);
@@ -413,6 +742,17 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         ? disabled
         : {
             configured: true,
+            googleEnabled: Boolean(googleReturnTo && !session),
+            googleError,
+            googleOnly: Boolean(
+              approved &&
+              current?.user.app_metadata?.provider === 'google' &&
+              !(
+                Array.isArray(current.user.app_metadata?.providers) &&
+                current.user.app_metadata.providers.includes('email')
+              ),
+            ),
+            signInWithGoogle,
             loading,
             verified: approved,
             userId: approved ? (current?.user.id ?? null) : null,
@@ -423,6 +763,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             emailConfirmationPending,
             signIn,
             signUp,
+            changePassword,
+            getSavedAddresses,
+            saveAddress,
+            removeAddress,
             signOut,
             saveProfile,
             requestPasswordReset,
@@ -433,6 +777,9 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
           },
     [
       client,
+      googleError,
+      session,
+      signInWithGoogle,
       loading,
       approved,
       current,
@@ -441,6 +788,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       emailConfirmationPending,
       signIn,
       signUp,
+      changePassword,
+      getSavedAddresses,
+      saveAddress,
+      removeAddress,
       signOut,
       saveProfile,
       requestPasswordReset,

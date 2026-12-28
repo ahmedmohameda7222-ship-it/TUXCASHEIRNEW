@@ -1,3 +1,4 @@
+import { withSqliteFileWrite } from './sqliteWriteQueue';
 import { appendSqliteOutbox } from './appendSqliteOutbox';
 import { DatabaseSync } from 'node:sqlite';
 import { DomainInvariantError } from '@tux/domain';
@@ -84,26 +85,30 @@ export class SqliteBulkStockStore implements BulkStockStore {
   }
 
   async commitMovement(commit: BulkStockMovementCommit): Promise<void> {
-    this.#assertInitialized();
-    this.#database.exec('BEGIN IMMEDIATE');
-    try {
-      this.#assertContext(commit);
-      this.#assertItem(commit);
-      this.#assertCompensation(commit);
-      this.#assertAvailable(commit.movement);
-      this.#insertMovement(commit.movement);
-      this.#appendAudit(commit.audit);
-      this.#appendOutbox(commit.outbox);
-      this.#database.exec('COMMIT');
-    } catch (error) {
-      if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
-      throw error;
-    }
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      this.#database.exec('BEGIN IMMEDIATE');
+      try {
+        this.#assertContext(commit);
+        this.#assertItem(commit);
+        this.#assertCompensation(commit);
+        this.#assertAvailable(commit.movement);
+        this.#insertMovement(commit.movement);
+        this.#appendAudit(commit.audit);
+        this.#appendOutbox(commit.outbox);
+        this.#database.exec('COMMIT');
+      } catch (error) {
+        if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
+        throw error;
+      }
+    });
   }
 
   async close(): Promise<void> {
-    this.#database.close();
-    this.#initialized = false;
+    await withSqliteFileWrite(this.#database, () => {
+      this.#database.close();
+      this.#initialized = false;
+    });
   }
 
   #assertInitialized(): void {

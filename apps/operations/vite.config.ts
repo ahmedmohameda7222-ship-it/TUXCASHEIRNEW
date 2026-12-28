@@ -19,19 +19,36 @@ const configured = [
 const imageOrigin = validatedCatalogImageOrigin(configured ?? deployment.projectUrl);
 if (configured && !imageOrigin) throw new Error('Invalid public Catalog image origin.');
 
+// The same strictly validated, public deployment origin constrains both the
+// catalog images and the receive-only socket. Never allow arbitrary hosts.
+const realtimeOrigin = imageOrigin ?? '';
+
 export default defineConfig({
   base: './',
-  define: { __TUX_CATALOG_IMAGE_ORIGIN__: JSON.stringify(imageOrigin) },
+  define: {
+    __TUX_CATALOG_IMAGE_ORIGIN__: JSON.stringify(imageOrigin),
+    __TUX_OPERATIONS_REALTIME_ORIGIN__: JSON.stringify(realtimeOrigin),
+  },
   plugins: [
     {
       name: 'catalog-image-origin-csp',
-      // Permit only the exact configured public origin for images; no wildcard or
-      // changes to script/connect policies. Works for browser and file:// Electron.
+      // Preserve the existing public catalog image rule.
       transformIndexHtml: (html) =>
         imageOrigin
           ? html.replace(
               "img-src 'self' data: blob:;",
               `img-src 'self' data: blob: ${imageOrigin};`,
+            )
+          : html,
+    },
+    {
+      name: 'tux-operations-realtime-csp',
+      // Permit only the exact validated project WSS origin; no wildcard.
+      transformIndexHtml: (html) =>
+        realtimeOrigin
+          ? html.replace(
+              "connect-src 'self'",
+              "connect-src 'self' " + realtimeOrigin.replace(/^https:/, 'wss:'),
             )
           : html,
     },

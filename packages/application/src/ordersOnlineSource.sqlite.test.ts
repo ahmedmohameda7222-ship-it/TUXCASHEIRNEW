@@ -8,6 +8,7 @@ import {
   type BusinessDayId,
   type DraftLineId,
   type MenuCategoryId,
+  type ModifierId,
   type OperationsConfigurationSnapshot,
   type OrderDraft,
   type OrderId,
@@ -289,6 +290,53 @@ describe('OperationsOrdersService placement origin', () => {
     }
   });
 
+  it('allocates independent daily visible POS identities across interleaved online checkout and replay', async () => {
+    const test = await fixture();
+    try {
+      const a = await test.service.placeOrder(draft('10101010-1010-4010-8010-101010101010'));
+      const onlineDraft = draft('20202020-2020-4020-8020-202020202020');
+      const online = await test.service.placeOrder(onlineDraft, {
+        source: 'ONLINE',
+        orderId: RESERVED_ORDER_ID,
+        onlineOrderNumber: 'ON-500',
+      });
+      const replay = await test.service.placeOrder(onlineDraft, {
+        source: 'ONLINE',
+        orderId: RESERVED_ORDER_ID,
+        onlineOrderNumber: 'ON-500',
+      });
+      const b = await test.service.placeOrder(draft('30303030-3030-4030-8030-303030303030'));
+      expect(a).toMatchObject({
+        ok: true,
+        value: { order: { displayOrderNo: 1, posOrderNumber: 1, displayOrderLabel: 'POS-1' } },
+      });
+      expect(online).toMatchObject({
+        ok: true,
+        value: { order: { displayOrderNo: 2, displayOrderLabel: 'ON-500' } },
+      });
+      expect(replay).toMatchObject({
+        ok: true,
+        value: { order: { id: RESERVED_ORDER_ID, displayOrderNo: 2 } },
+      });
+      expect(b).toMatchObject({
+        ok: true,
+        value: { order: { displayOrderNo: 3, posOrderNumber: 2, displayOrderLabel: 'POS-2' } },
+      });
+      if (!b.ok) throw new Error('placement failed');
+      await expect(
+        test.database.transaction((tx) =>
+          tx.orders.insert({
+            ...b.value.order,
+            id: parseEntityId<OrderId>('40404040-4040-4040-8040-404040404040'),
+            idempotencyKey: 'duplicate-visible',
+            displayOrderNo: 4,
+          }),
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await closeFixture(test);
+    }
+  });
   it('uses the worker-confirmed reserved remote identity only for explicit ONLINE placement', async () => {
     const test = await fixture();
     const result = await test.service.placeOrder(draft('dddddddd-dddd-4ddd-8ddd-dddddddddddd'), {
@@ -672,4 +720,178 @@ describe('OperationsOrdersService placement origin', () => {
 
     await closeFixture(test);
   });
+});
+
+describe('Adversarial current published modifier relation on POS retry', () => {
+  for (const change of ['UNLINK', 'REDUCE_MAX', 'DEACTIVATE'] as const) {
+    it(
+      'never commits selection that was invalidated by ' +
+        change +
+        ' after stale revision acknowledgement',
+      async () => {
+        const test = await fixture();
+        const modifierId = parseEntityId<ModifierId>('aaaa1111-2222-4333-8444-555555555555');
+        const original = configuration();
+        const modifier = {
+          id: modifierId,
+          shopId: SHOP_ID,
+          name: 'Fresh direct extra',
+          priceMinor: moneyMinor(1000),
+          active: true,
+          sortOrder: 0,
+          standaloneProductId: null,
+        };
+        const link = {
+          shopId: SHOP_ID,
+          productId: PRODUCT_ID,
+          modifierId,
+          maxQuantity: 2,
+          sortOrder: 0,
+        };
+        await test.database.transaction((tx) =>
+          tx.configuration.put({
+            ...original,
+            modifiers: [modifier],
+            productModifierLinks: [link],
+          }),
+        );
+        const base = draft('ca123456-aaaa-4aaa-8aaa-123456789012');
+        const requested: OrderDraft = {
+          ...base,
+          lines: [
+            {
+              ...base.lines[0]!,
+              modifiers: [
+                {
+                  modifierId,
+                  label: modifier.name,
+                  unitPriceMinor: modifier.priceMinor,
+                  quantity: 2,
+                },
+              ],
+            },
+          ],
+        };
+        const updated = {
+          ...original,
+          version: 2,
+          modifiers: [{ ...modifier, active: change !== 'DEACTIVATE' }],
+          productModifierLinks:
+            change === 'UNLINK' ? [] : [{ ...link, maxQuantity: change === 'REDUCE_MAX' ? 1 : 2 }],
+        };
+        try {
+          await test.database.transaction((tx) => tx.configuration.put(updated));
+          const first = await test.service.placeOrder(requested, {
+            source: 'POS',
+            expectedConfigurationVersion: 1,
+          });
+          expect(first).toMatchObject({
+            ok: false,
+            error: { code: 'CONFLICT_ERROR', currentConfigurationVersion: 2 },
+          });
+          expect(
+            await test.database.transaction((tx) =>
+              tx.orders.getByIdempotencyKey(SHOP_ID, requested.checkoutIntentKey),
+            ),
+          ).toBeNull();
+          const retry = await test.service.placeOrder(requested, {
+            source: 'POS',
+            expectedConfigurationVersion: 2,
+          });
+          const persisted = await test.database.transaction((tx) =>
+            tx.orders.getByIdempotencyKey(SHOP_ID, requested.checkoutIntentKey),
+          );
+          console.log(
+            'ACTUAL STALE MODIFIER RETRY',
+            change,
+            JSON.stringify({ ok: retry.ok, persisted: persisted?.items[0]?.modifiers ?? null }),
+          );
+          expect(persisted).toBeNull();
+          expect(retry).toMatchObject({ ok: false });
+          // Repair and place the same intent, exactly once; the rejected attempt
+          // has not consumed the POS counter or created a payment/order.
+          const quantity = change === 'REDUCE_MAX' ? 1 : 0;
+          const repaired: OrderDraft = {
+            ...requested,
+            lines: [
+              {
+                ...requested.lines[0]!,
+                modifiers:
+                  quantity === 0 ? [] : [{ ...requested.lines[0]!.modifiers[0]!, quantity }],
+              },
+            ],
+          };
+          const placed = await test.service.placeOrder(repaired, {
+            source: 'POS',
+            expectedConfigurationVersion: 2,
+          });
+          expect(placed).toMatchObject({
+            ok: true,
+            value: {
+              order: { posOrderNumber: 1, totalMinor: 19000 + 1000 * quantity },
+            },
+          });
+          const replay = await test.service.placeOrder(repaired, {
+            source: 'POS',
+            expectedConfigurationVersion: 2,
+          });
+          expect(replay).toMatchObject({ ok: true, value: { replayed: true } });
+          expect(
+            await test.database.transaction((tx) =>
+              tx.orders.getByIdempotencyKey(SHOP_ID, repaired.checkoutIntentKey),
+            ),
+          ).toMatchObject({
+            totalMinor: 19000 + 1000 * quantity,
+            items: [{ modifiers: repaired.lines[0]!.modifiers }],
+          });
+        } finally {
+          await closeFixture(test);
+        }
+      },
+    );
+  }
+});
+
+it('preserves trusted ONLINE modifier snapshots during placement after publication removes link', async () => {
+  const test = await fixture();
+  try {
+    const modifierId = parseEntityId<ModifierId>('aaaa1111-2222-4333-8444-555555555555');
+    const base = draft('ca123456-aaaa-4aaa-8aaa-123456789013');
+    await test.database.transaction((tx) =>
+      tx.configuration.put(configuration('BOTH', undefined, 2)),
+    );
+    const trustedOnlineDraft: OrderDraft = {
+      ...base,
+      lines: [
+        {
+          ...base.lines[0]!,
+          modifiers: [
+            {
+              modifierId,
+              label: 'Accepted extra snapshot',
+              unitPriceMinor: moneyMinor(1000),
+              quantity: 2,
+            },
+          ],
+        },
+      ],
+    };
+    const placed = await test.service.placeOrder(trustedOnlineDraft, {
+      source: 'ONLINE',
+      orderId: RESERVED_ORDER_ID,
+      onlineOrderNumber: 'ON-711',
+    });
+    expect(placed).toMatchObject({
+      ok: true,
+      value: {
+        order: {
+          source: 'ONLINE',
+          totalMinor: 21000,
+          items: [{ modifiers: trustedOnlineDraft.lines[0]!.modifiers }],
+        },
+      },
+    });
+  } finally {
+    await closeFixture(test);
+  }
 });

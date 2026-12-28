@@ -58,6 +58,14 @@ export type {
   OnlineOrderInboxSnapshot,
   OnlineOrderInboxSyncState,
 } from './onlineOrderInbox';
+export {
+  parseRejectedOnlineOrderSnapshot,
+  REJECTED_ONLINE_ORDER_LIMIT,
+} from './rejectedOnlineOrders';
+export type {
+  RejectedOnlineOrderRequest,
+  RejectedOnlineOrderSnapshot,
+} from './rejectedOnlineOrders';
 export { OnlineOrderMutationLock, onlineOrderMutationLock } from './onlineOrderMutationLock';
 export { unavailableOrderPrinter } from './orderPrinter';
 export { unavailableOrderRewardAuthority } from './orderRewards';
@@ -177,10 +185,16 @@ export * from './operationsPurchases';
 export {
   assertSafeOfflineDay,
   CanonicalTransportUnavailableError,
+  CanonicalConfigurationPendingError,
   CanonicalPendingEventsError,
+  CanonicalSnapshotIncompleteError,
   fetchCanonicalResponse,
   parseCanonicalDayState,
   reconcileCanonicalDayRecovery,
   type CanonicalBusinessDayRecoveryState,
   type CanonicalDayRecoverySnapshot,
 } from './canonicalDayRecovery';
+export {
+  readPreviousDeliveryContact,
+  previousDeliveryContactFromVerifiedOrders,
+} from './previousDeliveryContact';

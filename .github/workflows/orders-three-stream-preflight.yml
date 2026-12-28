@@ -1,9 +1,8 @@
 name: Orders serial three-stream disposable integration
 
+# Historical exact-head rehearsal. The permanent full, Orders and Inventory
+# acceptance workflows cover current PRs; retain this pinned rehearsal on demand.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/orders-three-stream-preflight.yml'
   workflow_dispatch:
 
 permissions:
@@ -23,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -53,7 +52,7 @@ jobs:
             echo "- Tests use the checked-out integration tree; no stale re-merges."
             echo "- No remote push, production migration, or live deployment."
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -110,7 +109,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -140,7 +139,7 @@ jobs:
             echo "- Tests use the checked-out integration tree; no stale re-merges."
             echo "- No remote push, production migration, or live deployment."
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -182,7 +181,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -212,7 +211,7 @@ jobs:
             echo "- Tests use the checked-out integration tree; no stale re-merges."
             echo "- No remote push, production migration, or live deployment."
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -233,7 +232,7 @@ jobs:
         run: npm run test:e2e:menu
       - name: Preserve temporary-render evidence on failure
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: orders-three-stream-rendered-evidence
           path: |

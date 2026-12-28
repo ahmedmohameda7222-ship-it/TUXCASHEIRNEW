@@ -1,4 +1,4 @@
-import type { OnlineOrderInboxSnapshot } from '@tux/application';
+import { parseRejectedOnlineOrderSnapshot, type OnlineOrderInboxSnapshot } from '@tux/application';
 import { parseCachedOnlineOrderRequest, type CachedOnlineOrderRequest } from '@tux/persistence';
 
 const SYNC_STATES = new Set<OnlineOrderInboxSnapshot['syncState']>([
@@ -61,4 +61,8 @@ export function assertOnlineOrderInboxVoidResult(value: unknown): void {
   if (value !== undefined) {
     throw new TypeError('Invalid online-order void response from Electron main process.');
   }
+}
+
+export function assertRejectedOnlineOrderSnapshot(value: unknown) {
+  return parseRejectedOnlineOrderSnapshot(value);
 }

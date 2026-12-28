@@ -27,6 +27,12 @@ import {
   projectPaymentRefundBalances,
   projectReturnQuantities,
 } from '../../server/orders/orderFinancialProjection.js';
+import {
+  onlineNumberPattern,
+  posNumberPattern,
+  readOnlineReferences,
+  displayLabel,
+} from '../../server/orders/orderIdentityLabels.js';
 import { cairoCalendarDayRange } from '../../server/orders/cairoCalendarDay.js';
 import { readAdminSessionToken } from '../../server/session.js';
 import { AdminRecentReauthError, requireRecentReauth } from '../../server/reauth.js';
@@ -92,6 +98,9 @@ type OrderRow = {
   operational_revision: number | string;
   source: 'POS' | 'ONLINE';
   display_order_no: number | string;
+  pos_order_number?: string | null;
+  snapshot_display_order_label?: string | null;
+  snapshot_online_order_number?: string | null;
   created_at: string;
   business_day_id: string;
   operator_name_snapshot: string | null;
@@ -366,6 +375,15 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
       const rows = await client.select<OnlineRequestRow[]>('online_order_requests', query);
       const visible = rows.slice(0, limit);
       const last = rows.length > limit ? (visible.at(-1) ?? null) : null;
+      const references = await readOnlineReferences(
+        client,
+        input.shopId,
+        visible.filter((row) => row.shop_id === input.shopId).map((row) => row.id),
+        [],
+      );
+      const referenceByRequest = new Map(
+        references.map((reference) => [reference.requestId, reference]),
+      );
       return {
         shopId: input.shopId,
         nextCursor: last ? encodeCursor(last) : null,
@@ -383,6 +401,11 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
           resolvedAt: row.resolved_at,
           acceptedOrderId: row.accepted_order_id,
           rejectionReason: row.rejection_reason,
+          onlineOrderNumber: referenceByRequest.get(row.id)?.onlineOrderNumber ?? null,
+          customerRejectionReason:
+            row.status === 'REJECTED'
+              ? (referenceByRequest.get(row.id)?.customerRejectionReason ?? null)
+              : null,
           sourceFingerprint: row.source_fingerprint,
           catalogRevision: row.catalog_revision,
         })),
@@ -418,7 +441,7 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
       const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
       const query = new URLSearchParams({
         select:
-          'id,shop_id,status,operational_revision,source,display_order_no,created_at,business_day_id,operator_name_snapshot,items_subtotal_minor,discount_minor,service_charge_minor,tax_minor,total_minor,customer_contact_id,customer_name_snapshot,normalized_phone_snapshot,order_type_label_snapshot,order_type_behavior_snapshot,address_snapshot,delivery_zone_label_snapshot,final_delivery_fee_minor,dispatched_at,done_at,delivery_settlement_deferred',
+          'id,shop_id,status,operational_revision,source,display_order_no,pos_order_number:snapshot_json->>posOrderNumber,snapshot_display_order_label:snapshot_json->>displayOrderLabel,snapshot_online_order_number:snapshot_json->>onlineOrderNumber,created_at,business_day_id,operator_name_snapshot,items_subtotal_minor,discount_minor,service_charge_minor,tax_minor,total_minor,customer_contact_id,customer_name_snapshot,normalized_phone_snapshot,order_type_label_snapshot,order_type_behavior_snapshot,address_snapshot,delivery_zone_label_snapshot,final_delivery_fee_minor,dispatched_at,done_at,delivery_settlement_deferred',
         shop_id: `eq.${input.shopId}`,
         order: 'created_at.desc,id.desc',
         limit: String(limit + 1),
@@ -441,10 +464,27 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
       // Combining a cursor and a search requires a single explicit AND logic tree.
       const term = normalizedSearchTerm(input.query ?? null).replace(/^#(?=\d+$)/, '');
       // UUIDs are globally unique order references, not free-text search terms.
-      const exactOrderId = uuidSchema.safeParse(term).success ? term : null;
+      const upperTerm = term.toUpperCase();
+      const onlineNumber = onlineNumberPattern.test(upperTerm) ? upperTerm : null;
+      const posNumber = posNumberPattern.test(upperTerm) ? upperTerm : null;
+      const empty = { shopId: input.shopId, rows: [], nextCursor: null };
+      if ((onlineNumber && input.source === 'POS') || (posNumber && input.source === 'ONLINE'))
+        return empty;
+      const exactReference = onlineNumber
+        ? (await readOnlineReferences(client, input.shopId, [], [], onlineNumber))[0]
+        : undefined;
+      if (onlineNumber && !exactReference?.acceptedOrderId) return empty;
+      const exactOrderId = uuidSchema.safeParse(term).success
+        ? term
+        : (exactReference?.acceptedOrderId ?? null);
       if (exactOrderId) query.set('id', `eq.${exactOrderId}`);
+      if (onlineNumber) query.set('source', 'eq.ONLINE');
+      if (posNumber) {
+        query.set('source', 'eq.POS');
+        query.set('snapshot_json->>posOrderNumber', `eq.${posNumber.slice(4)}`);
+      }
       const searchFilter =
-        exactOrderId || !term
+        exactOrderId || posNumber || !term
           ? null
           : /^\d+$/.test(term)
             ? `(display_order_no.eq.${term},normalized_phone_snapshot.ilike.*${term}*)`
@@ -461,6 +501,19 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
       const rows = await client.select<OrderRow[]>('orders', query);
       const visible = rows.slice(0, limit);
       const next = rows.length > limit ? (visible.at(-1) ?? null) : null;
+      const references = exactReference
+        ? [exactReference]
+        : await readOnlineReferences(
+            client,
+            input.shopId,
+            [],
+            visible
+              .filter((row) => row.shop_id === input.shopId && row.source === 'ONLINE')
+              .map((row) => row.id),
+          );
+      const referenceByOrder = new Map(
+        references.map((reference) => [reference.acceptedOrderId, reference]),
+      );
       const paymentLabels = new Map<string, Set<string>>();
       const visibleIds = new Set(
         visible.filter((row) => row.shop_id === input.shopId).map((row) => row.id),
@@ -498,7 +551,7 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
           operationalRevision: safeInteger(row.operational_revision),
           source: row.source,
           displayOrderNo: safeInteger(row.display_order_no),
-          displayOrderLabel: `#${safeInteger(row.display_order_no)}`,
+          displayOrderLabel: displayLabel(row, referenceByOrder.get(row.id)),
           createdAt: row.created_at,
           businessDayId: row.business_day_id,
           operatorName: row.operator_name_snapshot,
@@ -536,14 +589,20 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
         'orders',
         new URLSearchParams({
           select:
-            'id,shop_id,status,operational_revision,source,display_order_no,created_at,business_day_id,operator_name_snapshot,items_subtotal_minor,discount_minor,service_charge_minor,tax_minor,total_minor,customer_contact_id,customer_name_snapshot,normalized_phone_snapshot,order_type_label_snapshot,order_type_behavior_snapshot,address_snapshot,delivery_zone_label_snapshot,final_delivery_fee_minor,dispatched_at,done_at,delivery_settlement_deferred',
+            'id,shop_id,status,operational_revision,source,display_order_no,pos_order_number:snapshot_json->>posOrderNumber,snapshot_display_order_label:snapshot_json->>displayOrderLabel,snapshot_online_order_number:snapshot_json->>onlineOrderNumber,created_at,business_day_id,operator_name_snapshot,items_subtotal_minor,discount_minor,service_charge_minor,tax_minor,total_minor,customer_contact_id,customer_name_snapshot,normalized_phone_snapshot,order_type_label_snapshot,order_type_behavior_snapshot,address_snapshot,delivery_zone_label_snapshot,final_delivery_fee_minor,dispatched_at,done_at,delivery_settlement_deferred',
           id: `eq.${input.orderId}`,
           shop_id: `eq.${input.shopId}`,
           limit: '1',
         }),
       );
       const order = orders[0];
-      if (!order) return null;
+      if (!order || order.shop_id !== input.shopId || order.id !== input.orderId) return null;
+      const reference =
+        order.source === 'ONLINE'
+          ? (await readOnlineReferences(client, input.shopId, [], [order.id])).find(
+              (row) => row.acceptedOrderId === order.id,
+            )
+          : undefined;
 
       const [payments, items, statusRows, movementRows, auditRows, refundRows, returnRows] =
         await Promise.all([
@@ -809,7 +868,7 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
         operationalRevision: safeInteger(order.operational_revision),
         source: order.source,
         displayOrderNo: safeInteger(order.display_order_no),
-        displayOrderLabel: `#${safeInteger(order.display_order_no)}`,
+        displayOrderLabel: displayLabel(order, reference),
         createdAt: order.created_at,
         businessDayId: order.business_day_id,
         operatorName: order.operator_name_snapshot,

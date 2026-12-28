@@ -194,6 +194,10 @@ describe('online order review lifecycle', () => {
       claim: vi.fn().mockResolvedValue({
         ...processingResponse(),
         onlineOrderNumber: 'ON-1234',
+        requestedTotalMinor: 94000,
+        paymentPreference: 'CASH',
+        paymentAllocations: [{ method: 'CASH', amountMinor: 94000 }],
+        normalizedPhone: '01012345678',
         promotionId: null,
         loyaltyPointsToRedeem: 0,
       }),
@@ -208,6 +212,7 @@ describe('online order review lifecycle', () => {
 
     expect(claimed.status).toBe('PROCESSING');
     expect(claimed.onlineOrderNumber).toBe('ON-1234');
+    expect(claimed.paymentAllocations).toEqual([{ method: 'CASH', amountMinor: 94000 }]);
     expect(claimed.processingOrderId).toBe(PROCESSING_ORDER);
     expect((await store.list(SHOP_A))[0]).toEqual(claimed);
     expect(store.upsertCalls).toBe(1);
@@ -380,7 +385,11 @@ describe('BrowserOnlineOrderOperationsRemote', () => {
         method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
-        headers: { accept: 'application/json', 'x-tux-online-order-reference': '1' },
+        headers: {
+          accept: 'application/json',
+          'x-tux-online-order-reference': '1',
+          'x-tux-online-payment-intent': '1',
+        },
       },
     );
   });
@@ -412,6 +421,7 @@ describe('BrowserOnlineOrderOperationsRemote', () => {
         accept: 'application/json',
         'content-type': 'application/json',
         'x-tux-online-order-reference': '1',
+        'x-tux-online-payment-intent': '1',
       },
       body: JSON.stringify(body),
     });

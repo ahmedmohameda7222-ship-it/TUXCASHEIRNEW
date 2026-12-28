@@ -354,6 +354,19 @@ img {
   );
   overscroll-behavior-x: contain;
 }
+.feature-grid:not(.one-feature) {
+  touch-action: pan-y pinch-zoom;
+  cursor: grab;
+}
+.feature-grid:not(.one-feature) > .product {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.feature-grid.is-dragging,
+.feature-grid.is-dragging > .product {
+  cursor: grabbing;
+}
 .feature-grid::-webkit-scrollbar {
   display: none;
 }
@@ -1583,4 +1596,18 @@ img {
   .site-layout[data-has-bag='true'] .footer {
     padding-bottom: 72px;
   }
+}
+
+.tracking-order-label {
+  display: block;
+  color: #555;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-top: 0.25rem;
+}
+.tracking-rejection-reason {
+  max-width: 100%;
+  margin: 0.7rem 0 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }

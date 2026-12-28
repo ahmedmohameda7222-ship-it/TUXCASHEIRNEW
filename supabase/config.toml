@@ -56,3 +56,6 @@ verify_jwt = true
 
 [functions.operations-purchases]
 verify_jwt = true
+
+[functions.operations-customer-contact]
+verify_jwt = true

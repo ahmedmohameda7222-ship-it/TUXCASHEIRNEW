@@ -15,6 +15,8 @@ import {
   type OrderId,
   type OrderTypeId,
   type PaymentDraft,
+  parseRequestedOnlinePaymentIntent,
+  requestedOnlinePaymentMethods,
   type ProductId,
 } from '@tux/domain';
 import type { CachedOnlineOrderRequest } from '@tux/persistence';
@@ -403,15 +405,20 @@ export function prepareOnlineOrderAcceptanceDraft(
       fail('The online order does not meet the canonical delivery minimum order amount.');
     }
 
-    const zone = workspace.configuration.deliveryZones.find(
-      (candidate) =>
-        candidate.id === request.deliveryZoneId &&
-        candidate.shopId === workspace.shopId &&
-        candidate.active,
-    );
-    if (zone === undefined) fail('The canonical delivery zone is unavailable.');
-    if (zone.feeMinor !== canonicalDeliveryFeeMinor) {
-      fail('The canonical delivery route is stale against the current delivery configuration.');
+    // Modern pending requests carry immutable customer-selected tender and
+    // canonical route authority. A later Admin zone edit only affects NEW
+    // requests. Legacy requests still require live-zone confirmation.
+    if (request.requestedTotalMinor === undefined) {
+      const zone = workspace.configuration.deliveryZones.find(
+        (candidate) =>
+          candidate.id === request.deliveryZoneId &&
+          candidate.shopId === workspace.shopId &&
+          candidate.active,
+      );
+      if (zone === undefined) fail('The canonical delivery zone is unavailable.');
+      if (zone.feeMinor !== canonicalDeliveryFeeMinor) {
+        fail('The canonical delivery route is stale against the current delivery configuration.');
+      }
     }
 
     deliveryFeeMinor = canonicalDeliveryFeeMinor;
@@ -450,12 +457,34 @@ export function prepareOnlineOrderAcceptanceDraft(
   if (pricing.itemsSubtotalMinor < checkoutPolicy.minimumOrderMinor) {
     fail('The online order does not meet the published minimum order amount.');
   }
-  assertPaymentAuthority(
-    confirmation.payment,
-    workspace,
-    pricing.totalMinor,
-    request.fulfillmentPreference === 'DELIVERY' ? request.deliveryZoneId : null,
-  );
+  const intent =
+    request.requestedTotalMinor === undefined
+      ? null
+      : parseRequestedOnlinePaymentIntent({
+          requestedTotalMinor: request.requestedTotalMinor,
+          paymentPreference: request.paymentPreference,
+          paymentAllocations: request.paymentAllocations,
+        });
+  if (intent !== null) {
+    if (request.normalizedPhone === null)
+      fail('Pending online payment requires valid customer contact authority.');
+    requestedOnlinePaymentMethods(
+      intent,
+      workspace.configuration.paymentMethods,
+      pricing.totalMinor,
+      {
+        deliveryZoneId:
+          request.fulfillmentPreference === 'DELIVERY' ? request.deliveryZoneId : null,
+        paymentMethodZoneRules: workspace.configuration.settings?.paymentMethodZoneRules,
+      },
+    );
+  } else
+    assertPaymentAuthority(
+      confirmation.payment,
+      workspace,
+      pricing.totalMinor,
+      request.fulfillmentPreference === 'DELIVERY' ? request.deliveryZoneId : null,
+    );
 
   return {
     shopId: workspace.shopId,
@@ -477,7 +506,7 @@ export function prepareOnlineOrderAcceptanceDraft(
           },
         }),
     delivery,
-    payment: confirmation.payment,
+    payment: intent === null ? confirmation.payment : { mode: 'NONE' },
   };
 }
 
@@ -520,8 +549,25 @@ export class OperationsOnlineOrderAcceptanceService {
       });
       assertReservationAcceptanceOwnership(request);
       const orderId = entityId<OrderId>(request.processingOrderId, 'Reserved processing order id');
+      const intent =
+        request.requestedTotalMinor === undefined
+          ? undefined
+          : parseRequestedOnlinePaymentIntent({
+              requestedTotalMinor: request.requestedTotalMinor,
+              paymentPreference: request.paymentPreference,
+              paymentAllocations: request.paymentAllocations,
+            });
       return this.#orders.placeOrder(draft, {
         source: 'ONLINE',
+        ...(intent === undefined
+          ? {}
+          : {
+              onlinePaymentIntent: intent,
+              onlineCustomer: {
+                name: request.customerName.trim(),
+                normalizedPhone: request.normalizedPhone!,
+              },
+            }),
         orderId,
         ...(request.onlineOrderNumber === undefined
           ? {}

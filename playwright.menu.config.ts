@@ -43,6 +43,8 @@ export default defineConfig({
     reuseExistingServer: !process.env['CI'],
     env: {
       ...process.env,
+      VITE_MENU_CUSTOMER_AUTH_ENABLED: 'false',
+      VITE_MENU_GOOGLE_AUTH_ENABLED: 'false',
       VITE_CATALOG_PUBLIC_URL: CATALOG_URL,
       VITE_ORDER_INTAKE_URL: ORDER_INTAKE_URL,
       VITE_TUX_SHOP_ID: SHOP_ID,

@@ -21,6 +21,7 @@ import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 import { CustomerDirectory } from './CustomerDirectory';
 import { CustomerDetailPage } from './CustomerDetailPage';
 import { CustomerMergeDialog } from './CustomerMergeDialog';
+import { OnlineAccounts } from './OnlineAccounts';
 import './customers.css';
 
 function useDebouncedQuery(value: string) {
@@ -42,6 +43,7 @@ export function CustomersPage() {
   useEffect(() => {
     if (location === '/customers/settings') navigate('/customers', { replace: true });
   }, [location, navigate]);
+  const [onlineAccounts, setOnlineAccounts] = useState(false);
   const [sort, setSort] = useState<CustomerSort>('name');
   const [page, setPage] = useState(0);
   const [query, setQuery] = useState(''),
@@ -125,60 +127,82 @@ export function CustomersPage() {
   if (!shopId) return <PageScaffold title="Customers" description="Restaurant unavailable." />;
   return (
     <PageScaffold title="Customers">
-      <ResponsiveMasterDetail
-        {...panel}
-        className="admin-customers-master-detail"
-        listLabel="Customers"
-        detailLabel="Customer detail"
-        detailActive={selectedId !== null}
-        backHref="/customers"
-        list={
-          <CustomerDirectory
-            key={shopId}
-            result={list.data}
-            sort={sort}
-            page={page}
-            onSortChange={setSort}
-            onPageChange={setPage}
-            selectedId={selectedId}
-            query={query}
-            onQueryChange={setQuery}
-            onSelect={(id) => navigate(detailPath('/customers', id))}
-            loading={list.isLoading}
-            fetching={list.isFetching || query !== search}
-            error={list.isError}
-            onRetry={() => void list.refetch()}
-          />
-        }
-        detail={
-          profile.isLoading ? (
-            <LoadingState title="Loading customer" />
-          ) : profile.isError ? (
-            <ErrorState
-              title="Customer unavailable"
-              action={
-                <button className="admin-secondary-button" onClick={() => void profile.refetch()}>
-                  Retry
-                </button>
-              }
+      {principal.role === 'OWNER' ? (
+        <div className="admin-online-accounts__tabs" aria-label="Customer directories">
+          <button
+            className="admin-secondary-button"
+            aria-pressed={!onlineAccounts}
+            onClick={() => setOnlineAccounts(false)}
+          >
+            Customers
+          </button>
+          <button
+            className="admin-secondary-button"
+            aria-pressed={onlineAccounts}
+            onClick={() => setOnlineAccounts(true)}
+          >
+            Online Accounts
+          </button>
+        </div>
+      ) : null}
+      {onlineAccounts && principal.role === 'OWNER' ? (
+        <OnlineAccounts key={shopId} shopId={shopId} />
+      ) : (
+        <ResponsiveMasterDetail
+          {...panel}
+          className="admin-customers-master-detail"
+          listLabel="Customers"
+          detailLabel="Customer detail"
+          detailActive={selectedId !== null}
+          backHref="/customers"
+          list={
+            <CustomerDirectory
+              key={shopId}
+              result={list.data}
+              sort={sort}
+              page={page}
+              onSortChange={setSort}
+              onPageChange={setPage}
+              selectedId={selectedId}
+              query={query}
+              onQueryChange={setQuery}
+              onSelect={(id) => navigate(detailPath('/customers', id))}
+              loading={list.isLoading}
+              fetching={list.isFetching || query !== search}
+              error={list.isError}
+              onRetry={() => void list.refetch()}
             />
-          ) : detail ? (
-            <CustomerDetailPage
-              key={detail.id}
-              customer={detail}
-              canMerge={canMerge}
-              canViewOrders={principal.permissions.includes('orders.view')}
-              onMerge={() => {
-                setMergeSearch('');
-                setMergeOpen(true);
-              }}
-            />
-          ) : (
-            <EmptyState title="Customer unavailable" />
-          )
-        }
-      />
-      {detail && canMerge ? (
+          }
+          detail={
+            profile.isLoading ? (
+              <LoadingState title="Loading customer" />
+            ) : profile.isError ? (
+              <ErrorState
+                title="Customer unavailable"
+                action={
+                  <button className="admin-secondary-button" onClick={() => void profile.refetch()}>
+                    Retry
+                  </button>
+                }
+              />
+            ) : detail ? (
+              <CustomerDetailPage
+                key={detail.id}
+                customer={detail}
+                canMerge={canMerge}
+                canViewOrders={principal.permissions.includes('orders.view')}
+                onMerge={() => {
+                  setMergeSearch('');
+                  setMergeOpen(true);
+                }}
+              />
+            ) : (
+              <EmptyState title="Customer unavailable" />
+            )
+          }
+        />
+      )}
+      {!onlineAccounts && detail && canMerge ? (
         <CustomerMergeDialog
           key={`${shopId}:${detail.id}`}
           open={mergeOpen}

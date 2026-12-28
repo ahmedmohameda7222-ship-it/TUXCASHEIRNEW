@@ -41,6 +41,30 @@ describe('Admin login rate limiting', () => {
     expect(clientFingerprint(request(header('::ffff:203.0.113.9'))).ip).toBe('203.0.113.9');
   });
 
+  it('shares one /64 budget across real IPv6 interface addresses, preserving separate networks', async () => {
+    const secret = 'fixture-rate-limit-secret';
+    const fingerprint = (ip: string) =>
+      clientFingerprint({ headers: { 'x-vercel-forwarded-for': ip } } as unknown as AdminRequest);
+    const key = await deriveAdminRateKey(fingerprint('2001:db8:abcd:1234::1'), secret);
+    expect(await deriveAdminRateKey(fingerprint('2001:0DB8:ABCD:1234:FFFF:0:0:2'), secret)).toBe(
+      key,
+    );
+    expect(await deriveAdminRateKey(fingerprint('2001:db8:abcd:1235::1'), secret)).not.toBe(key);
+  });
+
+  it('puts IPv4-mapped IPv6 in the exact existing IPv4 bucket', async () => {
+    const secret = 'fixture-rate-limit-secret';
+    const key = await deriveAdminRateKey({ ip: '203.0.113.9', userAgent: '' }, secret);
+    expect(await deriveAdminRateKey({ ip: '::ffff:cb00:7109', userAgent: '' }, secret)).toBe(key);
+    expect(await deriveAdminRateKey({ ip: '::ffff:203.0.113.9', userAgent: '' }, secret)).toBe(key);
+  });
+
+  it('shares one fallback bucket for malformed direct fingerprint input', async () => {
+    const secret = 'fixture-rate-limit-secret';
+    const key = await deriveAdminRateKey({ ip: 'unresolved-vercel-client', userAgent: '' }, secret);
+    expect(await deriveAdminRateKey({ ip: 'malformed-client', userAgent: '' }, secret)).toBe(key);
+  });
+
   it('surfaces a stable 429-compatible error and retry-after when the DB budget is exhausted', async () => {
     const rpc = {
       claim: async () => ({ allowed: false, retryAfterSeconds: 217 }),

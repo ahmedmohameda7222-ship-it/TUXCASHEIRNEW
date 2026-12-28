@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 
 import { shouldApplyRemoteMutation, type RemoteTableMutation } from './remoteMaterializer';
 
@@ -45,6 +46,30 @@ describe('operations-sync deployment dependency provenance', () => {
     }
     expect(existsSync(new URL(imports['@tux/remote-materializer']!, mapUrl))).toBe(true);
   });
+
+  it.each(['catalog-public', 'order-intake', 'online-order-operations'])(
+    'keeps %s local dependency graph resolvable by Deno without import rewriting',
+    (functionName) => {
+      const entry = new URL(
+        `../../../supabase/functions/${functionName}/index.ts`,
+        import.meta.url,
+      );
+      const visited = new Set<string>();
+      const visit = (source: URL) => {
+        if (visited.has(source.href)) return;
+        visited.add(source.href);
+        const imports = ts.preProcessFile(readFileSync(source, 'utf8'), true, true).importedFiles;
+        for (const { fileName } of imports) {
+          if (!fileName.startsWith('.')) continue;
+          const dependency = new URL(fileName, source);
+          expect(existsSync(dependency), `${source.pathname}: ${fileName}`).toBe(true);
+          if (dependency.pathname.endsWith('.ts')) visit(dependency);
+        }
+      };
+      visit(entry);
+      expect(visited.size).toBeGreaterThan(1);
+    },
+  );
 
   it('requires the previous status and revision for order lifecycle changes', () => {
     const mutation: RemoteTableMutation = {

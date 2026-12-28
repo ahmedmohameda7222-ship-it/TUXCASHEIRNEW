@@ -1,7 +1,6 @@
 import {
   DomainInvariantError,
-  businessDayRequiresRecovery,
-  BUSINESS_DAY_RECOVERY_MESSAGE,
+  businessDayActivityBlockMessage,
   addMoney,
   allocateDisplayOrderNo,
   hasMeaningfulOrderDraft,
@@ -32,6 +31,7 @@ import {
   type OrderId,
   type OrderItemId,
   type OrderSnapshot,
+  type RequestedOnlinePaymentIntent,
   type OrderValidationIssue,
   type ParkedOrderDraft,
   type OutboxEvent,
@@ -142,16 +142,18 @@ function firstActiveOrderTypeId(
 function receiptIdentityForOrder(
   configuration: OperationsConfigurationSnapshot,
   displayOrderNo: number,
+  visibleLabel?: string,
 ): Pick<OrderSnapshot, 'displayOrderLabel' | 'receiptSnapshot'> {
   const settings = configuration.settings;
-  if (settings === undefined || settings === null) return {};
+  if (settings === undefined || settings === null)
+    return visibleLabel === undefined ? {} : { displayOrderLabel: visibleLabel };
 
   const configuredPrefix = settings.values['receipt.orderPrefix'];
   const configuredFooter = settings.values['receipt.footer'];
   const orderNumberPrefix = typeof configuredPrefix === 'string' ? configuredPrefix : '#';
 
   return {
-    displayOrderLabel: `${orderNumberPrefix}${displayOrderNo}`,
+    displayOrderLabel: visibleLabel ?? `${orderNumberPrefix}${displayOrderNo}`,
     receiptSnapshot: {
       configurationVersion: configuration.version,
       shopDisplayName: settings.shopIdentity.displayName,
@@ -591,6 +593,8 @@ export class OperationsOrdersService {
           readonly source: 'ONLINE';
           readonly orderId: OrderId;
           readonly onlineOrderNumber?: string;
+          readonly onlinePaymentIntent?: RequestedOnlinePaymentIntent;
+          readonly onlineCustomer?: NonNullable<OrderSnapshot['onlineCustomer']>;
         } = {
       source: 'POS',
     },
@@ -617,8 +621,12 @@ export class OperationsOrdersService {
           const contextResult = await this.#resolveContext();
           if (!contextResult.ok) return contextResult;
           const context = contextResult.value;
-          if (businessDayRequiresRecovery(context.day.startedAt, this.#runtime.now())) {
-            return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
+          const blockedActivity = businessDayActivityBlockMessage(
+            context.day.startedAt,
+            this.#runtime.now(),
+          );
+          if (blockedActivity !== null) {
+            return err({ code: 'CONFLICT_ERROR', message: blockedActivity });
           }
           if (
             draft.shopId !== context.shopId ||
@@ -644,10 +652,13 @@ export class OperationsOrdersService {
             });
           }
 
+          const onlinePaymentIntent =
+            placement.source === 'ONLINE' ? placement.onlinePaymentIntent : undefined;
           const initialValidation = validateOrderDraft(
             draft,
             context.configuration,
             placement.source,
+            onlinePaymentIntent,
           );
           if (!initialValidation.valid) {
             return err({
@@ -734,6 +745,7 @@ export class OperationsOrdersService {
             effectiveDraft,
             context.configuration,
             placement.source,
+            onlinePaymentIntent,
           );
           if (!validation.valid) {
             if (rewardReservation !== null) {
@@ -747,19 +759,22 @@ export class OperationsOrdersService {
             });
           }
 
-          const preparedPayments = preparePaymentParts(
-            effectiveDraft.payment,
-            context.configuration.paymentMethods,
-            validation.value.pricing.totalMinor,
-            {
-              channel: placement.source,
-              deliveryZoneId:
-                validation.value.orderType.behavior === 'DELIVERY'
-                  ? effectiveDraft.delivery.zoneId
-                  : null,
-              paymentMethodZoneRules: context.configuration.settings?.paymentMethodZoneRules,
-            },
-          );
+          const preparedPayments =
+            onlinePaymentIntent !== undefined
+              ? []
+              : preparePaymentParts(
+                  effectiveDraft.payment,
+                  context.configuration.paymentMethods,
+                  validation.value.pricing.totalMinor,
+                  {
+                    channel: placement.source,
+                    deliveryZoneId:
+                      validation.value.orderType.behavior === 'DELIVERY'
+                        ? effectiveDraft.delivery.zoneId
+                        : null,
+                    paymentMethodZoneRules: context.configuration.settings?.paymentMethodZoneRules,
+                  },
+                );
           const inventoryUsage = calculateInventoryConsumption(
             effectiveDraft,
             context.configuration,
@@ -799,8 +814,12 @@ export class OperationsOrdersService {
             ) {
               throw new Error('The Business Day changed before checkout could commit.');
             }
-            if (businessDayRequiresRecovery(currentDay.startedAt, committedAt)) {
-              throw new DomainInvariantError(BUSINESS_DAY_RECOVERY_MESSAGE);
+            const blockedCommit = businessDayActivityBlockMessage(
+              currentDay.startedAt,
+              committedAt,
+            );
+            if (blockedCommit !== null) {
+              throw new DomainInvariantError(blockedCommit);
             }
             const currentConfiguration = await transaction.configuration.getForShop(context.shopId);
             if (
@@ -835,9 +854,27 @@ export class OperationsOrdersService {
             }
 
             const allocated = allocateDisplayOrderNo(currentDay);
+            const posOrderNumber =
+              placement.source === 'POS'
+                ? (await transaction.orders.listByBusinessDay(currentDay.id))
+                    .filter((order) => order.source === 'POS')
+                    .reduce(
+                      (max, order) => Math.max(max, order.posOrderNumber ?? order.displayOrderNo),
+                      0,
+                    ) + 1
+                : undefined;
+            if (posOrderNumber !== undefined && !Number.isSafeInteger(posOrderNumber))
+              throw new DomainInvariantError('Visible POS order number overflowed its safe range.');
+            const visibleLabel =
+              posOrderNumber === undefined
+                ? placement.source === 'ONLINE'
+                  ? placement.onlineOrderNumber
+                  : undefined
+                : `POS-${posOrderNumber}`;
             const receiptIdentity = receiptIdentityForOrder(
               currentConfiguration,
               allocated.displayOrderNo,
+              visibleLabel,
             );
             const orderId = placement.source === 'ONLINE' ? placement.orderId : this.#id<OrderId>();
             let customerContact: CustomerContact | null = null;
@@ -882,11 +919,15 @@ export class OperationsOrdersService {
               shopId: context.shopId,
               businessDayId: currentDay.id,
               displayOrderNo: allocated.displayOrderNo,
+              ...(posOrderNumber === undefined ? {} : { posOrderNumber }),
               ...receiptIdentity,
               idempotencyKey: draft.checkoutIntentKey,
               status: 'ACTIVE',
               lifecycle: { revision: 0, doneAt: null, cancellation: null, returned: null },
               source: placement.source,
+              ...(onlinePaymentIntent === undefined || placement.source !== 'ONLINE'
+                ? {}
+                : { onlinePaymentIntent, onlineCustomer: placement.onlineCustomer! }),
               ...(placement.source === 'ONLINE' && placement.onlineOrderNumber !== undefined
                 ? { onlineOrderNumber: placement.onlineOrderNumber }
                 : {}),

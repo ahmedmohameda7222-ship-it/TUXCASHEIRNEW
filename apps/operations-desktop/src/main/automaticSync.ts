@@ -27,6 +27,8 @@ import {
   AutomaticOutboxScheduler,
   createOperationsRevisionProbe,
   readOperationsRevisions,
+  startPrivateRealtimeHints,
+  readOperationsRealtimeLease,
   readDueOutboxWorkKey,
   HttpInventoryFeedTransport,
   HttpOrderLifecycleFeedTransport,
@@ -384,7 +386,58 @@ export function startDesktopAutomaticSync(input: {
   });
 
   let scopedProbe: ReturnType<typeof createOperationsRevisionProbe> | null = null;
+  let hints: ReturnType<typeof startPrivateRealtimeHints> | null = null;
+  let startingHints = false,
+    stopped = false,
+    hintsPaused = false;
+  const visible = () =>
+    !stopped &&
+    BrowserWindow.getAllWindows().some(
+      (window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
+    );
+  const refreshHints = async () => {
+    if (!visible()) {
+      if (!hintsPaused) hints?.pause();
+      hintsPaused = true;
+      return;
+    }
+    if (hints) {
+      if (hintsPaused) hints.wake();
+      hintsPaused = false;
+      return;
+    }
+    if (startingHints || !scopedProbe || !supabaseUrl) return;
+    startingHints = true;
+    try {
+      const session = await ensureDesktopSupabaseDeviceSession(sessionManager);
+      if (!visible()) return;
+      hintsPaused = false;
+      hints = startPrivateRealtimeHints({
+        shopId: session.shopId,
+        namespace: 'operations',
+        expectedOrigin: projectOrigin(supabaseUrl),
+        available: visible,
+        readLease: async (signal) => {
+          const current = await ensureDesktopSupabaseDeviceSession(sessionManager);
+          if (current.shopId !== session.shopId || current.deviceId !== session.deviceId)
+            throw new Error('Operations device identity changed.');
+          return readOperationsRealtimeLease(
+            endpoint,
+            signal,
+            sessionManager.authorizationHeadersFor(current),
+          );
+        },
+        onHint: () => void scopedProbe?.wake(),
+        onReconnect: () => void scopedProbe?.wake(),
+      });
+    } catch {
+      /* polling remains authoritative */
+    } finally {
+      startingHints = false;
+    }
+  };
   const refreshOnFocus = () => {
+    void refreshHints();
     void scopedProbe?.tick(true);
   };
   let inventoryTimer: ReturnType<typeof setInterval> | null = null;
@@ -451,10 +504,7 @@ export function startDesktopAutomaticSync(input: {
     if (input.refreshConfiguration) {
       let expectedShop: ShopId | null = null;
       scopedProbe = createOperationsRevisionProbe({
-        isVisible: () =>
-          BrowserWindow.getAllWindows().some(
-            (window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
-          ),
+        isVisible: visible,
         read: async () => {
           const session = await ensureDesktopSupabaseDeviceSession(sessionManager);
           if (expectedShop !== null && expectedShop !== session.shopId) {
@@ -494,7 +544,11 @@ export function startDesktopAutomaticSync(input: {
       });
       app.on('browser-window-focus', refreshOnFocus);
       void scopedProbe.tick();
-      inventoryTimer = setInterval(() => void scopedProbe?.tick(), 5000);
+      void refreshHints();
+      inventoryTimer = setInterval(() => {
+        void scopedProbe?.tick();
+        void refreshHints();
+      }, 5000);
     } else {
       void synchronizeInventory();
       void synchronizeLifecycle();
@@ -517,6 +571,8 @@ export function startDesktopAutomaticSync(input: {
       return issue;
     },
     stop(): void {
+      stopped = true;
+      hints?.stop();
       scheduler.stop();
       scopedProbe?.stop();
       if (scopedProbe) app.removeListener('browser-window-focus', refreshOnFocus);

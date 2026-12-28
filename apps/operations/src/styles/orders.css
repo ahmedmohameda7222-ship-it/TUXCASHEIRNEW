@@ -1683,3 +1683,15 @@
     font-size: 1rem;
   }
 }
+.delivery-contact-suggestion {
+  min-width: 0;
+  padding: var(--tux-space-3);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-sm);
+  background: var(--tux-surface-panel);
+  overflow-wrap: anywhere;
+}
+.delivery-contact-suggestion .secondary-action {
+  width: 100%;
+  margin-top: var(--tux-space-2);
+}

@@ -1,4 +1,6 @@
-/** Canonical zone directory. Historical rider/routing tables are not part of this workspace. */
+export type DeliveryZonePoint = { latitude: number; longitude: number };
+export type DeliveryZonePolygon = { kind: 'POLYGON'; points: DeliveryZonePoint[] };
+/** Canonical zone directory. Manual zones have no geographic boundary. */
 export type AdminDeliveryZone = {
   id: string;
   shopId: string;
@@ -7,6 +9,7 @@ export type AdminDeliveryZone = {
   active: boolean;
   sortOrder: number;
   version: number;
+  boundary?: DeliveryZonePolygon | null;
 };
 
 export type AdminDeliveryWorkspace = {

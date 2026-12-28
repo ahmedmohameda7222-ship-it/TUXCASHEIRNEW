@@ -14,6 +14,7 @@
     "@tanstack/react-query": "^5.90.21",
     "@tux/admin-contracts": "*",
     "@tux/domain": "*",
+    "@tux/sync": "*",
     "bidi-js": "1.1.0",
     "lucide-react": "^0.545.0",
     "pdfkit": "0.21.0",

@@ -1,0 +1,103 @@
+/** Disposable integration runner. Supply a local PG17 bin directory and pg entrypoint. */
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:net';
+
+const bin = process.env.TUX_POSTGRES_BIN;
+const modulePath = process.env.TUX_DELIVERY_PG_MODULE;
+if (!bin || !modulePath)
+  throw Error(
+    'Set TUX_POSTGRES_BIN and TUX_DELIVERY_PG_MODULE to local native PostgreSQL and pg module.',
+  );
+const pg = (await import(pathToFileURL(modulePath).href)).default;
+const pgVersion = spawnSync(join(bin, 'postgres'), ['--version'], { encoding: 'utf8' }).stdout;
+if (!/PostgreSQL\) 17\./.test(pgVersion))
+  throw Error('Use native PostgreSQL 17 for this audit: ' + pgVersion);
+const domain = spawnSync('npm', ['run', 'build:domain'], { stdio: 'inherit' });
+if (domain.status !== 0) throw Error('Domain build failed');
+const lease = createServer();
+await new Promise((resolve) => lease.listen(0, '127.0.0.1', resolve));
+const port = lease.address().port;
+await new Promise((resolve) => lease.close(resolve));
+const datadir = mkdtempSync(join(tmpdir(), 'tux-delivery-native-'));
+let processHandle;
+let client;
+try {
+  const init = spawnSync(
+    join(bin, 'initdb'),
+    ['-D', datadir, '-A', 'trust', '-U', 'postgres', '--no-locale'],
+    { stdio: 'inherit' },
+  );
+  if (init.status !== 0) throw Error('initdb failed');
+  processHandle = spawn(
+    join(bin, 'postgres'),
+    ['-D', datadir, '-h', '127.0.0.1', '-p', String(port), '-k', ''],
+    { stdio: ['ignore', 'ignore', 'inherit'] },
+  );
+  const url = `postgresql://postgres@127.0.0.1:${port}/postgres`;
+  for (let i = 0; i < 80; i++) {
+    try {
+      client = new pg.Client({ connectionString: url });
+      await client.connect();
+      break;
+    } catch {
+      await client?.end().catch(() => {});
+      client = undefined;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  if (!client) throw Error('Loopback PostgreSQL did not come up');
+  await client.query(
+    `create schema auth;create schema storage;create table storage.buckets(id text primary key,name text not null unique,public boolean not null default false);create role anon noinherit;create role authenticated noinherit;create role service_role noinherit;grant usage on schema public to anon,authenticated,service_role;create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;`,
+  );
+  const root = 'supabase/migrations';
+  const migrations = readdirSync(root)
+    .filter((x) => x.endsWith('.sql'))
+    .sort();
+  for (const name of migrations) {
+    try {
+      await client.query(readFileSync(join(root, name), 'utf8'));
+    } catch (e) {
+      throw Error(name + ': ' + e.message);
+    }
+  }
+  console.log('APPLIED ' + migrations.length + ' exact migrations in disposable PG');
+  for (const name of [
+    'menu-customer-saved-addresses-postgres.sql',
+    'menu-owned-delivery-quote-postgres.sql',
+    'operations-online-history-and-legacy-delivery-postgres.sql',
+    'operations-modern-online-delivery-postgres.sql',
+    'menu-customer-directory-postgres.sql',
+    'operations-previous-delivery-contact-postgres.sql',
+    'menu-customer-thermal-receipt-postgres.sql',
+    'menu-customer-owned-tracking-postgres.sql',
+  ]) {
+    await client.query(readFileSync(join('scripts', name), 'utf8'));
+    console.log('PASS ' + name);
+  }
+  const browser = spawnSync(
+    process.execPath,
+    [
+      'node_modules/@playwright/test/cli.js',
+      'test',
+      '--config',
+      'playwright.menu-account.config.ts',
+      'e2e/menu-account/delivery-checkout.e2e.ts',
+      '-g',
+      'Native PostgreSQL',
+    ],
+    { stdio: 'inherit', env: { ...process.env, TUX_DELIVERY_NATIVE_DATABASE_URL: url } },
+  );
+  if (browser.status !== 0) throw Error('Native Edge/browser delivery integration failed');
+  console.log('PASS Native PostgreSQL + actual Edge + browser delivery integration');
+} finally {
+  await client?.end().catch(() => {});
+  if (processHandle) {
+    processHandle.kill('SIGTERM');
+    await new Promise((resolve) => processHandle.once('exit', resolve));
+  }
+  rmSync(datadir, { recursive: true, force: true });
+}

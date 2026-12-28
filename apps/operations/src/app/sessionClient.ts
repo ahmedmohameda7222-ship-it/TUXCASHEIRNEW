@@ -16,9 +16,12 @@ import {
   WorkerUiPreferencesRetryController,
   WorkerUiPreferencesService,
   err,
+  ok,
+  readPreviousDeliveryContact,
   workerMenuLayoutUpdateFromFlatProductOrder,
   assertSafeOfflineDay,
   CanonicalTransportUnavailableError,
+  CanonicalConfigurationPendingError,
   cacheVerifiedPurchaseProjection,
   reconcileCanonicalDayRecovery,
   type OperationsSessionResult,
@@ -134,6 +137,7 @@ interface BrowserRuntime {
   readonly workerMenuLayout: TuxWorkerMenuLayoutApi;
   readonly workerUiPreferences: TuxWorkerUiPreferencesApi;
   readonly orders: OperationsOrdersService;
+  findPreviousDeliveryContact: OperationsOrdersClient['findCustomerByPhone'];
   readonly ordersBoard: OperationsOrdersBoardService;
   readonly expenses: OperationsExpensesService;
   readonly bulkStock: OperationsBulkStockService;
@@ -606,6 +610,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         reconcileCanonicalDayRecovery({
           database,
           shopId,
+          requireOpeningAuthority: true,
           drainLocalOutbox: () => flushShopOutbox(shopId),
           readCanonicalState: (localDayId) =>
             remoteGateway.readCanonicalOpenBusinessDay(shopId, localDayId),
@@ -614,6 +619,17 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         try {
           return (await reconcileOnlineDay(shopId)).existingDay;
         } catch (cause) {
+          if (
+            cause instanceof CanonicalConfigurationPendingError &&
+            cause.minimumVersion !== undefined
+          ) {
+            try {
+              await refreshShopMenu(shopId);
+            } catch {
+              throw cause;
+            }
+            return (await reconcileOnlineDay(shopId)).existingDay;
+          }
           if (cause instanceof CanonicalTransportUnavailableError) {
             await assertSafeOfflineDay(database, shopId);
             return true;
@@ -960,6 +976,38 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           new BrowserOrderPrinter(),
           rewardAuthority,
         ),
+        findPreviousDeliveryContact: async (shopId, phone) => {
+          const state = await session.getState();
+          if (
+            !state.ok ||
+            state.value.status !== 'ACTIVE' ||
+            state.value.shopId !== shopId ||
+            state.value.recoveryOnly
+          )
+            return ok(null);
+          const workerSession = await readModel.getOpenWorkerSession(state.value.businessDayId);
+          if (!workerSession || workerSession.workerId !== state.value.operator.id) return ok(null);
+          try {
+            // No phone number in a URL/log. The BFF and trusted SQL resolve the enrolled device and current worker independently.
+            const response = await fetch('/api/operations-inventory?route=customer-contact', {
+              method: 'POST',
+              credentials: 'same-origin',
+              cache: 'no-store',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify({
+                shopId,
+                workerSessionId: workerSession.id,
+                workerId: workerSession.workerId,
+                businessDayId: state.value.businessDayId,
+                phone,
+              }),
+              signal: AbortSignal.timeout(5000),
+            });
+            return ok(await readPreviousDeliveryContact(response, shopId, phone));
+          } catch {
+            return ok(null);
+          }
+        },
         ordersBoard: new OperationsOrdersBoardService(database, readModel, runtime, coordinator),
         expenses: new OperationsExpensesService(
           database,
@@ -1112,7 +1160,7 @@ export function createOperationsOrdersClient(): OperationsOrdersClient {
     discardParkedDraft: async (input) => (await browserRuntime()).orders.discardParkedDraft(input),
     saveDraft: async (draft) => (await browserRuntime()).orders.saveDraft(draft),
     findCustomerByPhone: async (shopId, normalizedPhone) =>
-      (await browserRuntime()).orders.findCustomerByPhone(shopId, normalizedPhone),
+      (await browserRuntime()).findPreviousDeliveryContact(shopId, normalizedPhone),
     placeOrder: async (draft, placement) => {
       if (
         placement !== undefined &&
@@ -1136,7 +1184,8 @@ export function createOperationsOrdersBoardClient(): OperationsOrdersBoardClient
     readyForPickup: async (orderId) => (await browserRuntime()).ordersBoard.readyForPickup(orderId),
     dispatchDelivery: async (orderId) =>
       (await browserRuntime()).ordersBoard.dispatchDelivery(orderId),
-    markDone: async (orderId) => (await browserRuntime()).ordersBoard.markDone(orderId),
+    markDone: async (orderId, finalPayment) =>
+      (await browserRuntime()).ordersBoard.markDone(orderId, finalPayment),
     undoDone: async (orderId) => (await browserRuntime()).ordersBoard.undoDone(orderId),
     cancelOrder: async (input) => (await browserRuntime()).ordersBoard.cancelOrder(input),
     returnDelivery: async (input) => (await browserRuntime()).ordersBoard.returnDelivery(input),

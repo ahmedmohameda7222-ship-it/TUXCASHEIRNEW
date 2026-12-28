@@ -33,7 +33,13 @@ const CLAIM_ENVELOPE_KEYS = [
   'processingDeviceId',
   'reservationOriginDeviceId',
 ] as const;
-const OPTIONAL_CLAIM_KEYS = ['onlineOrderNumber', 'promotionId', 'loyaltyPointsToRedeem'] as const;
+const OPTIONAL_CLAIM_KEYS = [
+  'onlineOrderNumber',
+  'promotionId',
+  'loyaltyPointsToRedeem',
+  'requestedTotalMinor',
+  'paymentAllocations',
+] as const;
 const REVIEW_ACK_KEYS = ['schemaVersion', 'requestId', 'status'] as const;
 
 export interface OnlineOrderOperationsRemote {
@@ -87,6 +93,21 @@ function parseOnlineOrderInboxSnapshot(
   });
 }
 
+function samePaymentIntent(
+  previous: CachedOnlineOrderRequest | undefined,
+  next: CachedOnlineOrderRequest,
+): boolean {
+  if (previous?.requestedTotalMinor === undefined) return true;
+  const sorted = (value: CachedOnlineOrderRequest) =>
+    JSON.stringify(
+      [...(value.paymentAllocations ?? [])].sort((a, b) => a.method.localeCompare(b.method)),
+    );
+  return (
+    previous.requestedTotalMinor === next.requestedTotalMinor &&
+    previous.paymentPreference === next.paymentPreference &&
+    sorted(previous) === sorted(next)
+  );
+}
 function sameLifecycle(
   left: CachedOnlineOrderRequest | undefined,
   right: CachedOnlineOrderRequest | undefined,
@@ -182,11 +203,16 @@ async function requestJson(
     cache: 'no-store',
     headers:
       body === undefined
-        ? { accept: 'application/json', 'x-tux-online-order-reference': '1' }
+        ? {
+            accept: 'application/json',
+            'x-tux-online-order-reference': '1',
+            'x-tux-online-payment-intent': '1',
+          }
         : {
             accept: 'application/json',
             'content-type': 'application/json',
             'x-tux-online-order-reference': '1',
+            'x-tux-online-payment-intent': '1',
           },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -229,6 +255,12 @@ export async function syncOnlineOrderInboxSnapshot(input: {
   const safeRemoteRequests = remoteRequests.filter((request) =>
     sameLifecycle(beforeById.get(request.requestId), currentById.get(request.requestId)),
   );
+  if (
+    safeRemoteRequests.some(
+      (request) => !samePaymentIntent(currentById.get(request.requestId), request),
+    )
+  )
+    throw new Error('Online payment intent changed unexpectedly.');
   await input.store.upsertMany(safeRemoteRequests);
 
   for (const cached of cachedBeforeFetch) {
@@ -260,6 +292,8 @@ export async function claimOnlineOrderForReview(input: {
     claimed.onlineOrderNumber !== previous.onlineOrderNumber
   )
     throw new Error('Online-order reference changed unexpectedly.');
+  if (!samePaymentIntent(previous ?? undefined, claimed))
+    throw new Error('Online payment intent changed unexpectedly.');
   await input.store.upsertMany([claimed]);
   return claimed;
 }

@@ -8,6 +8,13 @@ export class OnlineOrderIntakeContractError extends Error {
 export type OnlineOrderFulfillmentPreferenceV1 = 'DELIVERY' | 'PICKUP';
 export type OnlineOrderPaymentPreferenceV1 = 'CASH' | 'INSTAPAY' | 'MIXED';
 
+export type OnlineOrderRequestedPaymentMethodV1 = 'CASH' | 'INSTAPAY';
+
+export interface OnlineOrderPaymentAllocationV1 {
+  method: OnlineOrderRequestedPaymentMethodV1;
+  amountMinor: number;
+}
+
 export interface OnlineOrderModifierSelectionV1 {
   modifierId: string;
   quantity: number;
@@ -45,10 +52,16 @@ export interface OnlineOrderRequestV1 {
   customer: OnlineOrderCustomerV1;
   fulfillmentPreference: OnlineOrderFulfillmentPreferenceV1;
   paymentPreference: OnlineOrderPaymentPreferenceV1;
+  /** Optional only to recover receipts from clients predating exact requested payment. */
+  quotedTotalMinor?: number;
+  paymentAllocations?: OnlineOrderPaymentAllocationV1[];
   items: OnlineOrderItemV1[];
   orderNote: string | null;
   reward?: OnlineOrderRewardIntentV1;
   deliveryLocation?: OnlineOrderDeliveryLocationV1;
+  deliveryAddressId?: string;
+  deliveryAddressRevision?: number;
+  deliveryQuote?: { zoneId: string; feeMinor: number };
 }
 
 export interface OnlineOrderIntakeSuccessV1 {
@@ -61,12 +74,22 @@ export interface OnlineOrderIntakeSuccessV1 {
 }
 
 export type OnlineOrderTrackingStatus =
-  'SUBMITTED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'COLLECTED' | 'REJECTED' | 'CANCELLED';
+  | 'SUBMITTED'
+  | 'PREPARING'
+  | 'READY_FOR_PICKUP'
+  | 'COLLECTED'
+  | 'OUT_FOR_DELIVERY'
+  | 'DELIVERED'
+  | 'RETURNED'
+  | 'REJECTED'
+  | 'CANCELLED';
 export interface OnlineOrderTrackingV1 {
   schemaVersion: 1;
   orderNumber: string;
   status: OnlineOrderTrackingStatus;
   updatedAt: string;
+  rejectionReason?: string | null;
+  fulfillmentPreference?: OnlineOrderFulfillmentPreferenceV1;
 }
 
 const ROOT_KEYS = [
@@ -79,7 +102,15 @@ const ROOT_KEYS = [
   'items',
   'orderNote',
 ] as const;
-const ROOT_OPTIONAL_KEYS = ['reward', 'deliveryLocation'] as const;
+const ROOT_OPTIONAL_KEYS = [
+  'reward',
+  'deliveryLocation',
+  'deliveryAddressId',
+  'deliveryAddressRevision',
+  'deliveryQuote',
+  'quotedTotalMinor',
+  'paymentAllocations',
+] as const;
 const CUSTOMER_KEYS = ['name', 'phone', 'address'] as const;
 const ITEM_KEYS = [
   'productId',
@@ -162,6 +193,43 @@ function asNonNegativeInteger(value: unknown, path: string): number {
     fail(`${path} must be a non-negative safe integer`);
   }
   return value;
+}
+
+export function parseOnlineOrderPaymentAllocationsV1(
+  quotedTotalMinor: unknown,
+  paymentAllocations: unknown,
+  preference: OnlineOrderPaymentPreferenceV1,
+): { quotedTotalMinor: number; paymentAllocations: OnlineOrderPaymentAllocationV1[] } {
+  const total = asNonNegativeInteger(quotedTotalMinor, 'request.quotedTotalMinor');
+  if (
+    total === 0 ||
+    !Array.isArray(paymentAllocations) ||
+    paymentAllocations.length < 1 ||
+    paymentAllocations.length > 2
+  )
+    fail('request.paymentAllocations must contain one or two positive allocations');
+  const allocations = paymentAllocations.map((value, i): OnlineOrderPaymentAllocationV1 => {
+    const path = `request.paymentAllocations[${i}]`;
+    const row = asRecord(value, path);
+    assertExactKeys(row, ['method', 'amountMinor'], path);
+    if (row.method !== 'CASH' && row.method !== 'INSTAPAY') fail(`${path}.method is unsupported`);
+    const amountMinor = asNonNegativeInteger(row.amountMinor, `${path}.amountMinor`);
+    if (amountMinor === 0) fail(`${path}.amountMinor must be positive`);
+    return { method: row.method, amountMinor };
+  });
+  const expectedMethods = preference === 'MIXED' ? ['CASH', 'INSTAPAY'] : [preference];
+  if (
+    allocations.length !== expectedMethods.length ||
+    new Set(allocations.map((entry) => entry.method)).size !== expectedMethods.length ||
+    !expectedMethods.every((method) => allocations.some((entry) => entry.method === method))
+  )
+    fail('request.paymentAllocations do not match payment preference');
+  if (allocations.reduce((sum, entry) => sum + BigInt(entry.amountMinor), 0n) !== BigInt(total))
+    fail('request.paymentAllocations must sum to the quoted total');
+  return {
+    quotedTotalMinor: total,
+    paymentAllocations: allocations.sort((a, b) => a.method.localeCompare(b.method)),
+  };
 }
 
 function parseModifierSelection(value: unknown, path: string): OnlineOrderModifierSelectionV1 {
@@ -264,6 +332,15 @@ export function parseOnlineOrderRequestV1(value: unknown): OnlineOrderRequestV1 
     fail('request.paymentPreference is unsupported');
   }
   const paymentPreference = record.paymentPreference;
+  const hasAllocation =
+    record.quotedTotalMinor !== undefined || record.paymentAllocations !== undefined;
+  const allocation = hasAllocation
+    ? parseOnlineOrderPaymentAllocationsV1(
+        record.quotedTotalMinor,
+        record.paymentAllocations,
+        paymentPreference,
+      )
+    : {};
 
   if (!Array.isArray(record.items) || record.items.length < 1 || record.items.length > 50) {
     fail('request.items must contain 1-50 entries');
@@ -274,7 +351,39 @@ export function parseOnlineOrderRequestV1(value: unknown): OnlineOrderRequestV1 
   if (fulfillmentPreference === 'DELIVERY' && phone === null) {
     fail('request.customer.phone is required for delivery');
   }
-  if (fulfillmentPreference === 'DELIVERY' && address === null) {
+  const hasSaved =
+    record.deliveryAddressId !== undefined ||
+    record.deliveryAddressRevision !== undefined ||
+    record.deliveryQuote !== undefined;
+  let saved: Pick<
+    OnlineOrderRequestV1,
+    'deliveryAddressId' | 'deliveryAddressRevision' | 'deliveryQuote'
+  > = {};
+  if (hasSaved) {
+    if (
+      fulfillmentPreference !== 'DELIVERY' ||
+      address !== null ||
+      record.deliveryLocation !== undefined ||
+      !hasAllocation
+    )
+      fail('invalid saved delivery checkout');
+    const revision = asNonNegativeInteger(
+      record.deliveryAddressRevision,
+      'request.deliveryAddressRevision',
+    );
+    if (revision < 1) fail('invalid saved address revision');
+    const quote = asRecord(record.deliveryQuote, 'request.deliveryQuote');
+    assertExactKeys(quote, ['zoneId', 'feeMinor'], 'request.deliveryQuote');
+    saved = {
+      deliveryAddressId: asUuid(record.deliveryAddressId, 'request.deliveryAddressId'),
+      deliveryAddressRevision: revision,
+      deliveryQuote: {
+        zoneId: asUuid(quote.zoneId, 'request.deliveryQuote.zoneId'),
+        feeMinor: asNonNegativeInteger(quote.feeMinor, 'request.deliveryQuote.feeMinor'),
+      },
+    };
+  }
+  if (fulfillmentPreference === 'DELIVERY' && address === null && !hasSaved) {
     fail('request.customer.address is required for delivery');
   }
 
@@ -289,6 +398,8 @@ export function parseOnlineOrderRequestV1(value: unknown): OnlineOrderRequestV1 
     },
     fulfillmentPreference,
     paymentPreference,
+    ...allocation,
+    ...saved,
     items: record.items.map((entry, index) => parseItem(entry, `request.items[${index}]`)),
     orderNote: asNullableBoundedString(record.orderNote, 'request.orderNote', 1000),
     ...(record.reward === undefined ? {} : { reward: parseRewardIntent(record.reward) }),
@@ -331,18 +442,41 @@ export function isOnlineOrderNumber(value: unknown): value is string {
 export function isOnlineOrderTrackingToken(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
+export function parseOnlineOrderPublicRejectionReason(
+  value: unknown,
+  status: OnlineOrderTrackingStatus,
+): string | null {
+  if (value === undefined || value === null) return null;
+  if (
+    status !== 'REJECTED' ||
+    typeof value !== 'string' ||
+    value.length > 240 ||
+    value.trim().length === 0 ||
+    /[<>]/.test(value) ||
+    Array.from(value).some(
+      (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+    )
+  )
+    fail('tracking rejection reason is invalid');
+  return value.trim();
+}
+
 export function parseOnlineOrderTrackingV1(value: unknown): OnlineOrderTrackingV1 {
   const record = asRecord(value, 'tracking response');
   assertExactKeys(
     record,
     ['schemaVersion', 'orderNumber', 'status', 'updatedAt'],
     'tracking response',
+    ['rejectionReason', 'fulfillmentPreference'],
   );
   const statuses: readonly string[] = [
     'SUBMITTED',
     'PREPARING',
     'READY_FOR_PICKUP',
     'COLLECTED',
+    'OUT_FOR_DELIVERY',
+    'DELIVERED',
+    'RETURNED',
     'REJECTED',
     'CANCELLED',
   ];
@@ -355,10 +489,140 @@ export function parseOnlineOrderTrackingV1(value: unknown): OnlineOrderTrackingV
     !Number.isFinite(Date.parse(record.updatedAt))
   )
     fail('tracking response is invalid');
+  const fulfillment = record.fulfillmentPreference;
+  if (fulfillment !== undefined && fulfillment !== 'PICKUP' && fulfillment !== 'DELIVERY')
+    fail('tracking fulfillment preference is invalid');
+  if (fulfillment === 'DELIVERY' && ['READY_FOR_PICKUP', 'COLLECTED'].includes(record.status))
+    fail('tracking status does not match delivery');
+  if (
+    fulfillment !== 'DELIVERY' &&
+    ['OUT_FOR_DELIVERY', 'DELIVERED', 'RETURNED'].includes(record.status)
+  )
+    fail('tracking status does not match pickup');
   return {
     schemaVersion: 1,
     orderNumber: record.orderNumber,
     status: record.status as OnlineOrderTrackingStatus,
     updatedAt: record.updatedAt,
+    ...(fulfillment === undefined ? {} : { fulfillmentPreference: fulfillment }),
+    ...(record.rejectionReason === undefined
+      ? {}
+      : {
+          rejectionReason: parseOnlineOrderPublicRejectionReason(
+            record.rejectionReason,
+            record.status as OnlineOrderTrackingStatus,
+          ),
+        }),
+  };
+}
+
+export interface OnlineDeliveryQuoteRequestV1 {
+  action: 'QUOTE_DELIVERY';
+  schemaVersion: 1;
+  shopId: string;
+  deliveryAddressId: string;
+  deliveryAddressRevision: number;
+  items: OnlineOrderItemV1[];
+}
+export interface OnlineDeliveryQuoteV1 {
+  schemaVersion: 1;
+  deliveryAddressId: string;
+  deliveryAddressRevision: number;
+  zoneId: string;
+  zoneName: string;
+  feeMinor: number;
+  itemsSubtotalMinor: number;
+  serviceChargeMinor: number;
+  taxMinor: number;
+  totalMinor: number;
+  allowedPaymentPreferences: OnlineOrderPaymentPreferenceV1[];
+}
+export function parseOnlineDeliveryQuoteRequestV1(value: unknown): OnlineDeliveryQuoteRequestV1 {
+  const record = asRecord(value, 'quote');
+  assertExactKeys(
+    record,
+    ['action', 'schemaVersion', 'shopId', 'deliveryAddressId', 'deliveryAddressRevision', 'items'],
+    'quote',
+  );
+  if (record.action !== 'QUOTE_DELIVERY' || record.schemaVersion !== 1)
+    fail('invalid quote action');
+  const revision = asNonNegativeInteger(
+    record.deliveryAddressRevision,
+    'quote.deliveryAddressRevision',
+  );
+  if (revision < 1) fail('invalid address revision');
+  if (!Array.isArray(record.items) || record.items.length < 1 || record.items.length > 50)
+    fail('invalid quote items');
+  return {
+    action: 'QUOTE_DELIVERY',
+    schemaVersion: 1,
+    shopId: asUuid(record.shopId, 'quote.shopId'),
+    deliveryAddressId: asUuid(record.deliveryAddressId, 'quote.deliveryAddressId'),
+    deliveryAddressRevision: revision,
+    items: record.items.map((entry, index) => parseItem(entry, `quote.items[${index}]`)),
+  };
+}
+
+export function parseOnlineDeliveryQuoteV1(value: unknown): OnlineDeliveryQuoteV1 {
+  const r = asRecord(value, 'quoteResponse');
+  assertExactKeys(
+    r,
+    [
+      'schemaVersion',
+      'deliveryAddressId',
+      'deliveryAddressRevision',
+      'zoneId',
+      'zoneName',
+      'feeMinor',
+      'itemsSubtotalMinor',
+      'serviceChargeMinor',
+      'taxMinor',
+      'totalMinor',
+      'allowedPaymentPreferences',
+    ],
+    'quoteResponse',
+  );
+  if (r.schemaVersion !== 1) fail('invalid quote response version');
+  const deliveryAddressRevision = asNonNegativeInteger(
+    r.deliveryAddressRevision,
+    'quoteResponse.deliveryAddressRevision',
+  );
+  if (deliveryAddressRevision < 1) fail('invalid address revision');
+  const feeMinor = asNonNegativeInteger(r.feeMinor, 'quoteResponse.feeMinor');
+  const itemsSubtotalMinor = asNonNegativeInteger(
+    r.itemsSubtotalMinor,
+    'quoteResponse.itemsSubtotalMinor',
+  );
+  const serviceChargeMinor = asNonNegativeInteger(
+    r.serviceChargeMinor,
+    'quoteResponse.serviceChargeMinor',
+  );
+  const taxMinor = asNonNegativeInteger(r.taxMinor, 'quoteResponse.taxMinor');
+  const totalMinor = asNonNegativeInteger(r.totalMinor, 'quoteResponse.totalMinor');
+  const sum = feeMinor + itemsSubtotalMinor + serviceChargeMinor + taxMinor;
+  if (!Number.isSafeInteger(sum) || totalMinor !== sum || totalMinor < 1)
+    fail('invalid quote total');
+  const prefs = r.allowedPaymentPreferences;
+  if (
+    !Array.isArray(prefs) ||
+    prefs.length < 1 ||
+    prefs.length > 3 ||
+    new Set(prefs).size !== prefs.length ||
+    prefs.some((p) => p !== 'CASH' && p !== 'INSTAPAY' && p !== 'MIXED') ||
+    (prefs.includes('MIXED') && (!prefs.includes('CASH') || !prefs.includes('INSTAPAY')))
+  )
+    fail('invalid quote payment preferences');
+  return {
+    schemaVersion: 1,
+    deliveryAddressId: asUuid(r.deliveryAddressId, 'quoteResponse.deliveryAddressId'),
+    deliveryAddressRevision,
+    zoneId: asUuid(r.zoneId, 'quoteResponse.zoneId'),
+    zoneName: asBoundedString(r.zoneName, 'quoteResponse.zoneName', 160),
+    feeMinor,
+    itemsSubtotalMinor,
+    serviceChargeMinor,
+    taxMinor,
+    totalMinor,
+    allowedPaymentPreferences: prefs as OnlineOrderPaymentPreferenceV1[],
   };
 }

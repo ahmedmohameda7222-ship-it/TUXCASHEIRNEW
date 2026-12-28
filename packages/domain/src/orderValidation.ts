@@ -1,3 +1,5 @@
+import { requestedOnlinePaymentMethods } from './onlinePaymentPlan.js';
+import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
 import type { OperationsConfigurationSnapshot, OrderType } from './catalog.js';
 import {
   calculateCheckoutPricing,
@@ -47,6 +49,7 @@ export function validateOrderDraft(
   draft: OrderDraft,
   configuration: OperationsConfigurationSnapshot,
   channel: CheckoutChannel = 'POS',
+  pendingOnlineIntent?: RequestedOnlinePaymentIntent,
 ): OrderDraftValidationResult {
   const issues: OrderValidationIssue[] = [];
 
@@ -85,6 +88,40 @@ export function validateOrderDraft(
       continue;
     }
 
+    // POS drafts can survive a catalog revision, but an uncommitted local selection
+    // must not acquire the new revision while carrying a forbidden extra. ONLINE
+    // already-accepted orders instead retain their authoritative tender/catalog snapshot.
+    if (channel === 'POS') {
+      const selectedModifiers = new Set<string>();
+      for (const selection of line.modifiers) {
+        const link = configuration.productModifierLinks.find(
+          (candidate) =>
+            candidate.productId === line.productId && candidate.modifierId === selection.modifierId,
+        );
+        const modifier = configuration.modifiers.find(
+          (candidate) => candidate.id === selection.modifierId && candidate.active,
+        );
+        const invalidQuantity =
+          !Number.isSafeInteger(selection.quantity) ||
+          selection.quantity <= 0 ||
+          selectedModifiers.has(selection.modifierId);
+        selectedModifiers.add(selection.modifierId);
+        if (!link || !modifier || invalidQuantity) {
+          issues.push({
+            path: `line:${line.id}`,
+            code: 'MODIFIER_UNAVAILABLE',
+            message: `${line.productName}: ${selection.label} is no longer available. Edit the item to review its extras.`,
+          });
+        } else if (link.maxQuantity !== null && selection.quantity > link.maxQuantity) {
+          issues.push({
+            path: `line:${line.id}`,
+            code: 'MODIFIER_LIMIT_CHANGED',
+            message: `${line.productName}: ${selection.label} is limited to ${link.maxQuantity} per item. Edit the item to review its extras.`,
+          });
+        }
+      }
+    }
+
     if (product.isCombo && line.comboBeverages.length !== line.quantity) {
       issues.push({
         path: `line:${line.id}`,
@@ -117,6 +154,8 @@ export function validateOrderDraft(
   }
 
   let normalizedDeliveryPhone: string | null = null;
+  const canonicalPendingDelivery =
+    channel === 'ONLINE' && pendingOnlineIntent !== undefined && orderType?.behavior === 'DELIVERY';
   const activeDeliveryZone =
     orderType?.behavior === 'DELIVERY' && draft.delivery.zoneId !== null
       ? configuration.deliveryZones.find(
@@ -147,17 +186,34 @@ export function validateOrderDraft(
         code: 'DELIVERY_ZONE_REQUIRED',
         message: 'Delivery Zone is required.',
       });
-    } else if (activeDeliveryZone === undefined) {
+    } else if (!canonicalPendingDelivery && activeDeliveryZone === undefined) {
       issues.push({
         path: 'delivery.zone',
         code: 'DELIVERY_ZONE_UNAVAILABLE',
         message: 'Choose an available delivery zone.',
       });
-    } else if (draft.delivery.configuredFeeMinor !== activeDeliveryZone.feeMinor) {
+    } else if (
+      !canonicalPendingDelivery &&
+      activeDeliveryZone &&
+      draft.delivery.configuredFeeMinor !== activeDeliveryZone.feeMinor
+    ) {
       issues.push({
         path: 'delivery.fee',
         code: 'DELIVERY_ZONE_FEE_STALE',
         message: 'The delivery zone fee changed. Re-select the delivery zone.',
+      });
+    }
+    if (
+      canonicalPendingDelivery &&
+      (!draft.delivery.zoneLabel.trim() ||
+        !Number.isSafeInteger(draft.delivery.configuredFeeMinor) ||
+        draft.delivery.configuredFeeMinor < 0 ||
+        draft.delivery.finalFeeMinor !== draft.delivery.configuredFeeMinor)
+    ) {
+      issues.push({
+        path: 'delivery.fee',
+        code: 'ONLINE_DELIVERY_QUOTE_INVALID',
+        message: 'The original delivery zone and fee are required for an online request.',
       });
     }
     if (draft.delivery.address.trim().length === 0) {
@@ -196,6 +252,7 @@ export function validateOrderDraft(
     }
     if (
       orderType?.behavior === 'DELIVERY' &&
+      !canonicalPendingDelivery &&
       activeDeliveryZone !== undefined &&
       !checkoutPolicy.allowDeliveryFeeOverride &&
       draft.delivery.finalFeeMinor !== activeDeliveryZone.feeMinor
@@ -234,13 +291,32 @@ export function validateOrderDraft(
 
   if (pricing !== null) {
     try {
-      preparePaymentParts(draft.payment, configuration.paymentMethods, pricing.totalMinor, {
-        channel,
-        deliveryZoneId: orderType?.behavior === 'DELIVERY' ? draft.delivery.zoneId : null,
-        ...(configuration.settings?.paymentMethodZoneRules === undefined
-          ? {}
-          : { paymentMethodZoneRules: configuration.settings.paymentMethodZoneRules }),
-      });
+      if (pendingOnlineIntent !== undefined) {
+        if (
+          channel !== 'ONLINE' ||
+          (orderType?.behavior !== 'TAKE_AWAY' && orderType?.behavior !== 'DELIVERY') ||
+          draft.payment.mode !== 'NONE'
+        )
+          throw new DomainInvariantError(
+            'Pending collection is only authorized for online pickup or delivery.',
+          );
+        requestedOnlinePaymentMethods(
+          pendingOnlineIntent,
+          configuration.paymentMethods,
+          pricing.totalMinor,
+          {
+            deliveryZoneId: orderType?.behavior === 'DELIVERY' ? draft.delivery.zoneId : null,
+            paymentMethodZoneRules: configuration.settings?.paymentMethodZoneRules,
+          },
+        );
+      } else
+        preparePaymentParts(draft.payment, configuration.paymentMethods, pricing.totalMinor, {
+          channel,
+          deliveryZoneId: orderType?.behavior === 'DELIVERY' ? draft.delivery.zoneId : null,
+          ...(configuration.settings?.paymentMethodZoneRules === undefined
+            ? {}
+            : { paymentMethodZoneRules: configuration.settings.paymentMethodZoneRules }),
+        });
     } catch (error) {
       issues.push({
         path: 'payment',

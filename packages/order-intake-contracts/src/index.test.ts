@@ -3,6 +3,7 @@ import {
   OnlineOrderIntakeContractError,
   parseOnlineOrderIntakeSuccessV1,
   parseOnlineOrderRequestV1,
+  parseOnlineOrderTrackingV1,
 } from './index';
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
@@ -70,7 +71,7 @@ describe('online order intake transport contract', () => {
     ).toThrow(OnlineOrderIntakeContractError);
   });
 
-  it('allows pickup to omit phone and address because delivery identity is not required', () => {
+  it('parses pre-feature pickup missing phone for exact legacy replay compatibility', () => {
     const request = validRequest();
     const parsed = parseOnlineOrderRequestV1({
       ...request,
@@ -227,5 +228,50 @@ describe('public pickup tracking proof', () => {
     const { trackingToken, ...partial } = receipt;
     void trackingToken;
     expect(() => parseOnlineOrderIntakeSuccessV1(partial)).toThrow(OnlineOrderIntakeContractError);
+  });
+});
+
+describe('fulfillment-aware public tracking', () => {
+  const base = { schemaVersion: 1, orderNumber: 'ON-1', updatedAt: '2026-12-27T15:00:00Z' };
+  it('accepts legacy pickup and explicit delivery stages without mixing lifecycle labels', () => {
+    expect(parseOnlineOrderTrackingV1({ ...base, status: 'COLLECTED' })).toEqual({
+      ...base,
+      status: 'COLLECTED',
+    });
+    for (const status of ['PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'RETURNED']) {
+      expect(
+        parseOnlineOrderTrackingV1({ ...base, status, fulfillmentPreference: 'DELIVERY' }),
+      ).toMatchObject({ status, fulfillmentPreference: 'DELIVERY' });
+    }
+    expect(() => parseOnlineOrderTrackingV1({ ...base, status: 'DELIVERED' })).toThrow();
+    expect(() =>
+      parseOnlineOrderTrackingV1({
+        ...base,
+        status: 'READY_FOR_PICKUP',
+        fulfillmentPreference: 'DELIVERY',
+      }),
+    ).toThrow();
+  });
+  it('allows a bounded plain rejection reason only on a rejected order', () => {
+    expect(
+      parseOnlineOrderTrackingV1({
+        ...base,
+        status: 'REJECTED',
+        rejectionReason: 'Sorry, sold out.',
+      }).rejectionReason,
+    ).toBe('Sorry, sold out.');
+    expect(() =>
+      parseOnlineOrderTrackingV1({
+        ...base,
+        status: 'REJECTED',
+        rejectionReason: '<script>private</script>',
+      }),
+    ).toThrow();
+    expect(() =>
+      parseOnlineOrderTrackingV1({ ...base, status: 'PREPARING', rejectionReason: 'private' }),
+    ).toThrow();
+    expect(() =>
+      parseOnlineOrderTrackingV1({ ...base, status: 'REJECTED', rejectionReason: 'a'.repeat(241) }),
+    ).toThrow();
   });
 });

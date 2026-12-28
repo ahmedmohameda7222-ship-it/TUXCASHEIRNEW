@@ -1,0 +1,139 @@
+name: Prepare or publish signed Android Admin
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: Monotonically increasing Android versionCode
+        required: true
+        type: string
+      version_name:
+        description: Human-readable version (for example 0.1.15)
+        required: true
+        type: string
+      publish:
+        description: Publish APK and signed stable feed (requires protected approval)
+        default: false
+        type: boolean
+      first_release:
+        description: Explicitly authorize first ever Android stable feed
+        default: false
+        type: boolean
+      resume_existing:
+        description: Resume only an exact already-published release after feed failure
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: tux-android-production-release
+  cancel-in-progress: false
+jobs:
+  signed-build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ahmedmohameda7222-ship-it/TUXCASHEIRNEW'
+    environment: android-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install checked Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/tux-android-sdk"
+          mkdir -p "$sdk/cmdline-tools" "$RUNNER_TEMP/tux-sdk-unzip"
+          curl --fail --location --retry 3 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/tux-sdk.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/tux-sdk.zip" -d "$RUNNER_TEMP/tux-sdk-unzip"
+          mv "$RUNNER_TEMP/tux-sdk-unzip/cmdline-tools" "$sdk/cmdline-tools/latest"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: Build exact signed production package
+        id: build
+        shell: bash
+        working-directory: android/native-admin
+        env:
+          TUX_ANDROID_APK_KEYSTORE_B64: ${{ secrets.TUX_ANDROID_APK_KEYSTORE_B64 }}
+          TUX_ANDROID_STORE_PASSWORD: ${{ secrets.TUX_ANDROID_STORE_PASSWORD }}
+          TUX_ANDROID_KEY_ALIAS: ${{ secrets.TUX_ANDROID_KEY_ALIAS }}
+          TUX_ANDROID_KEY_PASSWORD: ${{ secrets.TUX_ANDROID_KEY_PASSWORD }}
+          TUX_ANDROID_CERT_SHA256: ${{ vars.TUX_ANDROID_CERT_SHA256 }}
+          TUX_ANDROID_UPDATE_PUBLIC_KEY: ${{ vars.TUX_ANDROID_UPDATE_PUBLIC_KEY }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${TUX_ANDROID_APK_KEYSTORE_B64:?missing protected APK signer}" "${TUX_ANDROID_STORE_PASSWORD:?missing protected store password}" "${TUX_ANDROID_KEY_ALIAS:?missing protected key alias}" "${TUX_ANDROID_KEY_PASSWORD:?missing protected key password}"
+          python3 tools/release_contract.py config --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
+          (cd tools && python3 -m unittest -v test_release_contract.py)
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          export TUX_ANDROID_KEYSTORE="$temp/android-signing.p12"
+          printf '%s' "$TUX_ANDROID_APK_KEYSTORE_B64" | base64 --decode > "$TUX_ANDROID_KEYSTORE"
+          unset TUX_ANDROID_APK_KEYSTORE_B64
+          ./gradlew --no-daemon --no-build-cache :app:testDebugUnitTest :app:assembleRelease \
+            -PTUX_ADMIN_ORIGIN=https://tuxcasheirnew-admin.vercel.app \
+            -PTUX_UPDATE_MANIFEST_URL=https://raw.githubusercontent.com/ahmedmohameda7222-ship-it/TUXCASHEIRNEW/android-updates/stable.manifest \
+            -PTUX_UPDATE_PUBLIC_KEY="$TUX_ANDROID_UPDATE_PUBLIC_KEY" \
+            -PTUX_UPDATE_HOSTS=raw.githubusercontent.com,github.com,release-assets.githubusercontent.com,objects.githubusercontent.com \
+            -PTUX_VERSION_CODE="$VERSION_CODE" -PTUX_VERSION_NAME="$VERSION_NAME"
+          unset TUX_ANDROID_STORE_PASSWORD TUX_ANDROID_KEY_ALIAS TUX_ANDROID_KEY_PASSWORD TUX_ANDROID_KEYSTORE
+          rm -rf "$temp"
+          mkdir -p release
+          apk="release/TUX-Admin-android-$VERSION_CODE.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          python3 tools/release_contract.py apk --apk "$apk" --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
+          echo "sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tux-android-signed-package
+          path: android/native-admin/release/TUX-Admin-android-${{ inputs.version_code }}.apk
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: signed-build
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'ahmedmohameda7222-ship-it/TUXCASHEIRNEW'
+    environment: android-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: tux-android-signed-package
+          path: release-approved
+      - name: Require actual signed upgrade QA on this exact source commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tux-native-admin-update-qa.yml/runs?head_sha=$GITHUB_SHA&status=success" | python3 -c 'import json,sys; assert any(r["head_sha"]==sys.argv[1] and r["conclusion"]=="success" for r in json.load(sys.stdin)["workflow_runs"])' "$GITHUB_SHA"
+      - name: Publish only exact signed APK, then stable signed manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TUX_ANDROID_MANIFEST_PRIVATE_KEY_B64: ${{ secrets.TUX_ANDROID_MANIFEST_PRIVATE_KEY_B64 }}
+          TUX_ANDROID_UPDATE_PUBLIC_KEY: ${{ vars.TUX_ANDROID_UPDATE_PUBLIC_KEY }}
+          APPROVED_SHA256: ${{ needs.signed-build.outputs.sha256 }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          FIRST_RELEASE: ${{ inputs.first_release }}
+          RESUME_EXISTING: ${{ inputs.resume_existing }}
+        run: bash android/native-admin/tools/publish-android-release.sh

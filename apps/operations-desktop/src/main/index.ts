@@ -4,9 +4,13 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   ApplicationCommandCoordinator,
+  ok,
+  readPreviousDeliveryContact,
+  previousDeliveryContactFromVerifiedOrders,
   assertSafeOfflineDay,
   fetchCanonicalResponse,
   CanonicalTransportUnavailableError,
+  CanonicalConfigurationPendingError,
   cacheVerifiedPurchaseProjection,
   parseCanonicalDayState,
   reconcileCanonicalDayRecovery,
@@ -58,7 +62,7 @@ import {
   SupabaseWorkerAuthenticator,
   type OutboxSyncSummary,
 } from '@tux/sync';
-import { app, BrowserWindow, ipcMain, Notification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Notification } from 'electron';
 import {
   createDesktopSupabaseDeviceSessionManager,
   desktopDeviceSessionStore,
@@ -78,7 +82,7 @@ import { BulkStockIpcRuntime } from './bulkStockIpc';
 import { DesktopWhatsAppRemote, parseTuxOperationsApiOrigin } from './desktopWhatsAppRemote';
 import { EndDayIpcRuntime } from './endDayIpc';
 import { ExpensesIpcRuntime } from './expensesIpc';
-import { OnlineOrderInboxIpcRuntime } from './onlineOrderInboxIpc';
+import { OnlineOrderInboxIpcRuntime, parseMarkDoneIpcArguments } from './onlineOrderInboxIpc';
 import { SupabaseDesktopOnlineOrderOperationsRemote } from './onlineOrderOperationsRemote';
 import { ElectronOrderPrinter } from './orderPrinter';
 import { NodePbkdf2PinVerifier } from './pinVerifier';
@@ -130,6 +134,7 @@ let sessionService: CoordinatedOperationsSessionService | null = null;
 let workerAuthenticationService: OperationsWorkerAuthenticationService | null = null;
 let desktopPinActivation: DesktopPinActivation | null = null;
 let ordersService: OperationsOrdersService | null = null;
+let lookupPreviousDeliveryContact: OperationsOrdersService['findCustomerByPhone'] | null = null;
 let ordersBoardService: OperationsOrdersBoardService | null = null;
 let expensesIpcRuntime: ExpensesIpcRuntime | null = null;
 let purchasesService: OperationsPurchasesService | null = null;
@@ -237,12 +242,15 @@ function unavailableWorkerUiPreferencesGateway(): WorkerUiPreferencesRemoteGatew
   };
 }
 
-function unavailableOnlineOrderInboxRemote(): OnlineOrderInboxRemoteGateway {
+function unavailableOnlineOrderInboxRemote(): OnlineOrderInboxRemoteGateway & {
+  fetchRejectedRequests(): Promise<unknown>;
+} {
   const unavailable = async (): Promise<never> => {
     throw new Error('Online-order Operations remote is not configured.');
   };
   return {
     fetchActiveRequests: unavailable,
+    fetchRejectedRequests: unavailable,
     claim: unavailable,
     release: unavailable,
     reject: unavailable,
@@ -390,6 +398,7 @@ async function initializeOperationsServices(): Promise<void> {
     return reconcileCanonicalDayRecovery({
       database: operationsDatabase!,
       shopId,
+      requireOpeningAuthority: true,
       drainLocalOutbox: async () => {
         await automaticSyncScheduler?.flush();
       },
@@ -419,17 +428,37 @@ async function initializeOperationsServices(): Promise<void> {
       await assertSafeOfflineDay(operationsDatabase!, shopId);
       return true;
     }
-    return coordinator.runExclusive(async () => {
-      try {
-        return (await reconcileOnlineDay(shopId)).existingDay;
-      } catch (cause) {
-        if (cause instanceof CanonicalTransportUnavailableError) {
-          await assertSafeOfflineDay(operationsDatabase!, shopId);
-          return true;
+    const read = () =>
+      coordinator.runExclusive(async () => {
+        try {
+          return (await reconcileOnlineDay(shopId)).existingDay;
+        } catch (cause) {
+          if (cause instanceof CanonicalTransportUnavailableError) {
+            await assertSafeOfflineDay(operationsDatabase!, shopId);
+            return true;
+          }
+          throw cause;
         }
-        throw cause;
+      });
+    try {
+      return await read();
+    } catch (cause) {
+      if (
+        cause instanceof CanonicalConfigurationPendingError &&
+        cause.minimumVersion !== undefined &&
+        activateConfiguration !== null
+      ) {
+        let refreshed: boolean;
+        try {
+          refreshed = await activateConfiguration(shopId);
+        } catch {
+          throw cause;
+        }
+        if (!refreshed) throw cause;
+        return await read();
       }
-    });
+      throw cause;
+    }
   };
   const verifyEndDayAuthority = async (shopId: ShopId): Promise<'ONLINE' | 'OFFLINE'> => {
     try {
@@ -528,7 +557,7 @@ async function initializeOperationsServices(): Promise<void> {
 
   onlineOrderInboxStore = new SqliteOnlineOrderInboxStore(databasePath);
   await onlineOrderInboxStore.initialize();
-  const onlineOrderInboxRemote: OnlineOrderInboxRemoteGateway =
+  const onlineOrderInboxRemote =
     remoteSessionManager !== null && supabaseUrl
       ? new SupabaseDesktopOnlineOrderOperationsRemote({
           projectUrl: supabaseUrl,
@@ -650,6 +679,13 @@ async function initializeOperationsServices(): Promise<void> {
   );
   onlineOrderInboxIpcRuntime = new OnlineOrderInboxIpcRuntime({
     service: onlineOrderInboxService,
+    readRejected: () => onlineOrderInboxRemote.fetchRejectedRequests(),
+    getRejectedScope: async () => {
+      const state = await currentSessionService().getState();
+      if (!state.ok || state.value.status !== 'ACTIVE')
+        throw new Error('Sign in before reading rejected online orders.');
+      return state.value.shopId;
+    },
     acceptance: new OperationsOnlineOrderAcceptanceService(ordersService, runtime),
     acceptanceStore: onlineOrderInboxStore,
     getActiveShopId: resolveOnlineOrderInboxShopId,
@@ -681,6 +717,66 @@ async function initializeOperationsServices(): Promise<void> {
     runtime,
     coordinator,
   });
+  lookupPreviousDeliveryContact = async (shopId, phone) => {
+    const state = await currentSessionService().getState();
+    if (
+      !state.ok ||
+      state.value.status !== 'ACTIVE' ||
+      state.value.shopId !== shopId ||
+      state.value.recoveryOnly
+    )
+      return ok(null);
+    const businessDayId = state.value.businessDayId;
+    const workerSession = await operatorReadModel!.getOpenWorkerSession(businessDayId);
+    if (!workerSession || workerSession.workerId !== state.value.operator.id) return ok(null);
+    // Only verified and fully drained local records may be suggested if the
+    // remote transport is truly offline. No fallback on denial or no-match.
+    const verifiedOffline = async () =>
+      operationsDatabase!.transaction(async (tx) => {
+        const marker = await tx.businessDays.getCanonicalVerification(businessDayId);
+        if (
+          !marker ||
+          !/^[a-f0-9]{64}$/i.test(marker) ||
+          (await tx.outbox.getDeliveryStatus()).pendingCount !== 0
+        )
+          return ok(null);
+        const orders = await tx.orders.listByBusinessDay(businessDayId);
+        return ok(previousDeliveryContactFromVerifiedOrders(orders, shopId, phone));
+      });
+    if (!remoteSessionManager || !supabaseUrl) return ok(null);
+    try {
+      const resolution = await remoteSessionManager.resolveSession();
+      if (resolution.status === 'TRANSPORT_UNAVAILABLE') return verifiedOffline();
+      if (resolution.status !== 'VALID' || resolution.session.shopId !== shopId) return ok(null);
+      const url = new URL('/functions/v1/operations-customer-contact', supabaseUrl);
+      if (url.protocol !== 'https:') return ok(null);
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            ...remoteSessionManager.authorizationHeadersFor(resolution.session),
+            'content-type': 'application/json',
+            accept: 'application/json',
+          },
+          body: JSON.stringify({
+            shopId,
+            workerSessionId: workerSession.id,
+            workerId: workerSession.workerId,
+            businessDayId,
+            phone,
+          }),
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
+        });
+      } catch {
+        return verifiedOffline();
+      }
+      return ok(await readPreviousDeliveryContact(response, shopId, phone));
+    } catch {
+      return ok(null);
+    }
+  };
   purchasesService = new OperationsPurchasesService(
     async () => {
       const state = await currentSessionService().getState();
@@ -985,10 +1081,9 @@ function registerIpcHandlers(window: BrowserWindow): void {
       if (typeof shopId !== 'string' || typeof normalizedPhone !== 'string') {
         throw new TypeError('Customer lookup IPC payload is invalid.');
       }
-      return currentOrdersService().findCustomerByPhone(
-        parseEntityId<ShopId>(shopId),
-        normalizedPhone,
-      );
+      return lookupPreviousDeliveryContact
+        ? lookupPreviousDeliveryContact(parseEntityId<ShopId>(shopId), normalizedPhone)
+        : ok(null);
     },
   );
   ipcMain.handle(IPC_ORDERS_PLACE, async (event, draft: unknown, placement: unknown) => {
@@ -1035,10 +1130,12 @@ function registerIpcHandlers(window: BrowserWindow): void {
     if (typeof orderId !== 'string') throw new TypeError('Order ID must be a string.');
     return currentOrdersBoardService().readyForPickup(parseEntityId<OrderId>(orderId));
   });
-  ipcMain.handle(IPC_BOARD_MARK_DONE, async (event, orderId: unknown) => {
+  ipcMain.handle(IPC_BOARD_MARK_DONE, async (event, ...args: unknown[]) => {
     assertTrustedIpcSender(event, window.webContents.id);
-    if (typeof orderId !== 'string') throw new TypeError('Order ID must be a string.');
-    return currentOrdersBoardService().markDone(parseEntityId<OrderId>(orderId));
+    const { orderId, finalPayment } = parseMarkDoneIpcArguments(args);
+    return finalPayment === undefined
+      ? currentOrdersBoardService().markDone(orderId)
+      : currentOrdersBoardService().markDone(orderId, finalPayment);
   });
   ipcMain.handle(IPC_BOARD_UNDO_DONE, async (event, orderId: unknown) => {
     assertTrustedIpcSender(event, window.webContents.id);
@@ -1266,7 +1363,18 @@ else {
       app.quit();
       return;
     }
-    await initializeOperationsServices();
+    try {
+      await initializeOperationsServices();
+    } catch (error) {
+      // Fail closed on local opening/migration failures; never reset local orders.
+      console.error('TUX Operations startup could not open local storage.', error);
+      dialog.showErrorBox(
+        'TUX Operations could not start',
+        'Local storage could not be opened safely. Do not delete the database or reinstall to reset data. Contact the owner for recovery.\n\nتعذر فتح البيانات المحلية بأمان. لا تحذف البيانات أو تعيد تثبيت التطبيق لمسحها. تواصل مع المسؤول لاستعادة البيانات.',
+      );
+      app.quit();
+      return;
+    }
     if (
       app.isPackaged &&
       process.platform === 'win32' &&
@@ -1347,6 +1455,7 @@ app.on('before-quit', () => {
   sessionService = null;
   workerAuthenticationService = null;
   ordersService = null;
+  lookupPreviousDeliveryContact = null;
   ordersBoardService = null;
   syncHasRun = false;
   syncLastResult = null;

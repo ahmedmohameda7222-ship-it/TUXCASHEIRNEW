@@ -1,3 +1,4 @@
+import { withSqliteFileWrite } from './sqliteWriteQueue';
 import { DatabaseSync } from 'node:sqlite';
 import type { ShopId } from '@tux/domain';
 import {
@@ -70,31 +71,33 @@ CREATE TABLE IF NOT EXISTS online_order_acceptance_tombstones (
   }
 
   async upsertMany(requests: readonly CachedOnlineOrderRequest[]): Promise<void> {
-    this.#assertInitialized();
-    const validated = requests.map((request) => parseCachedOnlineOrderRequest(request));
-    if (validated.length === 0) return;
-    const statement = this.#database.prepare(
-      `INSERT INTO online_order_inbox(shop_id, request_id, created_at, payload_json)
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      const validated = requests.map((request) => parseCachedOnlineOrderRequest(request));
+      if (validated.length === 0) return;
+      const statement = this.#database.prepare(
+        `INSERT INTO online_order_inbox(shop_id, request_id, created_at, payload_json)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(shop_id, request_id) DO UPDATE SET
          created_at = excluded.created_at,
          payload_json = excluded.payload_json`,
-    );
-    this.#transaction(() => {
-      for (const request of validated) {
-        const accepted = this.#database
-          .prepare(
-            'SELECT 1 FROM online_order_acceptance_tombstones WHERE shop_id = ? AND request_id = ?',
-          )
-          .get(request.shopId, request.requestId);
-        if (accepted !== undefined) continue;
-        statement.run(
-          request.shopId,
-          request.requestId,
-          request.createdAt,
-          JSON.stringify(request),
-        );
-      }
+      );
+      this.#transaction(() => {
+        for (const request of validated) {
+          const accepted = this.#database
+            .prepare(
+              'SELECT 1 FROM online_order_acceptance_tombstones WHERE shop_id = ? AND request_id = ?',
+            )
+            .get(request.shopId, request.requestId);
+          if (accepted !== undefined) continue;
+          statement.run(
+            request.shopId,
+            request.requestId,
+            request.createdAt,
+            JSON.stringify(request),
+          );
+        }
+      });
     });
   }
 
@@ -134,31 +137,37 @@ CREATE TABLE IF NOT EXISTS online_order_acceptance_tombstones (
   }
 
   async markAccepted(shopId: ShopId, requestId: string, processingOrderId: string): Promise<void> {
-    this.#assertInitialized();
-    this.#transaction(() => {
-      this.#database
-        .prepare(
-          `INSERT INTO online_order_acceptance_tombstones(shop_id, request_id, processing_order_id)
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      this.#transaction(() => {
+        this.#database
+          .prepare(
+            `INSERT INTO online_order_acceptance_tombstones(shop_id, request_id, processing_order_id)
            VALUES (?, ?, ?)
            ON CONFLICT(shop_id, request_id) DO UPDATE SET processing_order_id = excluded.processing_order_id`,
-        )
-        .run(shopId, requestId, processingOrderId);
+          )
+          .run(shopId, requestId, processingOrderId);
+        this.#database
+          .prepare('DELETE FROM online_order_inbox WHERE shop_id = ? AND request_id = ?')
+          .run(shopId, requestId);
+      });
+    });
+  }
+
+  async remove(shopId: ShopId, requestId: string): Promise<void> {
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
       this.#database
         .prepare('DELETE FROM online_order_inbox WHERE shop_id = ? AND request_id = ?')
         .run(shopId, requestId);
     });
   }
 
-  async remove(shopId: ShopId, requestId: string): Promise<void> {
-    this.#assertInitialized();
-    this.#database
-      .prepare('DELETE FROM online_order_inbox WHERE shop_id = ? AND request_id = ?')
-      .run(shopId, requestId);
-  }
-
   async close(): Promise<void> {
-    this.#database.close();
-    this.#initialized = false;
+    await withSqliteFileWrite(this.#database, () => {
+      this.#database.close();
+      this.#initialized = false;
+    });
   }
 
   #applyMigration(version: number, name: string, sql: string): void {

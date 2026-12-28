@@ -21,4 +21,22 @@ describe('End Day preload parked gate', () => {
       }),
     ).toThrow(TypeError);
   });
+  it('accepts paired visible references and preserves legacy numeric-only gates', () => {
+    const legacy = { kind: 'ACTIVE_ORDERS_BLOCKED', businessDayId: dayId, activeOrderNos: [1, 2] };
+    expect(assertEndDayGateResult({ ok: true, value: legacy })).toEqual({
+      ok: true,
+      value: legacy,
+    });
+    const modern = { ...legacy, activeOrderLabels: ['ON-12', 'POS-1'] };
+    expect(assertEndDayGateResult({ ok: true, value: modern })).toEqual({
+      ok: true,
+      value: modern,
+    });
+    expect(() =>
+      assertEndDayGateResult({ ok: true, value: { ...legacy, activeOrderLabels: ['ON-12'] } }),
+    ).toThrow(TypeError);
+    expect(() =>
+      assertEndDayGateResult({ ok: true, value: { ...legacy, activeOrderLabels: ['ON-12', 9] } }),
+    ).toThrow(TypeError);
+  });
 });

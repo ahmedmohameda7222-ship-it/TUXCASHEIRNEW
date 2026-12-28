@@ -1,21 +1,45 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
-import type { OnlineOrderRequestV1 } from '@tux/order-intake-contracts';
+import type { OnlineOrderItemV1, OnlineOrderRequestV1 } from '@tux/order-intake-contracts';
 import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
+import { resolveMenuExtraSelections } from '@/context/menuProjection';
 import { useCustomerAccount } from '@/account/CustomerAccount';
+import { awaitWithAbort } from '@/lib/await-with-abort';
+import type { SavedAddress } from '@/account/savedAddressContract';
+import { DeliveryAddressPicker } from './DeliveryAddressPicker';
+import {
+  deliveryQuoteKey,
+  requestDeliveryQuote,
+  DeliveryQuoteError,
+  type DeliveryQuote,
+} from '@/lib/delivery-checkout';
 import { X, Plus, Minus, ShoppingBag, Check } from 'lucide-react';
 import { rememberTrackedOrder } from '@/lib/order-tracking';
 import './cart-v14.css';
 import { WHATSAPP_NUMBER } from '@/lib/constants';
 import {
-  clearPendingCheckoutAttempt,
   checkoutAttemptIdentityMatches,
+  checkoutGeneration,
+  finishDurableCheckout,
   loadPendingCheckoutAttempt,
+  originalCheckoutRequest,
   persistPendingCheckoutAttempt,
+  retirePendingCheckoutAttempt,
+  withCheckoutLock,
   type PendingCheckoutAttempt,
 } from '@/lib/checkout-attempt';
-import { configuredOrderShopId, OnlineOrderRejected, submitOnlineOrder } from '@/lib/order-intake';
+import {
+  configuredOrderShopId,
+  orderIntakeUrl,
+  OnlineOrderRejected,
+  submitOnlineOrder,
+} from '@/lib/order-intake';
+import {
+  buildRequestedPaymentAllocations,
+  checkoutContactNumber,
+  parseEgpMinor,
+} from '@/lib/requested-payment';
 import {
   calculatePublishedCheckoutEstimate,
   checkoutBlockReason,
@@ -30,8 +54,17 @@ const money = (amount: number) =>
   `EGP ${amount.toLocaleString('en-EG', { maximumFractionDigits: 2 })}`;
 
 export function CartDrawer() {
-  const { items, isCartOpen, setIsCartOpen, updateQuantity, removeFromCart, clearCart } = useCart();
-  const { extrasByProduct, comboBeveragesByProduct, products, checkoutPolicy } = useMenu();
+  const {
+    items,
+    isCartOpen,
+    setIsCartOpen,
+    updateQuantity,
+    removeFromCart,
+    clearCart,
+    settleSubmittedCart,
+  } = useCart();
+  const { extrasByProduct, comboBeveragesByProduct, products, checkoutPolicy, refreshMenu } =
+    useMenu();
   const account = useCustomerAccount();
   const [, navigate] = useLocation();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -70,16 +103,29 @@ export function CartDrawer() {
 
   const [stage, setStage] = useState<'bag' | 'checkout'>('bag');
   const [trackedOrderNumber, setTrackedOrderNumber] = useState<string | null>(null);
+  const [successOwner, setSuccessOwner] = useState<string | null | undefined>(undefined);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('');
+  const [splitCash, setSplitCash] = useState('');
+  const [splitInstaPay, setSplitInstaPay] = useState('');
+  const [quoteReviewMinor, setQuoteReviewMinor] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>('idle');
+  const [completionBlocked, setCompletionBlocked] = useState(false);
   const submitting = submissionStatus === 'submitting';
   const [uncertainChanged, setUncertainChanged] = useState(false);
   const [rejectedCode, setRejectedCode] = useState<string | null>(null);
   const [pendingAttempt, setPendingAttempt] = useState<PendingCheckoutAttempt | null>(() =>
     loadPendingCheckoutAttempt(),
   );
+  const generationRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    try {
+      generationRef.current = checkoutGeneration();
+    } catch {
+      // Sending will fail closed if durable retry storage is unavailable.
+    }
+  }, []);
   const [pendingRequestId, setPendingRequestId] = useState<string | null>(null);
   const [orderMode, setOrderMode] = useState<'guest' | 'account'>(() =>
     pendingAttempt?.customerAuthUserId ? 'account' : 'guest',
@@ -95,6 +141,50 @@ export function CartDrawer() {
     account.verified && account.userId !== null && account.profile === null;
   const selectedAccountId = orderMode === 'account' && accountReady ? account.userId : null;
   const accountModeUnavailable = orderMode === 'account' && !selectedAccountId;
+  const activeAccountRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeAccountRef.current = accountReady ? account.userId : null;
+  }, [accountReady, account.userId]);
+  const canViewSuccess =
+    successOwner === null ||
+    (typeof successOwner === 'string' && accountReady && account.userId === successOwner);
+  const [fulfillment, setFulfillment] = useState<'PICKUP' | 'DELIVERY'>('PICKUP');
+  const [addressSelection, setAddressSelection] = useState<{
+    owner: string;
+    address: SavedAddress;
+  } | null>(null);
+  const selectedAddress =
+    addressSelection?.owner === selectedAccountId ? addressSelection.address : null;
+  const setSelectedAddress = useCallback(
+    (address: SavedAddress | null) =>
+      setAddressSelection(
+        address && selectedAccountId ? { owner: selectedAccountId, address } : null,
+      ),
+    [selectedAccountId],
+  );
+  const deliveryPublished =
+    checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Delivery');
+  const isDelivery = fulfillment === 'DELIVERY';
+  const [deliveryQuoteState, setDeliveryQuoteState] = useState<{
+    key: string;
+    quote?: DeliveryQuote;
+    error?: string;
+  } | null>(null);
+  const [deliveryRefresh, setDeliveryRefresh] = useState(0);
+  const [addressRefresh, setAddressRefresh] = useState(0);
+  const [deliveryReviewRequired, setDeliveryReviewRequired] = useState(false);
+  const lastDeliveryOwner = useRef<string | null>(null);
+  useEffect(() => {
+    if (account.loading && orderMode === 'account') return;
+    if (lastDeliveryOwner.current !== selectedAccountId) {
+      lastDeliveryOwner.current = selectedAccountId;
+      setSelectedAddress(null);
+      setDeliveryQuoteState(null);
+      setDeliveryReviewRequired(false);
+      setFulfillment('PICKUP');
+    }
+  }, [selectedAccountId, account.loading, orderMode, setSelectedAddress]);
+
   const pendingIdentityMismatch =
     pendingAttempt !== null &&
     (accountModeUnavailable || !checkoutAttemptIdentityMatches(pendingAttempt, selectedAccountId));
@@ -129,40 +219,40 @@ export function CartDrawer() {
   }, [isCartOpen]);
 
   useEffect(() => {
-    if (submissionStatus === 'success' && items.length > 0) {
+    if (submissionStatus === 'success' && !isCartOpen && items.length > 0 && !completionBlocked) {
       setSubmissionStatus('idle');
       setTrackedOrderNumber(null);
       setPendingRequestId(null);
       setStage('bag');
       setOrderMode('guest');
+      setFulfillment('PICKUP');
+      setSelectedAddress(null);
+      setDeliveryReviewRequired(false);
+      setPaymentMethod('');
+      setSplitCash('');
+      setSplitInstaPay('');
+      setQuoteReviewMinor(null);
     }
-  }, [items.length, submissionStatus]);
+  }, [items.length, isCartOpen, submissionStatus, completionBlocked, setSelectedAddress]);
 
   const [comboBeverageSelections, setComboBeverageSelections] = useState<Record<string, string>>(
     {},
   );
-
-  const availablePaymentMethods = checkoutPolicy ? checkoutPolicy.paymentMethods : [];
-
-  useEffect(() => {
-    if (paymentMethod !== '' && !availablePaymentMethods.includes(paymentMethod)) {
-      setPaymentMethod('');
-    }
-  }, [availablePaymentMethods, paymentMethod]);
 
   const canonicalUnitPrice = (item: (typeof items)[number]): number | null => {
     const productId = item.baseProductId ?? item.id;
     const currentProduct = products.find((product) => product.id === productId);
     if (currentProduct === undefined || !currentProduct.is_active) return null;
 
-    let currentPrice = currentProduct.price;
-    const availableExtras = extrasByProduct[productId] ?? [];
-    for (const selectedExtra of item.extras ?? []) {
-      const currentExtra = availableExtras.find((extra) => extra.id === selectedExtra.id);
-      if (currentExtra === undefined) return null;
-      currentPrice += currentExtra.price;
-    }
-    return currentPrice;
+    const selected = resolveMenuExtraSelections(
+      extrasByProduct[productId] ?? [],
+      item.extras ?? [],
+    );
+    if (selected === null) return null;
+    return selected.reduce(
+      (price, currentExtra) => price + currentExtra.price,
+      currentProduct.price,
+    );
   };
 
   const hasUnpriceableCartItem = items.some((item) => canonicalUnitPrice(item) === null);
@@ -173,19 +263,199 @@ export function CartDrawer() {
   const checkoutPolicyBlock = checkoutPolicy
     ? checkoutBlockReason(checkoutPolicy, canonicalCartTotal)
     : 'unavailable';
-  const checkoutEstimate = checkoutPolicy
+  const pickupEstimate = checkoutPolicy
     ? calculatePublishedCheckoutEstimate(checkoutPolicy, canonicalCartTotal)
     : null;
   const hasAllowedPickup =
     checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Pick up');
+  const orderItems: OnlineOrderItemV1[] | null = (() => {
+    const result: OnlineOrderItemV1[] = [];
+    for (const item of items) {
+      const productId = item.baseProductId ?? item.id;
+      const selected = resolveMenuExtraSelections(
+        extrasByProduct[productId] ?? [],
+        item.extras ?? [],
+      );
+      const product = products.find((p) => p.id === productId);
+      const beverage = comboBeverageSelections[item.id] ?? null;
+      if (
+        !selected ||
+        !product?.is_active ||
+        (product.is_combo &&
+          !comboBeveragesByProduct[productId]?.some((option) => option.id === beverage))
+      )
+        return null;
+      result.push({
+        productId,
+        quantity: item.quantity,
+        addonProductIds: selected
+          .filter((extra) => extra.modifierId === undefined)
+          .map((extra) => extra.id),
+        modifierSelections: selected.flatMap((extra) =>
+          extra.modifierId === undefined ? [] : [{ modifierId: extra.modifierId, quantity: 1 }],
+        ),
+        comboBeverageProductId: beverage,
+        note: null,
+      });
+    }
+    return result;
+  })();
+  const orderItemsKey = orderItems ? JSON.stringify(orderItems) : null;
+  const deliveryPriceKey = JSON.stringify([
+    canonicalCartTotal,
+    checkoutPolicy?.serviceChargeBps,
+    checkoutPolicy?.taxBps,
+    checkoutPolicy?.minimumOrderMinor,
+    checkoutPolicy?.paymentMethods,
+  ]);
+  const deliveryRequest = useMemo(() => {
+    if (
+      !isDelivery ||
+      !deliveryPublished ||
+      !selectedAccountId ||
+      !selectedAddress ||
+      !orderItemsKey ||
+      !isCartOpen
+    )
+      return null;
+    try {
+      const shopId = configuredOrderShopId();
+      const address = { id: selectedAddress.id, revision: selectedAddress.revision };
+      const requestItems = JSON.parse(orderItemsKey) as OnlineOrderItemV1[];
+      if (!requestItems.length) return null;
+      return {
+        userId: selectedAccountId,
+        shopId,
+        address,
+        items: requestItems,
+        key: deliveryQuoteKey(selectedAccountId, shopId, address, requestItems) + deliveryPriceKey,
+      };
+    } catch {
+      return null;
+    }
+  }, [
+    isDelivery,
+    deliveryPublished,
+    selectedAccountId,
+    selectedAddress,
+    orderItemsKey,
+    isCartOpen,
+    deliveryPriceKey,
+  ]);
+  useEffect(() => {
+    if (!deliveryRequest) return;
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), CHECKOUT_TIMEOUT_MS);
+    setDeliveryQuoteState({ key: deliveryRequest.key });
+    void (async () => {
+      try {
+        const token = await awaitWithAbort(
+          account.getVerifiedAccessToken(deliveryRequest.userId),
+          controller.signal,
+        );
+        if (controller.signal.aborted) throw new DeliveryQuoteError('delivery_quote_unavailable');
+        const quote = await requestDeliveryQuote({
+          url: orderIntakeUrl(),
+          shopId: deliveryRequest.shopId,
+          address: deliveryRequest.address,
+          items: deliveryRequest.items,
+          accessToken: token,
+          signal: controller.signal,
+        });
+        if (active && !controller.signal.aborted)
+          setDeliveryQuoteState({ key: deliveryRequest.key, quote });
+      } catch (error) {
+        if (active) {
+          const code =
+            error instanceof DeliveryQuoteError ? error.code : 'delivery_quote_unavailable';
+          if (
+            [
+              'delivery_address_changed',
+              'delivery_address_unavailable',
+              'delivery_address_required',
+            ].includes(code)
+          ) {
+            setSelectedAddress(null);
+            setAddressRefresh((n) => n + 1);
+            setRejectedCode(code);
+            setSubmissionStatus('error');
+          }
+          setDeliveryQuoteState({ key: deliveryRequest.key, error: code });
+        }
+      } finally {
+        window.clearTimeout(timer);
+      }
+    })();
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [deliveryRequest, deliveryRefresh, account.getVerifiedAccessToken, setSelectedAddress]);
+  const validDeliveryQuote =
+    deliveryRequest && deliveryQuoteState?.key === deliveryRequest.key
+      ? (deliveryQuoteState.quote ?? null)
+      : null;
+  const currentDeliveryError =
+    deliveryRequest && deliveryQuoteState?.key === deliveryRequest.key
+      ? (deliveryQuoteState.error ?? null)
+      : null;
+  const checkoutEstimate = isDelivery ? validDeliveryQuote : pickupEstimate;
+  const publishedMethods = checkoutPolicy?.paymentMethods ?? [];
+  const availablePaymentMethods = isDelivery
+    ? validDeliveryQuote
+      ? publishedMethods.filter((method) =>
+          validDeliveryQuote.allowedPaymentPreferences.includes(
+            method === 'Cash' ? 'CASH' : method === 'InstaPay' ? 'INSTAPAY' : 'MIXED',
+          ),
+        )
+      : []
+    : publishedMethods;
+  const hasAllowedFulfillment = isDelivery
+    ? Boolean(deliveryPublished && selectedAccountId && validDeliveryQuote)
+    : hasAllowedPickup;
   const hasAllowedPaymentMethod =
     paymentMethod !== '' && availablePaymentMethods.includes(paymentMethod);
-  const phoneRequiredForCheckout = checkoutPolicy?.requireCustomerPhone ?? false;
+  useEffect(() => {
+    if (
+      checkoutPolicy !== null &&
+      paymentMethod !== '' &&
+      !availablePaymentMethods.includes(paymentMethod)
+    )
+      setPaymentMethod('');
+  }, [availablePaymentMethods, checkoutPolicy, paymentMethod]);
+  // Public pickup always needs a contact number; older policy may be absent.
+  const normalizedContact = checkoutContactNumber(customerPhone);
+  const paymentPreference =
+    paymentMethod === 'Cash'
+      ? 'CASH'
+      : paymentMethod === 'InstaPay'
+        ? 'INSTAPAY'
+        : paymentMethod === 'Mixed Payment'
+          ? 'MIXED'
+          : null;
+  const paymentAllocations = buildRequestedPaymentAllocations(
+    paymentPreference,
+    checkoutEstimate?.totalMinor ?? null,
+    splitCash,
+    splitInstaPay,
+  );
+  const splitCashMinor = parseEgpMinor(splitCash);
+  const splitInstaPayMinor = parseEgpMinor(splitInstaPay);
+  const splitSum = (splitCashMinor ?? 0) + (splitInstaPayMinor ?? 0);
+  const splitDifference =
+    checkoutEstimate && Number.isSafeInteger(splitSum)
+      ? checkoutEstimate.totalMinor - splitSum
+      : null;
   const displayedCheckoutTotal = checkoutEstimate
     ? checkoutEstimate.totalMinor / 100
     : canonicalCartTotal;
-  const displayTotal = money(displayedCheckoutTotal);
-  const isCustomerNameMissing = !customerName.trim();
+  const displayTotal =
+    isDelivery && !validDeliveryQuote && stage === 'checkout'
+      ? 'Quote needed'
+      : money(displayedCheckoutTotal);
+  const isCustomerNameMissing = !customerName.trim() || customerName.trim().length > 100;
 
   const isCheckoutDisabled =
     checkoutPolicyBlock !== null ||
@@ -195,46 +465,71 @@ export function CartDrawer() {
     accountModeUnavailable ||
     pendingIdentityMismatch ||
     isCustomerNameMissing ||
-    !hasAllowedPickup ||
+    !hasAllowedFulfillment ||
     !hasAllowedPaymentMethod ||
-    (phoneRequiredForCheckout && !customerPhone.trim());
+    normalizedContact === null ||
+    paymentAllocations === null ||
+    quoteReviewMinor !== null ||
+    (isDelivery && deliveryReviewRequired);
 
   const handleStartOrdering = () => {
+    if (completionBlocked) return;
     setSubmissionStatus('idle');
     setPendingRequestId(null);
     setTrackedOrderNumber(null);
     setStage('bag');
     setOrderMode('guest');
+    setFulfillment('PICKUP');
+    setSelectedAddress(null);
+    setDeliveryReviewRequired(false);
+    setPaymentMethod('');
+    setSplitCash('');
+    setSplitInstaPay('');
+    setQuoteReviewMinor(null);
     setIsCartOpen(false);
     navigate('/order-now');
   };
 
   const buildOrderIntent = (): OrderIntent => {
-    if (!hasAllowedPickup || !hasAllowedPaymentMethod) {
+    if (
+      !hasAllowedFulfillment ||
+      !hasAllowedPaymentMethod ||
+      !checkoutEstimate ||
+      !paymentPreference ||
+      paymentAllocations === null ||
+      normalizedContact === null ||
+      quoteReviewMinor !== null ||
+      isCustomerNameMissing ||
+      !orderItems ||
+      (isDelivery &&
+        (deliveryReviewRequired || !selectedAccountId || !selectedAddress || !validDeliveryQuote))
+    ) {
       throw new Error('order_intent_incomplete');
     }
-
-    const paymentPreference =
-      paymentMethod === 'Cash' ? 'CASH' : paymentMethod === 'InstaPay' ? 'INSTAPAY' : 'MIXED';
 
     return {
       schemaVersion: 1,
       shopId: configuredOrderShopId(),
       customer: {
         name: customerName.trim(),
-        phone: phoneRequiredForCheckout ? customerPhone.trim() : null,
+        phone: normalizedContact,
         address: null,
       },
-      fulfillmentPreference: 'PICKUP',
+      fulfillmentPreference: fulfillment,
+      ...(isDelivery && selectedAddress && validDeliveryQuote
+        ? {
+            deliveryAddressId: selectedAddress.id,
+            deliveryAddressRevision: selectedAddress.revision,
+            deliveryQuote: {
+              zoneId: validDeliveryQuote.zoneId,
+              feeMinor: validDeliveryQuote.feeMinor,
+            },
+          }
+        : {}),
       paymentPreference,
-      items: items.map((item) => ({
-        productId: item.baseProductId ?? item.id,
-        quantity: item.quantity,
-        addonProductIds: item.extras?.map((extra) => extra.id) ?? [],
-        modifierSelections: [],
-        comboBeverageProductId: comboBeverageSelections[item.id] ?? null,
-        note: null,
-      })),
+      quotedTotalMinor: checkoutEstimate.totalMinor,
+      paymentAllocations,
+      items: orderItems,
       orderNote: null,
     };
   };
@@ -250,20 +545,29 @@ export function CartDrawer() {
       alert(`Minimum order is ${checkoutPolicy.minimumOrderMinor / 100} EGP.`);
       return;
     }
-    if (!customerName.trim()) {
-      alert('Please enter your name.');
+    if (isCustomerNameMissing) {
+      alert('Please enter your name (up to 100 characters).');
       return;
     }
-    if (!hasAllowedPickup) {
-      alert('Pickup ordering is temporarily unavailable.');
+    if (!hasAllowedFulfillment) {
+      alert(
+        isDelivery
+          ? 'Select an available delivery address and wait for its quote.'
+          : 'Pickup ordering is temporarily unavailable.',
+      );
       return;
     }
-    if (phoneRequiredForCheckout && !customerPhone.trim()) {
-      alert('Please enter your phone number.');
+    if (normalizedContact === null) {
+      alert('Please enter a valid Egyptian mobile contact number.');
       return;
     }
-    if (!hasAllowedPaymentMethod) {
-      alert('Please select a payment method.');
+    if (
+      !hasAllowedPaymentMethod ||
+      paymentAllocations === null ||
+      quoteReviewMinor !== null ||
+      (isDelivery && deliveryReviewRequired)
+    ) {
+      alert('Choose a payment method and confirm the exact order total.');
       return;
     }
     if (hasUnpriceableCartItem) {
@@ -299,108 +603,241 @@ export function CartDrawer() {
       return;
     }
 
-    try {
-      const intent = buildOrderIntent();
-      const fingerprint = JSON.stringify(intent);
-      if (
-        pendingAttempt &&
-        (pendingAttempt.fingerprint !== fingerprint ||
-          !checkoutAttemptIdentityMatches(pendingAttempt, selectedAccountId))
-      ) {
-        setUncertainChanged(true);
-        return;
-      }
-      setUncertainChanged(false);
-      setRejectedCode(null);
-      const attempt =
-        pendingAttempt?.fingerprint === fingerprint
-          ? pendingAttempt
-          : {
-              fingerprint,
-              idempotencyKey: crypto.randomUUID(),
-              customerAuthUserId: selectedAccountId,
-            };
+    await sendAttempt(false);
+  };
 
-      submittingRef.current = true;
-      setSubmissionStatus('submitting');
-      headingRef.current?.focus({ preventScroll: true });
-      let accessToken: string | undefined;
-      // Account mode is intentional. Guest mode never sends an account bearer, even if signed in.
-      if (selectedAccountId !== null) {
-        try {
-          accessToken = await account.getVerifiedAccessToken(selectedAccountId);
-          if (!accessToken) throw new Error('customer_auth_unavailable');
-        } catch {
-          setRejectedCode('customer_auth_unavailable');
+  const sendAttempt = async (recovery: boolean) => {
+    if (submittingRef.current || accountModeUnavailable) return;
+    submittingRef.current = true;
+    setCompletionBlocked(false);
+    setSubmissionStatus('submitting');
+    setRejectedCode(null);
+    headingRef.current?.focus({ preventScroll: true });
+    try {
+      await withCheckoutLock(async () => {
+        const shared = loadPendingCheckoutAttempt();
+        setPendingAttempt(shared);
+        // A tab opened before another tab completed an order must refresh.
+        if (generationRef.current === undefined || checkoutGeneration() !== generationRef.current) {
+          setRejectedCode('checkout_changed_in_another_tab');
           setSubmissionStatus('error');
           return;
         }
-      }
-      persistPendingCheckoutAttempt(attempt);
-      if (attempt !== pendingAttempt) setPendingAttempt(attempt);
-      const abort = new AbortController();
-      const timeout = window.setTimeout(() => abort.abort(), CHECKOUT_TIMEOUT_MS);
-      const response = await submitOnlineOrder(
-        { ...intent, idempotencyKey: attempt.idempotencyKey },
-        abort.signal,
-        accessToken,
-      ).finally(() => window.clearTimeout(timeout));
-
-      setPendingRequestId(response.requestId);
-      if (response.orderNumber && response.trackingToken) {
-        // A confirmed order remains confirmed even if local tracking storage is blocked.
-        try {
-          rememberTrackedOrder({
-            orderNumber: response.orderNumber,
-            trackingToken: response.trackingToken,
-          });
-        } catch {
-          // The order number stays visible for manual verification with TUX.
+        let attempt: PendingCheckoutAttempt;
+        if (recovery) {
+          if (!shared) {
+            setRejectedCode('checkout_changed_in_another_tab');
+            setSubmissionStatus('error');
+            return;
+          }
+          attempt = shared;
+        } else {
+          const fingerprint = JSON.stringify(buildOrderIntent());
+          if (shared && shared.fingerprint !== fingerprint) {
+            setUncertainChanged(true);
+            setSubmissionStatus('error');
+            return;
+          }
+          attempt = shared ?? {
+            fingerprint,
+            idempotencyKey: crypto.randomUUID(),
+            customerAuthUserId: selectedAccountId,
+            cartSnapshot: JSON.stringify(items),
+          };
         }
-        setTrackedOrderNumber(response.orderNumber);
-      } else {
-        setTrackedOrderNumber(null);
-      }
-      setSubmissionStatus('success');
-      clearCart();
-      clearPendingCheckoutAttempt();
-      setPendingAttempt(null);
+        if (!checkoutAttemptIdentityMatches(attempt, selectedAccountId)) {
+          setUncertainChanged(true);
+          setSubmissionStatus('error');
+          return;
+        }
+        setUncertainChanged(false);
+        const request = originalCheckoutRequest(attempt);
+        let accessToken: string | undefined;
+        if (attempt.customerAuthUserId !== null) {
+          const authorityAbort = new AbortController();
+          const authorityTimeout = window.setTimeout(
+            () => authorityAbort.abort(),
+            CHECKOUT_TIMEOUT_MS,
+          );
+          try {
+            accessToken = await awaitWithAbort(
+              account.getVerifiedAccessToken(attempt.customerAuthUserId),
+              authorityAbort.signal,
+            );
+            authorityAbort.signal.throwIfAborted();
+            if (!accessToken) throw new Error('customer_auth_unavailable');
+          } catch {
+            setRejectedCode('customer_auth_unavailable');
+            setSubmissionStatus('error');
+            return;
+          } finally {
+            window.clearTimeout(authorityTimeout);
+          }
+        }
+        persistPendingCheckoutAttempt(attempt);
+        setPendingAttempt(attempt);
+        const abort = new AbortController();
+        const timeout = window.setTimeout(() => abort.abort(), CHECKOUT_TIMEOUT_MS);
+        try {
+          const response = await submitOnlineOrder(request, abort.signal, accessToken);
+          setSuccessOwner(attempt.customerAuthUserId);
+          setPendingRequestId(response.requestId);
+          let receiptDurable = true;
+          if (response.orderNumber && response.trackingToken) {
+            try {
+              receiptDurable = rememberTrackedOrder(
+                { orderNumber: response.orderNumber, trackingToken: response.trackingToken },
+                attempt.customerAuthUserId,
+              );
+            } catch {
+              receiptDurable = false;
+            }
+            setTrackedOrderNumber(response.orderNumber);
+          } else {
+            setTrackedOrderNumber(null);
+          }
+          setSubmissionStatus('success');
+          try {
+            if (!receiptDurable) throw new Error('checkout_receipt_storage_unavailable');
+            generationRef.current = finishDurableCheckout(() =>
+              settleSubmittedCart(
+                attempt.cartSnapshot ?? null,
+                attempt.customerAuthUserId === null ||
+                  activeAccountRef.current === attempt.customerAuthUserId,
+              ),
+            );
+            setPendingAttempt(null);
+          } catch {
+            // The server received the order. Preserve the exact pending request
+            // and receipt and prevent a fresh order until recovery can finish.
+            setCompletionBlocked(true);
+            setPendingAttempt(attempt);
+          }
+        } catch (error) {
+          if (error instanceof OnlineOrderRejected) {
+            // A prior timed-out request may still be executing at the server.
+            // A rejection after an uncertain earlier submission cannot prove it did not arrive.
+            if (!shared) {
+              generationRef.current = retirePendingCheckoutAttempt();
+              setPendingAttempt(null);
+              if (error.code === 'quote_changed' && error.currentTotalMinor !== undefined) {
+                setQuoteReviewMinor(error.currentTotalMinor);
+                setSplitCash('');
+                setSplitInstaPay('');
+                void refreshMenu();
+                if (isDelivery) setDeliveryRefresh((n) => n + 1);
+              } else if (isDelivery && error.code === 'delivery_quote_changed') {
+                setDeliveryReviewRequired(true);
+                setDeliveryQuoteState(null);
+                setDeliveryRefresh((n) => n + 1);
+                setSplitCash('');
+                setSplitInstaPay('');
+              } else if (
+                isDelivery &&
+                [
+                  'delivery_address_changed',
+                  'delivery_address_unavailable',
+                  'delivery_address_required',
+                ].includes(error.code)
+              ) {
+                setSelectedAddress(null);
+                setDeliveryQuoteState(null);
+                setAddressRefresh((n) => n + 1);
+              } else if (
+                isDelivery &&
+                [
+                  'delivery_unavailable',
+                  'delivery_closed',
+                  'public_delivery_temporarily_disabled',
+                  'payment_method_unavailable',
+                  'fulfillment_unavailable',
+                  'fulfillment_outside_hours',
+                ].includes(error.code)
+              ) {
+                // A definite routing/policy denial invalidates the previously
+                // displayed quote, rather than allowing repeated stale sends.
+                setDeliveryQuoteState(null);
+                setDeliveryRefresh((n) => n + 1);
+                setSplitCash('');
+                setSplitInstaPay('');
+              }
+            } else if (
+              error.code === 'quote_changed' ||
+              (request.fulfillmentPreference === 'DELIVERY' &&
+                [
+                  'delivery_quote_changed',
+                  'delivery_address_changed',
+                  'delivery_address_unavailable',
+                  'delivery_address_required',
+                  'delivery_unavailable',
+                  'delivery_closed',
+                  'public_delivery_temporarily_disabled',
+                ].includes(error.code))
+            ) {
+              // A prior timed-out POST could still finish. Never replace its
+              // allocation or key with a changed quote without verification.
+              setUncertainChanged(true);
+            }
+            setRejectedCode(error.code);
+          }
+          setSubmissionStatus('error');
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      });
     } catch (error) {
-      if (error instanceof OnlineOrderRejected) {
-        clearPendingCheckoutAttempt();
-        setPendingAttempt(null);
-        setRejectedCode(error.code);
-      }
+      setRejectedCode(
+        error instanceof Error && error.message === 'checkout_lock_busy'
+          ? 'checkout_lock_busy'
+          : 'checkout_storage_unavailable',
+      );
       setSubmissionStatus('error');
     } finally {
       submittingRef.current = false;
     }
   };
 
-  const handleClearCart = () => {
+  const handleClearCart = async () => {
     if (submittingRef.current) return;
-    if (
-      pendingAttempt &&
-      !window.confirm(
-        'The previous order may already have reached TUX. Only clear this attempt if you have verified its status with TUX. Clear anyway?',
-      )
-    )
-      return;
-    setUncertainChanged(false);
-    clearCart();
-    clearPendingCheckoutAttempt();
-    setPendingAttempt(null);
-    setSubmissionStatus('idle');
-    setPendingRequestId(null);
-    setTrackedOrderNumber(null);
-    setStage('bag');
-    setOrderMode('guest');
+    try {
+      await withCheckoutLock(async () => {
+        const shared = loadPendingCheckoutAttempt();
+        if (
+          shared &&
+          !window.confirm(
+            'The previous order may already have reached TUX. Only clear this attempt if you have verified its status with TUX. Clear anyway?',
+          )
+        )
+          return;
+        if (checkoutGeneration() !== generationRef.current) {
+          setRejectedCode('checkout_changed_in_another_tab');
+          setSubmissionStatus('error');
+          return;
+        }
+        generationRef.current = finishDurableCheckout(clearCart);
+        setUncertainChanged(false);
+        setCompletionBlocked(false);
+        setPendingAttempt(null);
+        setSubmissionStatus('idle');
+        setPendingRequestId(null);
+        setTrackedOrderNumber(null);
+        setStage('bag');
+        setOrderMode('guest');
+        setPaymentMethod('');
+        setSplitCash('');
+        setSplitInstaPay('');
+        setQuoteReviewMinor(null);
+      });
+    } catch {
+      setRejectedCode('checkout_lock_busy');
+      setSubmissionStatus('error');
+    }
   };
 
   const handleWhatsAppContinuation = () => {
-    if (!pendingRequestId) return;
+    if (!pendingRequestId || !canViewSuccess) return;
     const message = encodeURIComponent(
-      `Hello TUX Burger, I placed online order ${trackedOrderNumber ?? pendingRequestId} and would like to continue on WhatsApp.`,
+      `Hello TUX Burger, I need help with online order ${trackedOrderNumber ?? pendingRequestId}.`,
     );
     window.open(
       `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`,
@@ -414,9 +851,9 @@ export function CartDrawer() {
   const reviewing = stage === 'bag' && submissionStatus !== 'success';
   const checkoutBlocked =
     checkoutPolicyBlock !== null ||
-    !hasAllowedPickup ||
+    (!hasAllowedPickup && !deliveryPublished) ||
     hasUnpriceableCartItem ||
-    availablePaymentMethods.length === 0;
+    publishedMethods.length === 0;
   const openCheckout = () => {
     if (checkoutBlocked || items.length === 0) return;
     setStage('checkout');
@@ -435,7 +872,7 @@ export function CartDrawer() {
           Minimum order is {money(checkoutPolicy.minimumOrderMinor / 100)}.
         </p>
       )}
-      {checkoutPolicy?.available && availablePaymentMethods.length === 0 && (
+      {checkoutPolicy?.available && publishedMethods.length === 0 && (
         <p role="alert" className="v14-cart-alert">
           No pickup payment method is currently available.
         </p>
@@ -468,13 +905,35 @@ export function CartDrawer() {
         <p role="alert" className="v14-cart-alert">
           {rejectedCode === 'customer_auth_unavailable'
             ? 'Sign in again using the account you selected. No new order was sent.'
-            : rejectedCode === 'invalid_phone'
-              ? 'The phone number was rejected. Please correct it and try again.'
-              : rejectedCode === 'request_resolved'
-                ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
-                : rejectedCode
-                  ? 'TUX could not accept this order. Check your details and try again.'
-                  : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
+            : rejectedCode === 'delivery_quote_changed'
+              ? 'The delivery fee or zone changed. Review the refreshed quote before placing your order.'
+              : rejectedCode === 'delivery_address_changed' ||
+                  rejectedCode === 'delivery_address_unavailable' ||
+                  rejectedCode === 'delivery_address_required'
+                ? 'Select your saved address again before placing your order.'
+                : rejectedCode === 'delivery_unavailable' ||
+                    rejectedCode === 'delivery_closed' ||
+                    rejectedCode === 'public_delivery_temporarily_disabled'
+                  ? 'Delivery is not available at this address right now. Choose pickup or another address.'
+                  : rejectedCode === 'customer_auth_required'
+                    ? 'Delivery requires a signed-in verified account.'
+                    : rejectedCode === 'invalid_phone' || rejectedCode === 'customer_phone_required'
+                      ? 'Enter a valid contact number and try again.'
+                      : rejectedCode === 'quote_changed'
+                        ? 'Your order total changed. Review the updated total before placing an order.'
+                        : rejectedCode === 'checkout_details_required'
+                          ? 'Checkout details changed. Reload the menu and review your payment choice.'
+                          : rejectedCode === 'checkout_changed_in_another_tab'
+                            ? 'Checkout changed in another tab. Refresh this page before placing another order.'
+                            : rejectedCode === 'checkout_lock_busy'
+                              ? 'Another tab is sending an order. Wait and retry after checking its status.'
+                              : rejectedCode === 'checkout_storage_unavailable'
+                                ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
+                                : rejectedCode === 'request_resolved'
+                                  ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
+                                  : rejectedCode
+                                    ? 'TUX could not accept this order. Check your details and try again.'
+                                    : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
         </p>
       )}
     </>
@@ -482,7 +941,9 @@ export function CartDrawer() {
   const totals = (label: 'Subtotal' | 'Total') => (
     <>
       {checkoutEstimate &&
-        (checkoutEstimate.serviceChargeMinor > 0 || checkoutEstimate.taxMinor > 0) && (
+        (checkoutEstimate.serviceChargeMinor > 0 ||
+          checkoutEstimate.taxMinor > 0 ||
+          (isDelivery && validDeliveryQuote)) && (
           <div className="v14-cart-costs">
             <div>
               <span>Items</span>
@@ -492,6 +953,12 @@ export function CartDrawer() {
               <div>
                 <span>Service charge</span>
                 <span>{money(checkoutEstimate.serviceChargeMinor / 100)}</span>
+              </div>
+            )}
+            {isDelivery && validDeliveryQuote && (
+              <div>
+                <span>Delivery fee</span>
+                <span>{money(validDeliveryQuote.feeMinor / 100)}</span>
               </div>
             )}
             {checkoutEstimate.taxMinor > 0 && (
@@ -575,32 +1042,62 @@ export function CartDrawer() {
             <div className="v14-cart-confirm-icon">
               <Check size={28} />
             </div>
-            <h3>Order submitted</h3>
-            {trackedOrderNumber ? (
-              <strong className="v14-cart-order-number">{trackedOrderNumber}</strong>
+            {canViewSuccess ? (
+              <>
+                {trackedOrderNumber ? (
+                  <>
+                    <h3>Order number</h3>
+                    <strong className="v14-cart-order-number">{trackedOrderNumber}</strong>
+                  </>
+                ) : (
+                  <p>Your order number is not available yet. Contact TUX if you need help.</p>
+                )}
+                <p>
+                  Your order is pending confirmation. TUX will confirm the final order details
+                  before it is processed.
+                </p>
+                {trackedOrderNumber && (
+                  <button
+                    type="button"
+                    className="v14-cart-primary"
+                    onClick={() => {
+                      setIsCartOpen(false);
+                      navigate('/track-order');
+                    }}
+                  >
+                    Track your order
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="v14-cart-outline"
+                  onClick={handleWhatsAppContinuation}
+                >
+                  Contact TUX on WhatsApp
+                </button>
+              </>
             ) : (
-              pendingRequestId && <p className="v14-cart-reference">Request: {pendingRequestId}</p>
+              <>
+                <h3>Previous checkout completed</h3>
+                <p>
+                  This order belongs to the account that placed it. Sign in with that account to
+                  view its status or receipt.
+                </p>
+              </>
             )}
-            <p>
-              Your order is pending confirmation. TUX will confirm the final order details before it
-              is processed.
-            </p>
-            {trackedOrderNumber && (
-              <button
-                type="button"
-                className="v14-cart-primary"
-                onClick={() => {
-                  setIsCartOpen(false);
-                  navigate('/track-order');
-                }}
-              >
-                Track your order
-              </button>
+            {completionBlocked && (
+              <p role="status" className="v14-cart-alert">
+                {canViewSuccess
+                  ? 'Your order was received, but checkout could not finish saving. Track your order or refresh and retry the previous order before starting another.'
+                  : 'The order was received, but checkout could not finish saving. Restore the original checkout account and verify the order before starting another.'}
+              </p>
             )}
-            <button type="button" className="v14-cart-outline" onClick={handleWhatsAppContinuation}>
-              Continue on WhatsApp
-            </button>
-            <button type="button" className="v14-cart-text" onClick={handleStartOrdering}>
+            <button
+              type="button"
+              className="v14-cart-text"
+              onClick={handleStartOrdering}
+              disabled={completionBlocked}
+            >
               Start another order
             </button>
           </section>
@@ -695,7 +1192,11 @@ export function CartDrawer() {
                 ? 'Total'
                 : 'Subtotal',
             )}
-            <p className="v14-cart-note">Pickup only. Pay when you collect.</p>
+            <p className="v14-cart-note">
+              {deliveryPublished
+                ? 'Pickup or delivery with a customer account. Pay when your order arrives or is collected.'
+                : 'Pickup only. Pay when you collect.'}
+            </p>
             {alerts}
             <button
               onClick={handleClearCart}
@@ -707,46 +1208,53 @@ export function CartDrawer() {
           </>
         ) : (
           <div className="v14-cart-form">
-            <section aria-labelledby="checkout-guest-title">
-              <h3 id="checkout-guest-title">How would you like to order?</h3>
-              <div className={`v14-cart-options ${!accountCanOpen ? 'v14-cart-guest' : ''}`}>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  aria-pressed={orderMode === 'guest'}
-                  className={`v14-cart-option ${orderMode === 'guest' ? 'v14-cart-selected' : ''}`}
-                  onClick={() => setOrderMode('guest')}
-                >
-                  Continue as guest<small>No account needed</small>
-                </button>
-                {accountReady ? (
+            {(account.configured || account.loading || orderMode === 'account') && (
+              <section aria-labelledby="checkout-guest-title">
+                <h3 id="checkout-guest-title">Order as</h3>
+                <div className={`v14-cart-options ${!accountCanOpen ? 'v14-cart-guest' : ''}`}>
                   <button
                     type="button"
                     disabled={submitting}
-                    aria-pressed={orderMode === 'account'}
-                    className={`v14-cart-option ${orderMode === 'account' ? 'v14-cart-selected' : ''}`}
-                    onClick={() => setOrderMode('account')}
+                    aria-pressed={orderMode === 'guest'}
+                    className={`v14-cart-option ${orderMode === 'guest' ? 'v14-cart-selected' : ''}`}
+                    onClick={() => {
+                      setOrderMode('guest');
+                      setFulfillment('PICKUP');
+                      setSelectedAddress(null);
+                      setDeliveryReviewRequired(false);
+                    }}
                   >
-                    Use my account<small>Save order history</small>
+                    Continue as guest
                   </button>
-                ) : (
-                  accountCanOpen && (
+                  {accountReady ? (
                     <button
                       type="button"
                       disabled={submitting}
-                      className="v14-cart-option"
-                      onClick={() => {
-                        setIsCartOpen(false);
-                        navigate('/account');
-                      }}
+                      aria-pressed={orderMode === 'account'}
+                      className={`v14-cart-option ${orderMode === 'account' ? 'v14-cart-selected' : ''}`}
+                      onClick={() => setOrderMode('account')}
                     >
-                      {accountNeedsProfile ? 'Complete account' : 'Sign in / create account'}
-                      <small>Verified account required</small>
+                      Use my account<small>Track your orders</small>
                     </button>
-                  )
-                )}
-              </div>
-            </section>
+                  ) : (
+                    accountCanOpen && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        className="v14-cart-option"
+                        onClick={() => {
+                          setIsCartOpen(false);
+                          navigate('/account');
+                        }}
+                      >
+                        {accountNeedsProfile ? 'Complete account' : 'Sign in or create account'}
+                        <small>Track your orders</small>
+                      </button>
+                    )
+                  )}
+                </div>
+              </section>
+            )}
             <section aria-labelledby="checkout-contact-title">
               <h3 id="checkout-contact-title">Contact details</h3>
               <label className="v14-cart-field" htmlFor="checkout-customer-name">
@@ -756,6 +1264,7 @@ export function CartDrawer() {
                 id="checkout-customer-name"
                 type="text"
                 autoComplete="name"
+                maxLength={100}
                 disabled={submitting}
                 value={customerName}
                 onChange={(event) => {
@@ -766,52 +1275,146 @@ export function CartDrawer() {
                 placeholder="Full name"
                 aria-required="true"
               />
-              {phoneRequiredForCheckout && (
-                <>
-                  <label className="v14-cart-field" htmlFor="checkout-customer-phone">
-                    Contact number
-                  </label>
-                  <input
-                    id="checkout-customer-phone"
-                    type="tel"
-                    autoComplete="tel"
-                    disabled={submitting}
-                    value={customerPhone}
-                    onChange={(event) => {
-                      phoneTouched.current = true;
-                      phoneAccountSource.current = selectedAccountId;
-                      setCustomerPhone(event.target.value);
-                    }}
-                    placeholder="01XXXXXXXXX"
-                    aria-required="true"
-                  />
-                  <p className="v14-cart-hint">So TUX can contact you about your order.</p>
-                </>
-              )}
+              <label className="v14-cart-field" htmlFor="checkout-customer-phone">
+                Contact number
+              </label>
+              <input
+                id="checkout-customer-phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                disabled={submitting}
+                value={customerPhone}
+                onChange={(event) => {
+                  phoneTouched.current = true;
+                  phoneAccountSource.current = selectedAccountId;
+                  setCustomerPhone(event.target.value);
+                }}
+                placeholder="01XXXXXXXXX"
+                maxLength={50}
+                aria-required="true"
+                aria-invalid={customerPhone.trim() !== '' && normalizedContact === null}
+              />
+              <p className="v14-cart-hint">
+                {customerPhone.trim() !== '' && normalizedContact === null
+                  ? 'Enter a valid Egyptian mobile contact number.'
+                  : 'So TUX can contact you about your order.'}
+              </p>
             </section>
             <section aria-labelledby="checkout-collection-title">
-              <h3 id="checkout-collection-title">Collection</h3>
+              <h3 id="checkout-collection-title">Pickup or delivery</h3>
               <div className="v14-cart-options">
                 <button
                   type="button"
                   disabled={!hasAllowedPickup || submitting}
-                  aria-pressed={hasAllowedPickup}
-                  className={`v14-cart-option ${hasAllowedPickup ? 'v14-cart-selected' : ''}`}
+                  aria-pressed={!isDelivery && hasAllowedPickup}
+                  className={`v14-cart-option ${!isDelivery && hasAllowedPickup ? 'v14-cart-selected' : ''}`}
+                  onClick={() => {
+                    setFulfillment('PICKUP');
+                    setPaymentMethod('');
+                    setSplitCash('');
+                    setSplitInstaPay('');
+                    setQuoteReviewMinor(null);
+                    setDeliveryReviewRequired(false);
+                  }}
                 >
-                  ✓ Pickup
+                  {!isDelivery ? '✓ ' : ''}Pickup
                 </button>
-                <button
-                  type="button"
-                  disabled
-                  aria-label="Delivery – Currently unavailable"
-                  className="v14-cart-option v14-cart-option-disabled"
-                >
-                  Delivery<small>Unavailable</small>
-                </button>
+                {!deliveryPublished ? (
+                  <button
+                    type="button"
+                    disabled
+                    aria-label="Delivery – Currently unavailable"
+                    className="v14-cart-option v14-cart-option-disabled"
+                  >
+                    Delivery<small>Unavailable</small>
+                  </button>
+                ) : selectedAccountId ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    aria-pressed={isDelivery}
+                    className={`v14-cart-option ${isDelivery ? 'v14-cart-selected' : ''}`}
+                    onClick={() => {
+                      setFulfillment('DELIVERY');
+                      setPaymentMethod('');
+                      setSplitCash('');
+                      setSplitInstaPay('');
+                      setQuoteReviewMinor(null);
+                    }}
+                  >
+                    Delivery
+                  </button>
+                ) : null}
               </div>
             </section>
+            {isDelivery && selectedAccountId && deliveryPublished && (
+              <DeliveryAddressPicker
+                key={`${selectedAccountId}:${addressRefresh}`}
+                userId={selectedAccountId}
+                selected={selectedAddress}
+                onSelect={setSelectedAddress}
+                disabled={submitting}
+              />
+            )}
+            {isDelivery && selectedAddress && (
+              <section aria-label="Delivery quote" className="v14-delivery-quote">
+                {validDeliveryQuote ? (
+                  <p role="status">
+                    {validDeliveryQuote.zoneName} · Delivery{' '}
+                    {money(validDeliveryQuote.feeMinor / 100)}
+                  </p>
+                ) : currentDeliveryError ? (
+                  <>
+                    <p role="alert" className="v14-cart-alert">
+                      {currentDeliveryError === 'minimum_order_not_met'
+                        ? 'The order does not meet the minimum for this delivery zone.'
+                        : currentDeliveryError === 'delivery_unavailable' ||
+                            currentDeliveryError === 'delivery_closed'
+                          ? 'Delivery is unavailable at this address right now.'
+                          : 'Could not verify delivery or its price. Select or refresh the address and try again.'}
+                    </p>
+                    <button
+                      type="button"
+                      className="v14-cart-outline"
+                      disabled={submitting}
+                      onClick={() => setDeliveryRefresh((n) => n + 1)}
+                    >
+                      Check delivery again
+                    </button>
+                  </>
+                ) : deliveryRequest ? (
+                  <p role="status">Checking delivery availability and fee…</p>
+                ) : (
+                  <p role="status">Complete your cart before checking delivery.</p>
+                )}
+              </section>
+            )}
+            {isDelivery && deliveryReviewRequired && validDeliveryQuote && (
+              <section className="v14-cart-quote-review" aria-label="Updated delivery fee">
+                <h3>Delivery fee changed</h3>
+                <p>
+                  Your updated delivery fee is {money(validDeliveryQuote.feeMinor / 100)} and total
+                  is {money(validDeliveryQuote.totalMinor / 100)}.
+                </p>
+                <button
+                  type="button"
+                  className="v14-cart-primary"
+                  disabled={submitting}
+                  onClick={() => {
+                    setDeliveryReviewRequired(false);
+                    setRejectedCode(null);
+                    setSubmissionStatus('idle');
+                  }}
+                >
+                  Confirm updated total
+                </button>
+              </section>
+            )}
             <section aria-labelledby="checkout-payment-title">
-              <h3 id="checkout-payment-title">Payment at pickup</h3>
+              <h3 id="checkout-payment-title">
+                {isDelivery ? 'Payment on delivery' : 'Payment at pickup'}
+              </h3>
               <div className="v14-cart-options v14-cart-payment-options">
                 {availablePaymentMethods.map((method) => (
                   <button
@@ -826,12 +1429,125 @@ export function CartDrawer() {
                   </button>
                 ))}
               </div>
+              {paymentPreference === 'MIXED' && (
+                <fieldset className="v14-cart-split">
+                  <legend>Split total {displayTotal}</legend>
+                  <div className="v14-cart-split-fields">
+                    <label className="v14-cart-field">
+                      Cash amount (EGP)
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="Amount"
+                        maxLength={20}
+                        value={splitCash}
+                        disabled={submitting}
+                        aria-invalid={
+                          splitCash !== '' && (splitCashMinor === null || splitCashMinor <= 0)
+                        }
+                        onChange={(event) => setSplitCash(event.target.value)}
+                      />
+                    </label>
+                    <label className="v14-cart-field">
+                      InstaPay amount (EGP)
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="Amount"
+                        maxLength={20}
+                        value={splitInstaPay}
+                        disabled={submitting}
+                        aria-invalid={
+                          splitInstaPay !== '' &&
+                          (splitInstaPayMinor === null || splitInstaPayMinor <= 0)
+                        }
+                        onChange={(event) => setSplitInstaPay(event.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <p className="v14-cart-split-summary" role="status">
+                    {paymentAllocations !== null
+                      ? 'Split matches the order total.'
+                      : (splitCash !== '' && splitCashMinor === null) ||
+                          (splitInstaPay !== '' && splitInstaPayMinor === null) ||
+                          splitDifference === null
+                        ? 'Enter both amounts, with up to two decimal places.'
+                        : splitDifference === 0
+                          ? 'Both payment amounts must be greater than zero.'
+                          : splitDifference > 0
+                            ? `Remaining ${money(splitDifference / 100)}`
+                            : `Over by ${money(-splitDifference / 100)}`}
+                  </p>
+                </fieldset>
+              )}
+
+              <p className="v14-cart-hint">
+                Pay {isDelivery ? 'on delivery' : 'at pickup'}. Nothing is paid online.
+              </p>
             </section>
+            {quoteReviewMinor !== null && (
+              <section className="v14-cart-quote-review" aria-label="Updated order total">
+                <h3>Review updated total</h3>
+                <p>
+                  The restaurant updated your total to {money(quoteReviewMinor / 100)}. Refresh and
+                  confirm it before placing your order.
+                </p>
+                <button
+                  type="button"
+                  className="v14-cart-outline"
+                  disabled={submitting}
+                  onClick={() => void refreshMenu()}
+                >
+                  Refresh menu
+                </button>
+                <button
+                  type="button"
+                  className="v14-cart-primary"
+                  disabled={
+                    submitting ||
+                    checkoutEstimate?.totalMinor !== quoteReviewMinor ||
+                    hasUnpriceableCartItem ||
+                    !hasAllowedFulfillment
+                  }
+                  onClick={() => {
+                    setQuoteReviewMinor(null);
+                    setRejectedCode(null);
+                    setSubmissionStatus('idle');
+                  }}
+                >
+                  Confirm updated total
+                </button>
+              </section>
+            )}
             {alerts}
             {totals('Total')}
           </div>
         )}
       </div>
+      {pendingAttempt && submissionStatus !== 'success' && (
+        <div className="v14-cart-footer">
+          <p role="status">
+            A previous order may have reached TUX. Retry its exact original details before creating
+            another order.
+          </p>
+          <button
+            type="button"
+            className="v14-cart-outline"
+            disabled={submitting || pendingIdentityMismatch || accountModeUnavailable}
+            onClick={() => void sendAttempt(true)}
+          >
+            Retry previous order
+          </button>
+          <button
+            type="button"
+            className="v14-cart-outline"
+            disabled={submitting}
+            onClick={() => void handleClearCart()}
+          >
+            Clear previous attempt
+          </button>
+        </div>
+      )}
       {items.length > 0 && submissionStatus !== 'success' && (
         <div className="v14-cart-footer">
           {submitting && (

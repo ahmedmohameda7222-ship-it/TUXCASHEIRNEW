@@ -41,7 +41,7 @@ describe('zone-only delivery authority', () => {
       ],
     });
   });
-  it('rejects legacy GPS, branch and fee override inputs and parses only name, fee, active and identity', () => {
+  it('rejects malformed GPS, branch and fee overrides but permits a valid polygon', () => {
     const input = {
       type: 'delivery.zone.upsert',
       shopId,
@@ -62,6 +62,19 @@ describe('zone-only delivery authority', () => {
       expect(zoneCommandSchema.safeParse({ ...input, ...extra }).success).toBe(false);
     }
     expect(zoneCommandSchema.safeParse({ ...input, feeMinor: -1 }).success).toBe(false);
+    expect(
+      zoneCommandSchema.safeParse({
+        ...input,
+        boundary: {
+          kind: 'POLYGON',
+          points: [
+            { latitude: 30, longitude: 31 },
+            { latitude: 30.01, longitude: 31 },
+            { latitude: 30, longitude: 31.01 },
+          ],
+        },
+      }).success,
+    ).toBe(true);
   });
   it('sends authenticated actor and explicit version in one mutation RPC', async () => {
     const rpc = vi.fn().mockResolvedValue({ ok: true, version: 8, zoneId });
@@ -72,7 +85,7 @@ describe('zone-only delivery authority', () => {
       zoneId,
       expectedVersion: 7,
     });
-    expect(rpc).toHaveBeenCalledWith('manage_admin_delivery_zone_v2', {
+    expect(rpc).toHaveBeenCalledWith('manage_admin_delivery_zone_v3', {
       p_employee_id: employeeId,
       p_shop_id: shopId,
       p_zone_id: zoneId,
@@ -81,6 +94,51 @@ describe('zone-only delivery authority', () => {
       p_fee_minor: null,
       p_active: null,
       p_delete: true,
+      p_boundary: null,
     });
+  });
+  it('distinguishes omitted native boundary from explicit manual conversion and polygon edits', async () => {
+    const rpc = vi.fn().mockResolvedValue({ ok: true, version: 8, zoneId });
+    const store = createDeliveryStore({ rpc } as unknown as AdminSupabaseClient);
+    const command = {
+      type: 'delivery.zone.upsert',
+      shopId,
+      zoneId,
+      expectedVersion: 7,
+      name: 'Updated fee',
+      feeMinor: 3200,
+      active: true,
+    };
+    const args = {
+      p_employee_id: employeeId,
+      p_shop_id: shopId,
+      p_zone_id: zoneId,
+      p_expected_version: 7,
+      p_name: 'Updated fee',
+      p_fee_minor: 3200,
+      p_active: true,
+      p_delete: false,
+    };
+    await store.mutate(employeeId, zoneCommandSchema.parse(command));
+    expect(rpc).toHaveBeenNthCalledWith(1, 'manage_admin_delivery_zone_v2', args);
+    await store.mutate(employeeId, zoneCommandSchema.parse({ ...command, boundary: null }));
+    expect(rpc).toHaveBeenNthCalledWith(2, 'manage_admin_delivery_zone_v3', {
+      ...args,
+      p_boundary: null,
+    });
+    const polygon = {
+      kind: 'POLYGON',
+      points: [
+        { latitude: 30, longitude: 31 },
+        { latitude: 30.02, longitude: 31 },
+        { latitude: 30, longitude: 31.02 },
+      ],
+    };
+    await store.mutate(employeeId, zoneCommandSchema.parse({ ...command, boundary: polygon }));
+    expect(rpc).toHaveBeenNthCalledWith(3, 'manage_admin_delivery_zone_v3', {
+      ...args,
+      p_boundary: polygon,
+    });
+    expect(rpc).toHaveBeenCalledTimes(3);
   });
 });

@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from 'react';
+import { MapPin, Plus } from 'lucide-react';
+import { useCustomerAccount } from '@/account/CustomerAccount';
+import { SavedAddressForm } from '@/account/SavedAddressForm';
+import type { SavedAddress, SavedAddressDraft } from '@/account/savedAddressContract';
+export function DeliveryAddressPicker({
+  userId,
+  selected,
+  onSelect,
+  disabled = false,
+}: {
+  userId: string;
+  selected: SavedAddress | null;
+  onSelect(address: SavedAddress | null): void;
+  disabled?: boolean;
+}) {
+  const account = useCustomerAccount();
+  const [list, setList] = useState<{ userId: string; addresses: SavedAddress[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [reload, setReload] = useState(0);
+  const draftId = useRef<string | null>(null);
+  const activeUser = useRef(userId);
+  activeUser.current = userId;
+  useEffect(() => {
+    let active = true;
+    setList(null);
+    setError(null);
+    void account
+      .getSavedAddresses(userId)
+      .then((addresses) => {
+        if (active) setList({ userId, addresses });
+      })
+      .catch(() => {
+        if (active) setError('Could not load your saved addresses. Try again.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId, account.getSavedAddresses, reload]);
+  const addresses = list?.userId === userId ? list.addresses : null;
+  useEffect(() => {
+    if (
+      addresses &&
+      selected &&
+      !addresses.some((a) => a.id === selected.id && a.revision === selected.revision)
+    )
+      onSelect(null);
+  }, [addresses, selected, onSelect]);
+  const save = async (draft: SavedAddressDraft) => {
+    if (disabled || activeUser.current !== userId || !draftId.current)
+      throw Error('Sign in again before saving this address.');
+    const saved = await account.saveAddress(userId, draftId.current, 0, draft);
+    if (activeUser.current !== userId) return;
+    setList((previous) => ({
+      userId,
+      addresses: [
+        ...(previous?.userId === userId ? previous.addresses : []).filter((a) => a.id !== saved.id),
+        saved,
+      ],
+    }));
+    onSelect(saved);
+    draftId.current = null;
+    setCreating(false);
+  };
+  return (
+    <section aria-labelledby="checkout-address-title" className="v14-delivery-addresses">
+      <h3 id="checkout-address-title">Saved addresses</h3>
+      {!addresses && !error && (
+        <p role="status" className="v14-cart-hint">
+          Loading your addresses…
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="v14-cart-alert">
+          {error}
+          <button
+            type="button"
+            className="v14-cart-text"
+            disabled={disabled}
+            onClick={() => setReload((n) => n + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {addresses?.length === 0 && (
+        <p className="v14-cart-hint">
+          Add an address to see if delivery is available at your location.
+        </p>
+      )}
+      {addresses && (
+        <div className="v14-delivery-address-list">
+          {addresses.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              className="v14-delivery-address-card"
+              aria-pressed={selected?.id === a.id && selected.revision === a.revision}
+              disabled={disabled || creating}
+              onClick={() => onSelect(a)}
+            >
+              <MapPin size={20} aria-hidden="true" />
+              <span>
+                <strong>{a.address}</strong>
+                <small>
+                  Building {a.buildingNumber}
+                  {a.apartmentNumber ? `, Apt ${a.apartmentNumber}` : ''}
+                </small>
+                {a.landmark && <small>{a.landmark}</small>}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {creating ? (
+        <SavedAddressForm
+          embedded
+          onSave={save}
+          onCancel={() => {
+            setCreating(false);
+            draftId.current = null;
+            setReload((n) => n + 1);
+          }}
+          submitLabel="Save and use address"
+        />
+      ) : (
+        addresses !== null && (
+          <button
+            type="button"
+            className="v14-cart-outline v14-delivery-create-address"
+            disabled={disabled}
+            onClick={() => {
+              draftId.current = crypto.randomUUID();
+              setCreating(true);
+            }}
+          >
+            <Plus size={18} aria-hidden="true" />
+            Create new address
+          </button>
+        )
+      )}
+    </section>
+  );
+}

@@ -12,6 +12,8 @@ import {
   assertSafeOfflineDay,
   reconcileCanonicalDayRecovery,
   CanonicalTransportUnavailableError,
+  CanonicalConfigurationPendingError,
+  fetchCanonicalResponse,
 } from './canonicalDayRecovery';
 
 const shopId = parseEntityId<ShopId>('11111111-1111-4111-8111-111111111111');
@@ -32,6 +34,7 @@ function fixture(
   lastError: string | null = null,
 ) {
   const tx = {
+    configuration: { getForShop: vi.fn(async () => ({ version: 1 })) },
     businessDays: {
       getOpenForShop: vi.fn(async () => local),
       getById: vi.fn(async () => null),
@@ -54,6 +57,68 @@ function fixture(
   return { tx, database };
 }
 describe('canonical business day recovery', () => {
+  it('requires current opening configuration before activating and preserves pending local history', async () => {
+    const { database, tx } = fixture();
+    const snapshot = {
+      version: 1 as const,
+      dayId: day.id,
+      revision: '1',
+      fingerprint: 'b'.repeat(64),
+      orders: [],
+      expenses: [],
+      sessions: [],
+      workers: [],
+      reconciliation: null,
+    };
+    const input = {
+      database,
+      shopId,
+      requireOpeningAuthority: true,
+      drainLocalOutbox: async () => {},
+      readCanonicalState: async () => ({
+        day,
+        openWorkerCount: 0,
+        snapshot,
+        openingConfigurationAuthority: 'CAPTURED' as const,
+        openingConfigurationVersion: 2,
+      }),
+    };
+    await expect(reconcileCanonicalDayRecovery(input)).rejects.toBeInstanceOf(
+      CanonicalConfigurationPendingError,
+    );
+    expect(tx.businessDays.putCanonicalVerification).not.toHaveBeenCalled();
+    expect(tx.businessDays.put).not.toHaveBeenCalled();
+    tx.configuration.getForShop.mockResolvedValue({ version: 2 });
+    await expect(reconcileCanonicalDayRecovery(input)).resolves.toEqual({ existingDay: true });
+    expect(tx.businessDays.putCanonicalVerification).toHaveBeenCalledWith(
+      day.id,
+      snapshot.fingerprint,
+    );
+  });
+  it('does not open a fresh day through an older server without opening authority', async () => {
+    const { database, tx } = fixture(null);
+    await expect(
+      reconcileCanonicalDayRecovery({
+        database,
+        shopId,
+        requireOpeningAuthority: true,
+        drainLocalOutbox: async () => {},
+        readCanonicalState: async () => ({ day: null, openWorkerCount: 0 }),
+      }),
+    ).rejects.toBeInstanceOf(CanonicalConfigurationPendingError);
+    expect(tx.businessDays.put).not.toHaveBeenCalled();
+  });
+  it('keeps already verified offline day resumable through a mid-day configuration change', async () => {
+    const { database, tx } = fixture();
+    await expect(assertSafeOfflineDay(database, shopId)).resolves.toBeUndefined();
+    expect(tx.businessDays.putCanonicalVerification).not.toHaveBeenCalled();
+  });
+  it('blocks offline start after a lost START confirmation without clearing its day', async () => {
+    const { database, tx } = fixture();
+    tx.businessDays.getCanonicalVerification.mockResolvedValue(null);
+    await expect(assertSafeOfflineDay(database, shopId)).rejects.toThrow();
+    expect(tx.businessDays.put).not.toHaveBeenCalled();
+  });
   it('invalidates prior verified marker when authenticated snapshot is incomplete or malformed', async () => {
     const { database, tx } = fixture();
     await expect(
@@ -157,7 +222,9 @@ describe('canonical business day recovery', () => {
           },
         }),
       }),
-    ).rejects.toThrow(/history differs/);
+    ).rejects.toThrow(
+      /history differs.*Day 33333333-3333-4333-8333-333333333333.*missing local order: 940-order.*Do not reset/,
+    );
     expect(tx.businessDays.put).not.toHaveBeenCalled();
   });
   it('will not start a new day offline with no local day', async () => {
@@ -176,5 +243,55 @@ describe('canonical business day recovery', () => {
   it('allows cached same day with no conflict or queue', async () => {
     const { database } = fixture();
     await expect(assertSafeOfflineDay(database, shopId)).resolves.toBeUndefined();
+  });
+});
+
+describe('canonical snapshot HTTP conflict diagnostics', () => {
+  const response = (reason: unknown, error = 'canonical_snapshot_incomplete') =>
+    Response.json({ error, reason, detail: 'private customer record' }, { status: 409 });
+
+  it.each([
+    ['active_orders_need_original_device', /active orders.*original device/i],
+    ['unsupported_financial_history', /financial history.*review/i],
+    ['missing_or_stale_canonical_records', /complete.*Business Day.*history/i],
+  ] as const)('reports only an allowlisted snapshot reason: %s', async (reason, message) => {
+    await expect(fetchCanonicalResponse(async () => response(reason))).rejects.toMatchObject({
+      name: 'CanonicalSnapshotIncompleteError',
+      reason,
+      message: expect.stringMatching(message),
+    });
+  });
+
+  it.each([
+    () => response('secret customer phone 01234'),
+    () => response('active_orders_need_original_device', 'unrelated_error'),
+    () => new Response('private customer record', { status: 409 }),
+  ])('does not expose malformed, unknown, or unrelated response details', async (makeResponse) => {
+    await expect(fetchCanonicalResponse(async () => makeResponse())).rejects.toThrow(
+      'Canonical Business Day verification failed (HTTP 409). Preserve local events.',
+    );
+  });
+
+  it('still fences a verified local day on an authoritative explained 409', async () => {
+    const { database, tx } = fixture();
+    await expect(
+      reconcileCanonicalDayRecovery({
+        database,
+        shopId,
+        drainLocalOutbox: async () => {},
+        readCanonicalState: async () => {
+          await fetchCanonicalResponse(async () => response('active_orders_need_original_device'));
+          throw new Error('unreachable');
+        },
+      }),
+    ).rejects.toMatchObject({ name: 'CanonicalSnapshotIncompleteError' });
+    expect(tx.businessDays.putCanonicalVerification).toHaveBeenCalledWith(day.id, 'CONFLICT');
+    expect(tx.businessDays.put).not.toHaveBeenCalled();
+  });
+
+  it('keeps actual upstream transport outages separately classified', async () => {
+    await expect(
+      fetchCanonicalResponse(async () => new Response(null, { status: 503 })),
+    ).rejects.toBeInstanceOf(CanonicalTransportUnavailableError);
   });
 });

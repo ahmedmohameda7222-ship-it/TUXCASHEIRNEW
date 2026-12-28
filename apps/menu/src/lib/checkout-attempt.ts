@@ -1,8 +1,11 @@
+import { parseOnlineOrderRequestV1, type OnlineOrderRequestV1 } from '@tux/order-intake-contracts';
+
 export interface PendingCheckoutAttempt {
   readonly fingerprint: string;
   readonly idempotencyKey: string;
   readonly customerAuthUserId: string | null;
   readonly identityBindingInvalid?: true;
+  readonly cartSnapshot?: string;
 }
 
 const STORAGE_KEY = 'tux:menu:pending-online-order-attempt:v1';
@@ -35,7 +38,13 @@ export function loadPendingCheckoutAttempt(): PendingCheckoutAttempt | null {
     // Pre-account checkout attempts were always guest requests. Missing identity is therefore
     // explicitly guest, not the current signed-in user. Malformed binding must fail closed.
     const binding = source.customerAuthUserId;
-    const base = { fingerprint: source.fingerprint, idempotencyKey: source.idempotencyKey };
+    const base = {
+      fingerprint: source.fingerprint,
+      idempotencyKey: source.idempotencyKey,
+      ...(typeof source.cartSnapshot === 'string' && source.cartSnapshot.length <= 1000000
+        ? { cartSnapshot: source.cartSnapshot }
+        : {}),
+    };
     if (binding === undefined || binding === null) return { ...base, customerAuthUserId: null };
     if (typeof binding === 'string' && UUID_PATTERN.test(binding)) {
       return { ...base, customerAuthUserId: binding };
@@ -60,6 +69,7 @@ export function persistPendingCheckoutAttempt(attempt: PendingCheckoutAttempt): 
       fingerprint: attempt.fingerprint,
       idempotencyKey: attempt.idempotencyKey,
       customerAuthUserId: attempt.customerAuthUserId,
+      ...(attempt.cartSnapshot !== undefined ? { cartSnapshot: attempt.cartSnapshot } : {}),
     }),
   );
 }
@@ -77,4 +87,47 @@ export function clearPendingCheckoutAttempt(): void {
   } catch {
     /* best effort */
   }
+}
+
+const GENERATION_KEY = 'tux:menu:checkout-generation:v1';
+const LOCK_NAME = 'tux-menu-checkout-v1';
+
+// Serialize the read/claim/send/receipt transaction across same-origin tabs.
+// Never emulate a mutex with localStorage: read/write pairs are not atomic.
+export async function withCheckoutLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks) throw new Error('checkout_lock_unavailable');
+  return locks.request(LOCK_NAME, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+    if (!lock) throw new Error('checkout_lock_busy');
+    return task();
+  });
+}
+
+export function checkoutGeneration(): string | null {
+  return browserStorage().getItem(GENERATION_KEY);
+}
+
+export function retirePendingCheckoutAttempt(): string {
+  const generation = crypto.randomUUID();
+  // Write the generation BEFORE removing pending intent: an interrupted write
+  // is fail-closed and another tab cannot accidentally start a new order.
+  browserStorage().setItem(GENERATION_KEY, generation);
+  browserStorage().removeItem(STORAGE_KEY);
+  return generation;
+}
+
+/** Retire an accepted/reset checkout only after its original cart is cleared or
+ * a newer cart is explicitly preserved. If either local write fails, keep the
+ * original retry intent. The caller must hold the checkout lock. */
+export function finishDurableCheckout(clearPersistedCart: () => void): string {
+  clearPersistedCart();
+  return retirePendingCheckoutAttempt();
+}
+
+export function originalCheckoutRequest(attempt: PendingCheckoutAttempt): OnlineOrderRequestV1 {
+  const value: unknown = JSON.parse(attempt.fingerprint);
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('checkout_attempt_invalid_request');
+  // Parse all fields through the same authoritative contract as fresh checkout.
+  return parseOnlineOrderRequestV1({ ...value, idempotencyKey: attempt.idempotencyKey });
 }

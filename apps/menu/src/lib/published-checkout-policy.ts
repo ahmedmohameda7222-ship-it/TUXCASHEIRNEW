@@ -1,6 +1,6 @@
 import type { PublicOrderingV2, PublicPaymentPreferenceV2 } from '@tux/catalog-contracts';
 
-export type PublishedOrderTypeLabel = 'Pick up';
+export type PublishedOrderTypeLabel = 'Pick up' | 'Delivery';
 export type PublishedPaymentMethodLabel = 'Cash' | 'InstaPay' | 'Mixed Payment';
 
 export interface PublishedCheckoutPolicy {
@@ -23,17 +23,22 @@ const paymentMethodLabel: Record<PublicPaymentPreferenceV2, PublishedPaymentMeth
 
 export function projectPublishedCheckoutPolicy(
   ordering: PublicOrderingV2,
+  publicDeliveryEnabled = false,
 ): PublishedCheckoutPolicy {
-  // Public delivery is temporarily closed. Do not let a cached pre-change
-  // delivery capability create a new order. The cashier channel is separate.
+  // Delivery requires both the explicit deployment gate and the current published policy.
   const pickupPublished = ordering.fulfillmentPreferences.includes('PICKUP');
+  const deliveryPublished =
+    publicDeliveryEnabled && ordering.fulfillmentPreferences.includes('DELIVERY');
+  const orderTypes: PublishedOrderTypeLabel[] = [];
+  if (pickupPublished) orderTypes.push('Pick up');
+  if (deliveryPublished) orderTypes.push('Delivery');
   return {
-    available: ordering.available && pickupPublished,
+    available: ordering.available && orderTypes.length > 0,
     minimumOrderMinor: ordering.minimumOrderMinor,
     serviceChargeBps: ordering.serviceChargeBps ?? 0,
     taxBps: ordering.taxBps ?? 0,
     requireCustomerPhone: ordering.requireCustomerPhone ?? false,
-    orderTypes: pickupPublished ? ['Pick up'] : [],
+    orderTypes,
     paymentMethods: ordering.paymentPreferences.map((preference) => paymentMethodLabel[preference]),
   };
 }

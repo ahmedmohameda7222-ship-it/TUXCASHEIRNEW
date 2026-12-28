@@ -278,7 +278,7 @@ function ActiveShell({
         businessDayRequiresRecovery(session.businessDayStartedAt, new Date().toISOString()),
       );
     refresh();
-    const timer = window.setInterval(refresh, 30000);
+    const timer = window.setInterval(refresh, 1000);
     return () => window.clearInterval(timer);
   }, [session.businessDayStartedAt]);
   const [theme, setTheme] = useState<ThemePreference>(initialTheme);
@@ -1100,13 +1100,30 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
   const previousWelcomeCopy = useRef<WelcomeCopy | null>(initialGreeting?.copy ?? null);
   const [screen, setScreen] = useState<ScreenState>(
     () =>
-      (initialAuthenticatedSession?.existingDay
+      (initialAuthenticatedSession &&
+      (initialAuthenticatedSession.existingDay ||
+        initialAuthenticatedSession.recoveryOnly ||
+        businessDayRequiresRecovery(
+          initialAuthenticatedSession.businessDayStartedAt,
+          new Date().toISOString(),
+        ))
         ? { kind: 'DAY_CHOICE', session: initialAuthenticatedSession }
         : initialGreeting) ??
       (initialResumedSession
         ? { kind: 'DAY_CHOICE', session: initialResumedSession }
         : { kind: 'LOADING' }),
   );
+  const [, setDayChoiceClock] = useState(0);
+  useEffect(() => {
+    if (screen.kind !== 'DAY_CHOICE') return;
+    const refresh = () => setDayChoiceClock(Date.now());
+    const timer = window.setInterval(refresh, 1000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [screen.kind]);
   const [busy, setBusy] = useState(false);
   const sessionActionInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -1164,7 +1181,11 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
       }
       if (result.value.status === 'ACTIVE') {
         const active = result.value;
-        if (active.existingDay && screen.kind === 'SESSION' && screen.session.status !== 'ACTIVE') {
+        if (
+          active.recoveryOnly ||
+          businessDayRequiresRecovery(active.businessDayStartedAt, new Date().toISOString()) ||
+          (active.existingDay && screen.kind === 'SESSION' && screen.session.status !== 'ACTIVE')
+        ) {
           setScreen({ kind: 'DAY_CHOICE', session: active });
           return true;
         }
@@ -1249,11 +1270,18 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
       active.businessDayStartedAt,
       new Date().toISOString(),
     );
+    const mustClose = overdue || active.recoveryOnly === true;
     return (
       <main className="entry-shell">
         <section className="entry-card">
           <Brand />
-          <h1>Business Day is open</h1>
+          <h1>
+            {overdue
+              ? 'Previous day is still open'
+              : mustClose
+                ? 'Day needs closing'
+                : 'Business Day is open'}
+          </h1>
           <p>
             Started{' '}
             {new Intl.DateTimeFormat(undefined, {
@@ -1263,34 +1291,45 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
             }).format(new Date(active.businessDayStartedAt))}{' '}
             (Cairo)
           </p>
-          {active.recoveryOnly ? (
+          {mustClose ? (
             <p role="status">
-              Recovered history is available for reconciliation only. Close this day before
-              recording new activity.
+              {active.recoveryOnly
+                ? 'Reconcile and close this day before starting a new one. New orders cannot be recorded yet.'
+                : 'Finish existing orders and reconcile before starting a new day. New orders cannot be recorded yet.'}
             </p>
           ) : null}
-          {overdue ? (
-            <p role="status">
-              This day is overdue. You can finish its existing orders and reconcile it, but cannot
-              record new orders.
-            </p>
+          {!mustClose ? (
+            <button
+              className="primary-action"
+              type="button"
+              onClick={() =>
+                setScreen({
+                  kind: 'SESSION',
+                  session: active,
+                  openEndDay: businessDayRequiresRecovery(
+                    active.businessDayStartedAt,
+                    new Date().toISOString(),
+                  ),
+                })
+              }
+            >
+              Continue existing day
+            </button>
           ) : null}
-          <button
-            className="primary-action"
-            type="button"
-            disabled={active.recoveryOnly === true}
-            onClick={() => setScreen({ kind: 'SESSION', session: active })}
-          >
-            {overdue ? 'Review existing day' : 'Continue existing day'}
-          </button>
           <button
             className="primary-action"
             type="button"
             onClick={() => setScreen({ kind: 'SESSION', session: active, openEndDay: true })}
           >
-            Create new day
+            {overdue
+              ? 'End previous day & start new day'
+              : mustClose
+                ? 'End existing day & start new day'
+                : 'Create new day'}
           </button>
-          <p>The existing day must be reconciled and closed before a new one can start.</p>
+          {!mustClose ? (
+            <p>To create a new day, close and reconcile the existing one first.</p>
+          ) : null}
         </section>
       </main>
     );
@@ -1301,7 +1340,14 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
       <GreetingScreen
         session={active}
         copy={screen.copy}
-        onContinue={() => setScreen({ kind: 'SESSION', session: active })}
+        onContinue={() =>
+          setScreen(
+            active.recoveryOnly ||
+              businessDayRequiresRecovery(active.businessDayStartedAt, new Date().toISOString())
+              ? { kind: 'DAY_CHOICE', session: active }
+              : { kind: 'SESSION', session: active },
+          )
+        }
       />
     );
   }

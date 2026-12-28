@@ -224,7 +224,12 @@ export function DeliveryPage() {
                 {workspace.zones.map((zone) => {
                   const content = (
                     <>
-                      <strong>{zone.name}</strong>
+                      <strong>
+                        {zone.name}
+                        <small className="delivery-zone-coverage-label">
+                          {zone.boundary ? 'Mapped area' : 'Manual · Operations only'}
+                        </small>
+                      </strong>
                       <span className="delivery-zone-fee">{formatZoneFee(zone.feeMinor)} EGP</span>
                       <span className="delivery-zone-status" data-active={zone.active}>
                         {zone.active ? 'Available' : 'Unavailable'}

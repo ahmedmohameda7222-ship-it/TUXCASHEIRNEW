@@ -5,6 +5,7 @@ import { defineConfig } from '@playwright/test';
 // remains a separate requirement documented in CUSTOMER-ACCOUNTS.md.
 export default defineConfig({
   testDir: './e2e/menu-account',
+  outputDir: 'test-results/menu-account',
   testMatch: /.*\.e2e\.ts/,
   timeout: 60000,
   workers: 1,
@@ -27,6 +28,14 @@ export default defineConfig({
     env: {
       ...process.env,
       VITE_MENU_CUSTOMER_AUTH_ENABLED: 'true',
+      VITE_MENU_GOOGLE_AUTH_ENABLED: 'true',
+      VITE_MENU_GOOGLE_AUTH_ORIGIN: 'http://127.0.0.1:4179',
+      VITE_MENU_PUBLIC_DELIVERY_ENABLED: 'true',
+      VITE_MENU_REVERSE_GEOCODE_URL: 'https://geocode.test/reverse',
+      VITE_MENU_GEOAPIFY_API_KEY:
+        process.env['TEST_GEOAPIFY_BROWSER'] === '1' ? 'fixture-geoapify' : '',
+      VITE_TUX_MAP_TILE_URL: 'https://tiles.test/{z}/{x}/{y}.png',
+      VITE_TUX_MAP_ATTRIBUTION: 'Fixture maps',
       VITE_SUPABASE_URL: 'https://customer-auth.test',
       VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
       VITE_CATALOG_PUBLIC_URL: 'https://catalog.test/functions/v1/catalog-public',

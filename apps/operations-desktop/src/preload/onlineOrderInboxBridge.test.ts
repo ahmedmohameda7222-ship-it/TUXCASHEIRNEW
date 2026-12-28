@@ -1,4 +1,4 @@
-import type { OnlineOrderInboxSnapshot } from '@tux/application';
+import type { OnlineOrderInboxSnapshot, RejectedOnlineOrderSnapshot } from '@tux/application';
 import type { CachedOnlineOrderRequest } from '@tux/persistence';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -82,6 +82,7 @@ afterEach(() => {
 
 type OnlineOrdersApi = {
   readonly load: () => Promise<OnlineOrderInboxSnapshot>;
+  readonly listRejected: () => Promise<RejectedOnlineOrderSnapshot>;
   readonly claim: (requestId: string) => Promise<CachedOnlineOrderRequest>;
   readonly release: (
     requestId: string,
@@ -97,6 +98,17 @@ function onlineOrdersApi(): OnlineOrdersApi {
 }
 
 describe('desktop online-order inbox preload bridge', () => {
+  it('exposes only the dedicated no-argument rejected history IPC and validates it again in preload', async () => {
+    harness.invoke.mockResolvedValueOnce({ schemaVersion: 1, requests: [] });
+    await expect(onlineOrdersApi().listRejected()).resolves.toEqual({
+      schemaVersion: 1,
+      requests: [],
+    });
+    expect(harness.invoke).toHaveBeenCalledExactlyOnceWith('tux:online-orders:list-rejected');
+    harness.invoke.mockResolvedValueOnce({ schemaVersion: 1, requests: [], trackingToken: 'no' });
+    await expect(onlineOrdersApi().listRejected()).rejects.toThrow(/Invalid rejected/);
+  });
+
   it('uses explicit IPC channels for load, claim, release, reject, and validated notifications', async () => {
     harness.invoke.mockImplementation(async (channel: string) => {
       switch (channel) {
@@ -168,4 +180,62 @@ describe('desktop online-order inbox preload bridge', () => {
 
     await expect(onlineOrdersApi().claim(REQUEST_ID)).rejects.toThrow(TypeError);
   });
+});
+
+it('keeps ordinary Mark Done IPC one argument and forwards explicit edited tender through the same narrow channel', async () => {
+  const api = (
+    harness.exposed as { ordersBoard: { markDone: (...args: unknown[]) => Promise<unknown> } }
+  ).ordersBoard;
+  const result = { ok: true, value: { id: PROCESSING_ORDER_ID, status: 'DONE' } };
+  harness.invoke.mockResolvedValue(result);
+  await expect(api.markDone(PROCESSING_ORDER_ID)).resolves.toEqual(result);
+  const payment = {
+    mode: 'SINGLE',
+    methodId: '77777777-7777-4777-8777-777777777777',
+    cashReceivedMinor: 15000,
+  };
+  await expect(api.markDone(PROCESSING_ORDER_ID, payment)).resolves.toEqual(result);
+  expect(harness.invoke.mock.calls).toEqual([
+    ['tux:orders-board:mark-done', PROCESSING_ORDER_ID],
+    ['tux:orders-board:mark-done', PROCESSING_ORDER_ID, payment],
+  ]);
+});
+
+it('preserves a validated modern customer payment intent and retains legacy v2 claims', async () => {
+  const modern = {
+    ...processingRequest,
+    fulfillmentPreference: 'PICKUP',
+    paymentPreference: 'MIXED',
+    deliveryAddress: null,
+    deliveryZoneId: null,
+    deliveryZoneName: null,
+    deliveryFeeMinor: null,
+    deliveryMinimumOrderMinor: null,
+    requestedTotalMinor: 12500,
+    paymentAllocations: [
+      { method: 'CASH', amountMinor: 5000 },
+      { method: 'INSTAPAY', amountMinor: 7500 },
+    ],
+  };
+  harness.invoke
+    .mockResolvedValueOnce(modern)
+    .mockResolvedValueOnce(processingRequest)
+    .mockResolvedValueOnce({
+      ...modern,
+      paymentAllocations: [
+        { method: 'CASH', amountMinor: 5000 },
+        { method: 'INSTAPAY', amountMinor: 7499 },
+      ],
+    });
+  await expect(onlineOrdersApi().claim(REQUEST_ID)).resolves.toMatchObject({
+    requestedTotalMinor: 12500,
+    paymentAllocations: modern.paymentAllocations,
+    paymentPreference: 'MIXED',
+  });
+  const legacy = await onlineOrdersApi().claim(REQUEST_ID);
+  expect(legacy).toMatchObject({ status: 'PROCESSING', paymentPreference: 'CASH' });
+  expect(legacy).not.toHaveProperty('requestedTotalMinor');
+  await expect(onlineOrdersApi().claim(REQUEST_ID)).rejects.toThrow(
+    /Invalid online-order response/,
+  );
 });

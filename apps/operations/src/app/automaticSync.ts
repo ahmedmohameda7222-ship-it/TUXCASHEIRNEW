@@ -11,6 +11,8 @@ import {
   AutomaticOutboxScheduler,
   createOperationsRevisionProbe,
   readOperationsRevisions,
+  startPrivateRealtimeHints,
+  readOperationsRealtimeLease,
   readDueOutboxWorkKey,
   HttpInventoryFeedTransport,
   HttpOrderLifecycleFeedTransport,
@@ -40,6 +42,8 @@ export interface BrowserRewardClaimReconciler {
 export interface BrowserAutomaticSyncHandle {
   stop(): void;
 }
+
+declare const __TUX_OPERATIONS_REALTIME_ORIGIN__: string;
 
 export function startBrowserAutomaticSync(input: {
   readonly database: OperationsDatabase;
@@ -207,8 +211,29 @@ export function startBrowserAutomaticSync(input: {
           },
         })
       : null;
+  const realtimeOrigin =
+    typeof __TUX_OPERATIONS_REALTIME_ORIGIN__ === 'string'
+      ? __TUX_OPERATIONS_REALTIME_ORIGIN__
+      : '';
+  const hints =
+    scopedProbe && input.shopId && realtimeOrigin
+      ? startPrivateRealtimeHints({
+          shopId: input.shopId,
+          namespace: 'operations',
+          expectedOrigin: realtimeOrigin,
+          available: () => !stopped && document.visibilityState === 'visible' && navigator.onLine,
+          readLease: (signal) => readOperationsRealtimeLease(endpoint, signal),
+          onHint: () => void scopedProbe.wake(),
+          onReconnect: () => void scopedProbe.wake(),
+        })
+      : null;
   const refreshVisible = () => {
-    if (!stopped) void scopedProbe?.tick(true);
+    if (!stopped) {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        hints?.wake();
+        void scopedProbe?.tick(true);
+      } else hints?.pause();
+    }
   };
   browserSyncStatusStore.markRemoteConfigured();
   if (input.shopId !== undefined) {
@@ -249,7 +274,10 @@ export function startBrowserAutomaticSync(input: {
     }
   };
   const onOffline = (): void => {
-    if (!stopped) browserSyncStatusStore.setOnline(false);
+    if (!stopped) {
+      hints?.pause();
+      browserSyncStatusStore.setOnline(false);
+    }
   };
 
   const registeredNetworkListeners =
@@ -269,6 +297,7 @@ export function startBrowserAutomaticSync(input: {
       if (stopped) return;
       stopped = true;
       scheduler.stop();
+      hints?.stop();
       if (scopedProbe) {
         scopedProbe.stop();
         window.removeEventListener('focus', refreshVisible);

@@ -39,7 +39,11 @@ Deno.serve(async (request) => {
     return jsonResponse(405, { error: 'method_not_allowed' });
   }
 
-  if (new URL(request.url).searchParams.get('revisions') === '1' && request.method !== 'GET') {
+  if (
+    (new URL(request.url).searchParams.get('revisions') === '1' ||
+      new URL(request.url).searchParams.get('realtime') === '1') &&
+    request.method !== 'GET'
+  ) {
     return jsonResponse(405, { error: 'method_not_allowed' });
   }
 
@@ -69,6 +73,46 @@ Deno.serve(async (request) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
     const query = new URL(request.url).searchParams;
+    if (query.get('realtime') === '1') {
+      // `getUser` has authenticated this bearer above. The capability cannot
+      // outlive its verified JWT, or the active device/membership binding.
+      let expires: number;
+      try {
+        const claims = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+        expires = claims.exp;
+        if (!Number.isSafeInteger(expires) || expires * 1000 <= Date.now()) throw new Error();
+      } catch {
+        return jsonResponse(401, { error: 'invalid_access_token' });
+      }
+      if (publishableKey === serviceRoleKey)
+        return jsonResponse(503, { error: 'realtime_unavailable' });
+      // The response contains only a public API key, never the device JWT.
+      try {
+        if (
+          !/^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(publishableKey) &&
+          JSON.parse(atob(publishableKey.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+            .role !== 'anon'
+        )
+          throw new Error();
+      } catch {
+        return jsonResponse(503, { error: 'realtime_unavailable' });
+      }
+      const { data, error } = await reader.rpc('issue_tux_operations_realtime_capability_v1', {
+        p_auth_user_id: userData.user.id,
+        p_device_id: deviceId,
+        p_jwt_expires_at: new Date(expires * 1000).toISOString(),
+      });
+      if (error || data?.available === false)
+        return jsonResponse(503, { error: 'realtime_unavailable' });
+      if (!data) return jsonResponse(403, { error: 'device_not_authorized' });
+      return jsonResponse(200, {
+        shopId: data.shopId,
+        topic: data.topic,
+        expiresIn: data.expiresIn,
+        projectUrl: new URL(supabaseUrl).origin,
+        publishableKey,
+      });
+    }
     if (query.get('revisions') === '1') {
       // Scope is derived from the verified JWT and active enrolled device in
       // the same SQL read. No caller-supplied shop ID is trusted.
@@ -95,16 +139,22 @@ Deno.serve(async (request) => {
     if (localDayId !== null && !UUID_PATTERN.test(localDayId)) {
       return jsonResponse(400, { error: 'invalid_local_day_id' });
     }
-    const { data, error } = await reader.rpc(
+    const args = {
+      p_auth_user_id: userData.user.id,
+      p_device_id: deviceId,
+      p_local_day_id: localDayId,
+    };
+    let hasOpeningAuthority = includeSnapshot;
+    let { data, error } = await reader.rpc(
       includeSnapshot
-        ? 'read_tux_operations_business_day_snapshot_v3'
+        ? 'read_tux_operations_business_day_snapshot_v4'
         : 'read_tux_operations_business_day_state_v2',
-      {
-        p_auth_user_id: userData.user.id,
-        p_device_id: deviceId,
-        p_local_day_id: localDayId,
-      },
+      args,
     );
+    if (includeSnapshot && (error?.code === 'PGRST202' || error?.code === '42883')) {
+      hasOpeningAuthority = false;
+      ({ data, error } = await reader.rpc('read_tux_operations_business_day_snapshot_v3', args));
+    }
     if (error) {
       if (error.message?.includes('TUX_DEVICE_NOT_AUTHORIZED')) {
         return jsonResponse(403, { error: 'device_not_authorized' });
@@ -120,6 +170,29 @@ Deno.serve(async (request) => {
       }
       console.error('operations-sync canonical business day read failed', error);
       return jsonResponse(503, { error: 'canonical_business_day_unavailable' });
+    }
+    let openingAuthority = {};
+    if (hasOpeningAuthority) {
+      const authority = data.openingConfigurationAuthority,
+        version = data.openingConfigurationVersion;
+      if (
+        (authority !== 'NONE' &&
+          authority !== 'LEGACY' &&
+          authority !== 'MISSING' &&
+          authority !== 'CAPTURED') ||
+        (authority === 'CAPTURED'
+          ? typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1
+          : version !== null) ||
+        (authority === 'NONE') !== (data.openDayId === null)
+      )
+        return jsonResponse(409, {
+          error: 'canonical_snapshot_incomplete',
+          reason: 'missing_or_stale_canonical_records',
+        });
+      openingAuthority = {
+        openingConfigurationAuthority: authority,
+        openingConfigurationVersion: version,
+      };
     }
     let snapshot: unknown = null;
     if (includeSnapshot && data.openDayId !== null) {
@@ -160,6 +233,7 @@ Deno.serve(async (request) => {
       openWorkerCount: data.openWorkerCount ?? 0,
       localDayStatus: data.localDayStatus ?? null,
       ...(includeSnapshot ? { snapshot } : {}),
+      ...openingAuthority,
     });
   }
 

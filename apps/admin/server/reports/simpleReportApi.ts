@@ -4,6 +4,7 @@ import { requirePermission } from '../authorization.js';
 import type { AdminResponse } from '../http.js';
 import { sendJson } from '../http.js';
 import type { AdminSupabaseClient } from '../supabaseAdmin.js';
+import { attachOrderDisplayLabels } from '../orders/orderIdentityLabels.js';
 import { requireReportArea } from './reportAuthorization.js';
 
 const date = z
@@ -115,7 +116,7 @@ export async function handleSimpleReportRead(
     });
     if (result['ok'] !== true) return fail(response, result);
     assertSafeNumbers(result);
-    sendJson(response, 200, result);
+    sendJson(response, 200, await attachOrderDisplayLabels(client, input.shopId, result));
     return;
   }
   const result = await readSimpleReport(client, principal, range.parse(readQuery(query)));
