@@ -46,7 +46,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify checkout commit identity
         shell: bash
         run: |
@@ -54,7 +54,7 @@ jobs:
           echo "github_sha=$GITHUB_SHA"
           echo "git_head=$(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -64,6 +64,8 @@ jobs:
         run: npm run format:check
       - name: Lint
         run: npm run lint
+      - name: Verify immutable workflow action references
+        run: node --test scripts/test-workflow-action-pins.mjs
       - name: Fast CI selector Node regression
         run: node --test scripts/ci-fast-scope.test.mjs
       - name: Unit and integration tests
@@ -98,7 +100,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends postgresql-client
       - name: Migration-chain smoke
         run: npm run test:migrations
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v1.46.3
       - name: Supabase function auth deployment contract
@@ -123,7 +125,7 @@ jobs:
         run: npm run test:e2e
       - name: Upload rendered QA evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: operations-rendered-e2e
           path: |
@@ -139,7 +141,7 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify checkout commit identity
         shell: bash
         run: |
@@ -147,7 +149,7 @@ jobs:
           echo "github_sha=$GITHUB_SHA"
           echo "git_head=$(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -171,7 +173,7 @@ jobs:
         run: npm run test:e2e:admin
       - name: Upload Admin rendered QA evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: admin-rendered-e2e
           path: |
@@ -185,8 +187,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: denoland/setup-deno@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v1.46.3
       - name: Device bootstrap provenance behavioral tests
@@ -215,8 +217,8 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -241,14 +243,14 @@ jobs:
           node scripts/test-windows-installer-smoke.mjs
       - name: Upload Windows launch evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tux-windows-installed-login-evidence
           path: test-results/windows-installed-pin.png
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload unsigned Windows package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tux-operations-windows-x64-unsigned
           path: release/windows/*.exe
@@ -262,8 +264,8 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -274,7 +276,7 @@ jobs:
         run: TUX_OPERATIONS_BRANCH_E2E=1 npx playwright test e2e/operations-branch-login.e2e.ts e2e/operations-sync-delivery.e2e.ts --project=desktop-browser-fallback --reporter=line
       - name: Upload browser failure evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: branch-pin-browser-evidence
           path: |
@@ -290,7 +292,7 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify checkout commit identity
         shell: bash
         run: |
@@ -298,7 +300,7 @@ jobs:
           echo "github_sha=$GITHUB_SHA"
           echo "git_head=$(git rev-parse HEAD)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -314,7 +316,7 @@ jobs:
         run: npm run test:e2e:menu
       - name: Upload Menu rendered QA evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: menu-rendered-e2e
           path: |
@@ -328,8 +330,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
       - name: Monorepo architecture guards
