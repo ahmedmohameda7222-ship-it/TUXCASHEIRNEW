@@ -134,6 +134,41 @@ export class PrimaryReadyHttpGateway {
       );
     return response.json();
   }
+  async discoverPrimary(): Promise<WriterScope | null> {
+    const session = await this.#sessionManager.requiredSession();
+    const response = await this.#fetcher(this.#endpoint, {
+      method: 'POST',
+      headers: {
+        ...this.#sessionManager.authorizationHeadersFor(session),
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({ action: 'DISCOVER_PRIMARY_DAY' }),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw Error('Managed primary discovery unavailable.');
+    const data = record(await response.json()),
+      epoch = data['epoch'];
+    if (
+      data['writerRole'] !== 'PRIMARY' ||
+      data['shopId'] !== session.shopId ||
+      data['deviceId'] !== session.deviceId ||
+      typeof epoch !== 'number' ||
+      !Number.isSafeInteger(epoch) ||
+      epoch < 1
+    )
+      throw Error('Managed primary discovery scope mismatch.');
+    return {
+      shopId: session.shopId,
+      writerDeviceId: parseEntityId<DeviceId>(session.deviceId),
+      businessDayId: parseEntityId<BusinessDayId>(uuid(data['businessDayId'])),
+      writerEpoch: epoch,
+      activationId: uuid(data['activationId']),
+    };
+  }
   async primaryCloseStatus(scope: WriterScope): Promise<CloseStatus | null> {
     const value = await this.#request(scope, { action: 'PRIMARY_CLOSE_STATUS' });
     if (value === null) return null;

@@ -682,8 +682,13 @@ it('strict remote-close fence rejects uninitialized/multi-scope/parked drafts an
       },
     };
     try {
+      await expect(db.verifyPersistedPrimaryWriter(authority)).resolves.toBe('OPEN');
+      await expect(
+        db.verifyPersistedPrimaryWriter({ ...authority, activationId: randomUUID() }),
+      ).rejects.toThrow(/activation conflict/i);
       await commit(db, expense);
       await db.preparePrimaryClose(authority, sealId);
+      await expect(db.verifyPersistedPrimaryWriter(authority)).resolves.toBe('CLOSE_PREPARING');
       await expect(db.fencePrimaryWriterForRemoteClose(authority, sealId, fenceId)).rejects.toThrow(
         /draft.*schema/i,
       );
@@ -742,6 +747,7 @@ it('strict remote-close fence rejects uninitialized/multi-scope/parked drafts an
       const restarted = new SqliteOperationsDatabase(file);
       await restarted.initialize();
       try {
+        await expect(restarted.verifyPersistedPrimaryWriter(authority)).resolves.toBe('FENCED');
         expect(
           await restarted.fencePrimaryWriterForRemoteClose(authority, sealId, fenceId),
         ).toEqual(proof);

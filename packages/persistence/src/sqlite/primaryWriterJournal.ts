@@ -271,6 +271,15 @@ function assertOpenDay(db: DatabaseSync, scope: VerifiedWriterEpoch) {
   )
     throw new Error('Primary writer Business Day is not open.');
 }
+export function readVerifiedWriterState(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+): WriterRow['state'] {
+  assertTransaction(db);
+  assertNoScope(db);
+  assertOpenDay(db, scope);
+  return requireWriter(db, scope).state;
+}
 export function persistWriterEpoch(db: DatabaseSync, scope: VerifiedWriterEpoch): void {
   assertTransaction(db);
   validateEpoch(scope);

@@ -141,3 +141,51 @@ jobs:
           for f in protocol presence ready-atomic ready-claim secondary-read done; do
             psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "multidevice/scripts/operations-multidevice-$f-postgres.sql"
           done
+
+  two-device-native-broker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      TUX_NATIVE_READY_BROWSER_FIXTURE: '1'
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save --ignore-scripts pg@8.23.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client openssl
+      - run: npx playwright install --with-deps chromium
+      - name: Native PostgreSQL / SQLite / Chromium two-device lost ACK acceptance
+        run: |
+          set -euo pipefail
+          mkdir -p native-broker-evidence
+          export TUX_READY_BROWSER_EVIDENCE="$PWD/native-broker-evidence"
+          export TUX_TEST_PG_MODULE="$(node -p "require.resolve('pg')")"
+          export TUX_TEST_CHROMIUM="$(node -p "require('@playwright/test').chromium.executablePath()")"
+          node scripts/test-operations-business-day-sync-postgres.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: staged-two-device-native-broker-evidence
+          path: native-broker-evidence
+          if-no-files-found: warn

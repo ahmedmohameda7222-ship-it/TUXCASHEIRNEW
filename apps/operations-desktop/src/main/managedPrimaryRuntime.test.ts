@@ -1,0 +1,37 @@
+import { randomUUID } from 'node:crypto';
+import { expect, it, vi } from 'vitest';
+import { parseEntityId, type ShopId, type DeviceId, type BusinessDayId } from '@tux/domain';
+import { createVerifiedManagedPrimaryRuntime } from './managedPrimaryRuntime';
+it('refuses remote writer discovery without exact durable local epoch, never creates a fresh journal on restart', async () => {
+  const scope = {
+    shopId: parseEntityId<ShopId>(randomUUID()),
+    writerDeviceId: parseEntityId<DeviceId>(randomUUID()),
+    businessDayId: parseEntityId<BusinessDayId>(randomUUID()),
+    writerEpoch: 1,
+    activationId: randomUUID(),
+  };
+  const gateway = {
+    discoverPrimary: vi.fn(async () => scope),
+    claimSettlement: vi.fn(async () => null),
+    materializeSettlement: vi.fn(),
+    primaryCloseStatus: vi.fn(async () => null),
+    requestFinalCloseFreeze: vi.fn(),
+    verifyCloseProof: vi.fn(),
+  };
+  const database = {
+    verifyPersistedPrimaryWriter: vi.fn(async () => {
+      throw Error('Missing local writer');
+    }),
+    transaction: vi.fn(),
+    readPrimaryJournalEnvelope: vi.fn(),
+    readPendingSecondarySettlement: vi.fn(),
+    preparePrimaryClose: vi.fn(),
+    fencePrimaryWriterForRemoteClose: vi.fn(),
+  };
+  const board = { executeVerifiedPrimaryReady: vi.fn(), executeVerifiedPrimaryDone: vi.fn() };
+  await expect(createVerifiedManagedPrimaryRuntime({ database, board, gateway })).rejects.toThrow(
+    'Missing local writer',
+  );
+  expect(gateway.claimSettlement).not.toHaveBeenCalled();
+  expect(database.transaction).not.toHaveBeenCalled();
+});

@@ -226,7 +226,10 @@ export async function managedOperationsGateway(
     return;
   }
   try {
-    if (lane === 'secondary' && body['action'] === 'DISCOVER_MANAGED_DAY') {
+    if (
+      (lane === 'secondary' && body['action'] === 'DISCOVER_MANAGED_DAY') ||
+      (lane === 'primary' && body['action'] === 'DISCOVER_PRIMARY_DAY')
+    ) {
       if (Object.keys(body).length !== 1) {
         sendJson(response, 400, { error: 'invalid_managed_request' });
         return;
@@ -234,6 +237,10 @@ export async function managedOperationsGateway(
       const found = await handlers.discover(token, deviceId);
       if (found === null) {
         sendJson(response, 404, { error: 'managed_day_not_available' });
+        return;
+      }
+      if (lane === 'primary' && object(found)['writerRole'] !== 'PRIMARY') {
+        sendJson(response, 403, { error: 'managed_primary_not_authorized' });
         return;
       }
       await forwardResult(response, Response.json(found));

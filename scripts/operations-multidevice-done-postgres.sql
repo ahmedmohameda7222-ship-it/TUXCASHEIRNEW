@@ -69,7 +69,8 @@ begin
  if public.ingest_tux_operations_materialization_v1(a,d,ready_env,repeat('b',64),ready_plan)<>'APPLIED' then raise exception 'Ready failed';end if;
  perform private.tux_ops_protocol_register_receipt_v1(a,d,bd,epoch,2,ev);
  insert into private.operations_multidevice_gateway_capabilities(shop_id,business_day_id,epoch) values(s,bd,epoch); -- rolled-back fixture ONLY
- if public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}')->>'writerRole'<>'SECONDARY' then raise exception 'Scoped gateway discovery failed';end if;
+ if public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}')->>'writerRole'<>'SECONDARY' or public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}') ? 'activationId' then raise exception 'Scoped gateway discovery failed';end if;
+ if not(public.tux_ops_managed_secondary_gateway_v1(a,d,'DISCOVER','{}') ? 'activationId') then raise exception 'Primary activation identity missing';end if;
  begin perform public.tux_ops_managed_primary_gateway_v1(a,d,'CLAIM_SETTLEMENT',jsonb_build_object('dayId',bd,'epoch',epoch+1));raise exception 'Wrong epoch gateway accepted';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
  begin perform public.tux_ops_managed_secondary_gateway_v1(a,phone,'DISCOVER','{}');raise exception 'Forged device accepted';

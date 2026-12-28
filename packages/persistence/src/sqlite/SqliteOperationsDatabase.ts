@@ -37,6 +37,7 @@ import {
   beginPrimaryCommand,
   finishPrimaryCommand,
   persistWriterEpoch,
+  readVerifiedWriterState,
   prepareWriterClose,
   fenceWriter,
   fenceWriterForRemoteClose,
@@ -1193,6 +1194,11 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async verifyPersistedPrimaryWriter(
+    scope: VerifiedWriterEpoch,
+  ): Promise<ReturnType<typeof readVerifiedWriterState>> {
+    return this.transaction(async () => readVerifiedWriterState(this.#database, scope));
+  }
   async persistVerifiedWriterEpoch(scope: VerifiedWriterEpoch): Promise<void> {
     return this.transaction(async () => persistWriterEpoch(this.#database, scope));
   }
