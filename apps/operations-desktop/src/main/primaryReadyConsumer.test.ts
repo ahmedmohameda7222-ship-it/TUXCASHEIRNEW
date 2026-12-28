@@ -93,6 +93,7 @@ it('requires authenticated scope, tolerates lost acknowledgment and marks local 
     fetcher,
   });
   const execute = vi.fn(async (_command: VerifiedPrimaryReadyCommand) => {
+    expect(_command.commandId).toBe(commandId);
     pending = true;
     return {
       status: 'REPLAYED_LOCALLY' as const,
