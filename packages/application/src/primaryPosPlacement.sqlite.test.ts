@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { SqliteOperationsDatabase, SqliteOrderDraftStore } from '@tux/persistence/sqlite';
 import {
   createOpenBusinessDay,
@@ -206,6 +206,7 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       tx.outbox.markDelivered(parseEntityId<OutboxEventId>(signIn.receipts[0]!.eventId), at),
     );
 
+    const print=vi.fn(async()=>({ok:true as const}));
     const service = new OperationsOrdersService(
       db,
       {
@@ -219,7 +220,7 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       store,
       { now: () => at, createUuid: randomUUID },
       new ApplicationCommandCoordinator(),
-      { print: async () => ({ ok: true }) },
+      {print},
     );
     const makeDraft = (): OrderDraft => ({
       shopId,
@@ -295,13 +296,20 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
     expect(second).toMatchObject({
       outcome: { posOrderNumber: 2, displayOrderNo: 2, status: 'ACTIVE' },
     });
+    const localDraft=makeDraft();
     const local = {
-      ...make(),
+      ...make(localDraft),
+      commandId:localDraft.checkoutIntentKey,
       source: 'LOCAL' as const,
       requesterDeviceId: writerDeviceId,
       workerId,
       serverInputDigest: null,
     };
+    const localCheckout=await service.placeVerifiedLocalPosOrder(local);
+    expect(localCheckout).toMatchObject({ok:true,value:{order:{posOrderNumber:3},replayed:false}});
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(await service.placeVerifiedLocalPosOrder(local)).toMatchObject({ok:true,value:{replayed:true,postCommitWarnings:['PRINT_STATUS_UNKNOWN']}});
+    expect(print).toHaveBeenCalledTimes(1);
     const localResult = await service.executeVerifiedPrimaryPosPlacement(local);
     expect(localResult.outcome).toMatchObject({ posOrderNumber: 3 });
     // Older secondary receipts cannot be bypassed to send a later local order.

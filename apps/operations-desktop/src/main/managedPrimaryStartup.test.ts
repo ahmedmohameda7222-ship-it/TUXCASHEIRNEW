@@ -3,13 +3,12 @@ import { instant,parseEntityId,type ShopId,type DeviceId,type WorkerId,type Busi
 import { randomUUID } from 'node:crypto';
 import { openOrRecoverManagedPrimary } from './managedPrimaryStartup';
 type Input=Parameters<typeof openOrRecoverManagedPrimary>[0];
-const id=<T extends string>()=>parseEntityId<T>(randomUUID());
 function fixture(){
- const shopId=id<ShopId>(),deviceId=id<DeviceId>(),workerId=id<WorkerId>(),businessDayId=id<BusinessDayId>();
+ const shopId=parseEntityId<ShopId>(randomUUID()),deviceId=parseEntityId<DeviceId>(randomUUID()),workerId=parseEntityId<WorkerId>(randomUUID()),businessDayId=parseEntityId<BusinessDayId>(randomUUID());
  const scope={shopId,writerDeviceId:deviceId,businessDayId,writerEpoch:1,activationId:randomUUID()};
  const intent={shopId,deviceId,workerId,activationId:scope.activationId,hydrationId:randomUUID()};
  const hydration={state:'LOCAL_PREPARED',businessDayId,activationId:intent.activationId,hydrationId:intent.hydrationId,genesisDigest:'a'.repeat(64)};
- const reservation={activationId:intent.activationId,workerSessionId:id<WorkerSessionId>(),digest:'b'.repeat(64),reservationOnly:true};
+ const reservation={activationId:intent.activationId,workerSessionId:parseEntityId<WorkerSessionId>(randomUUID()),digest:'b'.repeat(64),reservationOnly:true};
  const activation={...scope,attemptId:randomUUID(),workerId,workerSessionId:reservation.workerSessionId,hydrationId:intent.hydrationId,genesisDigest:hydration.genesisDigest,stockProofId:randomUUID(),configurationVersion:1,attendanceDigest:reservation.digest};
  const proof={...activation,state:'PREFLIGHT_VERIFIED_NOT_ACTIVE',proofDigest:'c'.repeat(64)};
  const outcome={...scope,state:'SERVER_ACTIVATED',attemptId:proof.attemptId,proofDigest:proof.proofDigest,workerId,workerSessionId:proof.workerSessionId,startedAt:instant('2026-12-28T15:00:02.000Z'),configurationVersion:1,stockProofId:proof.stockProofId};
@@ -39,7 +38,7 @@ describe('managed primary startup recovery',()=>{
   expect(f.db.prepareLocalPrimaryOpen).not.toHaveBeenCalled();expect(f.gateway.preparePrimaryOpen).not.toHaveBeenCalled();
  });
  it('rejects a different authenticated worker before reusing prepared proof',async()=>{
-  const f=fixture();f.gateway.verifyManagedPrimaryPin.mockResolvedValueOnce(id<WorkerId>());
+  const f=fixture();f.gateway.verifyManagedPrimaryPin.mockResolvedValueOnce(parseEntityId<WorkerId>(randomUUID()));
   await expect(openOrRecoverManagedPrimary(f.input)).resolves.toEqual({state:'ORIGINAL_WORKER_REQUIRED'});
   expect(f.gateway.commitPrimaryActivation).not.toHaveBeenCalled();expect(f.db.importCanonicalPrimaryActivation).not.toHaveBeenCalled();
  });

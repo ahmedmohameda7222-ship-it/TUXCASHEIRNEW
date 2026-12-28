@@ -898,10 +898,32 @@ export class OperationsOrdersService {
 
     if (!committed.ok) return committed;
 
+    return this.#finishCommittedPlacement(draft, committed.value);
+  }
+
+  /** Main-process typed LOCAL checkout: the durable command owns economic work;
+   * the existing printer and cart housekeeping run after the same atomic commit. */
+  async placeVerifiedLocalPosOrder(command: VerifiedPrimaryPosPlacement):Promise<OrderPlacementResult>{
+    const draft=parseOrderDraft((command.input as {draft?:unknown}).draft);
+    if(command.source!=='LOCAL'||command.commandId!==draft.checkoutIntentKey)
+      return err({code:'CONFLICT_ERROR',message:'Checkout identity does not match the saved cart.'});
+    let committed:VerifiedPrimaryPosOutcome;
+    try{committed=await this.executeVerifiedPrimaryPosPlacement(command);}catch(cause){
+      if(cause instanceof VerifiedPrimaryPosRejectedError)return err({code:'VALIDATION_ERROR',message:cause.message});
+      return err({code:'LOCAL_PERSISTENCE_ERROR',message:'The checkout could not be confirmed. Keep the saved cart and retry.',cause});
+    }
+    try{
+      const recovered=await this.#database.transaction(async tx=>({order:await tx.orders.getByIdempotencyKey(draft.shopId,draft.checkoutIntentKey),configuration:await tx.configuration.getForShop(draft.shopId)}));
+      if(!recovered.order||!recovered.configuration)throw Error('Committed order evidence is unavailable.');
+      return await this.#finishCommittedPlacement(draft,{order:recovered.order,configuration:recovered.configuration,replayed:committed.status==='REPLAYED_LOCALLY'});
+    }catch(cause){return err({code:'LOCAL_PERSISTENCE_ERROR',message:'Order is saved. Keep the cart and retry to recover the receipt.',cause});}
+  }
+
+  async #finishCommittedPlacement(draft:OrderDraft,committed:CommittedOrderPlacement):Promise<OrderPlacementResult>{
     const warnings: string[] = [];
-    if (!committed.value.replayed) {
+    if (!committed.replayed) {
       try {
-        const printed = await this.#printer.print(committed.value.order);
+        const printed = await this.#printer.print(committed.order);
         if (!printed.ok) warnings.push('PRINT_FAILED');
       } catch {
         warnings.push('PRINT_FAILED');
@@ -914,11 +936,11 @@ export class OperationsOrdersService {
     // two successful/replayed checkouts must not race each other or an active
     // cart edit across SQLite connections after the durable order commit.
     const reset = await this.#coordinator.runExclusive(() =>
-      this.#resetDraftAfterCommit(draft, committed.value.configuration, warnings),
+      this.#resetDraftAfterCommit(draft, committed.configuration, warnings),
     );
     return ok({
-      order: committed.value.order,
-      replayed: committed.value.replayed,
+      order: committed.order,
+      replayed: committed.replayed,
       nextDraft: reset.nextDraft,
       postCommitWarnings: reset.warnings,
     });

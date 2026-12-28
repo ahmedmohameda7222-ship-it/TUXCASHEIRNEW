@@ -47,3 +47,5 @@ export type {LocalActivationIntent,PreparedActivationProof,CanonicalPrimaryActiv
 
 export {beginExplicitPreparedRecovery,resumePreparedRecovery,type PreparedRecoveryGateway,type PreparedRecoveryDatabase} from './primaryPreparedRecoveryCoordinator';
 export type {PreparedRecoveryIntent,PreparedRecoveryCount,DurablePreparedRecovery} from './primaryPreparedRecoveryIntent';
+
+export type { VerifiedWriterEpoch } from './primaryWriterJournal';
