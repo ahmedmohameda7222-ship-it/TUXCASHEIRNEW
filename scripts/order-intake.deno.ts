@@ -507,7 +507,7 @@ Deno.test(
       store,
     );
     assert(
-      unknown.status === 404 && errorCode(await json(unknown)) === 'delivery_address_not_found',
+      unknown.status === 404 && errorCode(await json(unknown)) === 'delivery_address_unavailable',
       'unowned address accepted',
     );
     const stale = await handleOrderIntakeRequest(
@@ -523,7 +523,7 @@ Deno.test(
       store,
     );
     assert(
-      forged.status === 409 && errorCode(await json(forged)) === 'quote_changed',
+      forged.status === 409 && errorCode(await json(forged)) === 'delivery_quote_changed',
       'forged fee accepted',
     );
     assert(store.inserted.length === 0, 'rejected delivery persisted');

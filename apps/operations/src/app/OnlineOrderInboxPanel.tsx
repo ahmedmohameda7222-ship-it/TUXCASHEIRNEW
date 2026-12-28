@@ -262,28 +262,52 @@ function ModernOnlineOrderAcceptance({
             zone.feeMinor === request.deliveryFeeMinor,
         )
       : undefined;
-  if (!orderType || (behavior === 'DELIVERY' && !zone))
+  const originalZoneId = behavior === 'DELIVERY' ? request.deliveryZoneId : null;
+  const originalFee =
+    behavior === 'DELIVERY' &&
+    request.deliveryFeeMinor !== null &&
+    Number.isSafeInteger(request.deliveryFeeMinor) &&
+    request.deliveryFeeMinor >= 0
+      ? moneyMinor(request.deliveryFeeMinor)
+      : null;
+  if (
+    !orderType ||
+    (behavior === 'DELIVERY' &&
+      (!originalZoneId ||
+        originalFee === null ||
+        !request.deliveryZoneName?.trim() ||
+        !request.deliveryAddress?.trim()))
+  )
     return (
       <p className="online-order-warning" role="alert">
-        The current restaurant configuration cannot confirm this order. Ask an owner to review it.
+        The original order details cannot be confirmed. Ask an owner to review the request or reject
+        it with a reason.
       </p>
     );
   return (
-    <button
-      className="board-primary-button"
-      type="button"
-      disabled={busy}
-      onClick={() =>
-        void onAccept(request, {
-          orderTypeId: orderType.id,
-          deliveryZoneId: zone?.id ?? null,
-          finalDeliveryFeeMinor: zone?.feeMinor ?? null,
-          payment: { mode: 'NONE' },
-        })
-      }
-    >
-      Accept order
-    </button>
+    <>
+      {behavior === 'DELIVERY' && !zone && (
+        <p className="online-order-warning" role="status">
+          The delivery zone has changed since this order was placed. Accept only if you can deliver
+          at the original fee, or reject with a reason.
+        </p>
+      )}
+      <button
+        className="board-primary-button"
+        type="button"
+        disabled={busy}
+        onClick={() =>
+          void onAccept(request, {
+            orderTypeId: orderType.id,
+            deliveryZoneId: originalZoneId,
+            finalDeliveryFeeMinor: originalFee,
+            payment: { mode: 'NONE' },
+          })
+        }
+      >
+        Accept order
+      </button>
+    </>
   );
 }
 

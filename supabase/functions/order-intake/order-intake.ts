@@ -835,7 +835,7 @@ async function quoteDelivery(
   )
     return errorResponse(503, 'delivery_configuration_unavailable');
   const address = await store.loadOwnedDeliveryAddress(auth.userId, request.deliveryAddressId);
-  if (!address) return errorResponse(404, 'delivery_address_not_found');
+  if (!address) return errorResponse(404, 'delivery_address_unavailable');
   if (address.revision !== request.deliveryAddressRevision)
     return errorResponse(409, 'delivery_address_changed');
   const before = await store.loadPublishedCheckoutAuthority(request.shopId);
@@ -857,7 +857,7 @@ async function quoteDelivery(
   const authority = await store.loadPublishedCheckoutAuthority(request.shopId);
   if (!authority || !before) return errorResponse(503, 'published_configuration_unavailable');
   if (before.configurationVersion !== authority.configurationVersion)
-    return errorResponse(409, 'quote_changed');
+    return errorResponse(409, 'delivery_quote_changed');
   const route = await store.resolveDeliveryRoute({
     requestedShopId: request.shopId,
     latitude: address.latitude,
@@ -1071,7 +1071,7 @@ export async function handleOrderIntakeRequest(
       parsed.fulfillmentPreference === 'DELIVERY' &&
       (!before || before.configurationVersion !== checkoutAuthority.configurationVersion)
     )
-      return errorResponse(409, 'quote_changed');
+      return errorResponse(409, 'delivery_quote_changed');
 
     let ownedAddress: Awaited<
       ReturnType<NonNullable<OnlineOrderIntakeStore['loadOwnedDeliveryAddress']>>
@@ -1080,14 +1080,14 @@ export async function handleOrderIntakeRequest(
     if (parsed.fulfillmentPreference === 'DELIVERY') {
       if (!customerAuthUserId) return errorResponse(401, 'customer_auth_required');
       if (!parsed.deliveryAddressId || !parsed.deliveryAddressRevision || !parsed.deliveryQuote)
-        return errorResponse(409, 'saved_delivery_address_required');
+        return errorResponse(409, 'delivery_address_required');
       if (!store.loadOwnedDeliveryAddress)
         return errorResponse(503, 'delivery_configuration_unavailable');
       ownedAddress = await store.loadOwnedDeliveryAddress(
         customerAuthUserId,
         parsed.deliveryAddressId,
       );
-      if (!ownedAddress) return errorResponse(404, 'delivery_address_not_found');
+      if (!ownedAddress) return errorResponse(404, 'delivery_address_unavailable');
       if (ownedAddress.revision !== parsed.deliveryAddressRevision)
         return errorResponse(409, 'delivery_address_changed');
       const coordinates = ownedAddress;
@@ -1113,7 +1113,7 @@ export async function handleOrderIntakeRequest(
         resolved.zoneId !== parsed.deliveryQuote.zoneId ||
         resolved.feeMinor !== parsed.deliveryQuote.feeMinor
       )
-        return errorResponse(409, 'quote_changed');
+        return errorResponse(409, 'delivery_quote_changed');
       const policyError = publishedCheckoutPolicyError(
         finalRequest,
         finalTrusted.itemsSubtotalMinor,
@@ -1142,7 +1142,9 @@ export async function handleOrderIntakeRequest(
           .totalMinor + (deliveryRoute?.feeMinor ?? 0);
       assertTrustedMoney(currentTotalMinor, 'delivery total');
       if (parsed.quotedTotalMinor !== currentTotalMinor)
-        return errorResponse(409, 'quote_changed', currentTotalMinor);
+        return parsed.fulfillmentPreference === 'DELIVERY'
+          ? errorResponse(409, 'delivery_quote_changed')
+          : errorResponse(409, 'quote_changed', currentTotalMinor);
     }
 
     const catalogRevision = await sha256Hex(canonicalCatalogForRevision(finalCatalog));
@@ -1211,7 +1213,7 @@ export async function handleOrderIntakeRequest(
         'message' in error &&
         String(error.message).includes('TUX_DELIVERY_QUOTE_CHANGED')
       )
-        return errorResponse(409, 'quote_changed');
+        return errorResponse(409, 'delivery_quote_changed');
       if (isIntakeRateLimitError(error)) {
         return errorResponse(429, 'intake_rate_limited');
       }

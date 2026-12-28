@@ -154,6 +154,8 @@ export function validateOrderDraft(
   }
 
   let normalizedDeliveryPhone: string | null = null;
+  const canonicalPendingDelivery =
+    channel === 'ONLINE' && pendingOnlineIntent !== undefined && orderType?.behavior === 'DELIVERY';
   const activeDeliveryZone =
     orderType?.behavior === 'DELIVERY' && draft.delivery.zoneId !== null
       ? configuration.deliveryZones.find(
@@ -184,17 +186,34 @@ export function validateOrderDraft(
         code: 'DELIVERY_ZONE_REQUIRED',
         message: 'Delivery Zone is required.',
       });
-    } else if (activeDeliveryZone === undefined) {
+    } else if (!canonicalPendingDelivery && activeDeliveryZone === undefined) {
       issues.push({
         path: 'delivery.zone',
         code: 'DELIVERY_ZONE_UNAVAILABLE',
         message: 'Choose an available delivery zone.',
       });
-    } else if (draft.delivery.configuredFeeMinor !== activeDeliveryZone.feeMinor) {
+    } else if (
+      !canonicalPendingDelivery &&
+      activeDeliveryZone &&
+      draft.delivery.configuredFeeMinor !== activeDeliveryZone.feeMinor
+    ) {
       issues.push({
         path: 'delivery.fee',
         code: 'DELIVERY_ZONE_FEE_STALE',
         message: 'The delivery zone fee changed. Re-select the delivery zone.',
+      });
+    }
+    if (
+      canonicalPendingDelivery &&
+      (!draft.delivery.zoneLabel.trim() ||
+        !Number.isSafeInteger(draft.delivery.configuredFeeMinor) ||
+        draft.delivery.configuredFeeMinor < 0 ||
+        draft.delivery.finalFeeMinor !== draft.delivery.configuredFeeMinor)
+    ) {
+      issues.push({
+        path: 'delivery.fee',
+        code: 'ONLINE_DELIVERY_QUOTE_INVALID',
+        message: 'The original delivery zone and fee are required for an online request.',
       });
     }
     if (draft.delivery.address.trim().length === 0) {
@@ -233,6 +252,7 @@ export function validateOrderDraft(
     }
     if (
       orderType?.behavior === 'DELIVERY' &&
+      !canonicalPendingDelivery &&
       activeDeliveryZone !== undefined &&
       !checkoutPolicy.allowDeliveryFeeOverride &&
       draft.delivery.finalFeeMinor !== activeDeliveryZone.feeMinor

@@ -405,15 +405,20 @@ export function prepareOnlineOrderAcceptanceDraft(
       fail('The online order does not meet the canonical delivery minimum order amount.');
     }
 
-    const zone = workspace.configuration.deliveryZones.find(
-      (candidate) =>
-        candidate.id === request.deliveryZoneId &&
-        candidate.shopId === workspace.shopId &&
-        candidate.active,
-    );
-    if (zone === undefined) fail('The canonical delivery zone is unavailable.');
-    if (zone.feeMinor !== canonicalDeliveryFeeMinor) {
-      fail('The canonical delivery route is stale against the current delivery configuration.');
+    // Modern pending requests carry immutable customer-selected tender and
+    // canonical route authority. A later Admin zone edit only affects NEW
+    // requests. Legacy requests still require live-zone confirmation.
+    if (request.requestedTotalMinor === undefined) {
+      const zone = workspace.configuration.deliveryZones.find(
+        (candidate) =>
+          candidate.id === request.deliveryZoneId &&
+          candidate.shopId === workspace.shopId &&
+          candidate.active,
+      );
+      if (zone === undefined) fail('The canonical delivery zone is unavailable.');
+      if (zone.feeMinor !== canonicalDeliveryFeeMinor) {
+        fail('The canonical delivery route is stale against the current delivery configuration.');
+      }
     }
 
     deliveryFeeMinor = canonicalDeliveryFeeMinor;

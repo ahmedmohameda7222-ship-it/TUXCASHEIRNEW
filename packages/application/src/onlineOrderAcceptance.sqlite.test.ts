@@ -190,7 +190,13 @@ function deliveryConfirmation() {
   };
 }
 
-async function fixture(options: { failingAudit?: boolean; openWorker?: boolean } = {}) {
+async function fixture(
+  options: {
+    failingAudit?: boolean;
+    openWorker?: boolean;
+    configuration?: typeof CONFIGURATION;
+  } = {},
+) {
   const directory = await mkdtemp(join(tmpdir(), 'tux-online-acceptance-'));
   temporaryDirectories.push(directory);
   const path = join(directory, 'operations.sqlite3');
@@ -225,7 +231,7 @@ async function fixture(options: { failingAudit?: boolean; openWorker?: boolean }
         endedAt: null,
       });
     }
-    await transaction.configuration.put(CONFIGURATION);
+    await transaction.configuration.put(options.configuration ?? CONFIGURATION);
     await transaction.inventory.putItem({
       id: INVENTORY_ID,
       shopId: SHOP_ID,
@@ -438,6 +444,66 @@ describe('OperationsOnlineOrderAcceptanceService durable conversion', () => {
     },
   );
 
+  it.each(['fee changed', 'disabled', 'deleted'] as const)(
+    'keeps already submitted modern delivery quote after Owner zone %s',
+    async (change) => {
+      const zones =
+        change === 'deleted'
+          ? []
+          : CONFIGURATION.deliveryZones.map((z) => ({
+              ...z,
+              active: change !== 'disabled',
+              feeMinor: moneyMinor(change === 'fee changed' ? 4500 : 3000),
+            }));
+      const test = await fixture({
+        configuration: {
+          ...CONFIGURATION,
+          version: CONFIGURATION.version + 1,
+          deliveryZones: zones,
+        },
+      });
+      try {
+        const request = {
+          ...onlineRequest('DELIVERY'),
+          requestedTotalMinor: moneyMinor(22000),
+          paymentAllocations: [{ method: 'CASH' as const, amountMinor: moneyMinor(22000) }],
+          onlineOrderNumber: 'ON-9',
+        };
+        const confirmation = { ...deliveryConfirmation(), payment: { mode: 'NONE' as const } };
+        const first = await test.acceptance.accept(request, confirmation);
+        expect(first).toMatchObject({
+          ok: true,
+          value: {
+            order: {
+              deliveryFeeMinor: 3000,
+              totalMinor: 22000,
+              payments: [],
+              fulfillment: {
+                delivery: { zoneId: ZONE_ID, configuredFeeMinor: 3000, finalFeeMinor: 3000 },
+              },
+            },
+          },
+        });
+        if (!first.ok) throw Error(JSON.stringify(first.error));
+        const replay = await test.acceptance.accept(request, confirmation);
+        expect(replay).toMatchObject({ ok: true, value: { order: { id: first.value.order.id } } });
+        expect(await test.board.dispatchDelivery(first.value.order.id)).toMatchObject({ ok: true });
+        expect(await test.board.markDone(first.value.order.id)).toMatchObject({
+          ok: true,
+          value: {
+            status: 'DONE',
+            deliveryFeeMinor: 3000,
+            totalMinor: 22000,
+            payments: [{ allocatedMinor: 22000 }],
+          },
+        });
+        const placed = await test.database.transaction((tx) => tx.orders.listByBusinessDay(DAY_ID));
+        expect(placed).toHaveLength(1);
+      } finally {
+        await closeFixture(test);
+      }
+    },
+  );
   it('rejects first conversion when no current worker exists and persists nothing', async () => {
     const test = await fixture({ openWorker: false });
 

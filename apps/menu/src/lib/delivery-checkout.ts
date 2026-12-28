@@ -41,6 +41,8 @@ const rejectionCodes = new Set([
   'delivery_quote_changed',
   'quote_changed',
   'delivery_address_missing',
+  'delivery_address_not_found',
+  'saved_delivery_address_required',
   'delivery_address_unavailable',
   'delivery_address_changed',
   'delivery_address_required',
@@ -95,7 +97,16 @@ export async function requestDeliveryQuote(input: {
       typeof body.error.code === 'string' &&
       rejectionCodes.has(body.error.code)
     )
-      throw new DeliveryQuoteError(body.error.code);
+      throw new DeliveryQuoteError(
+        body.error.code === 'delivery_address_not_found' ||
+          body.error.code === 'delivery_address_missing'
+          ? 'delivery_address_unavailable'
+          : body.error.code === 'saved_delivery_address_required'
+            ? 'delivery_address_required'
+            : body.error.code === 'quote_changed'
+              ? 'delivery_quote_changed'
+              : body.error.code,
+      );
     throw new DeliveryQuoteError('delivery_quote_unavailable');
   }
   return parseDeliveryQuote(body, input.address);

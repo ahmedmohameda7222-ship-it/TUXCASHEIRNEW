@@ -194,7 +194,7 @@ describe('order-intake trusted delivery routing authority', () => {
     const store = new MemoryStore();
     const response = await handleOrderIntakeRequest(request(false), store);
     expect(response.status).toBe(409);
-    await expect(errorCode(response)).resolves.toBe('saved_delivery_address_required');
+    await expect(errorCode(response)).resolves.toBe('delivery_address_required');
     expect(store.resolveDeliveryRoute).not.toHaveBeenCalled();
     expect(store.inserted).toHaveLength(0);
   });
@@ -314,7 +314,7 @@ describe('order-intake trusted delivery routing authority', () => {
       fallbackUsed: false,
     });
     expect(await errorCode(await handleOrderIntakeRequest(request(true), store))).toBe(
-      'quote_changed',
+      'delivery_quote_changed',
     );
     expect(store.inserted).toHaveLength(0);
   });

@@ -53,6 +53,8 @@ const definiteRejections = new Set([
   'public_delivery_temporarily_disabled',
   'delivery_address_required',
   'delivery_address_unavailable',
+  'delivery_address_not_found',
+  'saved_delivery_address_required',
   'delivery_address_changed',
   'delivery_quote_changed',
   'delivery_unavailable',
@@ -93,6 +95,18 @@ export async function submitOnlineOrder(
         typeof body.error.code === 'string' &&
         definiteRejections.has(body.error.code)
       ) {
+        // Rolling clients/Edge versions used two delivery address aliases and
+        // a generic quote_changed without a numeric total. Normalize only
+        // recognized, definite 4xx delivery failures; ambiguous network errors
+        // must continue to preserve the original idempotency attempt.
+        if (validated.fulfillmentPreference === 'DELIVERY') {
+          if (body.error.code === 'delivery_address_not_found')
+            throw new OnlineOrderRejected('delivery_address_unavailable');
+          if (body.error.code === 'saved_delivery_address_required')
+            throw new OnlineOrderRejected('delivery_address_required');
+          if (body.error.code === 'quote_changed')
+            throw new OnlineOrderRejected('delivery_quote_changed');
+        }
         if (body.error.code === 'quote_changed') {
           const total =
             'currentTotalMinor' in body.error ? body.error.currentTotalMinor : undefined;

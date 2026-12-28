@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import catalog from '../menu/fixtures/approved-v14-catalog.json';
+import { nativeDeliveryFixture } from './realDeliveryNativeFixture';
 const userId = 'c3300000-0000-4000-8000-000000000001';
 const first = 'c3300000-0000-4000-8000-000000000002';
 const second = 'c3300000-0000-4000-8000-000000000003';
@@ -52,7 +53,11 @@ const respond = (route: Route, value: unknown, status = 200) =>
       'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
     },
   });
-async function fixture(page: Page, addresses: ReturnType<typeof row>[]) {
+async function fixture(
+  page: Page,
+  addresses: ReturnType<typeof row>[],
+  native?: Awaited<ReturnType<typeof nativeDeliveryFixture>>,
+) {
   const quotes: Record<string, unknown>[] = [];
   const orders: Record<string, unknown>[] = [];
   let delayA = 0;
@@ -91,14 +96,42 @@ async function fixture(page: Page, addresses: ReturnType<typeof row>[]) {
       return respond(route, [
         { user_id: userId, name: 'Delivery customer', contact_number: '01012345678' },
       ]);
-    if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1')
+    if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1') {
+      if (native) {
+        const body = request.postDataJSON();
+        return respond(
+          route,
+          await native.asCustomer(
+            'select public.read_tux_menu_customer_history_v1($1,$2,$3) result',
+            [body.p_before_created_at ?? null, body.p_before_id ?? null, body.p_limit ?? 20],
+          ),
+        );
+      }
       return respond(route, { schemaVersion: 1, orders: [], nextCursor: null });
+    }
+    if (native && url.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1')
+      return respond(
+        route,
+        await native.asCustomer(
+          'select public.read_tux_menu_customer_thermal_receipt_v1($1) result',
+          [request.postDataJSON().p_order_number],
+        ),
+      );
+    if (native && url.pathname === '/rest/v1/rpc/read_tux_menu_customer_order_tracking_v1')
+      return respond(
+        route,
+        await native.asCustomer(
+          'select public.read_tux_menu_customer_order_tracking_v1($1) result',
+          [request.postDataJSON().p_order_number],
+        ),
+      );
     if (url.pathname === '/rest/v1/menu_customer_saved_addresses') {
       expect(url.searchParams.get('auth_user_id')).toBe('eq.' + userId);
-      return respond(route, saved);
+      return respond(route, native ? await native.addresses() : saved);
     }
     if (url.pathname === '/rest/v1/rpc/save_tux_menu_customer_address_v1') {
       const p = request.postDataJSON();
+      if (native) return respond(route, await native.saveAddress(p));
       expect(p).toMatchObject({
         p_expected_revision: 0,
         p_address: 'Edited detected street',
@@ -142,6 +175,26 @@ async function fixture(page: Page, addresses: ReturnType<typeof row>[]) {
   await page.route('https://orders.test/**', async (route) => {
     if (route.request().method() === 'OPTIONS') return respond(route, {});
     const body = route.request().postDataJSON();
+    if (native) {
+      if (body.action === 'QUOTE_DELIVERY') quotes.push(body);
+      else if (body.action !== 'TRACK_ORDER') orders.push(body);
+      const response = await native.handle(
+        new Request(route.request().url(), {
+          method: 'POST',
+          headers: route.request().headers(),
+          body: JSON.stringify(body),
+        }),
+      );
+      const result = await response.json();
+      if (
+        body.action !== 'QUOTE_DELIVERY' &&
+        body.action !== 'TRACK_ORDER' &&
+        response.ok &&
+        native.consumeAckLoss()
+      )
+        return route.abort('failed');
+      return respond(route, result, response.status);
+    }
     if (body.action === 'TRACK_ORDER')
       return respond(route, {
         schemaVersion: 1,
@@ -382,5 +435,158 @@ test('stalled account verification before placement releases the lock and sends 
     expect(f.orders).toHaveLength(1);
   } finally {
     f.releaseAuthority();
+  }
+});
+
+test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lost ACK replays once and reaches Operations', async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.TUX_DELIVERY_NATIVE_DATABASE_URL || !process.env.TUX_DELIVERY_PG_MODULE,
+    'Requires isolated native delivery runner',
+  );
+  const native = await nativeDeliveryFixture({
+    shop,
+    userId,
+    token: jwt,
+    addressId: first,
+    productId: '352b11c1-16be-5ef3-99fc-f7f4e597d75d',
+    productName: 'Native Burger',
+  });
+  try {
+    const f = await fixture(page, [], native);
+    const bag = await checkout(page);
+    await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toHaveCount(0);
+    await bag.getByRole('button', { name: /Use my account/ }).click();
+    await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
+    await bag.getByRole('button', { name: /Native First Street/ }).click();
+    await expect(bag.getByText('Native Zone · Delivery EGP 25')).toBeVisible();
+    await bag.getByRole('button', { name: 'Cash', exact: true }).click();
+    // Change the real Owner zone after Edge reads its version but before the
+    // protected PostgreSQL INSERT. This is the deterministic race window.
+    native.beforeNextInsert(() => native.changeZone(4500));
+    await bag.getByRole('button', { name: 'Place order · EGP 205' }).click();
+    await expect(
+      bag.getByText('Your updated delivery fee is EGP 45 and total is EGP 225.'),
+    ).toBeVisible();
+    expect(await native.pending()).toHaveLength(0);
+    expect(f.orders).toHaveLength(1);
+    await bag.getByRole('button', { name: 'Split payment', exact: true }).click();
+    await bag.getByLabel('Cash amount (EGP)').fill('115');
+    await bag.getByLabel('InstaPay amount (EGP)').fill('110');
+    await expect(bag.getByRole('button', { name: 'Place order · EGP 225' })).toBeDisabled();
+    await bag.getByRole('button', { name: 'Confirm updated total' }).click();
+    // Persist the order but discard its HTTP response, then replay the same key.
+    native.loseNextAck();
+    await bag.getByRole('button', { name: 'Place order · EGP 225' }).click();
+    await expect(bag.getByText(/could not place your order or confirm its receipt/i)).toBeVisible();
+    const committed = await native.pending();
+    expect(committed).toHaveLength(1);
+    expect(committed[0]).toMatchObject({
+      customer_auth_user_id: userId,
+      delivery_address: 'Native First Street, Building 12, Apartment 3, Near the bakery',
+      delivery_fee_minor: 4500,
+      requested_total_minor: 22500,
+      payment_allocations: [
+        { method: 'CASH', amountMinor: 11500 },
+        { method: 'INSTAPAY', amountMinor: 11000 },
+      ],
+    });
+    expect(f.orders).toHaveLength(2);
+    // Cached old quote is stale after another Owner change, but committed
+    // idempotency receipts remain valid and must replay before re-quoting.
+    await native.changeZone(5000, false);
+    await bag.getByRole('button', { name: 'Retry previous order' }).click();
+    await expect(page.getByText(/^ON-\d+$/).first()).toBeVisible();
+    expect(f.orders).toHaveLength(3);
+    expect(f.orders[1]?.idempotencyKey).toBe(f.orders[2]?.idempotencyKey);
+    expect(f.orders[0]?.idempotencyKey).not.toBe(f.orders[1]?.idempotencyKey);
+    expect(await native.pending()).toEqual(committed);
+    const inbox = await native.operationInbox();
+    expect(inbox).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          requestId: committed[0]?.id,
+          fulfillmentPreference: 'DELIVERY',
+          requestedTotalMinor: 22500,
+          paymentAllocations: [
+            { method: 'CASH', amountMinor: 11500 },
+            { method: 'INSTAPAY', amountMinor: 11000 },
+          ],
+        }),
+      ]),
+    );
+    expect(await native.lookupPrevious('01012345678')).toMatchObject({ status: 'NO_MATCH' });
+    const paymentCount = await native.q<{ count: string }>(
+      'select count(*) from public.payments where shop_id=$1',
+      [shop],
+    );
+    expect(Number(paymentCount.rows[0]?.count)).toBe(0);
+    // The exact committed browser order now enters the real Operations
+    // canonical claim/materialization path, retaining its historic fee even
+    // though the live zone was disabled and repriced.
+    await page.getByRole('button', { name: 'Track your order' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Submitted');
+    const order = await native.acceptDelivery(String(committed[0]?.id));
+    await page.getByRole('button', { name: 'Refresh status' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Approved');
+    await page.getByRole('button', { name: 'Receipt', exact: true }).click();
+    const thermal = page.frameLocator('iframe[title="TUX thermal receipt"]');
+    await expect(thermal.getByText('Requested payment (unpaid)', { exact: true })).toBeVisible();
+    await expect(thermal.getByText('Native Burger', { exact: true })).toBeVisible();
+    await expect(thermal.getByText('Paid by', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close receipt' }).click();
+    await order.dispatch();
+    await page.getByRole('button', { name: 'Refresh status' }).click();
+    await expect(page.locator('.status-label')).toHaveText('In delivery');
+    expect(
+      Number(
+        (
+          await native.q<{ count: string }>(
+            'select count(*) from public.payments where shop_id=$1',
+            [shop],
+          )
+        ).rows[0]?.count,
+      ),
+    ).toBe(0);
+    await order.settle();
+    await page.getByRole('button', { name: 'Refresh status' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Delivered');
+    await page.getByRole('button', { name: 'Receipt', exact: true }).click();
+    await expect(thermal.getByText('Paid by', { exact: true })).toBeVisible();
+    await expect(thermal.getByText('Native Burger', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close receipt' }).click();
+    const paid = await native.q<{ count: string; total: string }>(
+      'select count(*) count,sum(allocated_minor) total from public.payments where order_id=$1',
+      [order.orderId],
+    );
+    expect(paid.rows[0]).toMatchObject({ count: '2', total: '22500' });
+    const finance = await native.q<{ total: string }>(
+      "select sum(amount_minor) total from public.finance_movements where shop_id=$1 and source_kind='PAYMENT'",
+      [shop],
+    );
+    expect(finance.rows[0]?.total).toBe('22500');
+    expect(await native.adminAccount()).toMatchObject({
+      id: userId,
+      orderCount: 1,
+      orders: [
+        {
+          orderId: order.orderId,
+          orderNumber: order.orderNumber,
+          status: 'DELIVERED',
+          totalMinor: 22500,
+        },
+      ],
+    });
+    expect(
+      await native.adminOrderReference(String(committed[0]?.id), order.orderId, order.orderNumber),
+    ).toEqual(
+      expect.arrayContaining([expect.objectContaining({ acceptedOrderId: order.orderId })]),
+    );
+    await page.goto('/account');
+    await expect(page.getByText(order.orderNumber, { exact: true })).toBeVisible();
+    await expect(page.getByText('Delivered', { exact: true })).toBeVisible();
+  } finally {
+    await native.close();
   }
 });

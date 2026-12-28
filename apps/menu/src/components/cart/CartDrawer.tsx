@@ -366,11 +366,23 @@ export function CartDrawer() {
         if (active && !controller.signal.aborted)
           setDeliveryQuoteState({ key: deliveryRequest.key, quote });
       } catch (error) {
-        if (active)
-          setDeliveryQuoteState({
-            key: deliveryRequest.key,
-            error: error instanceof DeliveryQuoteError ? error.code : 'delivery_quote_unavailable',
-          });
+        if (active) {
+          const code =
+            error instanceof DeliveryQuoteError ? error.code : 'delivery_quote_unavailable';
+          if (
+            [
+              'delivery_address_changed',
+              'delivery_address_unavailable',
+              'delivery_address_required',
+            ].includes(code)
+          ) {
+            setSelectedAddress(null);
+            setAddressRefresh((n) => n + 1);
+            setRejectedCode(code);
+            setSubmissionStatus('error');
+          }
+          setDeliveryQuoteState({ key: deliveryRequest.key, error: code });
+        }
       } finally {
         window.clearTimeout(timer);
       }
@@ -380,7 +392,7 @@ export function CartDrawer() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [deliveryRequest, deliveryRefresh, account.getVerifiedAccessToken]);
+  }, [deliveryRequest, deliveryRefresh, account.getVerifiedAccessToken, setSelectedAddress]);
   const validDeliveryQuote =
     deliveryRequest && deliveryQuoteState?.key === deliveryRequest.key
       ? (deliveryQuoteState.quote ?? null)
@@ -731,8 +743,37 @@ export function CartDrawer() {
                 setSelectedAddress(null);
                 setDeliveryQuoteState(null);
                 setAddressRefresh((n) => n + 1);
+              } else if (
+                isDelivery &&
+                [
+                  'delivery_unavailable',
+                  'delivery_closed',
+                  'public_delivery_temporarily_disabled',
+                  'payment_method_unavailable',
+                  'fulfillment_unavailable',
+                  'fulfillment_outside_hours',
+                ].includes(error.code)
+              ) {
+                // A definite routing/policy denial invalidates the previously
+                // displayed quote, rather than allowing repeated stale sends.
+                setDeliveryQuoteState(null);
+                setDeliveryRefresh((n) => n + 1);
+                setSplitCash('');
+                setSplitInstaPay('');
               }
-            } else if (error.code === 'quote_changed') {
+            } else if (
+              error.code === 'quote_changed' ||
+              (request.fulfillmentPreference === 'DELIVERY' &&
+                [
+                  'delivery_quote_changed',
+                  'delivery_address_changed',
+                  'delivery_address_unavailable',
+                  'delivery_address_required',
+                  'delivery_unavailable',
+                  'delivery_closed',
+                  'public_delivery_temporarily_disabled',
+                ].includes(error.code))
+            ) {
               // A prior timed-out POST could still finish. Never replace its
               // allocation or key with a changed quote without verification.
               setUncertainChanged(true);
