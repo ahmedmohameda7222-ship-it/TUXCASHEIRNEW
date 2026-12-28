@@ -47,10 +47,19 @@ def instrument(method):
     ensure(re.search(r"^OK \(1 test\)$",result,re.M) and "FAILURES!!!" not in result,method+" failed")
 def package_info(expected):
     p=out("shell","dumpsys","package",PACKAGE)
-    ensure(re.search(r"\bversionCode="+str(expected)+r"\b",p),"wrong installed version")
-    uid=re.search(r"\buserId=(\d+)",p);ensure(uid is not None,"missing UID")
+    # API 35 dumpsys no longer exposes the legacy userId field consistently.
+    # Record the full diagnostics first, then ask PackageManager for the actual UID of user 0.
     (evidence/f"package-{expected}.txt").write_text(p)
-    return uid.group(1)
+    ensure(re.search(r"\bversionCode="+str(expected)+r"\b",p),"wrong installed version")
+    listing=out("shell","pm","list","packages","-U","--user","0",PACKAGE)
+    (evidence/f"package-uid-{expected}.txt").write_text(listing)
+    matches=[m.group(1) for line in listing.splitlines() if (m:=re.fullmatch(r"package:"+re.escape(PACKAGE)+r"\s+uid:(\d+)",line.strip()))]
+    ensure(len(matches)==1 and int(matches[0])>=10000,"missing or ambiguous exact package UID")
+    # Independent Linux process identity from the disposable debuggable package.
+    run_uid=out("shell","run-as",PACKAGE,"id","-u").strip()
+    (evidence/f"run-as-uid-{expected}.txt").write_text(run_uid+"\n")
+    ensure(run_uid==matches[0],"PackageManager UID disagrees with actual sandbox UID")
+    return matches[0]
 def main():
     # The only adb installs are the OLD package and its test APK. The new APK MUST
     # be obtained by the real app updater and committed after visible OS confirmation.
