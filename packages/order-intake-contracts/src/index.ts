@@ -59,6 +59,9 @@ export interface OnlineOrderRequestV1 {
   orderNote: string | null;
   reward?: OnlineOrderRewardIntentV1;
   deliveryLocation?: OnlineOrderDeliveryLocationV1;
+  deliveryAddressId?: string;
+  deliveryAddressRevision?: number;
+  deliveryQuote?: { zoneId: string; feeMinor: number };
 }
 
 export interface OnlineOrderIntakeSuccessV1 {
@@ -102,6 +105,9 @@ const ROOT_KEYS = [
 const ROOT_OPTIONAL_KEYS = [
   'reward',
   'deliveryLocation',
+  'deliveryAddressId',
+  'deliveryAddressRevision',
+  'deliveryQuote',
   'quotedTotalMinor',
   'paymentAllocations',
 ] as const;
@@ -345,7 +351,39 @@ export function parseOnlineOrderRequestV1(value: unknown): OnlineOrderRequestV1 
   if (fulfillmentPreference === 'DELIVERY' && phone === null) {
     fail('request.customer.phone is required for delivery');
   }
-  if (fulfillmentPreference === 'DELIVERY' && address === null) {
+  const hasSaved =
+    record.deliveryAddressId !== undefined ||
+    record.deliveryAddressRevision !== undefined ||
+    record.deliveryQuote !== undefined;
+  let saved: Pick<
+    OnlineOrderRequestV1,
+    'deliveryAddressId' | 'deliveryAddressRevision' | 'deliveryQuote'
+  > = {};
+  if (hasSaved) {
+    if (
+      fulfillmentPreference !== 'DELIVERY' ||
+      address !== null ||
+      record.deliveryLocation !== undefined ||
+      !hasAllocation
+    )
+      fail('invalid saved delivery checkout');
+    const revision = asNonNegativeInteger(
+      record.deliveryAddressRevision,
+      'request.deliveryAddressRevision',
+    );
+    if (revision < 1) fail('invalid saved address revision');
+    const quote = asRecord(record.deliveryQuote, 'request.deliveryQuote');
+    assertExactKeys(quote, ['zoneId', 'feeMinor'], 'request.deliveryQuote');
+    saved = {
+      deliveryAddressId: asUuid(record.deliveryAddressId, 'request.deliveryAddressId'),
+      deliveryAddressRevision: revision,
+      deliveryQuote: {
+        zoneId: asUuid(quote.zoneId, 'request.deliveryQuote.zoneId'),
+        feeMinor: asNonNegativeInteger(quote.feeMinor, 'request.deliveryQuote.feeMinor'),
+      },
+    };
+  }
+  if (fulfillmentPreference === 'DELIVERY' && address === null && !hasSaved) {
     fail('request.customer.address is required for delivery');
   }
 
@@ -361,6 +399,7 @@ export function parseOnlineOrderRequestV1(value: unknown): OnlineOrderRequestV1 
     fulfillmentPreference,
     paymentPreference,
     ...allocation,
+    ...saved,
     items: record.items.map((entry, index) => parseItem(entry, `request.items[${index}]`)),
     orderNote: asNullableBoundedString(record.orderNote, 'request.orderNote', 1000),
     ...(record.reward === undefined ? {} : { reward: parseRewardIntent(record.reward) }),
@@ -474,5 +513,52 @@ export function parseOnlineOrderTrackingV1(value: unknown): OnlineOrderTrackingV
             record.status as OnlineOrderTrackingStatus,
           ),
         }),
+  };
+}
+
+export interface OnlineDeliveryQuoteRequestV1 {
+  action: 'QUOTE_DELIVERY';
+  schemaVersion: 1;
+  shopId: string;
+  deliveryAddressId: string;
+  deliveryAddressRevision: number;
+  items: OnlineOrderItemV1[];
+}
+export interface OnlineDeliveryQuoteV1 {
+  schemaVersion: 1;
+  deliveryAddressId: string;
+  deliveryAddressRevision: number;
+  zoneId: string;
+  zoneName: string;
+  feeMinor: number;
+  itemsSubtotalMinor: number;
+  serviceChargeMinor: number;
+  taxMinor: number;
+  totalMinor: number;
+  allowedPaymentPreferences: OnlineOrderPaymentPreferenceV1[];
+}
+export function parseOnlineDeliveryQuoteRequestV1(value: unknown): OnlineDeliveryQuoteRequestV1 {
+  const record = asRecord(value, 'quote');
+  assertExactKeys(
+    record,
+    ['action', 'schemaVersion', 'shopId', 'deliveryAddressId', 'deliveryAddressRevision', 'items'],
+    'quote',
+  );
+  if (record.action !== 'QUOTE_DELIVERY' || record.schemaVersion !== 1)
+    fail('invalid quote action');
+  const revision = asNonNegativeInteger(
+    record.deliveryAddressRevision,
+    'quote.deliveryAddressRevision',
+  );
+  if (revision < 1) fail('invalid address revision');
+  if (!Array.isArray(record.items) || record.items.length < 1 || record.items.length > 50)
+    fail('invalid quote items');
+  return {
+    action: 'QUOTE_DELIVERY',
+    schemaVersion: 1,
+    shopId: asUuid(record.shopId, 'quote.shopId'),
+    deliveryAddressId: asUuid(record.deliveryAddressId, 'quote.deliveryAddressId'),
+    deliveryAddressRevision: revision,
+    items: record.items.map((entry, index) => parseItem(entry, `quote.items[${index}]`)),
   };
 }
