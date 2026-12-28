@@ -1,6 +1,6 @@
 {
   "imports": {
-    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2",
+    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2.121.0",
     "@tux/domain": "../../../packages/domain/src/index.ts",
     "@tux/remote-materializer": "../../../packages/sync/src/remoteMaterializer.ts",
     "../../../packages/domain/src/brand": "../../../packages/domain/src/brand.ts",

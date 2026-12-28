@@ -1,0 +1,65 @@
+name: TUX Deno dependency pin acceptance (QA only)
+on:
+  push:
+    branches: ['qa/security-edge-dependency-pins-20261228']
+permissions:
+  contents: read
+jobs:
+  deno-pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
+        with:
+          deno-version: v1.46.3
+      - name: Resolve original range and exact pin independently, verify graph and run actual Deno checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p deno-dependency-evidence/baseline deno-dependency-evidence/pinned
+          export DENO_DIR="$RUNNER_TEMP/deno-range-cache"
+          # The baseline config retains the exact original import range, only its
+          # temporary filename differs to avoid changing the committed candidate.
+          for config in supabase/functions/*/deno.json; do
+            fn="$(dirname "$config")"; name="$(basename "$fn")"
+            sed 's|jsr:@supabase/supabase-js@2\.121\.0"|jsr:@supabase/supabase-js@2"|' "$config" > "$fn/deno-baseline-qa.json"
+            deno cache --config "$fn/deno-baseline-qa.json" --lock "$PWD/deno-dependency-evidence/baseline/$name.lock" --lock-write "$fn/index.ts"
+            rm "$fn/deno-baseline-qa.json"
+          done
+          export DENO_DIR="$RUNNER_TEMP/deno-exact-cache"
+          for config in supabase/functions/*/deno.json; do
+            fn="$(dirname "$config")"; name="$(basename "$fn")"
+            deno cache --config "$config" --lock "$PWD/deno-dependency-evidence/pinned/$name.lock" --lock-write "$fn/index.ts"
+            deno check --config "$config" --lock "$PWD/deno-dependency-evidence/pinned/$name.lock" "$fn/index.ts"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('deno-dependency-evidence'); checks=[]
+          baseline=sorted((root/'baseline').glob('*.lock'))
+          pinned=sorted((root/'pinned').glob('*.lock'))
+          assert len(baseline)==len(pinned)==15
+          for orig,exact in zip(baseline,pinned):
+              assert orig.name==exact.name
+              # Canonicalize ONLY the root alias declaration. All resolved
+              # packages, dependency graphs, and integrity digests remain exact.
+              a=json.loads(orig.read_text())
+              b=json.loads(exact.read_text())
+              a=json.loads(json.dumps(a).replace('jsr:@supabase/supabase-js@2"', 'jsr:@supabase/supabase-js@2.121.0"'))
+              assert a==b, f'Nonidentical resolution for {orig.name}'
+              checks.append(f'{orig.name}: exact dependency graph and content integrity unchanged')
+          (root/'comparison.txt').write_text('\n'.join(checks)+'\n')
+          print('\n'.join(checks))
+          PY
+          deno test --allow-read scripts/supabaseFunctionAuthConfig.deno.ts
+          git rev-parse HEAD > deno-dependency-evidence/source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: tux-deno-dependency-evidence
+          path: deno-dependency-evidence/
+          retention-days: 7
+          if-no-files-found: error
