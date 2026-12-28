@@ -4,6 +4,7 @@ import {
   dispatchDeliveryOrder,
   canUndoOrderDone,
   markOrderDone,
+  markOnlinePickupReady,
   orderLifecycle,
   returnFailedDelivery,
   undoOrderDone,
@@ -161,5 +162,25 @@ describe('order lifecycle', () => {
     });
     expect(returned.status).toBe('RETURNED');
     expect(orderLifecycle(returned).returned?.reason).toBe('Customer unreachable');
+  });
+});
+
+it('requires online pickup readiness without altering money or items', () => {
+  const online = { ...order(), source: 'ONLINE' as const };
+  const at = instant('2026-08-18T10:01:00Z');
+  expect(() => markOrderDone(online, at)).toThrow(/Ready for pickup/);
+  expect(() => markOnlinePickupReady(order(), at)).toThrow();
+  const ready = markOnlinePickupReady(online, at);
+  expect(ready).toMatchObject({
+    status: 'ACTIVE',
+    lifecycle: { revision: 1, readyForPickupAt: at, doneAt: null },
+    payments: online.payments,
+    items: online.items,
+    totalMinor: online.totalMinor,
+  });
+  expect(() => markOnlinePickupReady(ready, at)).toThrow();
+  expect(markOrderDone(ready, at)).toMatchObject({
+    status: 'DONE',
+    lifecycle: { revision: 2, readyForPickupAt: at },
   });
 });

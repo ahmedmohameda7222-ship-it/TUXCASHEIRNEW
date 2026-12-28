@@ -520,7 +520,13 @@ export class OperationsOnlineOrderAcceptanceService {
       });
       assertReservationAcceptanceOwnership(request);
       const orderId = entityId<OrderId>(request.processingOrderId, 'Reserved processing order id');
-      return this.#orders.placeOrder(draft, { source: 'ONLINE', orderId });
+      return this.#orders.placeOrder(draft, {
+        source: 'ONLINE',
+        orderId,
+        ...(request.onlineOrderNumber === undefined
+          ? {}
+          : { onlineOrderNumber: request.onlineOrderNumber }),
+      });
     });
   }
 }

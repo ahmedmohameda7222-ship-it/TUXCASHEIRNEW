@@ -4,6 +4,7 @@ import {
   canUndoOrderDone,
   cancelActiveOrder,
   dispatchDeliveryOrder,
+  markOnlinePickupReady,
   markOrderDone,
   operationsSyncPayloadJson,
   orderLifecycle,
@@ -253,6 +254,32 @@ export class OperationsOrdersBoardService {
       );
       await transaction.outbox.append(
         this.#outbox(updated, now, 'ORDER_DISPATCHED', transition, [], null),
+      );
+      return updated;
+    });
+  }
+
+  async readyForPickup(orderId: OrderId): Promise<OrderTransitionResult> {
+    return this.#mutate(async (transaction, context, now) => {
+      const order = await this.#currentOrder(transaction, context, orderId);
+      const updated = markOnlinePickupReady(order, now);
+      const transition = this.#transition(
+        'ORDER_READY_FOR_PICKUP',
+        order,
+        updated,
+        context.operator,
+        now,
+      );
+      await transaction.orders.updateOperationalState(updated);
+      await transaction.audit.append(
+        this.#audit(updated, context.operator, now, 'ORDER_READY_FOR_PICKUP', {
+          fromStatus: 'ACTIVE',
+          toStatus: 'ACTIVE',
+          operationalRevision: transition.revision,
+        }),
+      );
+      await transaction.outbox.append(
+        this.#outbox(updated, now, 'ORDER_READY_FOR_PICKUP', transition, [], null),
       );
       return updated;
     });
@@ -788,6 +815,7 @@ export class OperationsOrdersBoardService {
     createdAt: Instant,
     eventType: Extract<
       AuditEvent['eventType'],
+      | 'ORDER_READY_FOR_PICKUP'
       | 'ORDER_DISPATCHED'
       | 'ORDER_MARKED_DONE'
       | 'ORDER_DONE_UNDONE'
@@ -813,6 +841,7 @@ export class OperationsOrdersBoardService {
     order: OrderSnapshot,
     createdAt: Instant,
     eventType:
+      | 'ORDER_READY_FOR_PICKUP'
       | 'ORDER_DISPATCHED'
       | 'ORDER_MARKED_DONE'
       | 'ORDER_DONE_UNDONE'

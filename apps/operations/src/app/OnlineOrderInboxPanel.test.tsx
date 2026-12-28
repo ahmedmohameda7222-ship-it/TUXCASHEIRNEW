@@ -46,6 +46,7 @@ const acceptanceWorkspace = {
 function request(status: 'PENDING' | 'PROCESSING'): CachedOnlineOrderRequest {
   return {
     requestId: REQUEST_ID,
+    onlineOrderNumber: 'ON-1234',
     shopId: SHOP_ID,
     status,
     catalogRevision: 'a'.repeat(64),
@@ -104,6 +105,7 @@ describe('OnlineOrderInboxPanel', () => {
 
     expect(html).toContain('Incoming web orders');
     expect(html).toContain('Online Customer');
+    expect(html).toContain('ON-1234');
     expect(html).toContain('Delivery');
     expect(html).toContain('Cash requested');
     expect(html).toContain('Review');

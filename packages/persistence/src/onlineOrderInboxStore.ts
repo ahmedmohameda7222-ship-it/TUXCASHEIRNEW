@@ -15,6 +15,7 @@ export type CachedOnlineOrderFulfillmentPreference = 'PICKUP' | 'DELIVERY';
 export type CachedOnlineOrderPaymentPreference = 'CASH' | 'INSTAPAY' | 'MIXED';
 
 export interface CachedOnlineOrderRequest {
+  readonly onlineOrderNumber?: string;
   readonly requestId: string;
   readonly shopId: ShopId;
   readonly status: CachedOnlineOrderStatus;
@@ -128,6 +129,12 @@ function nullableInstant(value: unknown, label: string): Instant | null {
 
 export function parseCachedOnlineOrderRequest(value: unknown): CachedOnlineOrderRequest {
   const source = record(value);
+  const onlineOrderNumber = source.onlineOrderNumber;
+  if (
+    onlineOrderNumber !== undefined &&
+    (typeof onlineOrderNumber !== 'string' || !/^ON-[1-9][0-9]{0,18}$/.test(onlineOrderNumber))
+  )
+    throw new Error('Invalid online order number.');
   const requestId = uuid(source.requestId, 'requestId');
   const shopIdValue = uuid(source.shopId, 'shopId');
   let shopId: ShopId;
@@ -281,6 +288,7 @@ export function parseCachedOnlineOrderRequest(value: unknown): CachedOnlineOrder
 
   return {
     requestId,
+    ...(onlineOrderNumber === undefined ? {} : { onlineOrderNumber }),
     shopId,
     status,
     catalogRevision,

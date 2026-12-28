@@ -33,6 +33,7 @@ const CLAIM_ENVELOPE_KEYS = [
   'processingDeviceId',
   'reservationOriginDeviceId',
 ] as const;
+const OPTIONAL_CLAIM_KEYS = ['onlineOrderNumber', 'promotionId', 'loyaltyPointsToRedeem'] as const;
 const REVIEW_ACK_KEYS = ['schemaVersion', 'requestId', 'status'] as const;
 
 export interface OnlineOrderOperationsRemote {
@@ -92,6 +93,7 @@ function sameLifecycle(
 ): boolean {
   if (left === undefined || right === undefined) return left === right;
   return (
+    left.onlineOrderNumber === right.onlineOrderNumber &&
     left.status === right.status &&
     left.processingOrderId === right.processingOrderId &&
     left.processingStartedAt === right.processingStartedAt &&
@@ -113,7 +115,13 @@ function parseClaimResponse(input: {
   readonly expectedRequestId: string;
 }): CachedOnlineOrderRequest {
   const source = snapshotRecord(input.value);
-  if (!hasExactKeys(source, CLAIM_ENVELOPE_KEYS) || source.schemaVersion !== 1) {
+  if (
+    !hasExactKeys(source, [
+      ...CLAIM_ENVELOPE_KEYS,
+      ...OPTIONAL_CLAIM_KEYS.filter((key) => key in source),
+    ]) ||
+    source.schemaVersion !== 1
+  ) {
     throw new Error('Online-order claim response is invalid.');
   }
 
@@ -174,8 +182,12 @@ async function requestJson(
     cache: 'no-store',
     headers:
       body === undefined
-        ? { accept: 'application/json' }
-        : { accept: 'application/json', 'content-type': 'application/json' },
+        ? { accept: 'application/json', 'x-tux-online-order-reference': '1' }
+        : {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            'x-tux-online-order-reference': '1',
+          },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 
@@ -242,6 +254,12 @@ export async function claimOnlineOrderForReview(input: {
     expectedShopId: input.shopId,
     expectedRequestId: input.requestId,
   });
+  const previous = await input.store.get(input.shopId, input.requestId);
+  if (
+    previous?.onlineOrderNumber !== undefined &&
+    claimed.onlineOrderNumber !== previous.onlineOrderNumber
+  )
+    throw new Error('Online-order reference changed unexpectedly.');
   await input.store.upsertMany([claimed]);
   return claimed;
 }

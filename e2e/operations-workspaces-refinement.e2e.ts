@@ -526,13 +526,14 @@ test('strict long unbroken bilingual values remain fully reachable in Board card
 
 test('delayed revision read cannot overwrite online review claim or clear payment input', async ({
   page,
-}) => {
+}, info) => {
   await setup(page);
   const requestId = '33333333-3333-4333-8333-333333333338';
   const orderId = '66666666-6666-4666-8666-666666666668';
   const deviceId = '77777777-7777-4777-8777-777777777778';
   const pending = {
     requestId,
+    onlineOrderNumber: 'ON-1234',
     shopId: SHOP,
     status: 'PENDING',
     catalogRevision: 'a'.repeat(64),
@@ -601,6 +602,8 @@ test('delayed revision read cannot overwrite online review claim or clear paymen
   const inbox = page.getByRole('region', { name: 'Incoming web orders' });
   await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
   await inbox.getByRole('button', { name: 'Review inbox' }).click();
+  await expect(inbox.getByText('ON-1234 · Race Fixture Customer')).toBeVisible();
+  await shot(page, info, `online-reference-inbox-${info.project.name}`);
   await page.evaluate(
     (shopId) =>
       window.dispatchEvent(
@@ -630,4 +633,22 @@ test('delayed revision read cannot overwrite online review claim or clear paymen
   await inbox.getByRole('button', { name: 'Accept in POS' }).click();
   await expect(inbox.getByText('Canonical order placed locally')).toBeVisible();
   expect(claims).toBe(1);
+  await go(page, 'Orders');
+  await go(page, 'Orders Board');
+  const card = page.locator('.active-order-card').filter({ hasText: 'ON-1234' });
+  await expect(card).toBeVisible();
+  await expect(card.getByText('POS #1')).toBeVisible();
+  await shot(page, info, `online-reference-board-${info.project.name}`);
+  await page.getByPlaceholder('Search order #').fill('on-1234');
+  await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
+  await page.getByPlaceholder('Search order #').fill('');
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: 'Ready for pickup', exact: true }).click();
+  await expect(card.getByRole('button', { name: 'Mark Done', exact: true })).toBeVisible();
+  await expect(card.getByText('ON-1234', { exact: true })).toBeVisible();
+  await noOverflow(page);
+  await shot(page, info, `online-reference-ready-${info.project.name}`);
+  await card.getByRole('button', { name: 'Mark Done', exact: true }).click();
+  await page.getByRole('tab', { name: /Done/ }).click();
+  await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
 });

@@ -190,7 +190,14 @@ describe('online order review lifecycle', () => {
     const store = new MemoryOnlineOrderInboxStore();
     await store.upsertMany([cachedRequest(REQUEST_A, SHOP_A)]);
     store.upsertCalls = 0;
-    const remote = { claim: vi.fn().mockResolvedValue(processingResponse()) };
+    const remote = {
+      claim: vi.fn().mockResolvedValue({
+        ...processingResponse(),
+        onlineOrderNumber: 'ON-1234',
+        promotionId: null,
+        loyaltyPointsToRedeem: 0,
+      }),
+    };
 
     const claimed = await claimOnlineOrderForReview({
       shopId: SHOP_A,
@@ -200,6 +207,7 @@ describe('online order review lifecycle', () => {
     });
 
     expect(claimed.status).toBe('PROCESSING');
+    expect(claimed.onlineOrderNumber).toBe('ON-1234');
     expect(claimed.processingOrderId).toBe(PROCESSING_ORDER);
     expect((await store.list(SHOP_A))[0]).toEqual(claimed);
     expect(store.upsertCalls).toBe(1);
@@ -372,7 +380,7 @@ describe('BrowserOnlineOrderOperationsRemote', () => {
         method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
-        headers: { accept: 'application/json' },
+        headers: { accept: 'application/json', 'x-tux-online-order-reference': '1' },
       },
     );
   });
@@ -400,7 +408,11 @@ describe('BrowserOnlineOrderOperationsRemote', () => {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
-      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'x-tux-online-order-reference': '1',
+      },
       body: JSON.stringify(body),
     });
     expect(fetchMock.mock.calls).toEqual([

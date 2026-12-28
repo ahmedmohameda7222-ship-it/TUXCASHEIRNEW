@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import {
+  accountConfiguration,
+  parseHistory,
+  parseProfile,
+  validatedProfile,
+} from './accountContract';
+
+const enabled = {
+  VITE_MENU_CUSTOMER_AUTH_ENABLED: 'true',
+  VITE_SUPABASE_URL: 'https://test.supabase.co',
+};
+const jwt = (role: string) => 'header.' + btoa(JSON.stringify({ role })).replace(/=/g, '') + '.sig';
+
+describe('Menu customer account boundaries', () => {
+  it('is off by default, denies private keys, and accepts only public auth config', () => {
+    expect(
+      accountConfiguration({
+        ...enabled,
+        VITE_MENU_CUSTOMER_AUTH_ENABLED: undefined,
+        VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+      }),
+    ).toBeNull();
+    expect(
+      accountConfiguration({ ...enabled, VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_secret_test' }),
+    ).toBeNull();
+    expect(
+      accountConfiguration({ ...enabled, VITE_SUPABASE_PUBLISHABLE_KEY: jwt('service_role') }),
+    ).toBeNull();
+    expect(
+      accountConfiguration({ ...enabled, VITE_SUPABASE_PUBLISHABLE_KEY: jwt('anon') }),
+    ).toEqual({ url: 'https://test.supabase.co', key: jwt('anon') });
+    expect(
+      accountConfiguration({
+        ...enabled,
+        VITE_SUPABASE_URL: 'http://remote.example',
+        VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+      }),
+    ).toBeNull();
+    expect(
+      accountConfiguration({
+        ...enabled,
+        VITE_SUPABASE_URL: 'http://127.0.0.1:54321',
+        VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+      }),
+    ).not.toBeNull();
+  });
+  it('normalizes contact without treating it as account identity', () => {
+    expect(validatedProfile('Ahmed ', '+20 1012345678')).toEqual({
+      name: 'Ahmed',
+      contactNumber: '01012345678',
+    });
+    expect(() => validatedProfile('Ahmed', '1234')).toThrow();
+    expect(() => validatedProfile(' ', '01012345678')).toThrow();
+    expect(() =>
+      parseProfile({ user_id: 'other', name: 'Other', contact_number: '01012345678' }, 'self'),
+    ).toThrow();
+  });
+  it('only accepts real tracking statuses and projects history without retaining raw secrets', () => {
+    const row = {
+      orderNumber: 'ON-123',
+      status: 'READY_FOR_PICKUP',
+      createdAt: '2026-12-27T00:00:00Z',
+      updatedAt: '2026-12-27T00:10:00Z',
+      estimatedItemsSubtotalMinor: 12345,
+      items: [{ productName: 'Double', quantity: 2, note: 'hidden' }],
+      trackingToken: 'not rendered',
+    };
+    const accepted = parseHistory({ schemaVersion: 1, orders: [row], nextCursor: null });
+    expect(accepted.orders[0]).toEqual({
+      orderNumber: row.orderNumber,
+      status: row.status,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      estimatedItemsSubtotalMinor: 12345,
+      items: [{ productName: 'Double', quantity: 2 }],
+    });
+    expect(JSON.stringify(accepted)).not.toContain('trackingToken');
+    expect(() =>
+      parseHistory({
+        schemaVersion: 1,
+        orders: [{ ...row, orderNumber: 'ON-0002' }],
+        nextCursor: null,
+      }),
+    ).toThrow();
+    expect(() =>
+      parseHistory({ schemaVersion: 1, orders: [{ ...row, status: 'DONE' }], nextCursor: null }),
+    ).toThrow();
+    expect(() =>
+      parseHistory({
+        schemaVersion: 1,
+        orders: [{ ...row, estimatedItemsSubtotalMinor: Number.MAX_SAFE_INTEGER + 1 }],
+        nextCursor: null,
+      }),
+    ).toThrow();
+    expect(() =>
+      parseHistory({
+        schemaVersion: 1,
+        orders: [],
+        nextCursor: { createdAt: row.createdAt, requestId: 'invalid' },
+      }),
+    ).toThrow();
+  });
+});

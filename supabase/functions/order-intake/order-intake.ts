@@ -1,6 +1,9 @@
 import {
   OnlineOrderIntakeContractError,
   parseOnlineOrderRequestV1,
+  isOnlineOrderTrackingToken,
+  parseOnlineOrderTrackingV1,
+  parseOnlineOrderIntakeSuccessV1,
   type OnlineOrderRequestV1,
 } from '../../../packages/order-intake-contracts/src/index.ts';
 import { normalizeEgyptianPhone } from '../../../packages/domain/src/phone.ts';
@@ -60,6 +63,7 @@ export interface OnlineOrderStoredRequest {
   shopId: string;
   idempotencyKey: string;
   requestSha256: string;
+  customerAuthUserId?: string | null;
   status: 'PENDING' | 'PROCESSING' | 'ACCEPTED' | 'REJECTED';
 }
 
@@ -84,6 +88,7 @@ export interface OnlineOrderPendingInsert {
   shopId: string;
   idempotencyKey: string;
   requestSha256: string;
+  customerAuthUserId?: string | null;
   sourceFingerprint: string;
   catalogRevision: string;
   status: 'PENDING';
@@ -184,6 +189,16 @@ export interface OnlineOrderIntakeStore {
     idempotencyKey: string,
   ): Promise<OnlineOrderStoredRequest | null>;
   insertPending(record: OnlineOrderPendingInsert): Promise<void>;
+  /** Actual production store supplies both. Legacy test/rolling transports may omit. */
+  readTrackingReceipt?(identity: {
+    requestId: string;
+    requestedShopId: string;
+    idempotencyKey: string;
+    requestSha256: string;
+    customerAuthUserId: string | null;
+  }): Promise<unknown>;
+  authenticateCustomer?(token: string): Promise<{ userId: string } | { status: 401 | 403 }>;
+  trackOnlineOrder?(token: string, sourceFingerprint: string): Promise<unknown>;
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -191,9 +206,10 @@ function jsonResponse(status: number, body: unknown): Response {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
       'access-control-allow-origin': '*',
       'access-control-allow-methods': 'POST, OPTIONS',
-      'access-control-allow-headers': 'content-type',
+      'access-control-allow-headers': 'content-type, authorization, apikey',
     },
   });
 }
@@ -202,8 +218,52 @@ function errorResponse(status: number, code: string): Response {
   return jsonResponse(status, { schemaVersion: 1, error: { code } });
 }
 
-function successResponse(status: number, requestId: string): Response {
-  return jsonResponse(status, { schemaVersion: 1, requestId, status: 'PENDING' });
+async function successResponse(
+  status: number,
+  requestId: string,
+  store: OnlineOrderIntakeStore,
+  requestedShopId: string,
+  idempotencyKey: string,
+  requestSha256: string,
+  customerAuthUserId: string | null,
+): Promise<Response> {
+  const base = { schemaVersion: 1, requestId, status: 'PENDING' };
+  if (!store.readTrackingReceipt) return jsonResponse(status, base);
+  const proof = await store.readTrackingReceipt({
+    requestId,
+    requestedShopId,
+    idempotencyKey,
+    requestSha256,
+    customerAuthUserId,
+  });
+  if (!proof || typeof proof !== 'object' || Array.isArray(proof))
+    throw new Error('tracking receipt unavailable');
+  const result = parseOnlineOrderIntakeSuccessV1({ ...base, ...proof });
+  if (result.requestId !== requestId || !result.orderNumber || !result.trackingToken)
+    throw new Error('tracking receipt mismatch');
+  return jsonResponse(status, result);
+}
+async function trackRequest(
+  value: Record<string, unknown>,
+  request: Request,
+  store: OnlineOrderIntakeStore,
+): Promise<Response> {
+  if (
+    Object.keys(value).length !== 2 ||
+    value.action !== 'TRACK_ORDER' ||
+    !isOnlineOrderTrackingToken(value.trackingToken)
+  )
+    return errorResponse(400, 'invalid_request');
+  if (!store.trackOnlineOrder) return errorResponse(503, 'tracking_unavailable');
+  try {
+    const row = await store.trackOnlineOrder(value.trackingToken, await sourceFingerprint(request));
+    if (row === null) return errorResponse(404, 'tracking_not_found');
+    return jsonResponse(200, parseOnlineOrderTrackingV1(row));
+  } catch (error) {
+    if (errorMessage(error).includes('TUX_ONLINE_TRACKING_RATE_LIMITED'))
+      return errorResponse(429, 'tracking_rate_limited');
+    return errorResponse(503, 'tracking_unavailable');
+  }
 }
 
 function errorMessage(error: unknown): string {
@@ -741,7 +801,7 @@ export async function handleOrderIntakeRequest(
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'POST, OPTIONS',
-        'access-control-allow-headers': 'content-type',
+        'access-control-allow-headers': 'content-type, authorization, apikey',
       },
     });
   }
@@ -758,7 +818,15 @@ export async function handleOrderIntakeRequest(
     if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
       return errorResponse(413, 'payload_too_large');
     }
-    parsed = parseOnlineOrderRequestV1(JSON.parse(rawBody));
+    const raw: unknown = JSON.parse(rawBody);
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      (raw as Record<string, unknown>).action === 'TRACK_ORDER'
+    )
+      return trackRequest(raw as Record<string, unknown>, httpRequest, store);
+    parsed = parseOnlineOrderRequestV1(raw);
   } catch (error) {
     if (error instanceof OnlineOrderIntakeContractError || error instanceof SyntaxError) {
       return errorResponse(400, 'invalid_request');
@@ -780,18 +848,47 @@ export async function handleOrderIntakeRequest(
   const requestSha256 = await sha256Hex(canonicalRequest(parsed, normalizedPhone));
   const requestSourceFingerprint = await sourceFingerprint(httpRequest);
   try {
+    let customerAuthUserId: string | null = null;
+    const authorization = httpRequest.headers.get('authorization');
+    if (authorization !== null) {
+      const token = /^Bearer ([^\s]+)$/i.exec(authorization)?.[1];
+      if (!token || !store.authenticateCustomer)
+        return errorResponse(401, 'customer_auth_required');
+      const auth = await store.authenticateCustomer(token);
+      if ('status' in auth) return errorResponse(auth.status, 'customer_auth_required');
+      customerAuthUserId = auth.userId;
+    }
     const existing = await store.findByIdempotency(parsed.shopId, parsed.idempotencyKey);
     if (existing) {
-      if (existing.requestSha256 !== requestSha256) {
+      if (
+        existing.requestSha256 !== requestSha256 ||
+        (existing.customerAuthUserId ?? null) !== customerAuthUserId
+      ) {
         return errorResponse(409, 'idempotency_conflict');
       }
       if (existing.status === 'ACCEPTED') {
-        return successResponse(200, existing.id);
+        return await successResponse(
+          200,
+          existing.id,
+          store,
+          parsed.shopId,
+          parsed.idempotencyKey,
+          requestSha256,
+          customerAuthUserId,
+        );
       }
-      if (existing.status === 'REJECTED') {
+      if (existing.status === 'REJECTED' && !store.readTrackingReceipt) {
         return errorResponse(409, 'request_resolved');
       }
-      return successResponse(200, existing.id);
+      return await successResponse(
+        200,
+        existing.id,
+        store,
+        parsed.shopId,
+        parsed.idempotencyKey,
+        requestSha256,
+        customerAuthUserId,
+      );
     }
 
     if (parsed.fulfillmentPreference === 'DELIVERY' && options.publicDeliveryEnabled !== true) {
@@ -902,6 +999,7 @@ export async function handleOrderIntakeRequest(
       shopId: finalShopId,
       idempotencyKey: parsed.idempotencyKey,
       requestSha256,
+      customerAuthUserId,
       sourceFingerprint: requestSourceFingerprint,
       catalogRevision,
       status: 'PENDING',
@@ -954,17 +1052,38 @@ export async function handleOrderIntakeRequest(
       const raced = await store.findByIdempotency(parsed.shopId, parsed.idempotencyKey);
       if (
         raced?.requestSha256 === requestSha256 &&
-        (raced.status === 'PENDING' || raced.status === 'PROCESSING' || raced.status === 'ACCEPTED')
+        (raced.customerAuthUserId ?? null) === customerAuthUserId &&
+        (raced.status !== 'REJECTED' || !!store.readTrackingReceipt)
       ) {
-        return successResponse(200, raced.id);
+        return await successResponse(
+          200,
+          raced.id,
+          store,
+          parsed.shopId,
+          parsed.idempotencyKey,
+          requestSha256,
+          customerAuthUserId,
+        );
       }
-      if (raced?.requestSha256 === requestSha256 && raced.status === 'REJECTED') {
+      if (
+        raced?.requestSha256 === requestSha256 &&
+        (raced.customerAuthUserId ?? null) === customerAuthUserId &&
+        raced.status === 'REJECTED'
+      ) {
         return errorResponse(409, 'request_resolved');
       }
       if (raced) return errorResponse(409, 'idempotency_conflict');
       throw new Error('pending insert failed');
     }
-    return successResponse(202, record.id);
+    return await successResponse(
+      202,
+      record.id,
+      store,
+      parsed.shopId,
+      parsed.idempotencyKey,
+      requestSha256,
+      customerAuthUserId,
+    );
   } catch (error) {
     console.error('order-intake failed', error instanceof Error ? error.name : 'Error');
     return errorResponse(500, 'intake_failed');

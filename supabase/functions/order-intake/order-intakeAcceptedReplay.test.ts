@@ -116,3 +116,115 @@ describe('order-intake accepted idempotency replay', () => {
     expect(insertPending).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('public tracking authority', () => {
+  const token = '3b'.repeat(32);
+  it('returns only capability-gated status and rejects malformed/foreign tracking proofs', async () => {
+    const track = vi.fn(async (value: string) =>
+      value === token
+        ? {
+            schemaVersion: 1,
+            orderNumber: 'ON-7',
+            status: 'READY_FOR_PICKUP',
+            updatedAt: '2026-12-27T15:00:00Z',
+          }
+        : null,
+    );
+    const store = { trackOnlineOrder: track } as unknown as OnlineOrderIntakeStore;
+    const call = (trackingToken: string) =>
+      handleOrderIntakeRequest(
+        new Request('https://example.test/functions/v1/order-intake', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'TRACK_ORDER', trackingToken }),
+        }),
+        store,
+      );
+    const allowed = await call(token);
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers.get('cache-control')).toBe('no-store');
+    await expect(allowed.json()).resolves.toEqual({
+      schemaVersion: 1,
+      orderNumber: 'ON-7',
+      status: 'READY_FOR_PICKUP',
+      updatedAt: '2026-12-27T15:00:00Z',
+    });
+    expect((await call('a'.repeat(64))).status).toBe(404);
+    expect((await call('ON-7')).status).toBe(400);
+    expect(track).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('separates guest and authenticated idempotency ownership and replays rejected tracking proofs', async () => {
+  const owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  let persisted: OnlineOrderStoredRequest | null = null;
+  const receipt = vi
+    .fn()
+    .mockResolvedValue({ orderNumber: 'ON-9', trackingToken: 'b1'.repeat(32) });
+  const store: OnlineOrderIntakeStore = {
+    loadCatalog: vi.fn().mockResolvedValue(catalog()),
+    loadPublishedCheckoutAuthority: vi
+      .fn()
+      .mockResolvedValue({
+        shopId: SHOP_ID,
+        configurationVersion: 1,
+        settingsVersion: null,
+        lifecycleState: 'ACTIVE',
+        temporaryClosed: false,
+        onlineOrdersPaused: false,
+        minimumOrderMinor: 0,
+        orderTypes: [{ behavior: 'TAKE_AWAY', active: true }],
+        paymentMethods: [
+          {
+            id: '55555555-5555-4555-8555-555555555555',
+            displayName: 'Cash',
+            logicType: 'CASH',
+            active: true,
+            channel: 'BOTH',
+            integrationReference: null,
+          },
+        ],
+      }),
+    authenticateCustomer: vi.fn(async (token) =>
+      token === 'a'
+        ? { userId: owner }
+        : token === 'b'
+          ? { userId: other }
+          : { status: 401 as const },
+    ),
+    findByIdempotency: vi.fn(async () => persisted),
+    readTrackingReceipt: receipt,
+    insertPending: vi.fn(async (record) => {
+      persisted = {
+        id: record.id,
+        shopId: record.shopId,
+        idempotencyKey: record.idempotencyKey,
+        requestSha256: record.requestSha256,
+        customerAuthUserId: record.customerAuthUserId,
+        status: 'PENDING',
+      };
+    }),
+  };
+  function call(auth?: string) {
+    const req = request();
+    if (auth !== undefined) req.headers.set('Authorization', auth);
+    return handleOrderIntakeRequest(req, store);
+  }
+  expect((await call('Bearer bad')).status).toBe(401);
+  expect((await call('Basic a')).status).toBe(401);
+  expect(store.insertPending).not.toHaveBeenCalled();
+  const first = await call('Bearer a');
+  expect(first.status).toBe(202);
+  const firstBody = await first.json();
+  expect(receipt).toHaveBeenLastCalledWith(expect.objectContaining({ customerAuthUserId: owner }));
+  expect((await call()).status).toBe(409);
+  expect((await call('Bearer b')).status).toBe(409);
+  expect(receipt).toHaveBeenCalledTimes(1);
+  if (persisted === null) throw new Error('not persisted');
+  persisted = { ...persisted, status: 'REJECTED' };
+  const replay = await call('Bearer a');
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual(firstBody);
+  expect(store.insertPending).toHaveBeenCalledTimes(1);
+});

@@ -525,3 +525,54 @@ it('materializes stored catalog IDs unchanged from the durable order and stock e
   expect(plan.mutations.some((m) => m.row.modifier_id === modifierId)).toBe(true);
   expect(plan.mutations.some((m) => m.row.inventory_item_id === itemId)).toBe(true);
 });
+
+it('materializes a Ready receipt as only the ACTIVE status revision and no financial or stock writes', () => {
+  const prepared: OrderSnapshot = {
+    ...order,
+    source: 'ONLINE',
+    lifecycle: {
+      revision: 1,
+      readyForPickupAt: at,
+      doneAt: null,
+      cancellation: null,
+      returned: null,
+    },
+  };
+  const event = outbox(
+    'cccccccc-cccc-4ccc-8ccc-cccccccccccd',
+    'ORDER_READY_FOR_PICKUP',
+    operationsSyncPayloadJson({
+      eventType: 'ORDER_READY_FOR_PICKUP',
+      version: 1,
+      order: prepared,
+      transition: {
+        eventType: 'ORDER_READY_FOR_PICKUP',
+        revision: 1,
+        fromStatus: 'ACTIVE',
+        toStatus: 'ACTIVE',
+        at,
+        workerId,
+        workerName: 'Dev Worker',
+        reason: null,
+        foodPrepared: null,
+        stockRestored: null,
+      },
+      inventoryMovements: [],
+      deliveryFailedExpense: null,
+    }),
+    1,
+  );
+  const plan = buildRemoteMaterializationPlanV1(toOperationsSyncEnvelopeV1(event));
+  expect(plan.mutations.map((m) => m.table)).toEqual(['orders', 'order_status_events']);
+  expect(plan.mutations[0]?.row).toMatchObject({
+    status: 'ACTIVE',
+    operational_revision: 1,
+    updated_at: at,
+    snapshot_json: { lifecycle: { readyForPickupAt: at } },
+  });
+  expect(plan.mutations[1]?.row).toMatchObject({
+    event_type: 'READY_FOR_PICKUP',
+    from_status: 'ACTIVE',
+    to_status: 'ACTIVE',
+  });
+});

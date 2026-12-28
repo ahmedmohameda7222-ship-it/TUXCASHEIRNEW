@@ -208,6 +208,7 @@ export interface OrderLifecycleSnapshot {
   readonly ownerReviewGeneration?: string;
   /** Optional for historical orders. Dispatch preserves ACTIVE until courier settlement. */
   readonly dispatchedAt?: Instant | null;
+  readonly readyForPickupAt?: Instant | null;
   readonly doneAt: Instant | null;
   readonly cancellation: OrderCancellationSnapshot | null;
   readonly returned: OrderReturnSnapshot | null;
@@ -285,6 +286,8 @@ export interface OrderSnapshot {
   readonly shopId: ShopId;
   readonly businessDayId: BusinessDayId;
   readonly displayOrderNo: number;
+  /** Separate immutable customer-facing reference, absent on POS/legacy orders. */
+  readonly onlineOrderNumber?: string;
   /** Immutable configured identity for orders created after receipt settings adoption. */
   readonly displayOrderLabel?: string;
   /** Optional for backwards compatibility with legacy persisted orders. */
@@ -421,6 +424,7 @@ export type AuditEventType =
   | 'WORKER_SIGNED_OUT'
   | 'WORKER_SWITCHED'
   | 'ORDER_PLACED'
+  | 'ORDER_READY_FOR_PICKUP'
   | 'ORDER_DISPATCHED'
   | 'ORDER_MARKED_DONE'
   | 'ORDER_DONE_UNDONE'

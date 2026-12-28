@@ -412,6 +412,7 @@ function orderLifecycleMutation(
     lifecycle.returned?.at ??
     lifecycle.cancellation?.at ??
     lifecycle.doneAt ??
+    lifecycle.readyForPickupAt ??
     lifecycle.dispatchedAt ??
     order.createdAt;
   return mutation(
@@ -524,15 +525,17 @@ function statusEventMutation(
   const eventType =
     envelope.eventType === 'ORDER_PLACED'
       ? 'PLACED'
-      : envelope.eventType === 'ORDER_DISPATCHED'
-        ? 'DISPATCHED'
-        : envelope.eventType === 'ORDER_MARKED_DONE'
-          ? 'MARKED_DONE'
-          : envelope.eventType === 'ORDER_DONE_UNDONE'
-            ? 'DONE_UNDONE'
-            : envelope.eventType === 'ORDER_CANCELLED'
-              ? 'CANCELLED'
-              : 'DELIVERY_RETURNED';
+      : envelope.eventType === 'ORDER_READY_FOR_PICKUP'
+        ? 'READY_FOR_PICKUP'
+        : envelope.eventType === 'ORDER_DISPATCHED'
+          ? 'DISPATCHED'
+          : envelope.eventType === 'ORDER_MARKED_DONE'
+            ? 'MARKED_DONE'
+            : envelope.eventType === 'ORDER_DONE_UNDONE'
+              ? 'DONE_UNDONE'
+              : envelope.eventType === 'ORDER_CANCELLED'
+                ? 'CANCELLED'
+                : 'DELIVERY_RETURNED';
   return mutation('order_status_events', ['id'], {
     id: envelope.eventId,
     shop_id: order.shopId,
@@ -566,6 +569,7 @@ export function buildRemoteMaterializationPlanV1(envelope: unknown): RemoteMater
       mutations.push(statusEventMutation(normalizedEnvelope, payload.order, null));
       mutations.push(...payload.inventoryMovements.map(movementMutation));
       break;
+    case 'ORDER_READY_FOR_PICKUP':
     case 'ORDER_DISPATCHED':
     case 'ORDER_MARKED_DONE':
     case 'ORDER_DONE_UNDONE':

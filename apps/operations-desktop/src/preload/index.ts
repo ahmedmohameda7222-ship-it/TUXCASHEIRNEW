@@ -83,6 +83,7 @@ const IPC_ORDERS_FIND_CUSTOMER = 'tux:orders:find-customer';
 const IPC_ORDERS_PLACE = 'tux:orders:place';
 const IPC_ORDERS_REPRINT = 'tux:orders:reprint';
 const IPC_BOARD_LOAD = 'tux:orders-board:load';
+const IPC_BOARD_READY_FOR_PICKUP = 'tux:orders-board:ready-for-pickup';
 const IPC_BOARD_DISPATCH_DELIVERY = 'tux:orders-board:dispatch-delivery';
 const IPC_BOARD_MARK_DONE = 'tux:orders-board:mark-done';
 const IPC_BOARD_UNDO_DONE = 'tux:orders-board:undo-done';
@@ -307,6 +308,10 @@ const api: TuxDesktopApi = Object.freeze({
     dispatchDelivery: async (orderId: OrderId) =>
       assertOrderTransitionResult(
         (await ipcRenderer.invoke(IPC_BOARD_DISPATCH_DELIVERY, orderId)) as unknown,
+      ),
+    readyForPickup: async (orderId: OrderId) =>
+      assertOrderTransitionResult(
+        (await ipcRenderer.invoke(IPC_BOARD_READY_FOR_PICKUP, orderId)) as unknown,
       ),
     markDone: async (orderId: OrderId) =>
       assertOrderTransitionResult(

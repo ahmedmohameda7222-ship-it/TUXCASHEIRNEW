@@ -66,10 +66,33 @@ async function openCart(page: Page, ordering: OrderingFixture): Promise<void> {
     });
   });
   await page.goto('/order-now', { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Add to Cart' }).first().click();
-  await page.getByRole('button', { name: 'Cart', exact: true }).click();
-  await expect(page.getByText('Your Cart', { exact: true })).toBeVisible();
+  await page
+    .getByRole('button', { name: /^Canonical Tux Burger,/ })
+    .first()
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Canonical Tux Burger' })
+    .getByRole('button', { name: /^Add ·/ })
+    .click();
+  await bagTrigger(page).click();
+  await expect(page.getByRole('dialog', { name: 'Your bag', exact: true })).toBeVisible();
 }
+
+function bagTrigger(page: Page) {
+  return (page.viewportSize()?.width ?? 1440) <= 620
+    ? page.getByRole('button', { name: 'View bag', exact: true })
+    : page.getByRole('button', { name: 'Cart', exact: true });
+}
+async function openCheckout(page: Page) {
+  const bag = page.getByRole('dialog', { name: 'Your bag', exact: true });
+  await bag.getByRole('button', { name: /^Checkout ·/ }).click();
+  const checkout = page.getByRole('dialog', { name: 'Checkout', exact: true });
+  await expect(checkout).toBeVisible();
+  return checkout;
+}
+const placeOrder = (page: Page) => page.getByRole('button', { name: /^Place order ·/i });
+const readSavedCart = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('tux-cart') ?? '[]'));
 
 const openOrdering: OrderingFixture = {
   available: true,
@@ -89,7 +112,8 @@ test('renders published payment choices and keeps public delivery visibly unavai
     paymentPreferences: ['CASH'],
   });
 
-  await expect(page.getByRole('button', { name: 'Pick up' })).toBeVisible();
+  await openCheckout(page);
+  await expect(page.getByRole('button', { name: /Pickup/i })).toBeVisible();
   await expect(
     page.getByRole('button', { name: /Delivery.*Currently unavailable/i }),
   ).toBeVisible();
@@ -98,7 +122,7 @@ test('renders published payment choices and keeps public delivery visibly unavai
   ).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Cash' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'InstaPay' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Mixed Payment' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Split payment' })).toHaveCount(0);
 });
 
 test('blocks checkout UX when published online ordering is unavailable', async ({ page }) => {
@@ -116,7 +140,10 @@ test('blocks checkout UX when published online ordering is unavailable', async (
   await expect(page.getByRole('alert')).toContainText(
     'Online ordering is temporarily unavailable.',
   );
-  await expect(page.getByRole('button', { name: 'Place Order' })).toBeDisabled();
+  await expect(
+    page.getByRole('dialog', { name: 'Your bag' }).getByRole('button', { name: /^Checkout ·/ }),
+  ).toBeDisabled();
+  await expect(page.getByRole('dialog', { name: 'Checkout', exact: true })).toHaveCount(0);
   expect(orderIntakeRequests).toBe(0);
 });
 
@@ -131,8 +158,11 @@ test('blocks checkout UX below the published minimum order in minor units', asyn
     minimumOrderMinor: 20_000,
   });
 
-  await expect(page.getByRole('alert')).toContainText('Minimum order is 200 EGP.');
-  await expect(page.getByRole('button', { name: 'Place Order' })).toBeDisabled();
+  await expect(page.getByRole('alert')).toContainText('Minimum order is EGP 200.');
+  await expect(
+    page.getByRole('dialog', { name: 'Your bag' }).getByRole('button', { name: /^Checkout ·/ }),
+  ).toBeDisabled();
+  await expect(page.getByRole('dialog', { name: 'Checkout', exact: true })).toHaveCount(0);
   expect(orderIntakeRequests).toBe(0);
 });
 
@@ -145,14 +175,16 @@ test('stale published delivery-only capability cannot enable website checkout', 
     await route.abort();
   });
   await openCart(page, { ...openOrdering, fulfillmentPreferences: ['DELIVERY'] });
-  await expect(
-    page.getByRole('button', { name: /Delivery.*Currently unavailable/i }),
-  ).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Pick up' })).toBeDisabled();
+  // Delivery-only authority blocks entry to checkout itself; no fulfillment option can be submitted.
+  await expect(page.getByText('Delivery currently unavailable', { exact: true })).toBeVisible();
+  await expect(page.getByText('Pickup currently unavailable', { exact: true })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText(
     'Online ordering is temporarily unavailable.',
   );
-  await expect(page.getByRole('button', { name: 'Place Order' })).toBeDisabled();
+  await expect(
+    page.getByRole('dialog', { name: 'Your bag' }).getByRole('button', { name: /^Checkout ·/ }),
+  ).toBeDisabled();
+  await expect(page.getByRole('dialog', { name: 'Checkout', exact: true })).toHaveCount(0);
   expect(requests).toBe(0);
 });
 
@@ -162,9 +194,10 @@ for (const width of [390, 1440]) {
   }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
     await openCart(page, openOrdering);
-    await page.getByLabel('Your Name').fill('Demo customer');
-    await expect(page.getByText('Added to Cart', { exact: true })).toBeHidden();
-    const pickup = page.getByRole('button', { name: 'Pick up', exact: true });
+    await openCheckout(page);
+    await page.getByLabel('Your name').fill('Demo customer');
+    await expect(page.getByText('Added to your bag', { exact: true })).toBeHidden();
+    const pickup = page.getByRole('button', { name: /Pickup/i });
     const delivery = page.getByRole('button', { name: /Delivery.*Currently unavailable/i });
     await expect(pickup).toHaveAttribute('aria-pressed', 'true');
     await expect(delivery).toBeDisabled();
@@ -189,7 +222,7 @@ test('cart traps keyboard focus, exposes named controls and restores focus on Es
     path: info.outputPath('cart-keyboard-before.png'),
     animations: 'disabled',
   });
-  const cart = page.getByRole('dialog', { name: 'Your Cart' });
+  const cart = page.getByRole('dialog', { name: 'Your bag' });
   await expect(cart).toBeVisible();
   const close = cart.getByRole('button', { name: 'Close cart' });
   await expect(close).toBeFocused();
@@ -204,20 +237,22 @@ test('cart traps keyboard focus, exposes named controls and restores focus on Es
   }
   await page.keyboard.press('Escape');
   await expect(cart).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Cart', exact: true })).toBeFocused();
+  await expect(bagTrigger(page)).toBeFocused();
 });
 
 test('pending checkout freezes intent and a lost response retries the same request without clearing cart', async ({
   page,
 }) => {
   await openCart(page, openOrdering);
-  const cart = page.getByRole('dialog', { name: 'Your Cart' });
+  const originalCart = await readSavedCart(page);
+  const cart = await openCheckout(page);
   const submitted: unknown[] = [];
   let releaseFirst!: () => void;
   const held = new Promise<void>((resolve) => {
     releaseFirst = resolve;
   });
   await page.route(`${ORDER_INTAKE_URL}**`, async (route) => {
+    expect(route.request().headers().authorization).toBeUndefined();
     submitted.push(route.request().postDataJSON());
     if (submitted.length === 1) {
       await held;
@@ -234,36 +269,50 @@ test('pending checkout freezes intent and a lost response retries the same reque
       }),
     });
   });
-  await page.getByLabel('Your Name').fill('Demo customer');
+  await page.getByLabel('Your name').fill('Demo customer');
   await page.getByRole('button', { name: 'Cash', exact: true }).click();
-  await page.getByRole('button', { name: 'Place Order' }).click();
+  await placeOrder(page).click();
   try {
     await expect.poll(() => submitted.length).toBe(1);
-    await expect(page.getByRole('button', { name: /Placing Order/ })).toBeDisabled();
-    await expect(cart.getByRole('button', { name: /Increase quantity/ })).toBeDisabled();
-    await expect(cart.getByRole('button', { name: /Decrease quantity/ })).toBeDisabled();
-    await expect(cart.getByRole('button', { name: /Remove/ })).toBeDisabled();
-    await expect(page.getByLabel('Your Name')).toBeDisabled();
+    await expect(page.getByRole('button', { name: /Placing order/i })).toBeDisabled();
+    // Quantity and removal controls are not rendered in checkout. Navigation back to
+    // the bag is frozen during submission, so the existing intent cannot be mutated.
+    await expect(cart.getByRole('button', { name: /Increase quantity/ })).toHaveCount(0);
+    await expect(cart.getByRole('button', { name: /Decrease quantity/ })).toHaveCount(0);
+    await expect(cart.getByRole('button', { name: /Remove/ })).toHaveCount(0);
+    await expect(cart.getByRole('button', { name: 'Back', exact: true })).toBeDisabled();
+    expect(await readSavedCart(page)).toEqual(originalCart);
+    await expect(page.getByLabel('Your name')).toBeDisabled();
     await expect(page.getByRole('button', { name: 'InstaPay', exact: true })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Close cart' })).toBeDisabled();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Your Cart' })).toBeVisible();
+    await expect(cart).toBeVisible();
   } finally {
     releaseFirst();
   }
   await expect(page.getByRole('alert')).toContainText('We could not place your order');
-  await expect(cart.getByRole('button', { name: /Increase quantity/ })).toBeEnabled();
-  await expect(page.getByLabel('Your Name')).toHaveValue('Demo customer');
-  await page.getByRole('button', { name: 'Place Order' }).click();
-  await expect(page.getByText('Order received')).toBeVisible();
+  expect(await readSavedCart(page)).toEqual(originalCart);
+  await expect(cart.getByRole('button', { name: 'Back', exact: true })).toBeEnabled();
+  await cart.getByRole('button', { name: 'Back', exact: true }).click();
+  const bag = page.getByRole('dialog', { name: 'Your bag' });
+  await expect(bag.getByRole('button', { name: /Increase quantity/ })).toBeEnabled();
+  await expect(bag.getByRole('button', { name: /Decrease quantity/ })).toBeEnabled();
+  await expect(bag.getByRole('button', { name: /Remove/ })).toBeEnabled();
+  await openCheckout(page);
+  await expect(page.getByLabel('Your name')).toHaveValue('Demo customer');
+  await placeOrder(page).click();
+  await expect(page.getByRole('heading', { name: 'Order received', exact: true })).toBeVisible();
   expect(submitted).toHaveLength(2);
   expect(submitted[1]).toEqual(submitted[0]);
+  expect(await readSavedCart(page)).toEqual([]);
 });
 
 test('checkout timeout leaves original cart and reuses exact key even after delayed response', async ({
   page,
 }) => {
   await openCart(page, openOrdering);
+  const originalCart = await readSavedCart(page);
+  await openCheckout(page);
   await page.clock.install();
   const requests: unknown[] = [];
   let release!: () => void;
@@ -271,6 +320,7 @@ test('checkout timeout leaves original cart and reuses exact key even after dela
     release = resolve;
   });
   await page.route(`${ORDER_INTAKE_URL}**`, async (route) => {
+    expect(route.request().headers().authorization).toBeUndefined();
     requests.push(route.request().postDataJSON());
     if (requests.length === 1) await held;
     await route
@@ -285,25 +335,27 @@ test('checkout timeout leaves original cart and reuses exact key even after dela
       })
       .catch(() => undefined);
   });
-  await page.getByLabel('Your Name').fill('Demo customer');
+  await page.getByLabel('Your name').fill('Demo customer');
   await page.getByRole('button', { name: 'Cash', exact: true }).click();
-  await page.getByRole('button', { name: 'Place Order' }).click();
+  await placeOrder(page).click();
   try {
     await expect.poll(() => requests.length).toBe(1);
     await page.clock.fastForward(15_001);
     await expect(page.getByRole('alert')).toContainText('Your cart is saved');
-    await expect(page.getByLabel('Your Name')).toHaveValue('Demo customer');
-    await page.getByLabel('Your Name').fill('Changed customer');
-    await page.getByRole('button', { name: 'Place Order' }).click();
+    expect(await readSavedCart(page)).toEqual(originalCart);
+    await expect(page.getByLabel('Your name')).toHaveValue('Demo customer');
+    await page.getByLabel('Your name').fill('Changed customer');
+    await placeOrder(page).click();
     await expect(page.getByRole('alert')).toContainText(
       'previous request may already have reached TUX',
     );
     expect(requests).toHaveLength(1);
-    await page.getByLabel('Your Name').fill('Demo customer');
-    await page.getByRole('button', { name: 'Place Order' }).click();
-    await expect(page.getByText('Order received')).toBeVisible();
+    await page.getByLabel('Your name').fill('Demo customer');
+    await placeOrder(page).click();
+    await expect(page.getByRole('heading', { name: 'Order received', exact: true })).toBeVisible();
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
+    expect(await readSavedCart(page)).toEqual([]);
   } finally {
     release();
   }
@@ -313,8 +365,11 @@ test('recognized authoritative rejection allows correction and fresh intent whil
   page,
 }) => {
   await openCart(page, openOrdering);
+  const originalCart = await readSavedCart(page);
+  await openCheckout(page);
   const requests: { idempotencyKey: string; customer: { name: string } }[] = [];
   await page.route(`${ORDER_INTAKE_URL}**`, async (route) => {
+    expect(route.request().headers().authorization).toBeUndefined();
     requests.push(route.request().postDataJSON());
     if (requests.length === 1) {
       await route.fulfill({
@@ -334,14 +389,16 @@ test('recognized authoritative rejection allows correction and fresh intent whil
       }),
     });
   });
-  await page.getByLabel('Your Name').fill('Demo customer');
+  await page.getByLabel('Your name').fill('Demo customer');
   await page.getByRole('button', { name: 'Cash', exact: true }).click();
-  await page.getByRole('button', { name: 'Place Order' }).click();
+  await placeOrder(page).click();
   await expect(page.getByRole('alert')).toContainText('TUX could not accept this order');
-  await page.getByLabel('Your Name').fill('Corrected customer');
-  await page.getByRole('button', { name: 'Place Order' }).click();
-  await expect(page.getByText('Order received')).toBeVisible();
+  expect(await readSavedCart(page)).toEqual(originalCart);
+  await page.getByLabel('Your name').fill('Corrected customer');
+  await placeOrder(page).click();
+  await expect(page.getByRole('heading', { name: 'Order received', exact: true })).toBeVisible();
   expect(requests).toHaveLength(2);
   expect(requests[1]!.customer.name).toBe('Corrected customer');
   expect(requests[1]!.idempotencyKey).not.toBe(requests[0]!.idempotencyKey);
+  expect(await readSavedCart(page)).toEqual([]);
 });

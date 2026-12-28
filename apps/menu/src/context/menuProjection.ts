@@ -40,6 +40,8 @@ export interface SupabaseProduct {
   family?: string;
   is_best_seller: boolean;
   is_active: boolean;
+  /** Distinct from operational availability: unpublished products are not customer-facing. */
+  is_published_active?: boolean;
   is_sold_out: boolean;
   is_combo: boolean;
   sort_order: number;
@@ -84,6 +86,7 @@ export function projectPublicCatalog(
       family: product.family ?? undefined,
       is_best_seller: product.bestSeller,
       is_active: product.active && !product.soldOut && activeCategoryIds.has(product.categoryId),
+      is_published_active: product.active,
       is_sold_out: product.soldOut,
       is_combo: product.isCombo,
       sort_order: product.sortOrder,

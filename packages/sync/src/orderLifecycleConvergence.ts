@@ -17,7 +17,13 @@ export interface OrderLifecycleFeedEvent {
   readonly operationalRevision: number;
   readonly status: OrderStatus;
   readonly eventType:
-    'DISPATCHED' | 'MARKED_DONE' | 'DONE_UNDONE' | 'CANCELLED' | 'DELIVERY_RETURNED' | 'PLACED';
+    | 'READY_FOR_PICKUP'
+    | 'DISPATCHED'
+    | 'MARKED_DONE'
+    | 'DONE_UNDONE'
+    | 'CANCELLED'
+    | 'DELIVERY_RETURNED'
+    | 'PLACED';
   readonly occurredAt: Instant;
   readonly workerId: WorkerId | null;
   readonly workerName: string | null;
@@ -81,6 +87,7 @@ function parseStatus(value: unknown): OrderStatus {
 
 function parseEventType(value: unknown): OrderLifecycleFeedEvent['eventType'] {
   if (
+    value === 'READY_FOR_PICKUP' ||
     value === 'DISPATCHED' ||
     value === 'MARKED_DONE' ||
     value === 'DONE_UNDONE' ||
@@ -247,6 +254,8 @@ function sameCanonicalLifecycle(order: OrderSnapshot, event: OrderLifecycleFeedE
   if (event.eventType === 'PLACED') return true;
   if (lifecycle === undefined) return false;
   switch (event.eventType) {
+    case 'READY_FOR_PICKUP':
+      return sameInstant(lifecycle.readyForPickupAt, event.occurredAt);
     case 'DISPATCHED':
       return sameInstant(lifecycle.dispatchedAt, event.occurredAt);
     case 'MARKED_DONE':
@@ -295,6 +304,23 @@ function applyCanonicalEvent(order: OrderSnapshot, event: OrderLifecycleFeedEven
   switch (event.eventType) {
     case 'PLACED':
       return order;
+    case 'READY_FOR_PICKUP':
+      if (
+        order.source !== 'ONLINE' ||
+        order.fulfillment.behavior !== 'TAKE_AWAY' ||
+        order.status !== 'ACTIVE' ||
+        event.status !== 'ACTIVE' ||
+        current.readyForPickupAt != null
+      )
+        throw new Error('Canonical pickup readiness is inconsistent with order lifecycle.');
+      return {
+        ...order,
+        lifecycle: {
+          ...current,
+          revision: event.operationalRevision,
+          readyForPickupAt: event.occurredAt,
+        },
+      };
     case 'DISPATCHED':
       if (
         order.fulfillment.behavior !== 'DELIVERY' ||

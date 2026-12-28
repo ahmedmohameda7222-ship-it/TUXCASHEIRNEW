@@ -52,6 +52,7 @@ import type {
 export const OPERATIONS_SYNC_PAYLOAD_VERSION = 1 as const;
 
 export type OrderTransitionSyncEventType =
+  | 'ORDER_READY_FOR_PICKUP'
   | 'ORDER_DISPATCHED'
   | 'ORDER_MARKED_DONE'
   | 'ORDER_DONE_UNDONE'
@@ -393,6 +394,14 @@ function parseLifecycle(value: unknown): OrderLifecycleSnapshot {
   return {
     revision: safeInteger(source['revision'], 'order lifecycle revision', 0),
     doneAt: nullableTimestamp(source['doneAt'], 'order lifecycle doneAt'),
+    ...(source['readyForPickupAt'] === undefined
+      ? {}
+      : {
+          readyForPickupAt: nullableTimestamp(
+            source['readyForPickupAt'],
+            'order lifecycle readyForPickupAt',
+          ),
+        }),
     ...(source['dispatchedAt'] === undefined
       ? {}
       : {
@@ -764,6 +773,9 @@ function parseOrder(value: unknown): OrderSnapshot {
     businessDayId: entityId<BusinessDayId>(source['businessDayId'], 'order businessDayId'),
     displayOrderNo: safeInteger(source['displayOrderNo'], 'order displayOrderNo', 1),
     ...(displayOrderLabel === undefined ? {} : { displayOrderLabel }),
+    ...(source['onlineOrderNumber'] === undefined
+      ? {}
+      : { onlineOrderNumber: fieldString(source, 'onlineOrderNumber') }),
     ...(receiptSnapshot === undefined ? {} : { receiptSnapshot }),
     idempotencyKey: fieldString(source, 'idempotencyKey'),
     status: orderStatus(source['status']),
@@ -1130,6 +1142,26 @@ function validateTransitionSemantics(
     throw new TypeError('Operations sync order transition requires lifecycle data.');
   }
 
+  if (eventType === 'ORDER_READY_FOR_PICKUP') {
+    if (
+      order.source !== 'ONLINE' ||
+      order.fulfillment.behavior !== 'TAKE_AWAY' ||
+      transition.fromStatus !== 'ACTIVE' ||
+      transition.toStatus !== 'ACTIVE' ||
+      lifecycle.readyForPickupAt !== transition.at ||
+      lifecycle.dispatchedAt != null ||
+      lifecycle.doneAt !== null ||
+      lifecycle.cancellation !== null ||
+      lifecycle.returned !== null ||
+      transition.reason !== null ||
+      transition.foodPrepared !== null ||
+      transition.stockRestored !== null
+    )
+      throw new TypeError(
+        'Operations sync pickup readiness must preserve ACTIVE without terminal effects.',
+      );
+    return;
+  }
   if (eventType === 'ORDER_DISPATCHED') {
     if (
       order.fulfillment.behavior !== 'DELIVERY' ||
@@ -1236,6 +1268,7 @@ function validateTransitionSemantics(
 
 const SUPPORTED_EVENT_TYPES = new Set<OperationsSyncPayloadV1['eventType']>([
   'ORDER_PLACED',
+  'ORDER_READY_FOR_PICKUP',
   'ORDER_DISPATCHED',
   'ORDER_MARKED_DONE',
   'ORDER_DONE_UNDONE',
@@ -1394,6 +1427,7 @@ export function parseOperationsSyncPayloadV1(value: unknown): OperationsSyncPayl
     if (
       order.lifecycle?.revision !== 0 ||
       order.lifecycle?.dispatchedAt != null ||
+      order.lifecycle?.readyForPickupAt != null ||
       order.status !== 'ACTIVE'
     ) {
       throw new TypeError('Operations sync ORDER_PLACED requires ACTIVE order revision 0.');
@@ -1435,6 +1469,7 @@ export function parseOperationsSyncPayloadV1(value: unknown): OperationsSyncPayl
   }
 
   if (
+    eventType === 'ORDER_READY_FOR_PICKUP' ||
     eventType === 'ORDER_DISPATCHED' ||
     eventType === 'ORDER_MARKED_DONE' ||
     eventType === 'ORDER_DONE_UNDONE' ||
@@ -1599,6 +1634,7 @@ function expectedEnvelopeIdentity(payload: OperationsSyncPayloadV1): {
         aggregateId: payload.order.id,
         aggregateRevision: 0,
       };
+    case 'ORDER_READY_FOR_PICKUP':
     case 'ORDER_DISPATCHED':
     case 'ORDER_MARKED_DONE':
     case 'ORDER_DONE_UNDONE':

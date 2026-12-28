@@ -224,6 +224,7 @@ export class HttpOutboxTransport implements OutboxTransport {
         revision: Number(row.revision),
         doneAt: time(row.doneAt),
         dispatchedAt: time(row.dispatchedAt),
+        readyForPickupAt: time(row.readyForPickupAt),
         cancellation:
           cancellation === null
             ? null
@@ -407,7 +408,10 @@ export class HttpOutboxTransport implements OutboxTransport {
           } catch {
             // Do not retry a stale mutation forever; periodic convergence remains active.
           }
-          if (conflict.error === 'stale_operational_revision') {
+          if (
+            conflict.error === 'stale_operational_revision' ||
+            conflict.error === 'pickup_readiness_conflict'
+          ) {
             const message = `Order ${event.aggregateId} was rejected at canonical status ${conflict.canonicalStatus ?? 'unknown'} revision ${conflict.canonicalOperationalRevision ?? 'unknown'}. Preserve the local event and ask an owner to reconcile the conflicting action.`;
             if (conflict.conflictId === event.id)
               throw new OutboxOwnerReviewError(message, 409, 'LIFECYCLE_CONFLICT');

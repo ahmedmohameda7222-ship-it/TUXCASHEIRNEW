@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { blockExternal, setupOperations } from './ui-redesign-visual-fixtures';
 import { setWorkerAppearance, waitForActiveShell } from './worker-system-color-test-helpers';
 
@@ -230,16 +231,29 @@ test('configured product thumbnail stays visible while broken media leaves no pl
   try {
     await setupOperations(page, baseURL);
     // Deliberately local QA image, not artwork or a substitute published to the catalog.
-    const thumbnail = baseURL + '/qa-thumbnail.svg';
-    await page.route('**/qa-thumbnail.svg', (r) =>
-      r.fulfill({
-        contentType: 'image/svg+xml',
-        body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#205443"/><text x="12" y="38" fill="white" font-size="20">QA</text></svg>',
-      }),
+    const origin = JSON.parse(readFileSync('deployments/operations-public.json', 'utf8'))
+      .projectUrl as string;
+    const thumbnailFile = 'aa000000-0000-4000-8000-000000000001.png';
+    const brokenFile = 'aa000000-0000-4000-8000-000000000002.png';
+    let recovered = false;
+    const fixtureImage = {
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#205443"/><text x="12" y="38" fill="white" font-size="20">QA</text></svg>',
+    };
+    await page.route(
+      `${origin}/storage/v1/object/public/catalog-product-images/**/${thumbnailFile}`,
+      (r) =>
+        r.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#205443"/><text x="12" y="38" fill="white" font-size="20">QA</text></svg>',
+        }),
     );
-    await page.route('**/qa-broken-thumbnail.png', (r) => r.fulfill({ status: 404, body: '' }));
+    await page.route(
+      `${origin}/storage/v1/object/public/catalog-product-images/**/${brokenFile}`,
+      (r) => (recovered ? r.fulfill(fixtureImage) : r.fulfill({ status: 404, body: '' })),
+    );
     await page.evaluate(
-      async ({ thumbnail, broken }) => {
+      async ({ thumbnailFile, brokenFile }) => {
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
           const request = indexedDB.open('tux-operations-v2');
           request.onsuccess = () => resolve(request.result);
@@ -252,13 +266,13 @@ test('configured product thumbnail stays visible while broken media leaves no pl
             const request = store.getAll();
             request.onsuccess = () => {
               const snapshot = request.result[0] as {
-                products: { name: string; imageKey: string | null }[];
+                products: { id: string; shopId: string; name: string; imageKey: string | null }[];
               };
               store.put({
                 ...snapshot,
                 products: snapshot.products.map((product) => ({
                   ...product,
-                  imageKey: product.name === 'Single Smashed Patty' ? thumbnail : broken,
+                  imageKey: `00000000-0000-4000-8000-000000000001/${product.shopId}/${product.id}/${product.name === 'Single Smashed Patty' ? thumbnailFile : brokenFile}`,
                 })),
               });
             };
@@ -269,7 +283,7 @@ test('configured product thumbnail stays visible while broken media leaves no pl
           db.close();
         }
       },
-      { thumbnail, broken: baseURL + '/qa-broken-thumbnail.png' },
+      { thumbnailFile, brokenFile },
     );
     await page.reload();
     await page.getByRole('button', { name: 'Continue existing day' }).click();
@@ -278,7 +292,10 @@ test('configured product thumbnail stays visible while broken media leaves no pl
     const long = page.locator('.product-card').filter({ hasText: longName });
     const image = short.locator('img.product-image');
     await expect(image).toBeVisible();
-    await expect(image).toHaveAttribute('src', thumbnail);
+    await expect(image).toHaveAttribute(
+      'src',
+      new RegExp(`^${origin}/storage/v1/object/public/catalog-product-images/.+/${thumbnailFile}$`),
+    );
     await expect
       .poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth))
       .toBe(64);
@@ -290,6 +307,21 @@ test('configured product thumbnail stays visible while broken media leaves no pl
       path: info.outputPath('local-thumbnail-success-and-failure.png'),
       animations: 'disabled',
     });
+    await short.getByRole('button', { name: 'Quick Info for Single Smashed Patty' }).click();
+    const infoImage = page.getByRole('dialog').locator('img.product-image');
+    await expect
+      .poll(() => infoImage.evaluate((node) => (node as HTMLImageElement).naturalWidth))
+      .toBe(64);
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+    recovered = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect
+      .poll(() =>
+        long
+          .locator('img.product-image')
+          .evaluate((node) => (node as HTMLImageElement).naturalWidth),
+      )
+      .toBe(64);
     await short.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
     await expect(short.locator('output')).toHaveText('1');
   } finally {

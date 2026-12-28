@@ -127,9 +127,11 @@ async function installCatalogFixture(page: Page): Promise<string[]> {
 async function openCartWithFirstProduct(page: Page): Promise<void> {
   await installCatalogFixture(page);
   await page.goto('/order-now', { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Add to Cart' }).first().click();
-  await page.locator('nav button:visible').last().click();
-  await expect(page.getByText('Your Cart', { exact: true })).toBeVisible();
+  await page.locator('.product:not(:disabled)').first().click();
+  await page.getByRole('button', { name: /^Add · EGP/ }).click();
+  await page.getByRole('button', { name: 'Cart', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Your bag' })).toBeVisible();
+  await page.getByRole('button', { name: /^Checkout ·/ }).click();
 }
 
 function assertNoBrowserAuthority(payload: Record<string, unknown>): void {
@@ -165,7 +167,7 @@ function assertNoBrowserAuthority(payload: Record<string, unknown>): void {
 
 const routes = [
   { path: '/', text: /TUX/i },
-  { path: '/order-now', text: /Order\s*Now/i },
+  { path: '/order-now', text: /Our menu/i },
   { path: '/tux-burger', text: /Canonical Tux Burger/i },
   { path: '/tuxify', text: /Canonical Tuxify/i },
   { path: '/hawawshi', text: /Hawawshi/i },
@@ -192,7 +194,7 @@ test('uses catalog-public UUID identity, family, and priceMinor without stale fa
 
   await expect(page.getByText('Canonical Tux Burger', { exact: true })).toBeVisible();
   await expect(page.getByText('Canonical Tuxify', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('190.5 EGP', { exact: true })).toBeVisible();
+  await expect(page.getByText('EGP 190.5', { exact: true })).toBeVisible();
   await expect(page.getByText('Double Tux Burger', { exact: true })).toHaveCount(0);
   expect(requests).toEqual([`${CATALOG_URL}?shopId=${SHOP_ID}&schemaVersion=2`]);
 });
@@ -217,11 +219,11 @@ test('an open customer menu reflects a newly published price after tab focus', a
   });
 
   await page.goto('/tux-burger', { waitUntil: 'networkidle' });
-  await expect(page.getByText('190.5 EGP', { exact: true })).toBeVisible();
+  await expect(page.getByText('EGP 190.5', { exact: true })).toBeVisible();
 
   published = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('215 EGP', { exact: true })).toBeVisible();
+  await expect(page.getByText('EGP 215', { exact: true })).toBeVisible();
   expect(reads).toBeGreaterThanOrEqual(2);
 });
 
@@ -246,7 +248,7 @@ test('legacy customer-runtime admin route is retired', async ({ page }) => {
   await installCatalogFixture(page);
   await page.goto('/admin', { waitUntil: 'networkidle' });
 
-  await expect(page.getByText('404 Page Not Found', { exact: true })).toBeVisible();
+  await expect(page.getByText('Page not found', { exact: true })).toBeVisible();
   await expect(page.getByText(/Admin Login/i)).toHaveCount(0);
 });
 
@@ -282,7 +284,7 @@ test('canonical category slug survives product deep-route entry', async ({ page 
   await page.goto('/products/burgers', { waitUntil: 'networkidle' });
 
   await expect(page).toHaveURL(/\/products\/burgers$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Burgers' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Our menu' })).toBeVisible();
   await expect(page.getByText('Canonical Tux Burger', { exact: true })).toBeVisible();
   await expect(page.getByText('Canonical Tuxify', { exact: true })).toBeVisible();
 });
@@ -305,14 +307,14 @@ test('pickup-only checkout persists a PENDING canonical order before any WhatsAp
     });
   });
 
-  await page.getByPlaceholder('e.g. Ahmed').fill('Ahmed Mohamed');
+  await page.getByPlaceholder('Full name').fill('Ahmed Mohamed');
   await expect(
     page.getByRole('button', { name: /Delivery.*Currently unavailable/i }),
   ).toBeDisabled();
   await expect(page.getByPlaceholder('Enter your full address')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Pick up' }).click();
-  await page.getByRole('button', { name: 'Mixed Payment' }).click();
-  await page.getByRole('button', { name: 'Place Order' }).click();
+  await page.getByRole('button', { name: /Pickup/i }).click();
+  await page.getByRole('button', { name: 'Split payment' }).click();
+  await page.getByRole('button', { name: /^Place order ·/ }).click();
 
   await expect(page.getByText(/Order received/i)).toBeVisible();
   await expect(page.getByText(/pending confirmation/i)).toBeVisible();
@@ -366,14 +368,20 @@ test('network retry reuses the same idempotency key and does not clear the cart 
     });
   });
 
-  await page.getByPlaceholder('e.g. Ahmed').fill('Ahmed Mohamed');
-  await page.getByRole('button', { name: 'Pick up' }).click();
+  await page.getByPlaceholder('Full name').fill('Ahmed Mohamed');
+  await page.getByRole('button', { name: /Pickup/i }).click();
   await page.getByRole('button', { name: 'Cash' }).click();
-  await page.getByRole('button', { name: 'Place Order' }).click();
+  await page.getByRole('button', { name: /^Place order ·/ }).click();
 
   await expect(page.getByText(/could not place your order/i)).toBeVisible();
-  await expect(page.locator('h4').filter({ hasText: 'Canonical Tux Burger' })).toBeVisible();
-  await page.getByRole('button', { name: 'Place Order' }).click();
+  expect(
+    await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('tux-cart') ?? '[]').map(
+        (item: { name: string }) => item.name,
+      ),
+    ),
+  ).toContain('Canonical Tux Burger');
+  await page.getByRole('button', { name: /^Place order ·/ }).click();
   await expect(page.getByText(/Order received/i)).toBeVisible();
 
   expect(submittedKeys).toHaveLength(2);
@@ -394,14 +402,14 @@ test('pickup Mixed Payment is preference only and omits delivery identity and se
     });
   });
 
-  await page.getByPlaceholder('e.g. Ahmed').fill('Ahmed Mohamed');
-  await page.getByRole('button', { name: 'Pick up' }).click();
-  await page.getByRole('button', { name: 'Mixed Payment' }).click();
+  await page.getByPlaceholder('Full name').fill('Ahmed Mohamed');
+  await page.getByRole('button', { name: /Pickup/i }).click();
+  await page.getByRole('button', { name: 'Split payment' }).click();
 
   await expect(page.getByText('Cash Amount', { exact: true })).toHaveCount(0);
   await expect(page.getByText('InstaPay Amount', { exact: true })).toHaveCount(0);
-  await expect(page.getByPlaceholder('e.g. 01001234567')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Place Order' }).click();
+  await expect(page.getByPlaceholder('01XXXXXXXXX')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Place order ·/ }).click();
   await expect(page.getByText(/Order received/i)).toBeVisible();
 
   expect(submitted).not.toBeNull();

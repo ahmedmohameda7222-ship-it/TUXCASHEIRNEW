@@ -17,7 +17,7 @@ verify_jwt = false
 [functions.catalog-public]
 verify_jwt = false
 
-# Public customer order-intake boundary. No customer JWT exists. The function parses
+# Public guest order-intake boundary. Optional account JWT is verified independently. The function parses
 # a strict transport contract, re-resolves canonical catalog authority, recomputes
 # trusted pricing, and writes PENDING requests only with the server-side service role.
 [functions.order-intake]

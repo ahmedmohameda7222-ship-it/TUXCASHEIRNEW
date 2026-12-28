@@ -132,7 +132,13 @@ export type TuxOrdersApi = Pick<
 
 export type TuxOrdersBoardApi = Pick<
   OperationsOrdersBoardService,
-  'loadBoard' | 'dispatchDelivery' | 'markDone' | 'undoDone' | 'cancelOrder' | 'returnDelivery'
+  | 'loadBoard'
+  | 'readyForPickup'
+  | 'dispatchDelivery'
+  | 'markDone'
+  | 'undoDone'
+  | 'cancelOrder'
+  | 'returnDelivery'
 >;
 
 export type TuxExpensesApi = Pick<

@@ -3,10 +3,14 @@ import { useLocation } from 'wouter';
 import type { OnlineOrderRequestV1 } from '@tux/order-intake-contracts';
 import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
-import { X, Plus, Minus, Trash2, ShoppingBag } from 'lucide-react';
+import { useCustomerAccount } from '@/account/CustomerAccount';
+import { X, Plus, Minus, ShoppingBag, Check } from 'lucide-react';
+import { rememberTrackedOrder } from '@/lib/order-tracking';
+import './cart-v14.css';
 import { WHATSAPP_NUMBER } from '@/lib/constants';
 import {
   clearPendingCheckoutAttempt,
+  checkoutAttemptIdentityMatches,
   loadPendingCheckoutAttempt,
   persistPendingCheckoutAttempt,
   type PendingCheckoutAttempt,
@@ -22,15 +26,22 @@ type PaymentMethod = PublishedPaymentMethodLabel | '';
 type SubmissionStatus = 'idle' | 'submitting' | 'success' | 'error';
 type OrderIntent = Omit<OnlineOrderRequestV1, 'idempotencyKey'>;
 const CHECKOUT_TIMEOUT_MS = 15_000;
+const money = (amount: number) =>
+  `EGP ${amount.toLocaleString('en-EG', { maximumFractionDigits: 2 })}`;
 
 export function CartDrawer() {
   const { items, isCartOpen, setIsCartOpen, updateQuantity, removeFromCart, clearCart } = useCart();
   const { extrasByProduct, comboBeveragesByProduct, products, checkoutPolicy } = useMenu();
+  const account = useCustomerAccount();
   const [, navigate] = useLocation();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const submittingRef = useRef(false);
+  const nameTouched = useRef(false);
+  const phoneTouched = useRef(false);
+  const nameAccountSource = useRef<string | null>(null);
+  const phoneAccountSource = useRef<string | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -44,10 +55,21 @@ export function CartDrawer() {
     return () => {
       if (dialog.open) dialog.close();
       document.documentElement.style.overflow = previousOverflow;
-      previousFocus?.focus({ preventScroll: true });
+      if (previousFocus?.isConnected && previousFocus !== document.body) {
+        previousFocus.focus({ preventScroll: true });
+      } else {
+        // The mobile bag bar unmounts while its sheet is open; restore focus to its replacement.
+        requestAnimationFrame(() =>
+          document
+            .querySelector<HTMLElement>('.v14-cart-sticky button')
+            ?.focus({ preventScroll: true }),
+        );
+      }
     };
   }, [isCartOpen]);
 
+  const [stage, setStage] = useState<'bag' | 'checkout'>('bag');
+  const [trackedOrderNumber, setTrackedOrderNumber] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('');
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
@@ -59,6 +81,63 @@ export function CartDrawer() {
     loadPendingCheckoutAttempt(),
   );
   const [pendingRequestId, setPendingRequestId] = useState<string | null>(null);
+  const [orderMode, setOrderMode] = useState<'guest' | 'account'>(() =>
+    pendingAttempt?.customerAuthUserId ? 'account' : 'guest',
+  );
+  const accountReady =
+    account.configured &&
+    !account.loading &&
+    account.verified &&
+    account.userId !== null &&
+    account.profile !== null;
+  const accountCanOpen = account.configured && !account.loading;
+  const accountNeedsProfile =
+    account.verified && account.userId !== null && account.profile === null;
+  const selectedAccountId = orderMode === 'account' && accountReady ? account.userId : null;
+  const accountModeUnavailable = orderMode === 'account' && !selectedAccountId;
+  const pendingIdentityMismatch =
+    pendingAttempt !== null &&
+    (accountModeUnavailable || !checkoutAttemptIdentityMatches(pendingAttempt, selectedAccountId));
+  useEffect(() => {
+    // A provider refresh can be temporarily loading; don't erase contact unless mode/identity actually changed.
+    if (orderMode === 'account' && account.loading) return;
+    // Never leave an account's autofilled or account-edited contact in a guest/different-account form.
+    if (nameAccountSource.current !== null && nameAccountSource.current !== selectedAccountId) {
+      nameAccountSource.current = null;
+      nameTouched.current = false;
+      setCustomerName('');
+    }
+    if (phoneAccountSource.current !== null && phoneAccountSource.current !== selectedAccountId) {
+      phoneAccountSource.current = null;
+      phoneTouched.current = false;
+      setCustomerPhone('');
+    }
+    if (selectedAccountId === null || !account.verified || !account.profile) return;
+    if (!nameTouched.current) {
+      nameAccountSource.current = selectedAccountId;
+      setCustomerName(account.profile.name);
+    }
+    if (!phoneTouched.current) {
+      phoneAccountSource.current = selectedAccountId;
+      setCustomerPhone(account.profile.contactNumber);
+    }
+  }, [selectedAccountId, account.loading, account.verified, account.profile, orderMode]);
+
+  // Closing the sheet returns to review, without discarding an uncertain checkout attempt.
+  useEffect(() => {
+    if (!isCartOpen) setStage('bag');
+  }, [isCartOpen]);
+
+  useEffect(() => {
+    if (submissionStatus === 'success' && items.length > 0) {
+      setSubmissionStatus('idle');
+      setTrackedOrderNumber(null);
+      setPendingRequestId(null);
+      setStage('bag');
+      setOrderMode('guest');
+    }
+  }, [items.length, submissionStatus]);
+
   const [comboBeverageSelections, setComboBeverageSelections] = useState<Record<string, string>>(
     {},
   );
@@ -103,9 +182,9 @@ export function CartDrawer() {
     paymentMethod !== '' && availablePaymentMethods.includes(paymentMethod);
   const phoneRequiredForCheckout = checkoutPolicy?.requireCustomerPhone ?? false;
   const displayedCheckoutTotal = checkoutEstimate
-    ? (checkoutEstimate.totalMinor / 100).toFixed(2)
-    : canonicalCartTotal.toFixed(2);
-  const displayTotal = displayedCheckoutTotal + ' EGP';
+    ? checkoutEstimate.totalMinor / 100
+    : canonicalCartTotal;
+  const displayTotal = money(displayedCheckoutTotal);
   const isCustomerNameMissing = !customerName.trim();
 
   const isCheckoutDisabled =
@@ -113,6 +192,8 @@ export function CartDrawer() {
     submissionStatus === 'submitting' ||
     items.length === 0 ||
     hasUnpriceableCartItem ||
+    accountModeUnavailable ||
+    pendingIdentityMismatch ||
     isCustomerNameMissing ||
     !hasAllowedPickup ||
     !hasAllowedPaymentMethod ||
@@ -121,6 +202,9 @@ export function CartDrawer() {
   const handleStartOrdering = () => {
     setSubmissionStatus('idle');
     setPendingRequestId(null);
+    setTrackedOrderNumber(null);
+    setStage('bag');
+    setOrderMode('guest');
     setIsCartOpen(false);
     navigate('/order-now');
   };
@@ -157,6 +241,7 @@ export function CartDrawer() {
 
   const handleCheckout = async () => {
     if (items.length === 0 || submittingRef.current) return;
+    if (pendingIdentityMismatch || accountModeUnavailable) return;
     if (!checkoutPolicy || checkoutPolicyBlock === 'unavailable') {
       alert('Online ordering is temporarily unavailable.');
       return;
@@ -217,7 +302,11 @@ export function CartDrawer() {
     try {
       const intent = buildOrderIntent();
       const fingerprint = JSON.stringify(intent);
-      if (pendingAttempt && pendingAttempt.fingerprint !== fingerprint) {
+      if (
+        pendingAttempt &&
+        (pendingAttempt.fingerprint !== fingerprint ||
+          !checkoutAttemptIdentityMatches(pendingAttempt, selectedAccountId))
+      ) {
         setUncertainChanged(true);
         return;
       }
@@ -229,24 +318,49 @@ export function CartDrawer() {
           : {
               fingerprint,
               idempotencyKey: crypto.randomUUID(),
+              customerAuthUserId: selectedAccountId,
             };
-
-      persistPendingCheckoutAttempt(attempt);
-      if (attempt !== pendingAttempt) {
-        setPendingAttempt(attempt);
-      }
 
       submittingRef.current = true;
       setSubmissionStatus('submitting');
       headingRef.current?.focus({ preventScroll: true });
+      let accessToken: string | undefined;
+      // Account mode is intentional. Guest mode never sends an account bearer, even if signed in.
+      if (selectedAccountId !== null) {
+        try {
+          accessToken = await account.getVerifiedAccessToken(selectedAccountId);
+          if (!accessToken) throw new Error('customer_auth_unavailable');
+        } catch {
+          setRejectedCode('customer_auth_unavailable');
+          setSubmissionStatus('error');
+          return;
+        }
+      }
+      persistPendingCheckoutAttempt(attempt);
+      if (attempt !== pendingAttempt) setPendingAttempt(attempt);
       const abort = new AbortController();
       const timeout = window.setTimeout(() => abort.abort(), CHECKOUT_TIMEOUT_MS);
       const response = await submitOnlineOrder(
         { ...intent, idempotencyKey: attempt.idempotencyKey },
         abort.signal,
+        accessToken,
       ).finally(() => window.clearTimeout(timeout));
 
       setPendingRequestId(response.requestId);
+      if (response.orderNumber && response.trackingToken) {
+        // A confirmed order remains confirmed even if local tracking storage is blocked.
+        try {
+          rememberTrackedOrder({
+            orderNumber: response.orderNumber,
+            trackingToken: response.trackingToken,
+          });
+        } catch {
+          // The order number stays visible for manual verification with TUX.
+        }
+        setTrackedOrderNumber(response.orderNumber);
+      } else {
+        setTrackedOrderNumber(null);
+      }
       setSubmissionStatus('success');
       clearCart();
       clearPendingCheckoutAttempt();
@@ -278,24 +392,129 @@ export function CartDrawer() {
     setPendingAttempt(null);
     setSubmissionStatus('idle');
     setPendingRequestId(null);
+    setTrackedOrderNumber(null);
+    setStage('bag');
+    setOrderMode('guest');
   };
 
   const handleWhatsAppContinuation = () => {
     if (!pendingRequestId) return;
     const message = encodeURIComponent(
-      `Hello TUX Burger, I placed online order request ${pendingRequestId} and would like to continue on WhatsApp.`,
+      `Hello TUX Burger, I placed online order ${trackedOrderNumber ?? pendingRequestId} and would like to continue on WhatsApp.`,
     );
-    window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${message}`, '_blank');
+    window.open(
+      `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`,
+      '_blank',
+      'noopener,noreferrer',
+    );
   };
 
   if (!isCartOpen) return null;
+
+  const reviewing = stage === 'bag' && submissionStatus !== 'success';
+  const checkoutBlocked =
+    checkoutPolicyBlock !== null ||
+    !hasAllowedPickup ||
+    hasUnpriceableCartItem ||
+    availablePaymentMethods.length === 0;
+  const openCheckout = () => {
+    if (checkoutBlocked || items.length === 0) return;
+    setStage('checkout');
+    // Avoid shifting scroll position on a mobile sheet when its geometry changes.
+    requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+  };
+  const alerts = (
+    <>
+      {checkoutPolicyBlock === 'unavailable' && (
+        <p role="alert" className="v14-cart-alert">
+          Online ordering is temporarily unavailable.
+        </p>
+      )}
+      {checkoutPolicyBlock === 'minimum_order' && checkoutPolicy && (
+        <p role="alert" className="v14-cart-alert">
+          Minimum order is {money(checkoutPolicy.minimumOrderMinor / 100)}.
+        </p>
+      )}
+      {checkoutPolicy?.available && availablePaymentMethods.length === 0 && (
+        <p role="alert" className="v14-cart-alert">
+          No pickup payment method is currently available.
+        </p>
+      )}
+      {hasUnpriceableCartItem && (
+        <p role="alert" className="v14-cart-alert">
+          A product or extra in your cart is no longer available. Remove it and choose it again
+          before checkout.
+        </p>
+      )}
+      {pendingIdentityMismatch && (
+        <p role="alert" className="v14-cart-alert">
+          Your previous order may already have reached TUX. Restore the original checkout mode and
+          account before retrying. Do not start a new order until its status is verified.
+        </p>
+      )}
+      {accountModeUnavailable && !pendingIdentityMismatch && (
+        <p role="alert" className="v14-cart-alert">
+          Sign in and complete your verified account profile before placing an account order, or
+          continue as guest.
+        </p>
+      )}
+      {uncertainChanged && (
+        <p role="alert" className="v14-cart-alert">
+          Your previous request may already have reached TUX. Restore your original order details
+          and retry, or verify its status with TUX before clearing and creating a new order.
+        </p>
+      )}
+      {submissionStatus === 'error' && !uncertainChanged && (
+        <p role="alert" className="v14-cart-alert">
+          {rejectedCode === 'customer_auth_unavailable'
+            ? 'Sign in again using the account you selected. No new order was sent.'
+            : rejectedCode === 'invalid_phone'
+              ? 'The phone number was rejected. Please correct it and try again.'
+              : rejectedCode === 'request_resolved'
+                ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
+                : rejectedCode
+                  ? 'TUX could not accept this order. Check your details and try again.'
+                  : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
+        </p>
+      )}
+    </>
+  );
+  const totals = (label: 'Subtotal' | 'Total') => (
+    <>
+      {checkoutEstimate &&
+        (checkoutEstimate.serviceChargeMinor > 0 || checkoutEstimate.taxMinor > 0) && (
+          <div className="v14-cart-costs">
+            <div>
+              <span>Items</span>
+              <span>{money(checkoutEstimate.itemsSubtotalMinor / 100)}</span>
+            </div>
+            {checkoutEstimate.serviceChargeMinor > 0 && (
+              <div>
+                <span>Service charge</span>
+                <span>{money(checkoutEstimate.serviceChargeMinor / 100)}</span>
+              </div>
+            )}
+            {checkoutEstimate.taxMinor > 0 && (
+              <div>
+                <span>Tax/VAT</span>
+                <span>{money(checkoutEstimate.taxMinor / 100)}</span>
+              </div>
+            )}
+          </div>
+        )}
+      <div className="v14-cart-total">
+        <strong>{label}</strong>
+        <strong>{hasUnpriceableCartItem ? 'Price unavailable' : displayTotal}</strong>
+      </div>
+    </>
+  );
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby="cart-drawer-heading"
       aria-modal="true"
-      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-md bg-[#111] shadow-2xl flex flex-col border-l border-white/10 sm:rounded-l-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200"
+      className={`v14-cart-dialog ${reviewing ? 'v14-cart-bag' : 'v14-cart-checkout'}`}
       onCancel={(event) => {
         event.preventDefault();
         if (!submittingRef.current) setIsCartOpen(false);
@@ -333,369 +552,316 @@ export function CartDrawer() {
         }
       }}
     >
-      <div className="flex items-center justify-between p-4 border-b border-white/10">
-        <h2
-          ref={headingRef}
-          tabIndex={-1}
-          id="cart-drawer-heading"
-          className="text-xl font-bold text-white flex items-center gap-2"
-        >
-          <ShoppingBag className="w-5 h-5 text-[#D4AF37]" />
-          Your Cart
+      <div className="v14-cart-head">
+        <h2 ref={headingRef} tabIndex={-1} id="cart-drawer-heading">
+          {submissionStatus === 'success' ? 'Order received' : reviewing ? 'Your bag' : 'Checkout'}
         </h2>
         <button
           ref={closeRef}
+          type="button"
+          className="v14-cart-icon"
           aria-label="Close cart"
           disabled={submitting}
           onClick={() => {
             if (!submittingRef.current) setIsCartOpen(false);
           }}
-          className="min-w-11 min-h-11 flex items-center justify-center p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-colors"
         >
-          <X className="w-5 h-5" />
+          <X size={20} />
         </button>
       </div>
-
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar">
+      <div className="v14-cart-body">
         {submissionStatus === 'success' ? (
-          <div className="h-full flex flex-col items-center justify-center text-center space-y-4 px-4">
-            <div className="w-16 h-16 rounded-full bg-[#D4AF37]/15 flex items-center justify-center">
-              <ShoppingBag className="w-8 h-8 text-[#D4AF37]" />
+          <section className="v14-cart-confirmation">
+            <div className="v14-cart-confirm-icon">
+              <Check size={28} />
             </div>
-            <div>
-              <h3 className="text-2xl font-black text-white">Order received</h3>
-              <p className="mt-2 text-sm leading-relaxed text-gray-300">
-                Your order is pending confirmation. TUX will confirm the final order details before
-                it is processed.
-              </p>
-            </div>
-            {pendingRequestId && (
-              <p className="text-xs text-gray-500 break-all">Request: {pendingRequestId}</p>
+            <h3>Order submitted</h3>
+            {trackedOrderNumber ? (
+              <strong className="v14-cart-order-number">{trackedOrderNumber}</strong>
+            ) : (
+              pendingRequestId && <p className="v14-cart-reference">Request: {pendingRequestId}</p>
             )}
-            <button
-              type="button"
-              onClick={handleWhatsAppContinuation}
-              className="w-full rounded-xl bg-[#25D366] px-4 py-3 font-bold text-black hover:bg-[#1EBE5D] transition-colors"
-            >
+            <p>
+              Your order is pending confirmation. TUX will confirm the final order details before it
+              is processed.
+            </p>
+            {trackedOrderNumber && (
+              <button
+                type="button"
+                className="v14-cart-primary"
+                onClick={() => {
+                  setIsCartOpen(false);
+                  navigate('/track-order');
+                }}
+              >
+                Track your order
+              </button>
+            )}
+            <button type="button" className="v14-cart-outline" onClick={handleWhatsAppContinuation}>
               Continue on WhatsApp
             </button>
-            <button
-              type="button"
-              onClick={handleStartOrdering}
-              className="text-[#D4AF37] hover:underline"
-            >
+            <button type="button" className="v14-cart-text" onClick={handleStartOrdering}>
               Start another order
             </button>
-          </div>
+          </section>
         ) : items.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-gray-400 space-y-4">
-            <ShoppingBag className="w-16 h-16 opacity-20" />
-            <p>Your cart is empty.</p>
-            <button onClick={handleStartOrdering} className="text-[#D4AF37] hover:underline">
-              Start Ordering
+          <section className="v14-cart-empty">
+            <ShoppingBag size={36} strokeWidth={1.5} />
+            <strong>Your bag is empty.</strong>
+            <p>Find something delicious on the menu.</p>
+            <button className="v14-cart-primary" onClick={handleStartOrdering}>
+              Explore our menu
             </button>
-          </div>
-        ) : (
+          </section>
+        ) : reviewing ? (
           <>
-            {items.map((item) => {
-              const unitPrice = canonicalUnitPrice(item);
-              return (
-                <div
-                  key={item.id}
-                  className="flex gap-4 bg-black/40 p-3 rounded-xl border border-white/5"
-                >
-                  <div className="w-16 h-16 bg-black rounded-lg flex items-center justify-center flex-shrink-0">
-                    {item.image_url ? (
-                      <img
-                        src={item.image_url}
-                        alt={item.name}
-                        className="w-full h-full object-contain p-1"
-                      />
-                    ) : (
-                      <ShoppingBag className="w-6 h-6 text-gray-600" />
-                    )}
-                  </div>
-                  <div className="flex-1 flex flex-col justify-between">
-                    <div className="flex justify-between items-start gap-3">
-                      <div>
-                        <h4 className="text-white font-semibold text-sm line-clamp-2">
-                          {item.baseProductName || item.name}
-                        </h4>
-                        {(comboBeveragesByProduct[item.baseProductId ?? item.id] ?? []).length >
-                          0 && (
-                          <label className="mt-2 block text-xs text-gray-300">
-                            Combo beverage
-                            <select
-                              aria-label={`${item.baseProductName || item.name} beverage`}
-                              disabled={submitting}
-                              value={comboBeverageSelections[item.id] ?? ''}
-                              onChange={(event) =>
-                                setComboBeverageSelections((current) => ({
-                                  ...current,
-                                  [item.id]: event.target.value,
-                                }))
-                              }
-                              className="mt-1 w-full rounded-lg border border-white/20 bg-black px-2 py-1 text-xs text-white"
-                            >
-                              <option value="">Select beverage</option>
-                              {(comboBeveragesByProduct[item.baseProductId ?? item.id] ?? []).map(
-                                (beverage) => (
-                                  <option key={beverage.id} value={beverage.id}>
-                                    {beverage.name}
-                                  </option>
-                                ),
-                              )}
-                            </select>
-                          </label>
-                        )}
+            <div className="v14-cart-lines">
+              {items.map((item) => {
+                const unitPrice = canonicalUnitPrice(item);
+                const beverageOptions =
+                  comboBeveragesByProduct[item.baseProductId ?? item.id] ?? [];
+                return (
+                  <article key={item.id} className="v14-cart-line">
+                    <div className="v14-cart-line-main">
+                      <div className="v14-cart-line-description">
+                        <h3>{item.baseProductName || item.name}</h3>
                         {item.extras && item.extras.length > 0 && (
-                          <p className="mt-1 text-xs leading-relaxed text-gray-400">
-                            Extras:{' '}
-                            <span className="text-[#D4AF37]">
-                              {item.extras.map((extra) => extra.name).join(', ')}
-                            </span>
-                          </p>
+                          <p>Extras: {item.extras.map((extra) => extra.name).join(', ')}</p>
                         )}
+                      </div>
+                      <strong>
+                        {unitPrice === null
+                          ? 'Price unavailable'
+                          : money(unitPrice * item.quantity)}
+                      </strong>
+                    </div>
+                    {beverageOptions.length > 0 && (
+                      <label className="v14-cart-field">
+                        Combo beverage
+                        <select
+                          aria-label={`${item.baseProductName || item.name} beverage`}
+                          disabled={submitting}
+                          value={comboBeverageSelections[item.id] ?? ''}
+                          onChange={(event) =>
+                            setComboBeverageSelections((current) => ({
+                              ...current,
+                              [item.id]: event.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">Select beverage</option>
+                          {beverageOptions.map((beverage) => (
+                            <option key={beverage.id} value={beverage.id}>
+                              {beverage.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <div className="v14-cart-line-actions">
+                      <div className="v14-cart-stepper">
+                        <button
+                          aria-label={`Decrease quantity of ${item.baseProductName || item.name}`}
+                          disabled={submitting}
+                          onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                        >
+                          <Minus size={16} />
+                        </button>
+                        <span>{item.quantity}</span>
+                        <button
+                          aria-label={`Increase quantity of ${item.baseProductName || item.name}`}
+                          disabled={submitting}
+                          onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                        >
+                          <Plus size={16} />
+                        </button>
                       </div>
                       <button
                         aria-label={`Remove ${item.baseProductName || item.name}`}
                         disabled={submitting}
                         onClick={() => removeFromCart(item.id)}
-                        className="min-w-11 min-h-11 flex items-center justify-center text-gray-400 hover:text-red-500 transition-colors"
+                        className="v14-cart-text v14-cart-remove"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        Remove
                       </button>
                     </div>
-                    <div className="flex justify-between items-center mt-2">
-                      <p className="text-[#D4AF37] font-bold text-sm">
-                        {unitPrice === null
-                          ? 'Price unavailable'
-                          : `${unitPrice * item.quantity} EGP`}
-                      </p>
-                      <div className="flex items-center gap-2 bg-white/10 rounded-full px-1 py-1">
-                        <button
-                          aria-label={`Decrease quantity of ${item.baseProductName || item.name}`}
-                          disabled={submitting}
-                          onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                          className="w-9 h-9 rounded-full bg-black flex items-center justify-center text-white"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="text-white text-xs font-bold w-4 text-center">
-                          {item.quantity}
-                        </span>
-                        <button
-                          aria-label={`Increase quantity of ${item.baseProductName || item.name}`}
-                          disabled={submitting}
-                          onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                          className="w-9 h-9 rounded-full bg-black flex items-center justify-center text-white"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </>
-        )}
-      </div>
-
-      {items.length > 0 && submissionStatus !== 'success' && (
-        <div className="p-4 border-t border-white/10 bg-black/50 space-y-4 overflow-y-auto max-h-[55vh] no-scrollbar">
-          <div className="space-y-1">
-            <label htmlFor="checkout-customer-name" className="text-sm text-gray-400 font-semibold">
-              Your Name <span className="text-red-400">*</span>
-            </label>
-            <input
-              id="checkout-customer-name"
-              type="text"
-              disabled={submitting}
-              value={customerName}
-              onChange={(event) => setCustomerName(event.target.value)}
-              placeholder="e.g. Ahmed"
-              aria-required="true"
-              className="w-full bg-black border border-white/20 rounded px-3 py-2 text-white text-sm focus:outline-none focus:border-[#D4AF37]"
-            />
-            {isCustomerNameMissing && (
-              <p className="text-xs font-semibold text-red-400">Name is required.</p>
+                  </article>
+                );
+              })}
+            </div>
+            {totals(
+              checkoutEstimate &&
+                (checkoutEstimate.serviceChargeMinor > 0 || checkoutEstimate.taxMinor > 0)
+                ? 'Total'
+                : 'Subtotal',
             )}
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-sm text-gray-400 font-semibold">Order Type</label>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={!hasAllowedPickup || submissionStatus === 'submitting'}
-                aria-pressed={hasAllowedPickup}
-                className="flex-1 min-h-11 rounded-lg px-2 py-2 text-sm font-bold bg-[#D4AF37] text-black disabled:bg-white/10 disabled:text-gray-400 disabled:cursor-not-allowed"
-              >
-                Pick up
-              </button>
-              <button
-                type="button"
-                disabled
-                aria-label="Delivery – Currently unavailable"
-                className="flex-1 min-h-11 rounded-lg px-2 py-2 text-sm font-bold bg-white/5 text-gray-300 border border-white/10 cursor-not-allowed"
-              >
-                <span className="block">Delivery</span>
-                <span className="block text-xs font-medium text-gray-400">
-                  Currently unavailable
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {phoneRequiredForCheckout && (
-            <div className="space-y-1">
-              <label
-                htmlFor="checkout-customer-phone"
-                className="text-sm text-gray-400 font-semibold"
-              >
-                Phone Number <span className="text-red-400">*</span>
-              </label>
-              <input
-                id="checkout-customer-phone"
-                type="tel"
-                disabled={submitting}
-                value={customerPhone}
-                onChange={(event) => setCustomerPhone(event.target.value)}
-                placeholder="e.g. 01001234567"
-                aria-required="true"
-                className="w-full bg-black border border-white/20 rounded px-3 py-2 text-white text-sm focus:outline-none focus:border-[#D4AF37]"
-              />
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <label className="text-sm text-gray-400 font-semibold">Payment Method</label>
-            <div className="flex gap-2">
-              {availablePaymentMethods.map((method) => (
+            <p className="v14-cart-note">Pickup only. Pay when you collect.</p>
+            {alerts}
+            <button
+              onClick={handleClearCart}
+              disabled={submitting}
+              className="v14-cart-text v14-cart-clear"
+            >
+              Clear cart
+            </button>
+          </>
+        ) : (
+          <div className="v14-cart-form">
+            <section aria-labelledby="checkout-guest-title">
+              <h3 id="checkout-guest-title">How would you like to order?</h3>
+              <div className={`v14-cart-options ${!accountCanOpen ? 'v14-cart-guest' : ''}`}>
                 <button
-                  key={method}
                   type="button"
                   disabled={submitting}
-                  aria-pressed={paymentMethod === method}
-                  onClick={() => setPaymentMethod(method)}
-                  className={`flex-1 py-2 rounded-lg text-sm font-bold transition-all ${
-                    paymentMethod === method
-                      ? 'bg-[#D4AF37] text-black'
-                      : 'bg-white/10 text-white border border-white/5 hover:bg-white/20'
-                  }`}
+                  aria-pressed={orderMode === 'guest'}
+                  className={`v14-cart-option ${orderMode === 'guest' ? 'v14-cart-selected' : ''}`}
+                  onClick={() => setOrderMode('guest')}
                 >
-                  {method}
+                  Continue as guest<small>No account needed</small>
                 </button>
-              ))}
-            </div>
-          </div>
-
-          {checkoutPolicyBlock === 'unavailable' && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-300"
-            >
-              Online ordering is temporarily unavailable.
-            </div>
-          )}
-
-          {checkoutPolicyBlock === 'minimum_order' && checkoutPolicy && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-300"
-            >
-              Minimum order is {checkoutPolicy.minimumOrderMinor / 100} EGP.
-            </div>
-          )}
-
-          {hasUnpriceableCartItem && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-300"
-            >
-              A product or extra in your cart is no longer available. Remove it and choose it again
-              before checkout.
-            </div>
-          )}
-
-          {uncertainChanged && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-300"
-            >
-              Your previous request may already have reached TUX. Restore your original order
-              details and retry, or verify its status with TUX before clearing and creating a new
-              order.
-            </div>
-          )}
-          {submissionStatus === 'error' && !uncertainChanged && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-300"
-            >
-              {rejectedCode === 'invalid_phone'
-                ? 'The phone number was rejected. Please correct it and try again.'
-                : rejectedCode === 'request_resolved'
-                  ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
-                  : rejectedCode
-                    ? 'TUX could not accept this order. Check your details and try again.'
-                    : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
-            </div>
-          )}
-        </div>
-      )}
-
-      {items.length > 0 && submissionStatus !== 'success' && (
-        <div className="p-4 bg-[#111] border-t border-white/10">
-          {checkoutEstimate && (
-            <div className="mb-3 space-y-1 text-sm text-gray-300">
-              <div className="flex justify-between">
-                <span>Items</span>
-                <span>{(checkoutEstimate.itemsSubtotalMinor / 100).toFixed(2)} EGP</span>
+                {accountReady ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    aria-pressed={orderMode === 'account'}
+                    className={`v14-cart-option ${orderMode === 'account' ? 'v14-cart-selected' : ''}`}
+                    onClick={() => setOrderMode('account')}
+                  >
+                    Use my account<small>Save order history</small>
+                  </button>
+                ) : (
+                  accountCanOpen && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      className="v14-cart-option"
+                      onClick={() => {
+                        setIsCartOpen(false);
+                        navigate('/account');
+                      }}
+                    >
+                      {accountNeedsProfile ? 'Complete account' : 'Sign in / create account'}
+                      <small>Verified account required</small>
+                    </button>
+                  )
+                )}
               </div>
-              {checkoutEstimate.serviceChargeMinor > 0 && (
-                <div className="flex justify-between">
-                  <span>Service charge</span>
-                  <span>{(checkoutEstimate.serviceChargeMinor / 100).toFixed(2)} EGP</span>
-                </div>
+            </section>
+            <section aria-labelledby="checkout-contact-title">
+              <h3 id="checkout-contact-title">Contact details</h3>
+              <label className="v14-cart-field" htmlFor="checkout-customer-name">
+                Your name
+              </label>
+              <input
+                id="checkout-customer-name"
+                type="text"
+                autoComplete="name"
+                disabled={submitting}
+                value={customerName}
+                onChange={(event) => {
+                  nameTouched.current = true;
+                  nameAccountSource.current = selectedAccountId;
+                  setCustomerName(event.target.value);
+                }}
+                placeholder="Full name"
+                aria-required="true"
+              />
+              {phoneRequiredForCheckout && (
+                <>
+                  <label className="v14-cart-field" htmlFor="checkout-customer-phone">
+                    Contact number
+                  </label>
+                  <input
+                    id="checkout-customer-phone"
+                    type="tel"
+                    autoComplete="tel"
+                    disabled={submitting}
+                    value={customerPhone}
+                    onChange={(event) => {
+                      phoneTouched.current = true;
+                      phoneAccountSource.current = selectedAccountId;
+                      setCustomerPhone(event.target.value);
+                    }}
+                    placeholder="01XXXXXXXXX"
+                    aria-required="true"
+                  />
+                  <p className="v14-cart-hint">So TUX can contact you about your order.</p>
+                </>
               )}
-              {checkoutEstimate.taxMinor > 0 && (
-                <div className="flex justify-between">
-                  <span>Tax/VAT</span>
-                  <span>{(checkoutEstimate.taxMinor / 100).toFixed(2)} EGP</span>
-                </div>
-              )}
-            </div>
-          )}
-          <div className="flex justify-between items-center mb-2 text-white">
-            <span className="font-bold text-gray-400">Total</span>
-            <span className="text-xl font-bold text-[#D4AF37]">{displayTotal}</span>
+            </section>
+            <section aria-labelledby="checkout-collection-title">
+              <h3 id="checkout-collection-title">Collection</h3>
+              <div className="v14-cart-options">
+                <button
+                  type="button"
+                  disabled={!hasAllowedPickup || submitting}
+                  aria-pressed={hasAllowedPickup}
+                  className={`v14-cart-option ${hasAllowedPickup ? 'v14-cart-selected' : ''}`}
+                >
+                  ✓ Pickup
+                </button>
+                <button
+                  type="button"
+                  disabled
+                  aria-label="Delivery – Currently unavailable"
+                  className="v14-cart-option v14-cart-option-disabled"
+                >
+                  Delivery<small>Unavailable</small>
+                </button>
+              </div>
+            </section>
+            <section aria-labelledby="checkout-payment-title">
+              <h3 id="checkout-payment-title">Payment at pickup</h3>
+              <div className="v14-cart-options v14-cart-payment-options">
+                {availablePaymentMethods.map((method) => (
+                  <button
+                    key={method}
+                    type="button"
+                    disabled={submitting}
+                    aria-pressed={paymentMethod === method}
+                    onClick={() => setPaymentMethod(method)}
+                    className={`v14-cart-option ${paymentMethod === method ? 'v14-cart-selected' : ''}`}
+                  >
+                    {method === 'Mixed Payment' ? 'Split payment' : method}
+                  </button>
+                ))}
+              </div>
+            </section>
+            {alerts}
+            {totals('Total')}
           </div>
+        )}
+      </div>
+      {items.length > 0 && submissionStatus !== 'success' && (
+        <div className="v14-cart-footer">
           {submitting && (
-            <p role="status" className="mb-2 text-sm text-gray-300">
+            <p role="status" className="v14-cart-sending">
               Sending your order. Please wait up to 15 seconds.
             </p>
           )}
-          <div className="mb-4" />
-          <button
-            onClick={() => void handleCheckout()}
-            disabled={isCheckoutDisabled}
-            className={`w-full py-4 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${
-              isCheckoutDisabled
-                ? 'bg-gray-700 text-gray-400 cursor-not-allowed'
-                : 'bg-[#D4AF37] hover:bg-[#F3D55B] text-black shadow-[0_0_15px_rgba(212,175,55,0.22)]'
-            }`}
-          >
-            {submissionStatus === 'submitting' ? 'Placing Order…' : 'Place Order'}
-          </button>
-          <button
-            onClick={handleClearCart}
-            disabled={submissionStatus === 'submitting'}
-            className="w-full mt-3 py-2 text-sm text-gray-500 hover:text-white transition-colors disabled:opacity-50"
-          >
-            Clear Cart
-          </button>
+          {reviewing ? (
+            <button className="v14-cart-primary" onClick={openCheckout} disabled={checkoutBlocked}>
+              Checkout · {displayTotal}
+            </button>
+          ) : (
+            <div className="v14-cart-footer-actions">
+              <button
+                type="button"
+                className="v14-cart-outline"
+                disabled={submitting}
+                onClick={() => setStage('bag')}
+              >
+                Back
+              </button>
+              <button
+                className="v14-cart-primary"
+                onClick={() => void handleCheckout()}
+                disabled={isCheckoutDisabled}
+              >
+                {submitting ? 'Placing order…' : `Place order · ${displayTotal}`}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </dialog>

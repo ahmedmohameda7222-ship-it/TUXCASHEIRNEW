@@ -546,7 +546,10 @@ export function OnlineOrderInboxPanel({
                           ? 'In review'
                           : 'Pending review'}
                     </span>
-                    <strong>{request.customerName}</strong>
+                    <strong>
+                      {request.onlineOrderNumber ? `${request.onlineOrderNumber} · ` : ''}
+                      {request.customerName}
+                    </strong>
                   </div>
                   <time>
                     {new Date(request.createdAt).toLocaleTimeString([], {

@@ -55,6 +55,18 @@ export interface OnlineOrderIntakeSuccessV1 {
   schemaVersion: 1;
   requestId: string;
   status: 'PENDING';
+  /** Optional for compatibility during the public Menu/Edge rolling deployment. */
+  orderNumber?: string;
+  trackingToken?: string;
+}
+
+export type OnlineOrderTrackingStatus =
+  'SUBMITTED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'COLLECTED' | 'REJECTED' | 'CANCELLED';
+export interface OnlineOrderTrackingV1 {
+  schemaVersion: 1;
+  orderNumber: string;
+  status: OnlineOrderTrackingStatus;
+  updatedAt: string;
 }
 
 const ROOT_KEYS = [
@@ -81,6 +93,7 @@ const MODIFIER_KEYS = ['modifierId', 'quantity'] as const;
 const REWARD_KEYS = ['promotionId', 'loyaltyPointsToRedeem'] as const;
 const DELIVERY_LOCATION_KEYS = ['latitude', 'longitude'] as const;
 const SUCCESS_KEYS = ['schemaVersion', 'requestId', 'status'] as const;
+const TRACKING_KEYS = ['orderNumber', 'trackingToken'] as const;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -287,7 +300,7 @@ export function parseOnlineOrderRequestV1(value: unknown): OnlineOrderRequestV1 
 
 export function parseOnlineOrderIntakeSuccessV1(value: unknown): OnlineOrderIntakeSuccessV1 {
   const record = asRecord(value, 'response');
-  assertExactKeys(record, SUCCESS_KEYS, 'response');
+  assertExactKeys(record, SUCCESS_KEYS, 'response', TRACKING_KEYS);
 
   if (record.schemaVersion !== 1) {
     fail('response.schemaVersion must equal 1');
@@ -296,9 +309,56 @@ export function parseOnlineOrderIntakeSuccessV1(value: unknown): OnlineOrderInta
     fail('response.status must equal PENDING');
   }
 
+  const hasProof = record.orderNumber !== undefined || record.trackingToken !== undefined;
+  if (
+    hasProof &&
+    (!isOnlineOrderNumber(record.orderNumber) || !isOnlineOrderTrackingToken(record.trackingToken))
+  )
+    fail('response tracking proof is invalid');
   return {
     schemaVersion: 1,
     requestId: asUuid(record.requestId, 'response.requestId'),
     status: 'PENDING',
+    ...(hasProof
+      ? { orderNumber: record.orderNumber as string, trackingToken: record.trackingToken as string }
+      : {}),
+  };
+}
+
+export function isOnlineOrderNumber(value: unknown): value is string {
+  return typeof value === 'string' && /^ON-[1-9][0-9]{0,18}$/.test(value);
+}
+export function isOnlineOrderTrackingToken(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+export function parseOnlineOrderTrackingV1(value: unknown): OnlineOrderTrackingV1 {
+  const record = asRecord(value, 'tracking response');
+  assertExactKeys(
+    record,
+    ['schemaVersion', 'orderNumber', 'status', 'updatedAt'],
+    'tracking response',
+  );
+  const statuses: readonly string[] = [
+    'SUBMITTED',
+    'PREPARING',
+    'READY_FOR_PICKUP',
+    'COLLECTED',
+    'REJECTED',
+    'CANCELLED',
+  ];
+  if (
+    record.schemaVersion !== 1 ||
+    !isOnlineOrderNumber(record.orderNumber) ||
+    typeof record.status !== 'string' ||
+    !statuses.includes(record.status) ||
+    typeof record.updatedAt !== 'string' ||
+    !Number.isFinite(Date.parse(record.updatedAt))
+  )
+    fail('tracking response is invalid');
+  return {
+    schemaVersion: 1,
+    orderNumber: record.orderNumber,
+    status: record.status as OnlineOrderTrackingStatus,
+    updatedAt: record.updatedAt,
   };
 }

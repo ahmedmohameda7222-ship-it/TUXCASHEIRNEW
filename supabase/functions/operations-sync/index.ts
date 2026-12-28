@@ -374,6 +374,12 @@ Deno.serve(async (request) => {
         conflictId,
       });
     }
+    if (/TUX_PICKUP_READY_(INVALID|REQUIRED)/.test(message)) {
+      const conflictId = await recordConflict('LIFECYCLE_CONFLICT');
+      if (conflictId === null)
+        return jsonResponse(503, { error: 'offline_conflict_registration_unavailable' });
+      return jsonResponse(409, { error: 'pickup_readiness_conflict', conflictId });
+    }
     if (message.includes('TUX_DEPENDENCY_MISSING:orders.')) {
       const missingOrder = message.match(/TUX_DEPENDENCY_MISSING:orders\.([0-9a-f-]{36})/i);
       return jsonResponse(425, {

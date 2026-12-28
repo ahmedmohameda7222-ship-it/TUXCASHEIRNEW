@@ -37,11 +37,39 @@ export function dispatchDeliveryOrder(order: OrderSnapshot, at: Instant): OrderS
     lifecycle: { ...orderLifecycle(order), revision: nextRevision(order), dispatchedAt: at },
   };
 }
+export function markOnlinePickupReady(order: OrderSnapshot, at: Instant): OrderSnapshot {
+  const current = orderLifecycle(order);
+  if (
+    order.source !== 'ONLINE' ||
+    order.fulfillment.behavior !== 'TAKE_AWAY' ||
+    order.status !== 'ACTIVE' ||
+    current.readyForPickupAt != null ||
+    current.dispatchedAt != null ||
+    current.doneAt != null ||
+    current.cancellation != null ||
+    current.returned != null
+  )
+    throw new DomainInvariantError(
+      'Only a preparing online pickup order can be marked Ready for pickup.',
+    );
+  return {
+    ...order,
+    lifecycle: { ...current, revision: nextRevision(order), readyForPickupAt: at },
+  };
+}
 export function markOrderDone(order: OrderSnapshot, at: Instant): OrderSnapshot {
   if (order.status !== 'ACTIVE') {
     throw new DomainInvariantError('Only an ACTIVE order can be marked Done.');
   }
   const current = orderLifecycle(order);
+  if (
+    order.source === 'ONLINE' &&
+    order.fulfillment.behavior === 'TAKE_AWAY' &&
+    current.readyForPickupAt == null
+  )
+    throw new DomainInvariantError(
+      'Mark the online order Ready for pickup before recording settlement.',
+    );
   if (order.fulfillment.behavior === 'DELIVERY' && current.dispatchedAt == null)
     throw new DomainInvariantError('Mark the order Out for delivery before recording settlement.');
   return {

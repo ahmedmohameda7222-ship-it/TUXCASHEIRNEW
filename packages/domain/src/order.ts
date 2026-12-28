@@ -6,6 +6,11 @@ export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
   if (!Number.isSafeInteger(order.displayOrderNo) || order.displayOrderNo <= 0) {
     throw new DomainInvariantError('Order display number must be a positive safe integer.');
   }
+  if (
+    order.onlineOrderNumber !== undefined &&
+    (order.source !== 'ONLINE' || !/^ON-[1-9][0-9]{0,18}$/.test(order.onlineOrderNumber))
+  )
+    throw new DomainInvariantError('Invalid customer-facing online order number.');
   if (order.idempotencyKey.trim().length === 0) {
     throw new DomainInvariantError('Order idempotency key is required.');
   }

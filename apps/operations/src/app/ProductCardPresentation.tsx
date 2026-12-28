@@ -1,10 +1,28 @@
 import type { Product } from '@tux/domain';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { resolveCatalogProductImageUrl } from './catalogProductImage';
 import { formatMoneyMinor } from './ordersView';
 
-function ProductMedia({ product }: { readonly product: Product }) {
+export function ProductMedia({ product }: { readonly product: Product }) {
+  const url = resolveCatalogProductImageUrl(product);
+  return <ProductImageView key={url} url={url} product={product} />;
+}
+
+function ProductImageView({
+  url,
+  product,
+}: {
+  readonly url: string | null;
+  readonly product: Product;
+}) {
   const [failed, setFailed] = useState(false);
-  if (product.imageKey === null || failed) {
+  useEffect(() => {
+    if (!failed || !url) return;
+    const retry = () => setFailed(false);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [failed, url]);
+  if (url === null || failed) {
     return (
       <div className="product-image-fallback" aria-hidden="true">
         {product.name
@@ -19,10 +37,12 @@ function ProductMedia({ product }: { readonly product: Product }) {
   return (
     <img
       className="product-image"
-      src={product.imageKey}
+      src={url}
       alt=""
       loading="lazy"
       draggable={false}
+      referrerPolicy="no-referrer"
+      decoding="async"
       onError={() => setFailed(true)}
     />
   );
@@ -40,7 +60,7 @@ export function ProductCardPresentation({
   return (
     <div className="product-card-presentation" data-product-presentation="true">
       <div className="product-media" data-product-media="true">
-        <ProductMedia key={product.imageKey} product={product} />
+        <ProductMedia product={product} />
         {quantity !== undefined && quantity > 0 ? (
           <span className="product-quantity-badge" aria-label={`${quantity} in current order`}>
             {quantity}

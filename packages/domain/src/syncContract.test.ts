@@ -495,3 +495,49 @@ describe('canonical recovery record parser', () => {
     ).toThrow();
   });
 });
+
+it('rejects injection of a pickup-ready timestamp into initial placement', () => {
+  expect(() =>
+    parseOperationsSyncPayloadV1({
+      eventType: 'ORDER_PLACED',
+      version: 1,
+      order: {
+        ...order,
+        source: 'ONLINE',
+        lifecycle: {
+          revision: 0,
+          readyForPickupAt: at,
+          doneAt: null,
+          cancellation: null,
+          returned: null,
+        },
+      },
+      customerContactUpsert: null,
+      inventoryMovements: [],
+      configurationVersion: 1,
+    }),
+  ).toThrow(/requires ACTIVE order revision 0/);
+});
+
+it('retains the independent ON reference and rejects forged formats or POS metadata', () => {
+  const payload = {
+    eventType: 'ORDER_PLACED',
+    version: 1,
+    order: { ...order, source: 'ONLINE', onlineOrderNumber: 'ON-1234' },
+    customerContactUpsert: null,
+    inventoryMovements: [],
+    configurationVersion: 1,
+  };
+  expect(parseOperationsSyncPayloadV1(payload)).toMatchObject({
+    order: { onlineOrderNumber: 'ON-1234', displayOrderNo: order.displayOrderNo },
+  });
+  expect(() =>
+    parseOperationsSyncPayloadV1({ ...payload, order: { ...payload.order, source: 'POS' } }),
+  ).toThrow(/online order number/);
+  expect(() =>
+    parseOperationsSyncPayloadV1({
+      ...payload,
+      order: { ...payload.order, onlineOrderNumber: 'ON-0001' },
+    }),
+  ).toThrow(/online order number/);
+});
