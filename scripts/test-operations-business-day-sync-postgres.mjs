@@ -18,9 +18,32 @@ sql([
 'grant usage on schema public to anon,authenticated,service_role;',
 "create function auth.uid() returns uuid language sql stable as $body$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $body$;"
 ].join('\n'),'schema bootstrap');
+const receiptCounterMigration = '20261228013000_operations_receipt_counter_authority.sql';
+let receiptCounterPreflightRan = false;
 for (const name of readdirSync(resolve('supabase/migrations')).filter((x)=>/^\d+_.+\.sql$/.test(x)).sort()) {
-  sql(readFileSync(resolve('supabase/migrations',name),'utf8'),name);
+  const source = readFileSync(resolve('supabase/migrations',name),'utf8');
+  if (name === receiptCounterMigration) {
+    // Exercise existing OPEN and CLOSED days before the new migration. The
+    // fixture and its temporary IDs must share one psql session; rollback
+    // both the test data and trial DDL before the real migration is applied.
+    if (!/^begin;\s/i.test(source) || !/\bcommit;\s*$/i.test(source)) {
+      throw new Error('Receipt counter migration must have an explicit transaction wrapper.');
+    }
+    const migrationBody = source.replace(/^begin;\s*/i,'').replace(/\s*commit;\s*$/i,'');
+    console.log(sql([
+      'begin;',
+      readFileSync(resolve('scripts/operations-receipt-counter-backfill-postgres.sql'),'utf8'),
+      migrationBody,
+      readFileSync(resolve('scripts/operations-receipt-counter-edge-postgres.sql'),'utf8'),
+      "select 'PASS receipt counter backfill, historical isolation, bounds and shop scope';",
+      'rollback;',
+    ].join('\n'),'receipt counter pre-migration/backfill acceptance'));
+    receiptCounterPreflightRan = true;
+  }
+  sql(source,name);
 }
+if (!receiptCounterPreflightRan) throw new Error('Receipt counter migration or preflight missing.');
+console.log(sql(readFileSync(resolve('scripts/operations-receipt-counter-postgres.sql'),'utf8'),'receipt counter full End Day acceptance'));
 console.log(sql(readFileSync(resolve('scripts/operations-business-day-sync-postgres.sql'),'utf8'),'business-day RPC acceptance'));
 
 console.log(sql(readFileSync(resolve("scripts/operations-sync-conflicts-postgres.sql"),"utf8"),"sync conflict RPC acceptance"));
