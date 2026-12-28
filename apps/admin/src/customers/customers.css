@@ -366,3 +366,114 @@
     display: none;
   }
 }
+.admin-online-accounts__tabs,
+.admin-online-accounts__pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.admin-online-accounts__tabs button[aria-pressed='true'] {
+  background: var(--tux-surface-subtle);
+  border-color: var(--tux-text-secondary);
+}
+.admin-online-accounts {
+  min-width: 0;
+  background: var(--tux-surface-panel);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
+}
+.admin-online-accounts__header,
+.admin-online-accounts__detail,
+.admin-online-accounts__pagination {
+  padding: 16px;
+}
+.admin-online-accounts__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-online-accounts .admin-customer-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.admin-online-accounts__detail {
+  border-top: 1px solid var(--tux-border-subtle);
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.admin-online-accounts__detail ul {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.admin-online-accounts__detail li {
+  padding: 12px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: 10px;
+}
+.admin-online-accounts__detail li p {
+  margin: 4px 0;
+}
+/* Keep the account list and inspector visually distinct at desktop widths. */
+.admin-online-accounts__tabs {
+  margin-bottom: 16px;
+}
+.admin-online-accounts {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.admin-online-accounts__list,
+.admin-online-accounts__detail {
+  background: var(--tux-surface-panel);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
+  min-width: 0;
+  overflow: hidden;
+}
+.admin-online-accounts .admin-customers-directory__toolbar {
+  display: block;
+  padding-top: 4px;
+}
+.admin-online-accounts .admin-customers-directory__toolbar label {
+  display: grid;
+  gap: 6px;
+  color: var(--tux-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+.admin-online-accounts__header h2,
+.admin-online-accounts__detail h2 {
+  font-weight: 650;
+  font-size: 17px;
+}
+.admin-online-accounts__header strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.admin-online-accounts__detail h3 {
+  font-weight: 650;
+  font-size: 14px;
+}
+.admin-online-accounts__detail li p {
+  font-size: 14px;
+  line-height: 1.55;
+}
+.admin-online-accounts__detail .admin-online-accounts__pagination {
+  padding: 0;
+}
+@media (min-width: 1100px) {
+  .admin-online-accounts.has-detail {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}

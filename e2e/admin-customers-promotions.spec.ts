@@ -330,3 +330,78 @@ test('modern ON receipt is named ON across Customer history, not internal #83', 
   await expect(page.getByRole('link', { name: /#83/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('customer-identity.png') });
 });
+
+for (const width of [390, 1440])
+  test(`Owner online accounts are independent and usable at ${width}px`, async ({ page }) => {
+    await mock(page);
+    await page.route('**/api/admin/customers**', async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.get('view') === 'online-accounts')
+        return route.fulfill({
+          json: {
+            total: 2,
+            matching: 2,
+            accounts: [
+              { id: customerId, name: 'Online Mona', contactNumber: '01012345678' },
+              { id: otherId, name: 'Online Nour', contactNumber: '01012345678' },
+            ],
+          },
+        });
+      if (query.get('view') === 'online-account')
+        return route.fulfill({
+          json: {
+            id: customerId,
+            name: 'Online Mona',
+            contactNumber: '01012345678',
+            addresses: [
+              {
+                id: 'one',
+                address: 'First street',
+                buildingNumber: '12',
+                apartmentNumber: '5',
+                landmark: null,
+              },
+              {
+                id: 'two',
+                address: 'Second street',
+                buildingNumber: '14',
+                apartmentNumber: null,
+                landmark: 'Near hospital',
+              },
+            ],
+            orderCount: 1,
+            orders: [
+              {
+                id: 'request',
+                orderId,
+                createdAt: '2026-12-26T12:00:00Z',
+                orderNumber: 'ON-12',
+                status: 'COLLECTED',
+                totalMinor: 42500,
+              },
+            ],
+          },
+        });
+      return route.fallback();
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/customers');
+    await page.getByRole('button', { name: 'Online Accounts', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Online accounts' });
+    await expect(panel.getByRole('button', { name: /Online Mona/ })).toBeVisible();
+    await expect(panel.getByRole('button', { name: /Online Nour/ })).toBeVisible();
+    await panel.getByRole('button', { name: /Online Mona/ }).click();
+    await expect(panel.getByText('First street')).toBeVisible();
+    await expect(panel.getByText('Second street')).toBeVisible();
+    await expect(panel.getByRole('link', { name: 'ON-12' })).toHaveAttribute(
+      'href',
+      `/orders/${orderId}`,
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({
+      path: test.info().outputPath(`online-accounts-${width}.png`),
+      fullPage: true,
+    });
+  });
