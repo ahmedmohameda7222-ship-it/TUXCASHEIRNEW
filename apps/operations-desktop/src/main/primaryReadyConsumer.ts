@@ -27,6 +27,7 @@ import type {
   LocalOpeningIntent,
   ServerPreparedOpening,
   LocalHydrationProof,
+  LocalStockBaselineProof,
 } from '@tux/persistence/sqlite';
 import type { SupabaseDeviceSessionRecord } from '@tux/sync';
 import { closeStatus, closeDigest, closeInteger, type CloseStatus } from '@tux/sync';
@@ -250,6 +251,27 @@ export class PrimaryReadyHttpGateway {
       result['genesisDigest'] !== proof.genesisDigest
     )
       throw Error('Hydration ACK mismatch. Preserve local opening evidence.');
+  }
+  async acknowledgePrimaryStockBaseline(
+    intent: LocalOpeningIntent,
+    proof: LocalStockBaselineProof,
+  ): Promise<'BASELINE_RECORDED' | 'SYNC_REQUIRED'> {
+    if (proof.activationId !== intent.activationId || !SHA.test(proof.digest))
+      throw Error('Stock proof scope mismatch.');
+    uuid(proof.proofId);
+    const result = record(
+      await this.#openingRequest(intent, { action: 'ACK_PRIMARY_STOCK_BASELINE', ...proof }),
+    );
+    if (result['state'] === 'SYNC_REQUIRED') return 'SYNC_REQUIRED';
+    if (
+      result['state'] !== 'BASELINE_RECORDED' ||
+      result['proofId'] !== proof.proofId ||
+      result['activationId'] !== proof.activationId ||
+      result['watermark'] !== proof.watermark ||
+      result['digest'] !== proof.digest
+    )
+      throw Error('Stock baseline acknowledgment mismatch. Preserve local evidence.');
+    return 'BASELINE_RECORDED';
   }
   async discoverPrimary(): Promise<WriterScope | null> {
     const session = await this.#sessionManager.requiredSession();

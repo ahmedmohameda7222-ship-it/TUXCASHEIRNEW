@@ -65,6 +65,7 @@ import {
   type LocalOpeningIntent,
   type ServerPreparedOpening,
 } from './primaryOpenPreparation';
+import { readPreparedLocalStockBaseline } from './primaryStockBaseline';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
 
 function sqliteFileExists(file: string): boolean {
@@ -564,6 +565,42 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           );
       },
       async upsertCanonicalMovement(movement: InventoryMovement) {
+        const existing = database
+          .prepare('SELECT * FROM inventory_movements WHERE id=?')
+          .get(movement.id);
+        if (
+          existing &&
+          existing.business_day_id !== null &&
+          database
+            .prepare('SELECT 1 FROM operations_writer_state WHERE shop_id=? AND business_day_id=?')
+            .get(existing.shop_id, existing.business_day_id)
+        ) {
+          const old = JSON.parse(String(existing.payload_json)) as InventoryMovement & {
+            localRejectedAt?: string;
+          };
+          // Managed historical movement is immutable. A feed replay of the exact
+          // canonical fact is a no-op, not an UPDATE through the day guard.
+          if (
+            old.localRejectedAt !== undefined ||
+            old.id !== movement.id ||
+            old.shopId !== movement.shopId ||
+            old.businessDayId !== movement.businessDayId ||
+            old.itemId !== movement.itemId ||
+            old.movementType !== movement.movementType ||
+            old.quantityDeltaMicros !== movement.quantityDeltaMicros ||
+            (old.reservedDeltaMicros ?? 0) !== (movement.reservedDeltaMicros ?? 0) ||
+            old.idempotencyKey !== movement.idempotencyKey ||
+            old.workerId !== movement.workerId ||
+            old.unitCostMinor !== movement.unitCostMinor ||
+            old.orderId !== movement.orderId ||
+            old.createdAt !== movement.createdAt ||
+            old.compensatesMovementId !== movement.compensatesMovementId
+          )
+            throw Error(
+              'Managed inventory movement conflicts with canonical evidence. Preserve local event.',
+            );
+          return;
+        }
         database
           .prepare(
             `INSERT INTO inventory_movements(
@@ -1207,6 +1244,9 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async readPreparedLocalStockBaseline(intent: LocalOpeningIntent) {
+    return this.transaction(async () => readPreparedLocalStockBaseline(this.#database, intent));
+  }
   async prepareLocalPrimaryOpen(request: LocalOpeningIntent) {
     return this.transaction(async () => prepareLocalPrimaryOpen(this.#database, request));
   }

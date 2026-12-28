@@ -399,6 +399,19 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
     const consumed = await db.transaction((tx) => tx.inventory.listMovementsForOrder(placed.id));
     expect(consumed.filter((x) => x.movementType === 'ORDER_CONSUMPTION')).toHaveLength(1);
     expect(consumed.filter((x) => x.movementType === 'ORDER_RESERVATION')).toHaveLength(1);
+    const canonical = consumed.find((x) => x.movementType === 'ORDER_CONSUMPTION')!;
+    await db.transaction((tx) => tx.inventory.upsertCanonicalMovement(canonical));
+    await expect(
+      db.transaction((tx) =>
+        tx.inventory.upsertCanonicalMovement({
+          ...canonical,
+          quantityDeltaMicros: stockQuantityMicros(canonical.quantityDeltaMicros - 1),
+        }),
+      ),
+    ).rejects.toThrow(/conflicts with canonical evidence/);
+    expect(
+      await db.transaction((tx) => tx.inventory.listMovementsForOrder(placed.id)),
+    ).toHaveLength(consumed.length);
     const localPlaced = orders.find((o) => o.operatorWorkerId === workerId)!;
     for (const receipt of [...localResult.receipts, ...completed.receipts])
       await db.transaction((tx) =>

@@ -194,3 +194,12 @@ CREATE TABLE operations_writer_open_hydrations (
 ${immutable('operations_writer_open_intents')}
 ${immutable('operations_writer_open_hydrations')}
 `;
+
+export const PRIMARY_STOCK_BASELINE_SCHEMA = `
+CREATE TABLE operations_writer_stock_baselines (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL,proof_id TEXT PRIMARY KEY,
+ watermark TEXT NOT NULL,movement_count INTEGER NOT NULL,item_count INTEGER NOT NULL,digest TEXT NOT NULL,
+ UNIQUE(shop_id,business_day_id,epoch,watermark,digest),FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+${immutable('operations_writer_stock_baselines')}
+`;

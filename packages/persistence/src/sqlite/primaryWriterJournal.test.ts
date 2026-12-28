@@ -14,6 +14,9 @@ import {
   parseEntityId,
   toOperationsSyncEnvelopeV1,
   type JsonValue,
+  stockQuantityMicros,
+  type InventoryItemId,
+  type InventoryMovementId,
   markOrderDone,
   type OrderSnapshot,
   type OrderId,
@@ -915,6 +918,63 @@ it('atomic prepared opening persists original request, survives crash/rollback a
         }),
       ).rejects.toThrow(/identity conflict/);
       await expect(commit(recovered, expenseFixture())).rejects.toThrow(/not active/);
+      await expect(recovered.readPreparedLocalStockBaseline(intent)).rejects.toThrow(
+        /inventory sync required/i,
+      );
+      const itemId = parseEntityId<InventoryItemId>('77777777-7777-4777-8777-777777777777'),
+        movementId = parseEntityId<InventoryMovementId>('88888888-8888-4888-8888-888888888888');
+      const movement = {
+        id: movementId,
+        shopId,
+        businessDayId: null,
+        itemId,
+        movementType: 'ADMIN_ADJUSTMENT' as const,
+        quantityDeltaMicros: stockQuantityMicros(1000000),
+        reservedDeltaMicros: stockQuantityMicros(0),
+        idempotencyKey: 'stock-baseline-fixture',
+        workerId,
+        orderId: null,
+        createdAt: instant('2026-12-27T13:00:00Z'),
+        compensatesMovementId: null,
+      };
+      await recovered.transaction(async (tx) => {
+        await tx.inventory.putItem({
+          id: itemId,
+          shopId,
+          name: 'Beef',
+          unitLabel: 'g',
+          trackingMode: 'RECIPE_TRACKED',
+          active: true,
+        });
+        await tx.inventory.upsertCanonicalMovement(movement);
+        await tx.inventory.putWeightedUnitCostRevision(shopId, itemId, 0, null);
+        await tx.inventory.setInventorySyncCursor(shopId, '1', at);
+      });
+      const baseline = await recovered.readPreparedLocalStockBaseline(intent);
+      expect(baseline).toMatchObject({
+        watermark: '1',
+        movementCount: 1,
+        itemCount: 1,
+        digest: '8a3e3e93d3d30beb01878c8f7568ad8a33f1368900981f9219c1b4134103892e',
+      });
+      await recovered.transaction((tx) => tx.inventory.upsertCanonicalMovement(movement));
+      expect(await recovered.readPreparedLocalStockBaseline(intent)).toEqual(baseline);
+      await recovered.transaction(async (tx) => {
+        await tx.inventory.upsertCanonicalMovement({
+          ...movement,
+          id: parseEntityId<InventoryMovementId>(randomUUID()),
+          quantityDeltaMicros: stockQuantityMicros(-500000),
+          idempotencyKey: 'stock-baseline-change',
+        });
+        await tx.inventory.setInventorySyncCursor(shopId, '2', at);
+      });
+      const changed = await recovered.readPreparedLocalStockBaseline(intent);
+      expect(changed).toMatchObject({ watermark: '2', movementCount: 2, itemCount: 1 });
+      expect(changed.digest).not.toBe(baseline.digest);
+      expect(changed.proofId).not.toBe(baseline.proofId);
+      expect(
+        (await recovered.transaction((tx) => tx.inventory.getBalance(itemId))).onHandMicros,
+      ).toBe(500000);
     } finally {
       await recovered.close();
     }

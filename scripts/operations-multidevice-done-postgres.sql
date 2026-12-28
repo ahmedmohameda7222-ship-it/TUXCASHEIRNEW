@@ -267,7 +267,7 @@ begin
 end $test$;
 -- Fresh server opening requires an authenticated designated existing device.
 do $opening$
-declare s uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); a2 uuid:=gen_random_uuid(); d2 uuid:=gen_random_uuid(); w uuid:=gen_random_uuid(); binding uuid:=gen_random_uuid(); activation uuid:=gen_random_uuid(); hydration uuid:=gen_random_uuid(); method uuid:=gen_random_uuid(); cfg jsonb; prepared jsonb; replay jsonb; result jsonb; day_id uuid; epoch bigint; digest text; credential text:=encode(sha256(convert_to('fixture-open-pin','UTF8')),'hex');
+declare s uuid:='11111111-1111-4111-8111-111111111111'; b uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); a2 uuid:=gen_random_uuid(); d2 uuid:=gen_random_uuid(); w uuid:='44444444-4444-4444-8444-444444444444'; binding uuid:=gen_random_uuid(); activation uuid:=gen_random_uuid(); hydration uuid:=gen_random_uuid(); method uuid:=gen_random_uuid(); cfg jsonb; prepared jsonb; replay jsonb; result jsonb; day_id uuid; epoch bigint; digest text; stock_item uuid:='77777777-7777-4777-8777-777777777777'; stock_move uuid:='88888888-8888-4888-8888-888888888888'; stock_move2 uuid:=gen_random_uuid(); stock_proof uuid:=gen_random_uuid(); stock_proof2 uuid:=gen_random_uuid(); stock_snapshot jsonb; credential text:=encode(sha256(convert_to('fixture-open-pin','UTF8')),'hex');
 begin
  insert into public.businesses(id,name) values(b,'Atomic opening QA');insert into public.shops(id,name) values(s,'Atomic opening QA');insert into public.business_shops(business_id,shop_id) values(b,s);
  insert into auth.users(id) values(a),(a2);insert into public.shop_memberships(id,shop_id,auth_user_id,role,active) values(gen_random_uuid(),s,a,'OPERATIONS_DEVICE',true),(gen_random_uuid(),s,a2,'OPERATIONS_DEVICE',true);
@@ -300,6 +300,22 @@ begin
  result:=private.tux_ops_ack_primary_hydration_v1(a,d,activation,hydration,digest);if result->>'state'<>'LOCAL_HYDRATION_RECORDED' or private.tux_ops_ack_primary_hydration_v1(a,d,activation,hydration,digest) is distinct from result then raise exception 'Hydration ACK not idempotent';end if;
  begin perform private.tux_ops_ack_primary_hydration_v1(a,d,activation,gen_random_uuid(),digest);raise exception 'Hydration identity changed';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_OPEN_HYDRATION_CONFLICT' then raise;end if;end;
  if exists(select 1 from private.operations_multidevice_gateway_capabilities where shop_id=s) or has_function_privilege('authenticated','private.tux_ops_prepare_primary_open_v1(uuid,uuid,uuid,text,uuid)','execute') then raise exception 'Prepared day activated';end if;
+ -- Canonical stock proof parity vector; late Admin movement changes the watermark.
+ insert into public.inventory_items(id,shop_id,name,unit_label,tracking_mode,active) values(stock_item,s,'Beef','g','RECIPE_TRACKED',true);
+ insert into public.inventory_movements(id,shop_id,business_day_id,inventory_item_id,movement_type,quantity_delta_micros,reserved_delta_micros,worker_id,idempotency_key,created_at) values(stock_move,s,null,stock_item,'ADMIN_ADJUSTMENT',1000000,0,w,'stock-baseline-fixture','2026-12-27T13:00:00Z');
+ if private.tux_ops_stock_baseline_snapshot_v1(s)->>'state'<>'SYNC_REQUIRED' then raise exception 'Unpublished stock cursor accepted';end if;
+ update public.inventory_movement_feed set delivered_sequence=1 where shop_id=s and movement_id=stock_move;
+ stock_snapshot:=private.tux_ops_stock_baseline_snapshot_v1(s);
+ if stock_snapshot->>'digest' is distinct from '8a3e3e93d3d30beb01878c8f7568ad8a33f1368900981f9219c1b4134103892e' then raise exception 'Stock SQLite/PG digest parity mismatch: %',stock_snapshot;end if;
+ result:=private.tux_ops_ack_stock_baseline_v1(a,d,activation,stock_proof,1,1,1,stock_snapshot->>'digest');if result->>'state'<>'BASELINE_RECORDED' or private.tux_ops_ack_stock_baseline_v1(a,d,activation,stock_proof,1,1,1,stock_snapshot->>'digest') is distinct from result then raise exception 'Baseline exact ACK/replay failed';end if;
+ begin perform private.tux_ops_ack_stock_baseline_v1(a,d,activation,stock_proof,1,1,1,repeat('b',64));raise exception 'Changed exact stock proof accepted';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_BASELINE_CONFLICT' then raise;end if;end;
+ insert into public.inventory_movements(id,shop_id,business_day_id,inventory_item_id,movement_type,quantity_delta_micros,reserved_delta_micros,worker_id,idempotency_key,created_at) values(stock_move2,s,null,stock_item,'ADMIN_ADJUSTMENT',-500000,0,w,'stock-baseline-change',clock_timestamp());
+ if private.tux_ops_ack_stock_baseline_v1(a,d,activation,stock_proof,1,1,1,stock_snapshot->>'digest')->>'state'<>'SYNC_REQUIRED' then raise exception 'Stale offline stock proof activated';end if;
+ update public.inventory_movement_feed set delivered_sequence=2 where shop_id=s and movement_id=stock_move2;
+ stock_snapshot:=private.tux_ops_stock_baseline_snapshot_v1(s);
+ if private.tux_ops_ack_stock_baseline_v1(a,d,activation,stock_proof2,2,2,1,stock_snapshot->>'digest')->>'state'<>'BASELINE_RECORDED' then raise exception 'Fresh stock baseline failed';end if;
+ if (select count(*) from public.inventory_movements where shop_id=s)<>2 or (select sum(quantity_delta_micros) from public.inventory_movements where shop_id=s)<>500000 or exists(select 1 from private.operations_multidevice_gateway_capabilities where shop_id=s) then raise exception 'Baseline mutated stock or enabled sales';end if;
+
 end $opening$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';
 rollback;

@@ -77,7 +77,8 @@ export function ManagedPosWorkspace({
     [search, setSearch] = useState(''),
     [customizer, setCustomizer] = useState<ProductCustomizerTarget | null>(null),
     [showIssues, setShowIssues] = useState(false),
-    [notice, setNotice] = useState<string | null>(null);
+    [notice, setNotice] = useState<string | null>(null),
+    [mobileCartOpen, setMobileCartOpen] = useState(false);
   const currentRef = useRef<ManagedDraftRecord | null>(null),
     active = useRef(true),
     operation = useRef(false),
@@ -346,6 +347,7 @@ export function ManagedPosWorkspace({
     }
     onBack();
   }
+  const cartQuantity = record?.draft.lines.reduce((sum, line) => sum + line.quantity, 0) ?? 0;
   const changed = !!record && !!config && record.configurationVersion !== config.version;
   const disabled = busy || !registered || record?.phase !== 'EDITING' || changed;
   const issues =
@@ -435,7 +437,7 @@ export function ManagedPosWorkspace({
         </section>
       ) : null}
       {record?.phase === 'EDITING' && config ? (
-        <div className="managed-pos-grid">
+        <div className={`managed-pos-grid${mobileCartOpen ? ' managed-pos-grid--cart' : ''}`}>
           <section className="managed-pos-menu">
             <label>
               Search products
@@ -494,33 +496,50 @@ export function ManagedPosWorkspace({
                 ))}
             </div>
           </section>
-          <OrdersCart
-            draft={record.draft}
-            configuration={config}
-            busy={disabled}
-            placing={busy}
-            issues={issues && !issues.valid ? issues.issues : []}
-            onMutate={mutate}
-            onEditLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
-            onEditLineExtras={(lineId) =>
-              setCustomizer({ kind: 'EDIT', lineId, focusSection: 'EXTRAS' })
-            }
-            onDecrementLine={(lineId) => mutate((d) => decrementDraftLine(d, lineId))}
-            onIncrementLine={(lineId) =>
-              mutate((d) =>
-                duplicateDraftLineUnit({
-                  draft: d,
-                  configuration: config,
-                  lineId,
-                  newLineId: parseEntityId<DraftLineId>(crypto.randomUUID()),
-                  addedSequence: nextDraftAddedSequence(d),
-                }),
-              )
-            }
-            onClear={() => mutate((d) => makeDraft(scope, config, d.checkoutIntentKey))}
-            onDeliveryPhoneCommit={() => {}}
-            onPlace={submit}
-          />
+          <div className="managed-pos-cart-region">
+            <button
+              type="button"
+              className="secondary-action managed-pos-cart-back"
+              onClick={() => setMobileCartOpen(false)}
+            >
+              Back to menu
+            </button>
+            <OrdersCart
+              draft={record.draft}
+              configuration={config}
+              busy={disabled}
+              placing={busy}
+              issues={issues && !issues.valid ? issues.issues : []}
+              onMutate={mutate}
+              onEditLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
+              onEditLineExtras={(lineId) =>
+                setCustomizer({ kind: 'EDIT', lineId, focusSection: 'EXTRAS' })
+              }
+              onDecrementLine={(lineId) => mutate((d) => decrementDraftLine(d, lineId))}
+              onIncrementLine={(lineId) =>
+                mutate((d) =>
+                  duplicateDraftLineUnit({
+                    draft: d,
+                    configuration: config,
+                    lineId,
+                    newLineId: parseEntityId<DraftLineId>(crypto.randomUUID()),
+                    addedSequence: nextDraftAddedSequence(d),
+                  }),
+                )
+              }
+              onClear={() => mutate((d) => makeDraft(scope, config, d.checkoutIntentKey))}
+              onDeliveryPhoneCommit={() => {}}
+              onPlace={submit}
+            />
+          </div>
+          <button
+            type="button"
+            className="primary-action managed-pos-cart-toggle"
+            aria-expanded={mobileCartOpen}
+            onClick={() => setMobileCartOpen(true)}
+          >
+            View cart · {cartQuantity} {cartQuantity === 1 ? 'item' : 'items'}
+          </button>
         </div>
       ) : null}
       {customizer && record && config && !disabled ? (

@@ -257,6 +257,23 @@ export function createManagedStageHandlers(
       const input = { authUserId: user, deviceId, activationId, hydrationId, genesisDigest };
       return rpc.call('open', 'ACK_HYDRATION', input);
     },
+    acknowledgePrimaryStockBaseline: async (
+      token: string,
+      deviceId: string,
+      proof: {
+        activationId: string;
+        proofId: string;
+        watermark: string;
+        movementCount: number;
+        itemCount: number;
+        digest: string;
+      },
+    ) => {
+      const user = await authenticate(token);
+      if (!user) return null;
+      const input = { authUserId: user, deviceId, ...proof };
+      return rpc.call('open', 'ACK_STOCK_BASELINE', input);
+    },
     discover: async (token: string, deviceId: string) => {
       const user = await authenticate(token);
       if (!user) return null;
@@ -331,7 +348,9 @@ export async function managedOperationsGateway(
   try {
     if (
       lane === 'primary' &&
-      (body['action'] === 'PREPARE_PRIMARY_OPEN' || body['action'] === 'ACK_PRIMARY_HYDRATION')
+      (body['action'] === 'PREPARE_PRIMARY_OPEN' ||
+        body['action'] === 'ACK_PRIMARY_HYDRATION' ||
+        body['action'] === 'ACK_PRIMARY_STOCK_BASELINE')
     ) {
       const action = body['action'],
         activationId = body['activationId'];
@@ -347,6 +366,38 @@ export async function managedOperationsGateway(
           return;
         }
         result = await handlers.preparePrimaryOpen(token, deviceId, pin, activationId);
+      } else if (action === 'ACK_PRIMARY_STOCK_BASELINE') {
+        const proofId = body['proofId'],
+          watermark = body['watermark'],
+          movementCount = body['movementCount'],
+          itemCount = body['itemCount'],
+          digest = body['digest'];
+        if (
+          Object.keys(body).length !== 7 ||
+          typeof proofId !== 'string' ||
+          !uuidPattern.test(proofId) ||
+          typeof watermark !== 'string' ||
+          !/^\d{1,19}$/.test(watermark) ||
+          typeof movementCount !== 'number' ||
+          !Number.isSafeInteger(movementCount) ||
+          movementCount < 0 ||
+          typeof itemCount !== 'number' ||
+          !Number.isSafeInteger(itemCount) ||
+          itemCount < 0 ||
+          typeof digest !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(digest)
+        ) {
+          sendJson(response, 400, { error: 'invalid_primary_open' });
+          return;
+        }
+        result = await handlers.acknowledgePrimaryStockBaseline(token, deviceId, {
+          activationId,
+          proofId,
+          watermark,
+          movementCount,
+          itemCount,
+          digest,
+        });
       } else {
         const hydrationId = body['hydrationId'],
           genesisDigest = body['genesisDigest'];

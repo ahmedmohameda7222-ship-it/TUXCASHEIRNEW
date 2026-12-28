@@ -251,6 +251,8 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
   await page.getByRole('button', { name: 'Continue existing day' }).click();
   await page.getByRole('button', { name: 'New order' }).click();
   await page.getByRole('button', { name: 'Add one Counter Burger' }).click();
+  if (info.project.name === 'phone')
+    await page.getByRole('button', { name: 'View cart · 1 item' }).click();
   await page.getByRole('button', { name: 'InstaPay', exact: true }).click();
   await page.screenshot({ path: info.outputPath('editing-pos.png'), fullPage: true });
   await page.getByRole('button', { name: 'Place Order' }).click();

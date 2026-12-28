@@ -18,3 +18,5 @@ export type {
   ServerPreparedOpening,
   LocalHydrationProof,
 } from './primaryOpenPreparation';
+
+export type { LocalStockBaselineProof } from './primaryStockBaseline';
