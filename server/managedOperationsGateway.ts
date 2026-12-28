@@ -274,6 +274,49 @@ export function createManagedStageHandlers(
       const input = { authUserId: user, deviceId, ...proof };
       return rpc.call('open', 'ACK_STOCK_BASELINE', input);
     },
+    prepareInitialAttendance: async (
+      token: string,
+      deviceId: string,
+      pin: string,
+      activationId: string,
+      stockProofId: string,
+      configurationVersion: number,
+    ) => {
+      const user = await authenticate(token);
+      if (!user) return null;
+      const raw = await rpc.call('open', 'PIN_CANDIDATES', { authUserId: user, deviceId });
+      if (!Array.isArray(raw) || raw.length > 100) throw Error('Invalid primary workers.');
+      const candidates = raw.map((x) => {
+        const c = object(x);
+        if (typeof c['workerId'] !== 'string' || typeof c['pinHash'] !== 'string')
+          throw Error('Invalid primary worker.');
+        return { workerId: c['workerId'], pinHash: c['pinHash'] };
+      });
+      const worker = await verifyReadyWorkerPin(pin, candidates);
+      if (!worker) return null;
+      const input = {
+        authUserId: user,
+        deviceId,
+        activationId,
+        stockProofId,
+        configurationVersion,
+        workerId: worker.workerId,
+        credentialDigest: worker.credentialDigest,
+      };
+      return rpc.call('open', 'PREPARE_INITIAL_ATTENDANCE', input);
+    },
+    acknowledgeInitialAttendance: async (
+      token: string,
+      deviceId: string,
+      activationId: string,
+      workerSessionId: string,
+      digest: string,
+    ) => {
+      const user = await authenticate(token);
+      if (!user) return null;
+      const input = { authUserId: user, deviceId, activationId, workerSessionId, digest };
+      return rpc.call('open', 'ACK_INITIAL_ATTENDANCE', input);
+    },
     discover: async (token: string, deviceId: string) => {
       const user = await authenticate(token);
       if (!user) return null;
@@ -350,7 +393,9 @@ export async function managedOperationsGateway(
       lane === 'primary' &&
       (body['action'] === 'PREPARE_PRIMARY_OPEN' ||
         body['action'] === 'ACK_PRIMARY_HYDRATION' ||
-        body['action'] === 'ACK_PRIMARY_STOCK_BASELINE')
+        body['action'] === 'ACK_PRIMARY_STOCK_BASELINE' ||
+        body['action'] === 'PREPARE_INITIAL_ATTENDANCE' ||
+        body['action'] === 'ACK_INITIAL_ATTENDANCE')
     ) {
       const action = body['action'],
         activationId = body['activationId'];
@@ -366,6 +411,51 @@ export async function managedOperationsGateway(
           return;
         }
         result = await handlers.preparePrimaryOpen(token, deviceId, pin, activationId);
+      } else if (action === 'PREPARE_INITIAL_ATTENDANCE') {
+        const pin = body['pin'],
+          stockProofId = body['stockProofId'],
+          configurationVersion = body['configurationVersion'];
+        if (
+          Object.keys(body).length !== 5 ||
+          typeof pin !== 'string' ||
+          !/^\d{4,12}$/.test(pin) ||
+          typeof stockProofId !== 'string' ||
+          !uuidPattern.test(stockProofId) ||
+          typeof configurationVersion !== 'number' ||
+          !Number.isSafeInteger(configurationVersion) ||
+          configurationVersion < 1
+        ) {
+          sendJson(response, 400, { error: 'invalid_primary_open' });
+          return;
+        }
+        result = await handlers.prepareInitialAttendance(
+          token,
+          deviceId,
+          pin,
+          activationId,
+          stockProofId,
+          configurationVersion,
+        );
+      } else if (action === 'ACK_INITIAL_ATTENDANCE') {
+        const workerSessionId = body['workerSessionId'],
+          digest = body['digest'];
+        if (
+          Object.keys(body).length !== 4 ||
+          typeof workerSessionId !== 'string' ||
+          !uuidPattern.test(workerSessionId) ||
+          typeof digest !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(digest)
+        ) {
+          sendJson(response, 400, { error: 'invalid_primary_open' });
+          return;
+        }
+        result = await handlers.acknowledgeInitialAttendance(
+          token,
+          deviceId,
+          activationId,
+          workerSessionId,
+          digest,
+        );
       } else if (action === 'ACK_PRIMARY_STOCK_BASELINE') {
         const proofId = body['proofId'],
           watermark = body['watermark'],

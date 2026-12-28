@@ -267,7 +267,7 @@ begin
 end $test$;
 -- Fresh server opening requires an authenticated designated existing device.
 do $opening$
-declare s uuid:='11111111-1111-4111-8111-111111111111'; b uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); a2 uuid:=gen_random_uuid(); d2 uuid:=gen_random_uuid(); w uuid:='44444444-4444-4444-8444-444444444444'; binding uuid:=gen_random_uuid(); activation uuid:=gen_random_uuid(); hydration uuid:=gen_random_uuid(); method uuid:=gen_random_uuid(); cfg jsonb; prepared jsonb; replay jsonb; result jsonb; day_id uuid; epoch bigint; digest text; stock_item uuid:='77777777-7777-4777-8777-777777777777'; stock_move uuid:='88888888-8888-4888-8888-888888888888'; stock_move2 uuid:=gen_random_uuid(); stock_proof uuid:=gen_random_uuid(); stock_proof2 uuid:=gen_random_uuid(); stock_snapshot jsonb; credential text:=encode(sha256(convert_to('fixture-open-pin','UTF8')),'hex');
+declare s uuid:='11111111-1111-4111-8111-111111111111'; b uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); a2 uuid:=gen_random_uuid(); d2 uuid:=gen_random_uuid(); w uuid:='44444444-4444-4444-8444-444444444444'; binding uuid:=gen_random_uuid(); activation uuid:=gen_random_uuid(); hydration uuid:=gen_random_uuid(); method uuid:=gen_random_uuid(); cfg jsonb; prepared jsonb; replay jsonb; result jsonb; day_id uuid; epoch bigint; digest text; stock_item uuid:='77777777-7777-4777-8777-777777777777'; stock_move uuid:='88888888-8888-4888-8888-888888888888'; stock_move2 uuid:=gen_random_uuid(); stock_proof uuid:=gen_random_uuid(); stock_proof2 uuid:=gen_random_uuid(); stock_snapshot jsonb; initial_attendance jsonb; initial_session uuid; attendance_digest text; credential text:=encode(sha256(convert_to('fixture-open-pin','UTF8')),'hex');
 begin
  insert into public.businesses(id,name) values(b,'Atomic opening QA');insert into public.shops(id,name) values(s,'Atomic opening QA');insert into public.business_shops(business_id,shop_id) values(b,s);
  insert into auth.users(id) values(a),(a2);insert into public.shop_memberships(id,shop_id,auth_user_id,role,active) values(gen_random_uuid(),s,a,'OPERATIONS_DEVICE',true),(gen_random_uuid(),s,a2,'OPERATIONS_DEVICE',true);
@@ -315,6 +315,22 @@ begin
  stock_snapshot:=private.tux_ops_stock_baseline_snapshot_v1(s);
  if private.tux_ops_ack_stock_baseline_v1(a,d,activation,stock_proof2,2,2,1,stock_snapshot->>'digest')->>'state'<>'BASELINE_RECORDED' then raise exception 'Fresh stock baseline failed';end if;
  if (select count(*) from public.inventory_movements where shop_id=s)<>2 or (select sum(quantity_delta_micros) from public.inventory_movements where shop_id=s)<>500000 or exists(select 1 from private.operations_multidevice_gateway_capabilities where shop_id=s) then raise exception 'Baseline mutated stock or enabled sales';end if;
+
+ -- Initial one-per-worker attendance is not active Operations and may only
+ -- follow exact current stock/configuration proof, never stale inventory.
+ if private.tux_ops_prepare_initial_attendance_v1(a,d,activation,w,credential,stock_proof,1)->>'state'<>'SYNC_REQUIRED' then raise exception 'Stale stock created attendance';end if;
+ if exists(select 1 from public.worker_sessions where business_day_id=day_id) then raise exception 'Stale stock accrued wages';end if;
+ initial_attendance:=private.tux_ops_prepare_initial_attendance_v1(a,d,activation,w,credential,stock_proof2,1);
+ if initial_attendance->>'state'<>'ATTENDANCE_PREPARED' or private.tux_ops_prepare_initial_attendance_v1(a,d,activation,w,credential,stock_proof2,1) is distinct from initial_attendance then raise exception 'Canonical initial attendance not idempotent';end if;
+ initial_session:=(initial_attendance->>'workerSessionId')::uuid;
+ if (select count(*) from public.worker_sessions where shop_id=s and business_day_id=day_id and worker_id=w)<>1 or (select worker_session_id from private.operations_multidevice_attendance where shop_id=s and business_day_id=day_id and worker_id=w) is distinct from initial_session then raise exception 'Duplicate or missing initial wage session';end if;
+ begin perform public.tux_ops_managed_secondary_gateway_v1(a2,d2,'DISCOVER','{}');raise exception 'Initial attendance enabled secondary';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
+ result:=private.tux_ops_presence_login_v1(a2,d2,day_id,w,credential,gen_random_uuid(),repeat('c',64)); -- isolated private fixture only; public gate above remains closed
+ if result->>'workerSessionId' is distinct from initial_session::text or (select count(*) from public.worker_sessions where business_day_id=day_id)<>1 then raise exception 'Same-worker second device duplicated attendance';end if;
+ attendance_digest:=encode(sha256(convert_to('TUX_MANAGED_ATTENDANCE_V1:'||s::text||':'||day_id::text||':'||w::text||':'||initial_session::text||':'||to_char((initial_attendance->>'startedAt')::timestamptz at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'UTF8')),'hex');
+ begin perform private.tux_ops_ack_initial_attendance_v1(a,d,activation,initial_session,repeat('b',64));raise exception 'Forged attendance digest accepted';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_INITIAL_ATTENDANCE_INVALID' then raise;end if;end;
+ result:=private.tux_ops_ack_initial_attendance_v1(a,d,activation,initial_session,attendance_digest);if result->>'state'<>'ATTENDANCE_RECORDED' or private.tux_ops_ack_initial_attendance_v1(a,d,activation,initial_session,attendance_digest) is distinct from result then raise exception 'Attendance ACK replay mismatch';end if;
+ if exists(select 1 from private.operations_multidevice_gateway_capabilities where shop_id=s) then raise exception 'Prepared attendance enabled sale gateway';end if;
 
 end $opening$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';

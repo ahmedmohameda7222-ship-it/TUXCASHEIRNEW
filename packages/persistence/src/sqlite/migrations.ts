@@ -6,6 +6,7 @@ import {
   PRIMARY_LOCAL_INTENT_SCHEMA,
   PRIMARY_OPEN_PREPARATION_SCHEMA,
   PRIMARY_STOCK_BASELINE_SCHEMA,
+  PRIMARY_INITIAL_ATTENDANCE_SCHEMA,
 } from './primaryWriterJournalSchema';
 
 export interface SqliteMigration {
@@ -690,6 +691,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
   { version: 26, name: 'durable_local_intents', sql: PRIMARY_LOCAL_INTENT_SCHEMA },
   { version: 27, name: 'prepared_primary_opening', sql: PRIMARY_OPEN_PREPARATION_SCHEMA },
   { version: 28, name: 'prepared_stock_baseline', sql: PRIMARY_STOCK_BASELINE_SCHEMA },
+  { version: 29, name: 'prepared_initial_attendance', sql: PRIMARY_INITIAL_ATTENDANCE_SCHEMA },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

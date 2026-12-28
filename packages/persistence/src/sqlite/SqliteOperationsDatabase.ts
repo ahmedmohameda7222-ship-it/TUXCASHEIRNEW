@@ -65,7 +65,17 @@ import {
   type LocalOpeningIntent,
   type ServerPreparedOpening,
 } from './primaryOpenPreparation';
-import { readPreparedLocalStockBaseline } from './primaryStockBaseline';
+import {
+  readPreparedLocalStockBaseline,
+  type LocalStockBaselineProof,
+} from './primaryStockBaseline';
+import {
+  prepareInitialAttendanceRequest,
+  markInitialAttendanceRequestStale,
+  hydratePreparedInitialAttendance,
+  type InitialAttendanceRequest,
+  type PreparedInitialAttendance,
+} from './primaryInitialAttendance';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
 
 function sqliteFileExists(file: string): boolean {
@@ -1245,6 +1255,30 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async prepareInitialAttendanceRequest(
+    intent: LocalOpeningIntent,
+    proof: LocalStockBaselineProof,
+  ) {
+    return this.transaction((tx) =>
+      prepareInitialAttendanceRequest(this.#database, tx, intent, proof),
+    );
+  }
+  async markInitialAttendanceRequestStale(
+    intent: LocalOpeningIntent,
+    request: InitialAttendanceRequest,
+  ) {
+    return this.transaction(async () =>
+      markInitialAttendanceRequestStale(this.#database, intent, request),
+    );
+  }
+  async hydratePreparedInitialAttendance(
+    intent: LocalOpeningIntent,
+    server: PreparedInitialAttendance,
+  ) {
+    return this.transaction((tx) =>
+      hydratePreparedInitialAttendance(this.#database, tx, intent, server),
+    );
+  }
   async readPreparedLocalStockBaseline(intent: LocalOpeningIntent) {
     return this.transaction(async () => readPreparedLocalStockBaseline(this.#database, intent));
   }

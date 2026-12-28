@@ -17,6 +17,7 @@ import {
   stockQuantityMicros,
   type InventoryItemId,
   type InventoryMovementId,
+  type WorkerSessionId,
   markOrderDone,
   type OrderSnapshot,
   type OrderId,
@@ -975,6 +976,49 @@ it('atomic prepared opening persists original request, survives crash/rollback a
       expect(
         (await recovered.transaction((tx) => tx.inventory.getBalance(itemId))).onHandMicros,
       ).toBe(500000);
+      const attendanceRequest = await recovered.prepareInitialAttendanceRequest(intent, changed);
+      expect(attendanceRequest.stockProofId).toBe(changed.proofId);
+      expect(await recovered.prepareInitialAttendanceRequest(intent, baseline)).toEqual(
+        attendanceRequest,
+      );
+      const canonical = {
+        ...attendanceRequest,
+        state: 'ATTENDANCE_PREPARED' as const,
+        shopId,
+        businessDayId,
+        workerId,
+        workerSessionId: parseEntityId<WorkerSessionId>(randomUUID()),
+        startedAt: at,
+        requiresPreviousDayClose: false,
+      };
+      const fail = new DatabaseSync(file);
+      fail.exec(
+        "CREATE TRIGGER fixture_fail_attendance BEFORE INSERT ON operations_writer_initial_attendance BEGIN SELECT RAISE(ABORT,'simulated attendance rollback'); END;",
+      );
+      await expect(recovered.hydratePreparedInitialAttendance(intent, canonical)).rejects.toThrow(
+        /simulated attendance rollback/,
+      );
+      expect(
+        await recovered.transaction((tx) => tx.workerSessions.listByBusinessDay(businessDayId)),
+      ).toHaveLength(0);
+      expect(
+        fail.prepare('SELECT count(*) AS n FROM operations_writer_initial_attendance_scope').get()
+          ?.n,
+      ).toBe(0);
+      fail.exec('DROP TRIGGER fixture_fail_attendance');
+      fail.close();
+      const attendance = await recovered.hydratePreparedInitialAttendance(intent, canonical);
+      expect(await recovered.hydratePreparedInitialAttendance(intent, canonical)).toEqual(
+        attendance,
+      );
+      expect(
+        (await recovered.transaction((tx) => tx.workerSessions.listByBusinessDay(businessDayId)))[0]
+          ?.id,
+      ).toBe(canonical.workerSessionId);
+      await expect(
+        recovered.markInitialAttendanceRequestStale(intent, attendanceRequest),
+      ).rejects.toThrow(/stale attendance response/);
+      await expect(commit(recovered, expenseFixture())).rejects.toThrow(/not active/);
     } finally {
       await recovered.close();
     }

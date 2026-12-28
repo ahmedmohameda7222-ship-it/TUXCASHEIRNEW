@@ -16,6 +16,7 @@ import {
   type BusinessDayId,
   type DeviceId,
   type WorkerId,
+  type WorkerSessionId,
   type OrderId,
 } from '@tux/domain';
 import { createHash, randomUUID } from 'node:crypto';
@@ -28,6 +29,9 @@ import type {
   ServerPreparedOpening,
   LocalHydrationProof,
   LocalStockBaselineProof,
+  InitialAttendanceRequest,
+  PreparedInitialAttendance,
+  InitialAttendanceProof,
 } from '@tux/persistence/sqlite';
 import type { SupabaseDeviceSessionRecord } from '@tux/sync';
 import { closeStatus, closeDigest, closeInteger, type CloseStatus } from '@tux/sync';
@@ -272,6 +276,68 @@ export class PrimaryReadyHttpGateway {
     )
       throw Error('Stock baseline acknowledgment mismatch. Preserve local evidence.');
     return 'BASELINE_RECORDED';
+  }
+  async prepareInitialAttendance(
+    intent: LocalOpeningIntent,
+    request: InitialAttendanceRequest,
+    pin: string,
+  ): Promise<
+    | PreparedInitialAttendance
+    | ({ state: 'SYNC_REQUIRED' } & InitialAttendanceRequest)
+    | { state: 'RECOVERY_REQUIRED'; businessDayId: BusinessDayId; requiresPreviousDayClose: true }
+  > {
+    if (request.activationId !== intent.activationId || !/^\d{4,12}$/.test(pin))
+      throw Error('Initial attendance scope invalid.');
+    const value = record(
+      await this.#openingRequest(intent, { action: 'PREPARE_INITIAL_ATTENDANCE', pin, ...request }),
+    );
+    if (value['state'] === 'SYNC_REQUIRED') {
+      if (
+        value['activationId'] !== request.activationId ||
+        value['stockProofId'] !== request.stockProofId ||
+        value['configurationVersion'] !== request.configurationVersion
+      )
+        throw Error('Attendance stale response mismatch.');
+      return { state: 'SYNC_REQUIRED', ...request };
+    }
+    const day = parseEntityId<BusinessDayId>(uuid(value['businessDayId']));
+    if (value['state'] === 'RECOVERY_REQUIRED' && value['requiresPreviousDayClose'] === true)
+      return { state: 'RECOVERY_REQUIRED', businessDayId: day, requiresPreviousDayClose: true };
+    if (
+      value['state'] !== 'ATTENDANCE_PREPARED' ||
+      value['shopId'] !== intent.shopId ||
+      value['activationId'] !== request.activationId ||
+      value['workerId'] !== intent.workerId ||
+      value['stockProofId'] !== request.stockProofId ||
+      value['configurationVersion'] !== request.configurationVersion ||
+      typeof value['startedAt'] !== 'string' ||
+      typeof value['requiresPreviousDayClose'] !== 'boolean'
+    )
+      throw Error('Canonical attendance scope mismatch.');
+    return {
+      state: 'ATTENDANCE_PREPARED',
+      ...request,
+      shopId: intent.shopId,
+      businessDayId: day,
+      workerId: intent.workerId,
+      workerSessionId: parseEntityId<WorkerSessionId>(uuid(value['workerSessionId'])),
+      startedAt: instant(value['startedAt']),
+      requiresPreviousDayClose: value['requiresPreviousDayClose'],
+    };
+  }
+  async acknowledgeInitialAttendance(intent: LocalOpeningIntent, proof: InitialAttendanceProof) {
+    if (proof.activationId !== intent.activationId || !SHA.test(proof.digest))
+      throw Error('Initial attendance proof invalid.');
+    const response = record(
+      await this.#openingRequest(intent, { action: 'ACK_INITIAL_ATTENDANCE', ...proof }),
+    );
+    if (
+      response['state'] !== 'ATTENDANCE_RECORDED' ||
+      response['activationId'] !== proof.activationId ||
+      response['workerSessionId'] !== proof.workerSessionId ||
+      response['digest'] !== proof.digest
+    )
+      throw Error('Attendance acknowledgment mismatch. Preserve local evidence.');
   }
   async discoverPrimary(): Promise<WriterScope | null> {
     const session = await this.#sessionManager.requiredSession();

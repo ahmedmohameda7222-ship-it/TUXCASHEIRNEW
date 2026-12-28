@@ -203,3 +203,28 @@ CREATE TABLE operations_writer_stock_baselines (
 );
 ${immutable('operations_writer_stock_baselines')}
 `;
+
+export const PRIMARY_INITIAL_ATTENDANCE_SCHEMA = `
+CREATE TABLE operations_writer_initial_attendance_requests (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL,stock_proof_id TEXT NOT NULL,configuration_version INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('PENDING','STALE')),
+ PRIMARY KEY(shop_id,business_day_id,stock_proof_id,configuration_version),FOREIGN KEY(stock_proof_id) REFERENCES operations_writer_stock_baselines(proof_id)
+);
+CREATE UNIQUE INDEX one_pending_initial_attendance ON operations_writer_initial_attendance_requests(shop_id,business_day_id) WHERE state='PENDING';
+CREATE TRIGGER prepared_attendance_request_no_delete BEFORE DELETE ON operations_writer_initial_attendance_requests BEGIN SELECT RAISE(ABORT,'Initial attendance request immutable.');END;
+CREATE TRIGGER prepared_attendance_request_only_stale BEFORE UPDATE ON operations_writer_initial_attendance_requests WHEN OLD.state<>'PENDING' OR NEW.state<>'STALE' OR OLD.shop_id<>NEW.shop_id OR OLD.business_day_id<>NEW.business_day_id OR OLD.epoch<>NEW.epoch OR OLD.activation_id<>NEW.activation_id OR OLD.stock_proof_id<>NEW.stock_proof_id OR OLD.configuration_version<>NEW.configuration_version BEGIN SELECT RAISE(ABORT,'Initial attendance request immutable.');END;
+CREATE TABLE operations_writer_initial_attendance_scope (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,worker_id TEXT NOT NULL,worker_session_id TEXT NOT NULL,started_at TEXT NOT NULL
+);
+CREATE TABLE operations_writer_initial_attendance (
+ shop_id TEXT PRIMARY KEY,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL,worker_id TEXT NOT NULL,worker_session_id TEXT NOT NULL UNIQUE,
+ stock_proof_id TEXT NOT NULL,configuration_version INTEGER NOT NULL,started_at TEXT NOT NULL,digest TEXT NOT NULL
+);
+${immutable('operations_writer_initial_attendance')}
+DROP TRIGGER guard_primary_writer_worker_sessions_insert;
+CREATE TRIGGER guard_primary_writer_worker_sessions_insert BEFORE INSERT ON worker_sessions
+WHEN NOT ((NOT EXISTS(SELECT 1 FROM operations_writer_state w WHERE w.shop_id=NEW.shop_id AND w.business_day_id=NEW.business_day_id)) AND NOT EXISTS(SELECT 1 FROM operations_writer_command_scope))
+ AND NOT (EXISTS(SELECT 1 FROM operations_writer_command_scope c JOIN operations_writer_state w ON w.shop_id=c.shop_id AND w.business_day_id=c.business_day_id AND w.epoch=c.epoch WHERE c.shop_id=NEW.shop_id AND c.business_day_id=NEW.business_day_id AND w.state IN ('OPEN','CLOSE_PREPARING')))
+ AND NOT (EXISTS(SELECT 1 FROM operations_writer_initial_attendance_scope a JOIN operations_writer_open_hydrations h ON a.shop_id=h.shop_id AND a.business_day_id=h.business_day_id WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.worker_id=NEW.worker_id AND a.worker_session_id=NEW.id AND a.started_at=NEW.started_at AND NEW.ended_at IS NULL))
+BEGIN SELECT RAISE(ABORT,'Primary writer command required for managed Business Day.');END;
+`;

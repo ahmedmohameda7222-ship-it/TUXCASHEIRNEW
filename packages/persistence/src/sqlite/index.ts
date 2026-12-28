@@ -20,3 +20,9 @@ export type {
 } from './primaryOpenPreparation';
 
 export type { LocalStockBaselineProof } from './primaryStockBaseline';
+
+export type {
+  InitialAttendanceRequest,
+  PreparedInitialAttendance,
+  InitialAttendanceProof,
+} from './primaryInitialAttendance';
