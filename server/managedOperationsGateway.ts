@@ -140,12 +140,13 @@ export function createManagedStageHandlers(
           businessDayId: scope.dayId,
           configurationVersion: scope.configurationVersion,
         });
-        return secondary('SUBMIT_POS', {
+        const payload = {
           ...scope,
           commandId,
           draft: validated.draft,
           projection: validated.projection,
-        });
+        };
+        return secondary('SUBMIT_POS', payload);
       },
     },
     close: {
