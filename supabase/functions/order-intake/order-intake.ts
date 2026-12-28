@@ -838,6 +838,7 @@ async function quoteDelivery(
   if (!address) return errorResponse(404, 'delivery_address_not_found');
   if (address.revision !== request.deliveryAddressRevision)
     return errorResponse(409, 'delivery_address_changed');
+  const before = await store.loadPublishedCheckoutAuthority(request.shopId);
   const catalog = await store.loadCatalog(request.shopId);
   if (!catalog?.shop.active) return errorResponse(404, 'shop_not_found');
   validateCatalogTenant(catalog, request.shopId);
@@ -854,7 +855,9 @@ async function quoteDelivery(
   const items = buildTrustedItems(base, catalog);
   if (items instanceof Response) return items;
   const authority = await store.loadPublishedCheckoutAuthority(request.shopId);
-  if (!authority) return errorResponse(503, 'published_configuration_unavailable');
+  if (!authority || !before) return errorResponse(503, 'published_configuration_unavailable');
+  if (before.configurationVersion !== authority.configurationVersion)
+    return errorResponse(409, 'quote_changed');
   const route = await store.resolveDeliveryRoute({
     requestedShopId: request.shopId,
     latitude: address.latitude,
@@ -1044,6 +1047,10 @@ export async function handleOrderIntakeRequest(
     const requestedShopId = parsed.shopId;
     const finalShopId = requestedShopId;
     const finalRequest = parsed;
+    const before =
+      parsed.fulfillmentPreference === 'DELIVERY'
+        ? await store.loadPublishedCheckoutAuthority?.(requestedShopId)
+        : null;
     const finalCatalog = await store.loadCatalog(requestedShopId);
     if (!finalCatalog) return errorResponse(404, 'shop_not_found');
     if (!finalCatalog.shop.active) {
@@ -1060,6 +1067,11 @@ export async function handleOrderIntakeRequest(
     }
     const checkoutAuthority = await loadPublishedCheckoutAuthority.call(store, requestedShopId);
     if (!checkoutAuthority) return errorResponse(503, 'published_configuration_unavailable');
+    if (
+      parsed.fulfillmentPreference === 'DELIVERY' &&
+      (!before || before.configurationVersion !== checkoutAuthority.configurationVersion)
+    )
+      return errorResponse(409, 'quote_changed');
 
     let ownedAddress: Awaited<
       ReturnType<NonNullable<OnlineOrderIntakeStore['loadOwnedDeliveryAddress']>>

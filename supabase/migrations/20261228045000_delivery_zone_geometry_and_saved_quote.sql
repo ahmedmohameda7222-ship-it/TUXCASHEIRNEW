@@ -61,28 +61,39 @@ end $$;
 revoke all on function public.manage_admin_delivery_zone_v3(uuid,uuid,uuid,bigint,text,bigint,boolean,boolean,jsonb) from public,anon,authenticated;
 grant execute on function public.manage_admin_delivery_zone_v3(uuid,uuid,uuid,bigint,text,bigint,boolean,boolean,jsonb) to service_role;
 
+-- Older Admin deployments can still edit an existing zone's label/fee/status
+-- without erasing its configured boundary. The owner/version lock is held by v3.
+create or replace function public.manage_admin_delivery_zone_v2(p_employee_id uuid,p_shop_id uuid,p_zone_id uuid,p_expected_version bigint,p_name text,p_fee_minor bigint,p_active boolean,p_delete boolean) returns jsonb
+language plpgsql security definer set search_path=pg_catalog,public,private as $$
+declare boundary jsonb;
+begin
+ perform pg_advisory_xact_lock(hashtextextended('tux-admin-catalog:'||p_shop_id::text,0));
+ select boundary_json into boundary from public.delivery_zones where id=p_zone_id and shop_id=p_shop_id;
+ return public.manage_admin_delivery_zone_v3(p_employee_id,p_shop_id,p_zone_id,p_expected_version,p_name,p_fee_minor,p_active,p_delete,boundary);
+end $$;
+
 -- Stale quote, address edits and zone edits must serialize with insertion.
 -- The pre-existing public-delivery kill switch remains in place. Activation
 -- remains a separate release decision after Operations delivery settlement parity.
 create function private.guard_saved_delivery_quote_v1() returns trigger language plpgsql security definer
 set search_path=pg_catalog,public,private as $$
-declare a public.menu_customer_saved_addresses%rowtype;z public.delivery_zones%rowtype;s jsonb;v bigint;
+declare a public.menu_customer_saved_addresses%rowtype;z public.delivery_zones%rowtype;s jsonb;config_version bigint;
 begin
  if tg_op='UPDATE' then
-  if old.delivery_routing_snapshot ? 'deliveryAddressId' and (new.delivery_routing_snapshot is distinct from old.delivery_routing_snapshot or new.delivery_address is distinct from old.delivery_address or new.delivery_latitude is distinct from old.delivery_latitude or new.delivery_longitude is distinct from old.delivery_longitude or new.delivery_zone_id is distinct from old.delivery_zone_id or new.delivery_fee_minor is distinct from old.delivery_fee_minor or new.customer_auth_user_id is distinct from old.customer_auth_user_id) then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
+  if old.delivery_routing_snapshot ? 'deliveryAddressId' and (new.delivery_routing_snapshot is distinct from old.delivery_routing_snapshot or new.delivery_address is distinct from old.delivery_address or new.delivery_latitude is distinct from old.delivery_latitude or new.delivery_longitude is distinct from old.delivery_longitude or new.delivery_zone_id is distinct from old.delivery_zone_id or new.delivery_zone_name is distinct from old.delivery_zone_name or new.delivery_minimum_order_minor is distinct from old.delivery_minimum_order_minor or new.delivery_fallback_used is distinct from old.delivery_fallback_used or new.delivery_fee_minor is distinct from old.delivery_fee_minor or new.customer_auth_user_id is distinct from old.customer_auth_user_id) then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
   return new;
  end if;
  if new.fulfillment_preference<>'DELIVERY' then return new;end if;
  s:=new.delivery_routing_snapshot;
- if new.customer_auth_user_id is null or s->>'deliveryAddressId' is null or s->>'deliveryAddressRevision' is null or s->>'zoneVersion' is null or s->>'configurationVersion' is null or new.requested_total_minor is null or new.requested_shop_id is distinct from new.shop_id or new.delivery_fallback_used then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
+ if new.customer_auth_user_id is null or new.delivery_latitude is null or new.delivery_longitude is null or s->>'deliveryAddressId' is null or s->>'deliveryAddressRevision' is null or s->>'zoneVersion' is null or s->>'configurationVersion' is null or new.requested_total_minor is null or new.requested_shop_id is distinct from new.shop_id or new.delivery_fallback_used then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
  perform pg_advisory_xact_lock(hashtextextended('tux-admin-catalog:'||new.shop_id::text,0));
  select * into a from public.menu_customer_saved_addresses where id=(s->>'deliveryAddressId')::uuid and auth_user_id=new.customer_auth_user_id for share;
- if not found or a.revision is distinct from (s->>'deliveryAddressRevision')::bigint or a.latitude is distinct from new.delivery_latitude or a.longitude is distinct from new.delivery_longitude or concat_ws(', ',a.address,'Building '||a.building_number,'Apartment '||a.apartment_number,a.landmark) is distinct from new.delivery_address then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
+ if not found or a.latitude is null or a.longitude is null or a.revision is distinct from (s->>'deliveryAddressRevision')::bigint or a.latitude is distinct from new.delivery_latitude or a.longitude is distinct from new.delivery_longitude or concat_ws(', ',a.address,'Building '||a.building_number,'Apartment '||a.apartment_number,a.landmark) is distinct from new.delivery_address then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
  select * into z from public.delivery_zones where id=new.delivery_zone_id and shop_id=new.shop_id and deleted_at is null for share;
- if not found or not z.active or z.boundary_json is null or not private.valid_delivery_polygon_v1(z.boundary_json) or z.admin_version is distinct from (s->>'zoneVersion')::bigint or z.fee_minor is distinct from new.delivery_fee_minor or z.name is distinct from new.delivery_zone_name then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
- select max(version) into v from public.operations_configuration_snapshots where shop_id=new.shop_id;
- if v is distinct from (s->>'configurationVersion')::bigint then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
+ if not found or not z.active or z.boundary_json is null or not private.valid_delivery_polygon_v1(z.boundary_json) or not ((point(new.delivery_longitude,new.delivery_latitude)) <@ (select polygon('('||string_agg('('||(v->>'longitude')||','||(v->>'latitude')||')',',' order by ord)||')') from jsonb_array_elements(z.boundary_json->'points') with ordinality p(v,ord))) or z.admin_version is distinct from (s->>'zoneVersion')::bigint or z.fee_minor is distinct from new.delivery_fee_minor or z.name is distinct from new.delivery_zone_name then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
+ select max(version) into config_version from public.operations_configuration_snapshots where shop_id=new.shop_id;
+ if config_version is distinct from (s->>'configurationVersion')::bigint then raise exception 'TUX_DELIVERY_QUOTE_CHANGED';end if;
  return new;
 end $$;
 revoke all on function private.guard_saved_delivery_quote_v1() from public,anon,authenticated,service_role;
-create trigger guard_saved_delivery_quote_v1 before insert or update on public.online_order_requests for each row execute function private.guard_saved_delivery_quote_v1();
+create trigger zz_guard_saved_delivery_quote_v1 before insert or update on public.online_order_requests for each row execute function private.guard_saved_delivery_quote_v1();

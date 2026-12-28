@@ -288,3 +288,10 @@ button.tux-delivery-zone-row:focus-visible {
   max-height: 160px;
   overflow: auto;
 }
+.delivery-zone-coverage-label {
+  display: block;
+  color: var(--tux-text-muted, #667085);
+  font-size: 0.75rem;
+  font-weight: 400;
+  margin-top: 3px;
+}
