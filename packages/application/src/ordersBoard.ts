@@ -388,17 +388,23 @@ export class OperationsOrdersBoardService {
           const config = await transaction.configuration.getForShop(context.shopId);
           if (config?.version !== candidate.expectedConfigurationVersion)
             throw new DomainInvariantError('Stale settlement configuration.');
-          if (
-            order.source !== 'ONLINE' ||
-            order.fulfillment.behavior !== 'TAKE_AWAY' ||
-            order.status !== 'ACTIVE' ||
-            orderLifecycle(order).readyForPickupAt == null ||
-            order.onlinePaymentIntent === undefined ||
-            order.onlinePaymentSettlement !== undefined ||
-            order.payments.length !== 0
-          )
+          const online =
+            order.source === 'ONLINE' &&
+            order.fulfillment.behavior === 'TAKE_AWAY' &&
+            orderLifecycle(order).readyForPickupAt != null &&
+            order.onlinePaymentIntent !== undefined &&
+            order.onlinePaymentSettlement === undefined &&
+            order.payments.length === 0;
+          const paidPos =
+            order.source === 'POS' &&
+            ['TAKE_AWAY', 'DINE_IN'].includes(order.fulfillment.behavior) &&
+            order.onlinePaymentIntent === undefined &&
+            order.onlinePaymentSettlement === undefined &&
+            order.payments.length > 0 &&
+            order.payments.reduce((sum, p) => sum + p.allocatedMinor, 0) === order.totalMinor;
+          if (order.status !== 'ACTIVE' || (!online && !paidPos))
             throw new DomainInvariantError(
-              'Only an unpaid, ready modern pickup order supports this collection command.',
+              'Only a paid POS order or an unpaid ready pickup supports this command.',
             );
           // Use original canonical intent; changing payment methods/amounts is a
           // distinct future audited command, never an arbitrary device payload.

@@ -7,12 +7,14 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
     day = randomUUID(),
     workerSessionId = randomUUID(),
     order = randomUUID(),
+    posOrder = randomUUID(),
     method = randomUUID(),
     rec = randomUUID();
   let device = '',
     seal: string | null = null,
     ready = false,
     done = false,
+    posDone = false,
     overdue = false,
     closeState = 'CLOSE_PREPARING',
     lastCommand = '',
@@ -51,27 +53,50 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
         json: {
           businessDayId: day,
           configurationVersion: 1,
-          activeOrderCount: done ? 0 : 1,
-          orders: done
-            ? []
-            : [
-                {
-                  id: order,
-                  revision: ready ? 1 : 0,
-                  totalMinor: 1000,
-                  onlineOrderNumber: 'ON-1',
-                  readyForPickup: ready,
-                  eligible: ready,
-                },
-              ],
+          activeOrderCount: Number(!done) + Number(!posDone),
+          orders: [
+            ...(!done
+              ? [
+                  {
+                    id: order,
+                    revision: ready ? 1 : 0,
+                    totalMinor: 1000,
+                    onlineOrderNumber: 'ON-1',
+                    source: 'ONLINE',
+                    posOrderNumber: null,
+                    readyForPickup: ready,
+                    eligible: ready,
+                  },
+                ]
+              : []),
+            ...(!posDone
+              ? [
+                  {
+                    id: posOrder,
+                    revision: 0,
+                    totalMinor: 2000,
+                    onlineOrderNumber: null,
+                    source: 'POS',
+                    posOrderNumber: 1,
+                    readyForPickup: false,
+                    eligible: true,
+                  },
+                ]
+              : []),
+          ],
           nextCursor: null,
         },
       });
     if (b.action === 'SUBMIT_READY' || b.action === 'SUBMIT_DONE') {
-      expect(b.orderId).toBe(order);
       lastCommand = b.commandId;
-      if (b.action === 'SUBMIT_READY') ready = true;
-      else done = true;
+      if (b.orderId === posOrder) {
+        expect(b.action).toBe('SUBMIT_DONE');
+        posDone = true;
+      } else {
+        expect(b.orderId).toBe(order);
+        if (b.action === 'SUBMIT_READY') ready = true;
+        else done = true;
+      }
       return route.fulfill({ json: { commandId: lastCommand, state: 'QUEUED', reason: null } });
     }
     if (b.action === 'STATUS_READY')
@@ -86,7 +111,7 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
           epoch: 1,
           sealId: seal,
           state: closeState,
-          activeOrderCount: done ? 0 : 1,
+          activeOrderCount: Number(!done) + Number(!posDone),
           pendingCommandCount: 0,
           registeredDraftCount: 0,
           conflictCount: 0,
@@ -132,8 +157,19 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
   await page.getByRole('button', { name: 'Continue existing day' }).click();
   await expect(page.getByRole('heading', { name: 'ON-1' })).toBeVisible();
   await page.getByRole('button', { name: 'Ready for pickup' }).click();
-  await page.getByRole('button', { name: 'Mark done' }).click();
+  await page
+    .locator('article')
+    .filter({ has: page.getByRole('heading', { name: 'ON-1' }) })
+    .getByRole('button', { name: 'Mark done' })
+    .click();
   await expect(page.getByRole('heading', { name: 'ON-1' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'POS-1' })).toBeVisible();
+  await page
+    .locator('article')
+    .filter({ has: page.getByRole('heading', { name: 'POS-1' }) })
+    .getByRole('button', { name: 'Mark done' })
+    .click();
+  await expect(page.getByRole('heading', { name: 'POS-1' })).toHaveCount(0);
   await page.getByRole('button', { name: 'End Day' }).click();
   await expect(page.getByText('Waiting for the primary laptop', { exact: false })).toBeVisible();
   await expect(page.getByText('Confirmed by primary laptop')).toHaveCount(0);

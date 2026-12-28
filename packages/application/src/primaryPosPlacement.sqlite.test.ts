@@ -23,6 +23,7 @@ import {
 } from '@tux/domain';
 import { OperationsOrdersService, type VerifiedPrimaryPosPlacement } from './orders';
 import { ApplicationCommandCoordinator } from './commandCoordinator';
+import { OperationsOrdersBoardService } from './ordersBoard';
 it('typed secondary POS uses exact existing checkout, continuous POS indices, actor, stock reservation, tender and replay', async () => {
   const shopId = parseEntityId<ShopId>(randomUUID()),
     businessDayId = parseEntityId<BusinessDayId>(randomUUID()),
@@ -278,6 +279,46 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       writerSequence: 2,
       eventType: 'ORDER_PLACED',
     });
+    await db.acknowledgePrimaryRejection(scope, proof);
+    const board = new OperationsOrdersBoardService(
+      db,
+      {
+        listActiveShops: async () => [{ id: shopId, name: 'TUX isolated', active: true }],
+        listActiveWorkers: async () => [],
+        getOpenWorkerSession: async () => {
+          throw Error('Must use trusted actor');
+        },
+        close: async () => {},
+      },
+      { now: () => at, createUuid: randomUUID },
+      new ApplicationCommandCoordinator(),
+    );
+    const placed = orders[0]!;
+    const collection = {
+      ...scope,
+      kind: 'MARK_DONE' as const,
+      source: 'SECONDARY' as const,
+      requesterDeviceId,
+      workerId: phoneWorker,
+      commandId: randomUUID(),
+      input: { orderId: placed.id },
+      serverInputDigest: 'b'.repeat(64),
+      expectedOrderRevision: 0,
+      expectedConfigurationVersion: 1,
+    };
+    const completed = await board.executeVerifiedPrimaryDone(collection);
+    expect(await board.executeVerifiedPrimaryDone(collection)).toMatchObject({
+      status: 'REPLAYED_LOCALLY',
+      receipts: completed.receipts,
+    });
+    await expect(
+      board.executeVerifiedPrimaryDone({ ...collection, commandId: randomUUID() }),
+    ).rejects.toThrow(/revision/i);
+    const actual = await db.transaction((tx) => tx.orders.getById(placed.id));
+    expect(actual).toMatchObject({ status: 'DONE', payments: placed.payments });
+    const consumed = await db.transaction((tx) => tx.inventory.listMovementsForOrder(placed.id));
+    expect(consumed.filter((x) => x.movementType === 'ORDER_CONSUMPTION')).toHaveLength(1);
+    expect(consumed.filter((x) => x.movementType === 'ORDER_RESERVATION')).toHaveLength(1);
   } finally {
     await store.close();
     await db.close();

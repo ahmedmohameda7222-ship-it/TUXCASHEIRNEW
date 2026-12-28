@@ -258,7 +258,9 @@ export class SecondaryReadyHttpGateway {
         totalMinor = x['totalMinor'],
         ready = x['readyForPickup'],
         eligible = x['eligible'],
-        onlineOrderNumber = x['onlineOrderNumber'];
+        onlineOrderNumber = x['onlineOrderNumber'],
+        source = x['source'] ?? 'ONLINE',
+        posOrderNumber = x['posOrderNumber'] ?? null;
       if (
         typeof revision !== 'number' ||
         !Number.isSafeInteger(revision) ||
@@ -268,6 +270,13 @@ export class SecondaryReadyHttpGateway {
         totalMinor < 0 ||
         typeof ready !== 'boolean' ||
         typeof eligible !== 'boolean' ||
+        !['ONLINE', 'POS'].includes(String(source)) ||
+        (source === 'POS'
+          ? typeof posOrderNumber !== 'number' ||
+            !Number.isSafeInteger(posOrderNumber) ||
+            posOrderNumber < 1 ||
+            onlineOrderNumber !== null
+          : posOrderNumber !== null) ||
         (onlineOrderNumber !== null &&
           (typeof onlineOrderNumber !== 'string' || !/^ON-[1-9][0-9]*$/.test(onlineOrderNumber)))
       )
@@ -279,6 +288,8 @@ export class SecondaryReadyHttpGateway {
         readyForPickup: ready,
         eligible,
         onlineOrderNumber,
+        source: source as 'ONLINE' | 'POS',
+        posOrderNumber: posOrderNumber as number | null,
       };
     });
     const nextCursor = value['nextCursor'] === null ? null : uuid(value['nextCursor']);

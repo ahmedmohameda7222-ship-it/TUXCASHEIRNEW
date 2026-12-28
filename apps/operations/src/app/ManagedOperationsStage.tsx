@@ -377,7 +377,7 @@ export function ManagedOperationsStage() {
           </>
         ) : screen === 'BOARD' ? (
           <>
-            <h1>Online pickup orders</h1>
+            <h1>Active orders</h1>
             <button className="primary-action" disabled={busy || !!pending} onClick={startClose}>
               End Day
             </button>
@@ -387,15 +387,33 @@ export function ManagedOperationsStage() {
             ) : null}
             {board?.orders.map((order) => (
               <article key={order.id}>
-                <h2>{order.onlineOrderNumber ?? 'Online pickup'}</h2>
+                <h2>
+                  {order.source === 'POS'
+                    ? `POS-${order.posOrderNumber}`
+                    : (order.onlineOrderNumber ?? 'Online pickup')}
+                </h2>
                 <p>{amount(order.totalMinor)}</p>
-                <p>{order.readyForPickup ? 'Ready for pickup' : 'Preparing'}</p>
+                <p>
+                  {order.source === 'POS'
+                    ? 'Counter order'
+                    : order.readyForPickup
+                      ? 'Ready for pickup'
+                      : 'Preparing'}
+                </p>
                 <button
                   className="primary-action"
-                  disabled={busy || !!pending || (order.readyForPickup && !order.eligible)}
-                  onClick={() => submit(order, order.readyForPickup ? 'DONE' : 'READY')}
+                  disabled={
+                    busy ||
+                    !!pending ||
+                    ((order.source === 'POS' || order.readyForPickup) && !order.eligible)
+                  }
+                  onClick={() =>
+                    submit(order, order.source === 'POS' || order.readyForPickup ? 'DONE' : 'READY')
+                  }
                 >
-                  {order.readyForPickup ? 'Mark done' : 'Ready for pickup'}
+                  {order.source === 'POS' || order.readyForPickup
+                    ? 'Mark done'
+                    : 'Ready for pickup'}
                 </button>
               </article>
             ))}
