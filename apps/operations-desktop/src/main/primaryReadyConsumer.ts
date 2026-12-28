@@ -4,10 +4,13 @@
 import type {
   VerifiedPrimaryReadyCommand,
   VerifiedPrimaryDoneCommand,
+  VerifiedPrimaryPosPlacement,
   PrimaryReadyCommandOutcome,
 } from '@tux/application';
 import {
   parseEntityId,
+  parseOrderDraft,
+  type JsonValue,
   type ShopId,
   type BusinessDayId,
   type DeviceId,
@@ -40,6 +43,7 @@ function uuid(value: unknown): string {
   return parseEntityId(value);
 }
 type SettlementCommand = VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand;
+type ManagedCommand = SettlementCommand | VerifiedPrimaryPosPlacement;
 function commandFromClaim(
   scope: WriterScope,
   value: unknown,
@@ -212,6 +216,55 @@ export class PrimaryReadyHttpGateway {
       await this.#request(scope, { action: 'CLAIM_SETTLEMENT' }),
       true,
     );
+  }
+  async claimManaged(scope: WriterScope): Promise<ManagedCommand | null> {
+    const value = await this.#request(scope, { action: 'CLAIM_MANAGED' });
+    if (value === null) return null;
+    const c = record(value);
+    if (c['kind'] !== 'PLACE_ORDER') return commandFromClaim(scope, value, true);
+    const input = record(c['input']),
+      config = c['expectedConfigurationVersion'],
+      digest = c['inputDigest'];
+    if (
+      c['state'] !== 'CLAIMED' ||
+      c['expectedOrderRevision'] !== null ||
+      c['receiptIds'] !== null ||
+      c['reason'] !== null ||
+      Object.keys(input).length !== 1 ||
+      !Object.hasOwn(input, 'draft') ||
+      typeof config !== 'number' ||
+      !Number.isSafeInteger(config) ||
+      config < 1 ||
+      typeof digest !== 'string' ||
+      !SHA.test(digest)
+    )
+      throw Error('Invalid managed POS claim.');
+    const draft = parseOrderDraft(input['draft']);
+    if (draft.shopId !== scope.shopId || draft.businessDayId !== scope.businessDayId)
+      throw Error('Managed POS claim draft scope mismatch.');
+    return {
+      ...scope,
+      kind: 'PLACE_ORDER',
+      source: 'SECONDARY',
+      commandId: uuid(c['commandId']),
+      workerId: parseEntityId<WorkerId>(uuid(c['workerId'])),
+      requesterDeviceId: parseEntityId<DeviceId>(uuid(c['requesterDeviceId'])),
+      input: JSON.parse(JSON.stringify({ draft })) as JsonValue,
+      expectedOrderRevision: null,
+      expectedConfigurationVersion: config,
+      serverInputDigest: digest,
+    };
+  }
+  async materializeManaged(scope: WriterScope, envelope: unknown, kind: ManagedCommand['kind']) {
+    return this.#request(scope, {
+      action:
+        kind === 'PLACE_ORDER'
+          ? 'MATERIALIZE_POS'
+          : kind === 'MARK_DONE'
+            ? 'MATERIALIZE_DONE'
+            : 'MATERIALIZE_READY',
+      envelope,
+    });
   }
   async materializeSettlement(
     scope: WriterScope,
@@ -440,5 +493,69 @@ export class PrimaryRemoteCloseConsumer {
       throw new Error('Local close proof scope mismatch.');
     await this.gateway.verifyCloseProof(this.scope, proof);
     return 'JOURNAL_VERIFIED';
+  }
+}
+
+/** Unified ordered stage consumer. Prior versions retain their narrower
+ * Ready/Done behavior; no unsupported predecessor is silently skipped. */
+export class PrimaryManagedWorkConsumer {
+  #running: Promise<'IDLE' | 'ACKNOWLEDGED'> | null = null;
+  constructor(
+    readonly input: {
+      scope: WriterScope;
+      gateway: Pick<PrimaryReadyHttpGateway, 'claimManaged' | 'materializeManaged'>;
+      execute: (command: ManagedCommand) => Promise<PrimaryReadyCommandOutcome>;
+      readEnvelope: (eventId: string) => Promise<unknown>;
+      readPending: () => Promise<(PendingReady & { kind: ManagedCommand['kind'] }) | null>;
+      markDelivered: (eventId: string) => Promise<void>;
+    },
+  ) {}
+  runOnce() {
+    if (this.#running) return this.#running;
+    this.#running = this.run().finally(() => {
+      this.#running = null;
+    });
+    return this.#running;
+  }
+  private async run(): Promise<'IDLE' | 'ACKNOWLEDGED'> {
+    const { scope, gateway, execute, readPending, readEnvelope, markDelivered } = this.input;
+    let receipt = await readPending();
+    if (receipt === null) {
+      const cmd = await gateway.claimManaged(scope);
+      if (!cmd) return 'IDLE';
+      const local = await execute(cmd),
+        first = local.receipts[0];
+      if (local.receipts.length !== 1 || !first) throw Error('Managed command receipt incomplete.');
+      receipt = { ...first, commandId: cmd.commandId, kind: cmd.kind };
+    }
+    const envelope = record(await readEnvelope(receipt.eventId)),
+      expected =
+        receipt.kind === 'PLACE_ORDER'
+          ? 'ORDER_PLACED'
+          : receipt.kind === 'MARK_DONE'
+            ? 'ORDER_MARKED_DONE'
+            : 'ORDER_READY_FOR_PICKUP';
+    if (
+      !SHA.test(receipt.payloadDigest) ||
+      envelope['eventId'] !== receipt.eventId ||
+      envelope['writerSequence'] !== receipt.writerSequence ||
+      envelope['shopId'] !== scope.shopId ||
+      envelope['businessDayId'] !== scope.businessDayId ||
+      envelope['writerEpoch'] !== scope.writerEpoch ||
+      envelope['writerDeviceId'] !== scope.writerDeviceId ||
+      envelope['writerProtocolVersion'] !== 1 ||
+      envelope['secondaryCommandId'] !== receipt.commandId ||
+      envelope['eventType'] !== expected
+    )
+      throw Error('Managed immutable journal scope mismatch.');
+    const ack = record(await gateway.materializeManaged(scope, envelope, receipt.kind));
+    if (
+      ack['status'] !== 'ACKNOWLEDGED' ||
+      ack['eventId'] !== receipt.eventId ||
+      ack['payloadDigest'] !== receipt.payloadDigest
+    )
+      throw Error('Managed receipt acknowledgment mismatch. Preserve local events.');
+    await markDelivered(receipt.eventId);
+    return 'ACKNOWLEDGED';
   }
 }

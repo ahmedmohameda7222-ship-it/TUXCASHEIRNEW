@@ -649,13 +649,13 @@ export function readPrimaryEnvelope(
 /** Resume from immutable local evidence before asking the broker for another claim.
  * An ACK may have succeeded remotely while its HTTP reply was lost.
  * No bypass of pending earlier events or review/quarantine evidence. */
-export function readPendingSecondarySettlement(
+export function readPendingSecondaryManagedWork(
   db: DatabaseSync,
   scope: VerifiedWriterEpoch,
 ):
   | (JournalReceipt & {
       readonly commandId: string;
-      readonly kind: 'READY_FOR_PICKUP' | 'MARK_DONE';
+      readonly kind: 'READY_FOR_PICKUP' | 'MARK_DONE' | 'PLACE_ORDER';
     })
   | null {
   assertTransaction(db);
@@ -685,7 +685,7 @@ export function readPendingSecondarySettlement(
     throw new Error('Primary Ready journal has unresolved review evidence.');
   const envelope = verifyEnvelope(db, row);
   if (
-    !['ORDER_READY_FOR_PICKUP', 'ORDER_MARKED_DONE'].includes(envelope.eventType) ||
+    !['ORDER_READY_FOR_PICKUP', 'ORDER_MARKED_DONE', 'ORDER_PLACED'].includes(envelope.eventType) ||
     envelope.secondaryCommandId !== row.command_id
   )
     throw new Error(
@@ -696,10 +696,29 @@ export function readPendingSecondarySettlement(
     writerSequence: row.writer_sequence,
     payloadDigest: row.payload_digest,
     commandId: row.command_id,
-    kind: envelope.eventType === 'ORDER_MARKED_DONE' ? 'MARK_DONE' : 'READY_FOR_PICKUP',
+    kind:
+      envelope.eventType === 'ORDER_PLACED'
+        ? 'PLACE_ORDER'
+        : envelope.eventType === 'ORDER_MARKED_DONE'
+          ? 'MARK_DONE'
+          : 'READY_FOR_PICKUP',
   };
 }
 
+export function readPendingSecondarySettlement(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+):
+  | (JournalReceipt & {
+      readonly commandId: string;
+      readonly kind: 'READY_FOR_PICKUP' | 'MARK_DONE';
+    })
+  | null {
+  const result = readPendingSecondaryManagedWork(db, scope);
+  if (result?.kind === 'PLACE_ORDER')
+    throw Error('Primary Ready predecessor requires versioned transport. Preserve local events.');
+  return result === null ? null : { ...result, kind: result.kind };
+}
 export function readPendingSecondaryReady(
   db: DatabaseSync,
   scope: VerifiedWriterEpoch,

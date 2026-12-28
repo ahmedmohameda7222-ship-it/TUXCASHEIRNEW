@@ -1,7 +1,7 @@
 // Dormant server transport handler, not a deployed Edge Function.
 // Product must integrate trusted Auth.getUser and owner-only DB adapter
 // before adding any Deno.serve or privilege grants. No live route invokes it.
-import { parseEntityId, parseOperationsSyncEnvelopeV1 } from '@tux/domain';
+import { parseEntityId, parseOrderDraft, parseOperationsSyncEnvelopeV1 } from '@tux/domain';
 import {
   closeCounts,
   closeDigest,
@@ -24,6 +24,7 @@ interface ReadyBroker {
   /** Trusted adapter binds auth user + enrolled device to private SQL lock/epoch. */
   readonly claim: (scope: Scope) => Promise<unknown>;
   readonly claimSettlement?: (scope: Scope) => Promise<unknown>;
+  readonly claimManaged?: (scope: Scope) => Promise<unknown>;
   /** owner-only atomic typed materialization RPC; never accept a client plan */
   readonly materialize: (
     input: Scope & {
@@ -33,6 +34,7 @@ interface ReadyBroker {
     },
   ) => Promise<'ACKNOWLEDGED'>;
   readonly materializeDone?: ReadyBroker['materialize'];
+  readonly materializePos?: ReadyBroker['materialize'];
   readonly close?: {
     readonly status: (scope: Scope) => Promise<unknown>;
     readonly freeze: (scope: Scope & { sealId: string }) => Promise<unknown>;
@@ -159,13 +161,21 @@ export function createPrimaryReadyBrokerHandler(
     } catch {
       return response(400, { error: 'invalid_primary_request' });
     }
-    if (source['action'] === 'CLAIM_READY' || source['action'] === 'CLAIM_SETTLEMENT') {
+    if (
+      source['action'] === 'CLAIM_READY' ||
+      source['action'] === 'CLAIM_SETTLEMENT' ||
+      source['action'] === 'CLAIM_MANAGED'
+    ) {
       const claim =
-        source['action'] === 'CLAIM_READY'
-          ? broker.claim
-          : broker.materializeDone
-            ? broker.claimSettlement
-            : undefined;
+        source['action'] === 'CLAIM_MANAGED'
+          ? broker.materializePos
+            ? broker.claimManaged
+            : undefined
+          : source['action'] === 'CLAIM_READY'
+            ? broker.claim
+            : broker.materializeDone
+              ? broker.claimSettlement
+              : undefined;
       if (!claim || !exactKeys(source, ['action', 'dayId', 'epoch']))
         return response(400, { error: 'invalid_primary_request' });
       try {
@@ -218,13 +228,19 @@ export function createPrimaryReadyBrokerHandler(
       return response(400, { error: 'invalid_primary_request' });
     }
     const materialize =
-      source['action'] === 'MATERIALIZE_READY'
-        ? broker.materialize
-        : source['action'] === 'MATERIALIZE_DONE' && broker.claimSettlement
-          ? broker.materializeDone
-          : undefined;
+      source['action'] === 'MATERIALIZE_POS' && broker.claimManaged
+        ? broker.materializePos
+        : source['action'] === 'MATERIALIZE_READY'
+          ? broker.materialize
+          : source['action'] === 'MATERIALIZE_DONE' && broker.claimSettlement
+            ? broker.materializeDone
+            : undefined;
     const eventType =
-      source['action'] === 'MATERIALIZE_DONE' ? 'ORDER_MARKED_DONE' : 'ORDER_READY_FOR_PICKUP';
+      source['action'] === 'MATERIALIZE_POS'
+        ? 'ORDER_PLACED'
+        : source['action'] === 'MATERIALIZE_DONE'
+          ? 'ORDER_MARKED_DONE'
+          : 'ORDER_READY_FOR_PICKUP';
     if (!materialize || !exactKeys(source, ['action', 'dayId', 'epoch', 'envelope']))
       return response(400, { error: 'invalid_primary_request' });
     let envelope: Record<string, unknown>,
@@ -303,6 +319,16 @@ interface SecondaryReadyBroker {
   readonly status: (input: PresenceScope & { readonly commandId: string }) => Promise<unknown>;
   readonly read: (input: PresenceScope & { readonly orderId: string }) => Promise<unknown>;
   readonly disconnect: (input: PresenceScope) => Promise<unknown>;
+  readonly pos?: {
+    registerDraft: (input: PresenceScope & { draftId: string }) => Promise<unknown>;
+    resolveDraft: (input: PresenceScope & { draftId: string }) => Promise<unknown>;
+    readConfiguration: (
+      input: PresenceScope & { configurationVersion: number },
+    ) => Promise<unknown>;
+    submit: (
+      input: PresenceScope & { commandId: string; configurationVersion: number; draft: unknown },
+    ) => Promise<unknown>;
+  };
   readonly readManagedPickups?: (
     input: PresenceScope & { after: string | null },
   ) => Promise<unknown>;
@@ -507,6 +533,46 @@ export function createSecondaryReadyBrokerHandler(
             after: source['after'] === null ? null : uuid(source['after']),
           }),
         );
+      if (broker.pos) {
+        if (source['action'] === 'REGISTER_POS_DRAFT' && exactKeys(source, [...keys, 'draftId']))
+          return response(
+            200,
+            await broker.pos.registerDraft({ ...scope, draftId: uuid(source['draftId']) }),
+          );
+        if (source['action'] === 'RESOLVE_POS_DRAFT' && exactKeys(source, [...keys, 'draftId']))
+          return response(
+            200,
+            await broker.pos.resolveDraft({ ...scope, draftId: uuid(source['draftId']) }),
+          );
+        if (
+          source['action'] === 'READ_POS_CONFIGURATION' &&
+          exactKeys(source, [...keys, 'configurationVersion'])
+        )
+          return response(
+            200,
+            await broker.pos.readConfiguration({
+              ...scope,
+              configurationVersion: closeInteger(source['configurationVersion'], 1, 2147483647),
+            }),
+          );
+        if (
+          source['action'] === 'SUBMIT_POS' &&
+          exactKeys(source, [...keys, 'commandId', 'configurationVersion', 'draft'])
+        ) {
+          const draft = parseOrderDraft(source['draft']);
+          if (draft.businessDayId !== scope.dayId)
+            return response(400, { error: 'invalid_secondary_request' });
+          return response(
+            200,
+            await broker.pos.submit({
+              ...scope,
+              commandId: uuid(source['commandId']),
+              configurationVersion: closeInteger(source['configurationVersion'], 1, 2147483647),
+              draft,
+            }),
+          );
+        }
+      }
       if (broker.close && exactKeys(source, [...keys, 'sealId'])) {
         const input = { ...scope, sealId: uuid(source['sealId']) };
         if (source['action'] === 'CLOSE_PREPARE')

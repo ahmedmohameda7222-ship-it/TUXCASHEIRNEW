@@ -84,7 +84,12 @@ export {
 } from './printerConfiguration';
 export type { ReceiptPaperWidthMm, ReceiptPrinterConfiguration } from './printerConfiguration';
 export type { OrderPrintAttempt, OrderPrinter } from './orderPrinter';
-export { createEmptyOrderDraft, OperationsOrdersService } from './orders';
+export {
+  createEmptyOrderDraft,
+  OperationsOrdersService,
+  type VerifiedPrimaryPosPlacement,
+  type VerifiedPrimaryPosOutcome,
+} from './orders';
 export { OperationsOrdersBoardService } from './ordersBoard';
 export type {
   CancelOrderInput,

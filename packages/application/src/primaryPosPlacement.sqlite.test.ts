@@ -225,6 +225,11 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       status: 'COMMITTED_LOCALLY',
       outcome: { posOrderNumber: 1, displayOrderNo: 1, status: 'ACTIVE' },
     });
+    await expect(db.readPendingSecondaryManagedWork(scope)).resolves.toMatchObject({
+      kind: 'PLACE_ORDER',
+      commandId: one.commandId,
+    });
+    await expect(db.readPendingSecondarySettlement(scope)).rejects.toThrow(/versioned transport/i);
     const replay = await service.executeVerifiedPrimaryPosPlacement(one);
     expect(replay).toMatchObject({
       status: 'REPLAYED_LOCALLY',

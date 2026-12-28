@@ -1,11 +1,19 @@
 // Dormant browser transport: online-only, no local business mutation fallback.
 // A presence proof remains in memory, bound to the enrolled device session.
-import { parseEntityId, parseRequestedOnlinePaymentIntent, type ShopId } from '@tux/domain';
+import {
+  parseEntityId,
+  parseOrderDraft,
+  parseOperationsConfigurationBundle,
+  parseRequestedOnlinePaymentIntent,
+  type OrderDraft,
+  type ShopId,
+} from '@tux/domain';
 import {
   closeStatus,
   closePreview,
   closeCounts,
   closeDigest,
+  closeInteger,
   closedOutcome,
   type CloseCount,
 } from './multideviceCloseContract';
@@ -275,6 +283,42 @@ export class SecondaryReadyHttpGateway {
     });
     const nextCursor = value['nextCursor'] === null ? null : uuid(value['nextCursor']);
     return { configurationVersion, activeOrderCount, orders, nextCursor };
+  }
+  async registerPosDraft(draftId: string) {
+    this.#requireSignIn();
+    uuid(draftId);
+    const value = await this.#request('REGISTER_POS_DRAFT', { draftId });
+    if (value !== 'OPEN' && value !== 'RESOLVED') throw Error('POS draft not registered.');
+    return value;
+  }
+  async resolvePosDraft(draftId: string) {
+    this.#requireSignIn();
+    uuid(draftId);
+    const value = await this.#request('RESOLVE_POS_DRAFT', { draftId });
+    if (value !== 'RESOLVED') throw Error('POS draft resolution not confirmed.');
+  }
+  async readPosConfiguration(configurationVersion: number) {
+    this.#requireSignIn();
+    closeInteger(configurationVersion, 1, 2147483647);
+    const bundle = parseOperationsConfigurationBundle(
+      await this.#request('READ_POS_CONFIGURATION', { configurationVersion }),
+      this.#input.shopId,
+    );
+    if (bundle.snapshot.version !== configurationVersion)
+      throw Error('Managed POS configuration version mismatch.');
+    return bundle;
+  }
+  async submitPos(commandId: string, configurationVersion: number, draft: OrderDraft) {
+    this.#requireSignIn();
+    uuid(commandId);
+    closeInteger(configurationVersion, 1, 2147483647);
+    const validated = parseOrderDraft(draft);
+    if (validated.shopId !== this.#input.shopId || validated.businessDayId !== this.#input.dayId)
+      throw Error('Managed POS draft scope mismatch.');
+    return commandStatus(
+      await this.#request('SUBMIT_POS', { commandId, configurationVersion, draft: validated }),
+      commandId,
+    );
   }
   async prepareClose(sealId: string) {
     this.#requireSignIn();

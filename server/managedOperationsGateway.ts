@@ -1,3 +1,5 @@
+import { parseOperationsConfigurationBundle, parseOrderDraft } from '@tux/domain';
+import { managedPosProjection } from '../packages/sync/src/managedPosProjection.js';
 // Real same-origin managed Operations stage transport. Production stays
 // hard-disabled, and database capability independently defaults to empty.
 import {
@@ -122,6 +124,30 @@ export function createManagedStageHandlers(
     readManagedPickups: (x) => secondary('PICKUPS', x),
     status: (x) => secondary('COMMAND_STATUS', x),
     disconnect: (x) => secondary('DISCONNECT', x),
+    pos: {
+      registerDraft: (x) => secondary('REGISTER_POS_DRAFT', x),
+      resolveDraft: (x) => secondary('RESOLVE_POS_DRAFT', x),
+      readConfiguration: (x) => secondary('POS_CONFIGURATION', x),
+      submit: async (x) => {
+        const { commandId, draft: raw, ...scope } = x;
+        const draft = parseOrderDraft(raw);
+        const bundle = parseOperationsConfigurationBundle(
+          await secondary('POS_CONFIGURATION', scope),
+          draft.shopId,
+        );
+        const validated = managedPosProjection(draft, bundle.snapshot, {
+          shopId: draft.shopId,
+          businessDayId: scope.dayId,
+          configurationVersion: scope.configurationVersion,
+        });
+        return secondary('SUBMIT_POS', {
+          ...scope,
+          commandId,
+          draft: validated.draft,
+          projection: validated.projection,
+        });
+      },
+    },
     close: {
       prepare: (x) => secondary('CLOSE_PREPARE', x),
       status: (x) => secondary('CLOSE_STATUS', x),
@@ -143,8 +169,10 @@ export function createManagedStageHandlers(
     authenticate,
     claim: (x) => primary('CLAIM_READY', x),
     claimSettlement: (x) => primary('CLAIM_SETTLEMENT', x),
+    claimManaged: (x) => primary('CLAIM_MANAGED', x),
     materialize: (x) => apply('MATERIALIZE_READY', x),
     materializeDone: (x) => apply('MATERIALIZE_DONE', x),
+    materializePos: (x) => apply('MATERIALIZE_POS', x),
     close: {
       status: (x) => primary('CLOSE_STATUS', x),
       freeze: (x) => primary('CLOSE_FREEZE', x),
