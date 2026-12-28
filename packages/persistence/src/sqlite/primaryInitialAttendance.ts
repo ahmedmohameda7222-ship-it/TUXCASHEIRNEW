@@ -102,8 +102,10 @@ export function markInitialAttendanceRequestStale(
     old.stock_proof_id !== request.stockProofId ||
     old.configuration_version !== request.configurationVersion ||
     db
-      .prepare('SELECT 1 FROM operations_writer_initial_attendance WHERE shop_id=?')
-      .get(intent.shopId)
+      .prepare(
+        'SELECT 1 FROM operations_writer_initial_attendance WHERE shop_id=? AND activation_id=?',
+      )
+      .get(intent.shopId, intent.activationId)
   )
     throw Error('Exact stale attendance response required.');
   db.prepare(
@@ -139,8 +141,10 @@ export async function hydratePreparedInitialAttendance(
     )
     .digest('hex');
   const old = db
-    .prepare('SELECT * FROM operations_writer_initial_attendance WHERE shop_id=?')
-    .get(intent.shopId);
+    .prepare(
+      'SELECT * FROM operations_writer_initial_attendance WHERE shop_id=? AND activation_id=?',
+    )
+    .get(intent.shopId, intent.activationId);
   if (old) {
     if (
       old.business_day_id !== server.businessDayId ||

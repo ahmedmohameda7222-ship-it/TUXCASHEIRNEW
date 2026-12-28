@@ -58,7 +58,9 @@ export function prepareLocalPrimaryOpen(
   if (!db.isTransaction) throw Error('Local opening must be atomic.');
   verifyIntent(request);
   const old = db
-    .prepare('SELECT * FROM operations_writer_open_intents WHERE shop_id=?')
+    .prepare(
+      `SELECT i.* FROM operations_writer_open_intents i LEFT JOIN operations_writer_open_hydrations h ON h.activation_id=i.activation_id LEFT JOIN operations_writer_canonical_close_acks c ON c.activation_id=i.activation_id WHERE i.shop_id=? AND c.activation_id IS NULL ORDER BY i.rowid DESC LIMIT 1`,
+    )
     .get(request.shopId);
   if (old) {
     const previous = storedIntent(old);
@@ -66,6 +68,14 @@ export function prepareLocalPrimaryOpen(
       throw Error('Existing opening needs the original authenticated worker and device.');
     return previous;
   }
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM operations_writer_open_intents WHERE activation_id=? OR hydration_id=?',
+      )
+      .get(request.activationId, request.hydrationId)
+  )
+    throw Error('Prior completed opening identity cannot be reused.');
   if (
     !db.prepare('SELECT 1 FROM shops WHERE id=? AND active=1').get(request.shopId) ||
     !db
@@ -114,8 +124,8 @@ export async function hydratePreparedPrimaryOpen(
   )
     throw Error('Invalid prepared opening.');
   const row = db
-    .prepare('SELECT * FROM operations_writer_open_intents WHERE shop_id=?')
-    .get(server.shopId);
+    .prepare('SELECT * FROM operations_writer_open_intents WHERE shop_id=? AND activation_id=?')
+    .get(server.shopId, server.activationId);
   if (!row) throw Error('Original durable opening intent missing.');
   const intent = storedIntent(row);
   if (
@@ -129,8 +139,10 @@ export async function hydratePreparedPrimaryOpen(
   if (serverNow < startedAt) throw Error('Canonical opening timestamp invalid.');
   const genesis = primaryJournalGenesis(server),
     existing = db
-      .prepare('SELECT * FROM operations_writer_open_hydrations WHERE shop_id=?')
-      .get(server.shopId);
+      .prepare(
+        'SELECT * FROM operations_writer_open_hydrations WHERE shop_id=? AND activation_id=?',
+      )
+      .get(server.shopId, server.activationId);
   if (existing) {
     if (
       existing.business_day_id !== server.businessDayId ||

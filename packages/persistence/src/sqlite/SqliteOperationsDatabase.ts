@@ -32,6 +32,7 @@ import {
   type OperationsTransaction,
 } from '../contracts';
 import { applySqliteMigrations } from './migrations';
+import { importCanonicalManagedClose, type CanonicalManagedClose } from './primaryManagedClose';
 import {
   assertLegacyOutboxReadable,
   beginPrimaryCommand,
@@ -1261,6 +1262,11 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async importCanonicalManagedClose(scope: VerifiedWriterEpoch, outcome: CanonicalManagedClose) {
+    return this.transaction((tx) =>
+      importCanonicalManagedClose(this.#database, tx, scope, outcome),
+    );
+  }
   async persistPrimaryClockAnchor(intent: LocalOpeningIntent, anchor: DurablePrimaryClockAnchor) {
     return this.transaction(async () => persistPrimaryClockAnchor(this.#database, intent, anchor));
   }

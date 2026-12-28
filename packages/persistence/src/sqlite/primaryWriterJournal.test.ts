@@ -1044,6 +1044,144 @@ it('atomic prepared opening persists original request, survives crash/rollback a
         recovered.persistPrimaryClockAnchor(intent, { ...anchor, sentMonotonicMs: 1500 }),
       ).rejects.toThrow(/Clock anchor identity conflict/);
       await expect(commit(recovered, expenseFixture())).rejects.toThrow(/not active/);
+      // Actual per-day close import, lost response/reboot, and next opening.
+      // Each iteration keeps original immutable attendance, stock and journal.
+      const { SqliteOrderDraftStore } = await import('./SqliteOrderDraftStore');
+      const historyDrafts = new SqliteOrderDraftStore(file);
+      await historyDrafts.initialize();
+      await historyDrafts.close();
+      let currentScope = server,
+        currentIntent = intent;
+      for (let dayIndex = 0; dayIndex < 3; dayIndex++) {
+        const sealId = randomUUID(),
+          localFenceId = randomUUID();
+        await recovered.preparePrimaryClose(currentScope, sealId);
+        const sealed = await recovered.fencePrimaryWriterForRemoteClose(
+          currentScope,
+          sealId,
+          localFenceId,
+        );
+        const endedAt = instant(new Date(Date.parse(currentScope.startedAt) + 60 * 60 * 1000));
+        const dailySessions = await recovered.transaction((tx) =>
+          tx.workerSessions.listByBusinessDay(currentScope.businessDayId),
+        );
+        const outcome = {
+          ...currentScope,
+          state: 'CLOSED' as const,
+          sealId,
+          localFenceId,
+          highwater: sealed.highwater,
+          journalDigest: sealed.journalDigest,
+          endedAt,
+          endedByWorkerId: workerId,
+          lastAllocatedDisplayOrderNo: 0,
+          reconciliation: {
+            id: parseEntityId<import('@tux/domain').ReconciliationId>(randomUUID()),
+            shopId,
+            businessDayId: currentScope.businessDayId,
+            createdByWorkerId: workerId,
+            createdAt: endedAt,
+            lines: [
+              {
+                paymentMethod: {
+                  id: parseEntityId<PaymentMethodId>('77777777-7777-4777-8777-777777777777'),
+                  label: 'Cash',
+                  logicType: 'CASH' as const,
+                },
+                expectedMinor: moneyMinor(0),
+                actualMinor: moneyMinor(0),
+                differenceMinor: moneyMinor(0),
+                varianceReason: null,
+              },
+            ],
+          },
+          sessions: dailySessions.map((session) => ({
+            ...session,
+            endedAt: session.endedAt ?? endedAt,
+          })),
+        };
+        await expect(
+          recovered.importCanonicalManagedClose(currentScope, {
+            ...outcome,
+            journalDigest: 'b'.repeat(64),
+          }),
+        ).rejects.toThrow(/sealed journal/);
+        expect(
+          await recovered.transaction((tx) => tx.businessDays.getOpenForShop(shopId)),
+        ).not.toBeNull();
+        const fault = new DatabaseSync(file);
+        fault.exec(
+          "CREATE TRIGGER fixture_fail_close_ack BEFORE INSERT ON operations_writer_canonical_close_acks BEGIN SELECT RAISE(ABORT,'simulated close ACK crash'); END;",
+        );
+        await expect(recovered.importCanonicalManagedClose(currentScope, outcome)).rejects.toThrow(
+          /simulated close ACK crash/,
+        );
+        expect(
+          await recovered.transaction((tx) => tx.businessDays.getOpenForShop(shopId)),
+        ).not.toBeNull();
+        fault.exec('DROP TRIGGER fixture_fail_close_ack');
+        fault.close();
+        expect(await recovered.importCanonicalManagedClose(currentScope, outcome)).toEqual(outcome);
+        const restarted = new SqliteOperationsDatabase(file);
+        await restarted.initialize();
+        try {
+          expect(await restarted.importCanonicalManagedClose(currentScope, outcome)).toEqual(
+            outcome,
+          );
+          expect(
+            await restarted.transaction((tx) => tx.businessDays.getOpenForShop(shopId)),
+          ).toBeNull();
+          await expect(restarted.prepareLocalPrimaryOpen(currentIntent)).rejects.toThrow(
+            /identity cannot be reused/,
+          );
+        } finally {
+          await restarted.close();
+        }
+        if (dayIndex === 2) break;
+        currentIntent = { ...currentIntent, activationId: randomUUID(), hydrationId: randomUUID() };
+        const startedAt = instant(
+          new Date(Date.parse(currentScope.startedAt) + 24 * 60 * 60 * 1000),
+        );
+        currentScope = {
+          ...currentScope,
+          businessDayId: parseEntityId<BusinessDayId>(randomUUID()),
+          writerEpoch: currentScope.writerEpoch + 1,
+          activationId: currentIntent.activationId,
+          startedAt,
+          serverNow: startedAt,
+        };
+        expect(await recovered.prepareLocalPrimaryOpen(currentIntent)).toEqual(currentIntent);
+        await recovered.hydratePreparedPrimaryOpen(currentScope);
+        const stockProof = await recovered.readPreparedLocalStockBaseline(currentIntent);
+        const req = await recovered.prepareInitialAttendanceRequest(currentIntent, stockProof);
+        await recovered.hydratePreparedInitialAttendance(currentIntent, {
+          ...req,
+          state: 'ATTENDANCE_PREPARED',
+          shopId,
+          businessDayId: currentScope.businessDayId,
+          workerId,
+          workerSessionId: parseEntityId<WorkerSessionId>(randomUUID()),
+          startedAt,
+          requiresPreviousDayClose: false,
+        });
+        expect(
+          await recovered.transaction((tx) =>
+            tx.workerSessions.listByBusinessDay(currentScope.businessDayId),
+          ),
+        ).toHaveLength(1);
+      }
+      const history = new DatabaseSync(file);
+      for (const table of [
+        'operations_writer_open_intents',
+        'operations_writer_open_hydrations',
+        'operations_writer_initial_attendance',
+        'operations_writer_canonical_close_acks',
+        'operations_writer_state',
+        'reconciliations',
+        'worker_sessions',
+      ])
+        expect(history.prepare('SELECT count(*) AS n FROM ' + table).get()?.n).toBe(3);
+      history.close();
     } finally {
       await recovered.close();
     }
@@ -1051,4 +1189,84 @@ it('atomic prepared opening persists original request, survives crash/rollback a
     await db.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it('keeps prior-day economic receipt and denies UUID reuse after canonical close and new epoch', async () => {
+  await withDb(async (db, file) => {
+    const f = expenseFixture(),
+      receipt = await commit(db, f);
+    await db.transaction((tx) => tx.outbox.markDelivered(f.event.id, at));
+    const { SqliteOrderDraftStore } = await import('./SqliteOrderDraftStore');
+    const drafts = new SqliteOrderDraftStore(file);
+    await drafts.initialize();
+    await drafts.close();
+    const sealId = randomUUID(),
+      localFenceId = randomUUID();
+    await db.preparePrimaryClose(authority, sealId);
+    const proof = await db.fencePrimaryWriterForRemoteClose(authority, sealId, localFenceId);
+    const end = instant('2026-12-28T15:00:00Z');
+    await db.importCanonicalManagedClose(authority, {
+      ...authority,
+      state: 'CLOSED',
+      sealId,
+      localFenceId,
+      highwater: proof.highwater,
+      journalDigest: proof.journalDigest,
+      endedAt: end,
+      endedByWorkerId: workerId,
+      lastAllocatedDisplayOrderNo: 0,
+      reconciliation: {
+        id: parseEntityId<import('@tux/domain').ReconciliationId>(randomUUID()),
+        shopId,
+        businessDayId,
+        createdByWorkerId: workerId,
+        createdAt: end,
+        lines: [
+          {
+            paymentMethod: {
+              id: parseEntityId<PaymentMethodId>(randomUUID()),
+              label: 'Cash',
+              logicType: 'CASH',
+            },
+            expectedMinor: moneyMinor(-2500),
+            actualMinor: moneyMinor(0),
+            differenceMinor: moneyMinor(2500),
+            varianceReason: 'Fixture',
+          },
+        ],
+      },
+      sessions: [],
+    });
+    const next = {
+      ...authority,
+      businessDayId: parseEntityId<BusinessDayId>(randomUUID()),
+      writerEpoch: authority.writerEpoch + 1,
+      activationId: randomUUID(),
+    };
+    await db.transaction((tx) =>
+      tx.businessDays.put(
+        createOpenBusinessDay({
+          id: next.businessDayId,
+          shopId,
+          startedAt: instant('2026-12-29T13:00:00Z'),
+          startedByWorkerId: workerId,
+        }),
+      ),
+    );
+    await db.persistVerifiedWriterEpoch(next);
+    await expect(
+      db.executePrimaryCommand({ ...f.command, ...next }, async () => null),
+    ).rejects.toThrow(/prior day command identity/);
+    expect(await db.readPrimaryJournalEnvelope(f.event.id)).toMatchObject({
+      eventId: f.event.id,
+      businessDayId,
+      writerSequence: receipt.receipts[0]!.writerSequence,
+    });
+    expect(await db.transaction((tx) => tx.expenses.listByBusinessDay(businessDayId))).toHaveLength(
+      1,
+    );
+    expect(
+      await db.transaction((tx) => tx.expenses.listByBusinessDay(next.businessDayId)),
+    ).toHaveLength(0);
+  });
 });

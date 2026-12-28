@@ -373,6 +373,15 @@ function receipts(db: DatabaseSync, c: VerifiedPrimaryCommand): JournalReceipt[]
       payloadDigest: String(row.payload_digest),
     }));
 }
+function assertCommandNotFromAnotherDay(db: DatabaseSync, c: VerifiedPrimaryCommand) {
+  for (const table of ['operations_command_receipts', 'operations_writer_negative_receipts'])
+    if (
+      db
+        .prepare(`SELECT 1 FROM ${table} WHERE shop_id=? AND command_id=? AND business_day_id<>?`)
+        .get(c.shopId, c.commandId, c.businessDayId)
+    )
+      throw Error('A prior day command identity cannot be reused.');
+}
 export function beginPrimaryCommand(
   db: DatabaseSync,
   c: VerifiedPrimaryCommand,
@@ -381,6 +390,7 @@ export function beginPrimaryCommand(
   assertNoScope(db);
   const digest = validateCommand(c),
     w = requireWriter(db, c);
+  assertCommandNotFromAnotherDay(db, c);
   if (
     db
       .prepare(
@@ -1236,6 +1246,7 @@ export function recordPrimaryPosRejection(
   assertNoScope(db);
   const digest = validateCommand(c),
     w = requireWriter(db, c);
+  assertCommandNotFromAnotherDay(db, c);
   uuid(rejectionId);
   if (
     c.kind !== 'PLACE_ORDER' ||

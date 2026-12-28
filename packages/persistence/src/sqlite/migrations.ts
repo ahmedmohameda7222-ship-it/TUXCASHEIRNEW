@@ -8,6 +8,7 @@ import {
   PRIMARY_STOCK_BASELINE_SCHEMA,
   PRIMARY_INITIAL_ATTENDANCE_SCHEMA,
   PRIMARY_CLOCK_ANCHOR_SCHEMA,
+  PRIMARY_MANAGED_CLOSE_HISTORY_SCHEMA,
 } from './primaryWriterJournalSchema';
 
 export interface SqliteMigration {
@@ -694,6 +695,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
   { version: 28, name: 'prepared_stock_baseline', sql: PRIMARY_STOCK_BASELINE_SCHEMA },
   { version: 29, name: 'prepared_initial_attendance', sql: PRIMARY_INITIAL_ATTENDANCE_SCHEMA },
   { version: 30, name: 'prepared_clock_anchors', sql: PRIMARY_CLOCK_ANCHOR_SCHEMA },
+  { version: 31, name: 'managed_close_history', sql: PRIMARY_MANAGED_CLOSE_HISTORY_SCHEMA },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

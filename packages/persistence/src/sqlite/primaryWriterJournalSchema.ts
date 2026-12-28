@@ -237,3 +237,61 @@ CREATE TABLE operations_writer_clock_anchors (
 );
 ${immutable('operations_writer_clock_anchors')}
 `;
+
+/** Retain every completed opening. A new day is permitted only after exact
+ * canonical close proof was imported locally, never by deleting old intent. */
+export const PRIMARY_MANAGED_CLOSE_HISTORY_SCHEMA = `
+DROP TRIGGER guard_primary_writer_worker_sessions_insert;
+ALTER TABLE operations_writer_open_intents RENAME TO operations_writer_open_intents_v27;
+ALTER TABLE operations_writer_open_hydrations RENAME TO operations_writer_open_hydrations_v27;
+ALTER TABLE operations_writer_initial_attendance RENAME TO operations_writer_initial_attendance_v29;
+CREATE TABLE operations_writer_open_intents (
+ shop_id TEXT NOT NULL,device_id TEXT NOT NULL,worker_id TEXT NOT NULL,activation_id TEXT PRIMARY KEY,hydration_id TEXT NOT NULL UNIQUE
+);
+CREATE TABLE operations_writer_open_hydrations (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL UNIQUE,hydration_id TEXT NOT NULL UNIQUE,
+ worker_id TEXT NOT NULL,configuration_version INTEGER NOT NULL,started_at TEXT NOT NULL,genesis_digest TEXT NOT NULL CHECK(length(genesis_digest)=64 AND genesis_digest NOT GLOB '*[^0-9a-f]*'),
+ PRIMARY KEY(shop_id,business_day_id),FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+CREATE TABLE operations_writer_initial_attendance (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL UNIQUE,worker_id TEXT NOT NULL,worker_session_id TEXT NOT NULL UNIQUE,
+ stock_proof_id TEXT NOT NULL,configuration_version INTEGER NOT NULL,started_at TEXT NOT NULL,digest TEXT NOT NULL,
+ PRIMARY KEY(shop_id,business_day_id)
+);
+INSERT INTO operations_writer_open_intents SELECT * FROM operations_writer_open_intents_v27;
+INSERT INTO operations_writer_open_hydrations SELECT * FROM operations_writer_open_hydrations_v27;
+INSERT INTO operations_writer_initial_attendance SELECT * FROM operations_writer_initial_attendance_v29;
+DROP TABLE operations_writer_initial_attendance_v29;
+DROP TABLE operations_writer_open_hydrations_v27;
+DROP TABLE operations_writer_open_intents_v27;
+${immutable('operations_writer_open_intents')}
+${immutable('operations_writer_open_hydrations')}
+${immutable('operations_writer_initial_attendance')}
+CREATE TABLE operations_writer_canonical_close_acks (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL UNIQUE,
+ seal_id TEXT NOT NULL UNIQUE,local_fence_id TEXT NOT NULL UNIQUE,highwater INTEGER NOT NULL,journal_digest TEXT NOT NULL,
+ outcome_json TEXT NOT NULL,PRIMARY KEY(shop_id,business_day_id),
+ FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+${immutable('operations_writer_canonical_close_acks')}
+CREATE TABLE operations_writer_canonical_close_scope (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,
+ reconciliation_id TEXT NOT NULL,worker_id TEXT NOT NULL,ended_at TEXT NOT NULL
+);
+CREATE TRIGGER guard_primary_writer_worker_sessions_insert BEFORE INSERT ON worker_sessions
+WHEN NOT ((NOT EXISTS(SELECT 1 FROM operations_writer_state w WHERE w.shop_id=NEW.shop_id AND w.business_day_id=NEW.business_day_id)) AND NOT EXISTS(SELECT 1 FROM operations_writer_command_scope))
+ AND NOT (EXISTS(SELECT 1 FROM operations_writer_command_scope c JOIN operations_writer_state w ON w.shop_id=c.shop_id AND w.business_day_id=c.business_day_id AND w.epoch=c.epoch WHERE c.shop_id=NEW.shop_id AND c.business_day_id=NEW.business_day_id AND w.state IN ('OPEN','CLOSE_PREPARING')))
+ AND NOT (EXISTS(SELECT 1 FROM operations_writer_initial_attendance_scope a JOIN operations_writer_open_hydrations h ON a.shop_id=h.shop_id AND a.business_day_id=h.business_day_id WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.worker_id=NEW.worker_id AND a.worker_session_id=NEW.id AND a.started_at=NEW.started_at AND NEW.ended_at IS NULL))
+BEGIN SELECT RAISE(ABORT,'Primary writer command required for managed Business Day.');END;
+DROP TRIGGER primary_writer_no_local_close;
+CREATE TRIGGER primary_writer_no_local_close BEFORE UPDATE OF status ON business_days
+WHEN NEW.status='CLOSED' AND EXISTS(SELECT 1 FROM operations_writer_state w WHERE w.shop_id=OLD.shop_id AND w.business_day_id=OLD.id)
+ AND NOT EXISTS(SELECT 1 FROM operations_writer_canonical_close_scope c JOIN operations_writer_state w ON c.shop_id=w.shop_id AND c.business_day_id=w.business_day_id AND c.epoch=w.epoch WHERE w.state='FENCED' AND c.shop_id=OLD.shop_id AND c.business_day_id=OLD.id AND c.ended_at=NEW.ended_at AND c.worker_id=NEW.ended_by_worker_id AND OLD.status='OPEN')
+BEGIN SELECT RAISE(ABORT,'Primary writer close authority is not integrated.'); END;
+DROP TRIGGER guard_primary_writer_business_days_update;
+DROP TRIGGER guard_primary_writer_worker_sessions_update;
+DROP TRIGGER guard_primary_writer_reconciliations_insert;
+${guardedDayWrites('business_days', 'id', ['UPDATE']).replace('BEGIN\n SELECT RAISE', "AND NOT (EXISTS(SELECT 1 FROM operations_writer_canonical_close_scope c JOIN operations_writer_state w ON c.shop_id=w.shop_id AND c.business_day_id=w.business_day_id AND c.epoch=w.epoch WHERE w.state='FENCED' AND c.shop_id=OLD.shop_id AND c.business_day_id=OLD.id AND NEW.id=OLD.id AND NEW.shop_id=OLD.shop_id AND OLD.status='OPEN' AND NEW.status='CLOSED' AND NEW.ended_at=c.ended_at AND NEW.ended_by_worker_id=c.worker_id AND NEW.started_at=OLD.started_at AND NEW.started_by_worker_id=OLD.started_by_worker_id AND NEW.last_allocated_display_order_no=OLD.last_allocated_display_order_no))\nBEGIN\n SELECT RAISE")}
+${guardedDayWrites('worker_sessions', 'business_day_id', ['UPDATE']).replace('BEGIN\n SELECT RAISE', "AND NOT (EXISTS(SELECT 1 FROM operations_writer_canonical_close_scope c JOIN operations_writer_state w ON c.shop_id=w.shop_id AND c.business_day_id=w.business_day_id AND c.epoch=w.epoch WHERE w.state='FENCED' AND c.shop_id=OLD.shop_id AND c.business_day_id=OLD.business_day_id AND NEW.shop_id=OLD.shop_id AND NEW.business_day_id=OLD.business_day_id AND NEW.id=OLD.id AND NEW.worker_id=OLD.worker_id AND NEW.started_at=OLD.started_at AND OLD.ended_at IS NULL AND NEW.ended_at=c.ended_at))\nBEGIN\n SELECT RAISE")}
+${guardedDayWrites('reconciliations', 'business_day_id', ['INSERT']).replace('BEGIN\n SELECT RAISE', "AND NOT (EXISTS(SELECT 1 FROM operations_writer_canonical_close_scope c JOIN operations_writer_state w ON c.shop_id=w.shop_id AND c.business_day_id=w.business_day_id AND c.epoch=w.epoch WHERE w.state='FENCED' AND c.shop_id=NEW.shop_id AND c.business_day_id=NEW.business_day_id AND c.reconciliation_id=NEW.id AND c.worker_id=NEW.created_by_worker_id AND c.ended_at=NEW.created_at))\nBEGIN\n SELECT RAISE")}
+`;

@@ -160,6 +160,9 @@ begin
  if (select status from public.business_days where id=bd)<>'CLOSED' or (select count(*) from public.reconciliations where business_day_id=bd)<>1 or (select count(*) from public.reconciliation_lines where shop_id=s)<>2 or exists(select 1 from public.worker_sessions where business_day_id=bd and ended_at is null) then raise exception 'Close not atomic';end if;
  begin perform private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('e',64),seal,close_id,preview->>'fingerprint',jsonb_set(counts,'{0,actualMinor}','0'));raise exception 'Changed close replay accepted';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_REPLAY_CONFLICT' then raise;end if;end;
+ ack:=public.tux_ops_managed_primary_close_readback_v1(a,d,bd,epoch);
+ if ack->>'state'<>'CLOSED' or ack->>'sealId' is distinct from seal::text or ack->>'localFenceId' is distinct from fence::text or ack->>'journalDigest' is distinct from digest or (select sum((x->>'actualMinor')::bigint) from jsonb_array_elements(ack#>'{reconciliation,lines}') x)<>94000 or ack is distinct from public.tux_ops_managed_primary_close_readback_v1(a,d,bd,epoch) then raise exception 'Canonical final close readback mismatch: %',ack;end if;
+ begin perform public.tux_ops_managed_primary_close_readback_v1(phone_auth,phone,bd,epoch);raise exception 'Phone impersonated original writer readback';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_WRITER_STALE' then raise;end if;end;
  update private.operations_multidevice_gateway_capabilities set revoked_at=clock_timestamp() where shop_id=s and business_day_id=bd;
  begin insert into public.operations_sync_event_receipts(event_id,shop_id,idempotency_key,event_type,payload_version,payload_sha256,envelope_json)
  values(gen_random_uuid(),s,'forged-after-revoke','ORDER_READY_FOR_PICKUP',1,repeat('b',64),ready_env);raise exception 'Revocation reopened legacy receipt bypass';

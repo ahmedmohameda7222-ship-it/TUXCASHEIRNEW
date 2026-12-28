@@ -28,3 +28,5 @@ export type {
 } from './primaryInitialAttendance';
 
 export type { DurablePrimaryClockAnchor } from './primaryClockAnchor';
+
+export type { CanonicalManagedClose } from './primaryManagedClose';
