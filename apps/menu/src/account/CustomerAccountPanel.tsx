@@ -118,7 +118,7 @@ export function CustomerAccountPanel() {
       } else if (mode === 'reset') {
         await account.requestPasswordReset(email);
         setMessage(
-          'If the email belongs to an account, you will receive a reset link. Open it in this browser.',
+          'If the email belongs to an account, you will receive a reset link. Follow the secure link in your email.',
         );
       } else {
         await account.signIn(email, password);
@@ -246,7 +246,7 @@ export function CustomerAccountPanel() {
           )}
           {account.emailConfirmationPending && !message && (
             <p className="tux-account-notice" role="status">
-              Check your email and open the confirmation link in this browser.
+              Check your email and open the confirmation link.
             </p>
           )}
           {!account.recovery &&

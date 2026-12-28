@@ -5,9 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const config = JSON.parse(
-  readFileSync(resolve(repoRoot, 'apps/menu/vercel.json'), 'utf8'),
-);
+const config = JSON.parse(readFileSync(resolve(repoRoot, 'apps/menu/vercel.json'), 'utf8'));
 
 describe('Menu Vercel Git deployment policy', () => {
   it('allows Git deployments from main and disables every other branch, including slash-named branches', () => {
@@ -15,5 +13,18 @@ describe('Menu Vercel Git deployment policy', () => {
       '**': false,
       main: true,
     });
+  });
+  it('protects only exact account token callback routes and preserves SPA routing', () => {
+    expect(config.headers).toEqual(
+      ['/account/email-action', '/account/google'].map((source) => ({
+        source,
+        headers: [
+          { key: 'Cache-Control', value: 'no-store' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      })),
+    );
+    expect(config.rewrites).toEqual([{ source: '/(.*)', destination: '/index.html' }]);
   });
 });

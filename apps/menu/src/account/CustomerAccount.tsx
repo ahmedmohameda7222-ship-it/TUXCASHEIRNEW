@@ -113,7 +113,7 @@ async function getClient(): Promise<SupabaseClient | null> {
       createClient(config.url, config.key, {
         auth: {
           flowType: 'pkce',
-          detectSessionInUrl: true,
+          detectSessionInUrl: window.location.pathname !== '/account/email-action',
           persistSession: true,
           autoRefreshToken: true,
           storageKey: 'tux-menu-customer-auth-v1',
@@ -125,6 +125,15 @@ async function getClient(): Promise<SupabaseClient | null> {
       throw error;
     });
   return singletonPromise;
+}
+
+/** Email-link actions deliberately use an isolated session. Inspect the main
+ * browser session immediately before verification/reset, never mutate it. */
+export async function assertCustomerSessionAbsent(): Promise<void> {
+  const localClient = await getClient();
+  if (!localClient) throw new Error('customer_auth_unavailable');
+  const result = await localClient.auth.getSession();
+  if (result.error || result.data.session) throw new Error('customer_session_present');
 }
 
 async function verifiedUser(client: SupabaseClient, expected: Session): Promise<User> {
