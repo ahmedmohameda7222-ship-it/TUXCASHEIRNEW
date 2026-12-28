@@ -31,7 +31,15 @@ function parallelClaim(n) {
       error += data;
     });
     child.on('error', reject);
-    child.on('exit', (code) => (code === 0 ? resolve(result.trim()) : reject(new Error(error))));
+    // The exit event can precede stdout/stderr EOF. Count only complete responses.
+    child.on('close', (code) => {
+      if (code !== 0) return reject(new Error(error || `psql exited ${code}`));
+      const response = result.trim();
+      if (!/^(true:0|false:[1-9][0-9]*)$/.test(response)) {
+        return reject(new Error('Incomplete or invalid psql response'));
+      }
+      resolve(response);
+    });
   });
 }
 assert.equal(
@@ -57,6 +65,7 @@ if (run("select to_regclass('private.admin_pin_audience_rate_limit') is not null
 const concurrent = await Promise.all(
   Array.from({ length: 48 }, (_, index) => parallelClaim(index + 100)),
 );
+assert.equal(concurrent.length, 48, 'Every synthetic claim must return a complete response');
 assert.equal(
   concurrent.filter((r) => r === 'true:0').length,
   40,
