@@ -3,6 +3,11 @@ import { managedPosProjection } from '../packages/sync/src/managedPosProjection.
 // Real same-origin managed Operations stage transport. Production stays
 // hard-disabled, and database capability independently defaults to empty.
 import {
+  closeCounts,
+  closeDigest,
+  closeInteger,
+} from '../packages/sync/src/multideviceCloseContract.js';
+import {
   createPrimaryReadyBrokerHandler,
   createSecondaryReadyBrokerHandler,
   verifyReadyWorkerPin,
@@ -325,6 +330,52 @@ export function createManagedStageHandlers(
       const input = { authUserId: user, deviceId, activationId, workerSessionId, digest };
       return rpc.call('open', 'ACK_INITIAL_ATTENDANCE', input);
     },
+    readPreparedRecovery: async (
+      token: string,
+      deviceId: string,
+      activationId: string,
+      businessDayId: string,
+    ) => {
+      const user = await authenticate(token);
+      if (!user) return { authorized: false as const };
+      const input = { authUserId: user, deviceId, activationId, businessDayId };
+      return {
+        authorized: true as const,
+        preview: await rpc.call('open', 'READ_PREPARED_RECOVERY', input),
+      };
+    },
+    finalizePreparedRecovery: async (
+      token: string,
+      deviceId: string,
+      pin: string,
+      expectedWorkerId: string,
+      payload: Record<string, unknown>,
+    ) => {
+      const user = await authenticate(token);
+      if (!user) return null;
+      const candidatesRaw = await rpc.call('open', 'PIN_CANDIDATES', {
+        authUserId: user,
+        deviceId,
+      });
+      if (!Array.isArray(candidatesRaw) || candidatesRaw.length > 100)
+        throw Error('Prepared recovery workers invalid.');
+      const candidates = candidatesRaw.map((x) => {
+        const c = object(x);
+        if (typeof c['workerId'] !== 'string' || typeof c['pinHash'] !== 'string')
+          throw Error('Invalid worker candidate.');
+        return { workerId: c['workerId'], pinHash: c['pinHash'] };
+      });
+      const worker = await verifyReadyWorkerPin(pin, candidates);
+      if (!worker || worker.workerId !== expectedWorkerId) return null;
+      const input = {
+        authUserId: user,
+        deviceId,
+        ...payload,
+        workerId: worker.workerId,
+        credentialDigest: worker.credentialDigest,
+      };
+      return rpc.call('open', 'FINALIZE_PREPARED_RECOVERY', input);
+    },
     readFinalClose: async (token: string, deviceId: string, dayId: string, epoch: number) => {
       const user = await authenticate(token);
       if (!user) return { authorized: false as const };
@@ -417,6 +468,119 @@ export async function managedOperationsGateway(
     return;
   }
   try {
+    if (
+      lane === 'primary' &&
+      (body['action'] === 'READ_PREPARED_RECOVERY' ||
+        body['action'] === 'FINALIZE_PREPARED_RECOVERY')
+    ) {
+      const activationId = body['activationId'],
+        dayId = body['dayId'],
+        epoch = body['epoch'];
+      if (
+        typeof activationId !== 'string' ||
+        !uuidPattern.test(activationId) ||
+        typeof dayId !== 'string' ||
+        !uuidPattern.test(dayId) ||
+        typeof epoch !== 'number' ||
+        !Number.isSafeInteger(epoch) ||
+        epoch < 1
+      ) {
+        sendJson(response, 400, { error: 'invalid_prepared_recovery' });
+        return;
+      }
+      if (body['action'] === 'READ_PREPARED_RECOVERY') {
+        if (Object.keys(body).length !== 4) {
+          sendJson(response, 400, { error: 'invalid_prepared_recovery' });
+          return;
+        }
+        const result = await handlers.readPreparedRecovery(token, deviceId, activationId, dayId);
+        if (!result.authorized) {
+          sendJson(response, 401, { error: 'device_authentication_required' });
+          return;
+        }
+        const preview = object(result.preview);
+        if (
+          preview['businessDayId'] !== dayId ||
+          preview['activationId'] !== activationId ||
+          ('writerEpoch' in preview && preview['writerEpoch'] !== epoch)
+        )
+          throw Error('Prepared recovery scope changed.');
+        await forwardResult(response, Response.json(preview));
+        return;
+      }
+      const fields = [
+        'action',
+        'activationId',
+        'dayId',
+        'epoch',
+        'expectedWorkerId',
+        'pin',
+        'commandId',
+        'fingerprint',
+        'sealId',
+        'localFenceId',
+        'highwater',
+        'journalDigest',
+        'draftsResolved',
+        'counts',
+      ];
+      let payload: Record<string, unknown>;
+      const pin = body['pin'],
+        worker = body['expectedWorkerId'];
+      try {
+        if (
+          Object.keys(body).length !== fields.length ||
+          !fields.every((f) => Object.hasOwn(body, f)) ||
+          typeof pin !== 'string' ||
+          !/^\d{4,12}$/.test(pin) ||
+          typeof worker !== 'string' ||
+          !uuidPattern.test(worker) ||
+          ![body['commandId'], body['sealId'], body['localFenceId']].every(
+            (v) => typeof v === 'string' && uuidPattern.test(v),
+          ) ||
+          body['draftsResolved'] !== true ||
+          closeInteger(body['highwater'], 0, 0) !== 0
+        )
+          throw Error('Prepared recovery input invalid.');
+        payload = {
+          activationId,
+          businessDayId: dayId,
+          commandId: body['commandId'],
+          fingerprint: closeDigest(body['fingerprint']),
+          sealId: body['sealId'],
+          localFenceId: body['localFenceId'],
+          highwater: 0,
+          journalDigest: closeDigest(body['journalDigest']),
+          draftsResolved: true,
+          counts: closeCounts(body['counts']),
+        };
+      } catch {
+        sendJson(response, 400, { error: 'invalid_prepared_recovery' });
+        return;
+      }
+      const outcome = await handlers.finalizePreparedRecovery(
+        token,
+        deviceId,
+        pin as string,
+        worker as string,
+        payload,
+      );
+      if (outcome === null) {
+        sendJson(response, 401, { error: 'worker_pin_not_authorized' });
+        return;
+      }
+      const result = object(outcome);
+      if (
+        result['state'] !== 'CLOSED' ||
+        result['businessDayId'] !== dayId ||
+        result['activationId'] !== activationId ||
+        result['writerEpoch'] !== epoch ||
+        result['endedByWorkerId'] !== worker
+      )
+        throw Error('Prepared canonical close scope changed.');
+      await forwardResult(response, Response.json(result));
+      return;
+    }
     if (lane === 'primary' && body['action'] === 'READ_FINAL_CLOSE') {
       const dayId = body['dayId'],
         epoch = body['epoch'];

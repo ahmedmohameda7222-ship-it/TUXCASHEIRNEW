@@ -129,6 +129,8 @@ console.log(sql(readFileSync(resolve('scripts/operations-multidevice-delivery-po
 console.log(sql(readFileSync(resolve('scripts/operations-multidevice-enrollment-recovery-postgres.sql'),'utf8'),'designated primary enrollment and prepared recovery acceptance'));
 console.log(sql(readFileSync(resolve('scripts/operations-multidevice-attendance-admission-postgres.sql'),'utf8'),'attendance admission and exact empty recovery close acceptance'));
 
+console.log(sql(readFileSync(resolve('scripts/catalog-admin-receipt-role-hardening-postgres.sql'),'utf8'),'catalog receipt role and RLS metadata invariants'));
+
 // Opt-in only: requires installed pg client, Chromium, openssl and workspace
 // dependencies. TEST_DATABASE_URL is loopback-only above and schemas were
 // recreated by this disposable runner. Never run this against a shared DB.

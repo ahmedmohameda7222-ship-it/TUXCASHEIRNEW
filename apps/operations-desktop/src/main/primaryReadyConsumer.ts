@@ -400,6 +400,61 @@ export class PrimaryReadyHttpGateway {
       activationId: uuid(data['activationId']),
     };
   }
+  async readPreparedRecovery(scope: WriterScope) {
+    const result = record(
+      await this.#request(scope, {
+        action: 'READ_PREPARED_RECOVERY',
+        activationId: scope.activationId,
+      }),
+    );
+    if (
+      result['businessDayId'] !== scope.businessDayId ||
+      result['activationId'] !== scope.activationId ||
+      ('writerEpoch' in result && result['writerEpoch'] !== scope.writerEpoch)
+    )
+      throw Error('Prepared recovery scope mismatch.');
+    return result;
+  }
+  async finalizePreparedRecovery(
+    scope: WriterScope,
+    input: {
+      expectedWorkerId: string;
+      commandId: string;
+      fingerprint: string;
+      sealId: string;
+      localFenceId: string;
+      highwater: 0;
+      journalDigest: string;
+      draftsResolved: true;
+      counts: readonly unknown[];
+    },
+    pin: string,
+  ): Promise<CanonicalManagedClose> {
+    if (!/^\d{4,12}$/.test(pin)) throw Error('Enter worker PIN.');
+    const c = record(
+      await this.#request(scope, {
+        action: 'FINALIZE_PREPARED_RECOVERY',
+        activationId: scope.activationId,
+        ...input,
+        pin,
+      }),
+    );
+    if (
+      c['state'] !== 'CLOSED' ||
+      c['shopId'] !== scope.shopId ||
+      c['businessDayId'] !== scope.businessDayId ||
+      c['writerDeviceId'] !== scope.writerDeviceId ||
+      c['writerEpoch'] !== scope.writerEpoch ||
+      c['activationId'] !== scope.activationId ||
+      c['endedByWorkerId'] !== input.expectedWorkerId ||
+      c['sealId'] !== input.sealId ||
+      c['localFenceId'] !== input.localFenceId ||
+      c['highwater'] !== 0 ||
+      c['journalDigest'] !== input.journalDigest
+    )
+      throw Error('Prepared final close outcome scope mismatch. Preserve local evidence.');
+    return c as unknown as CanonicalManagedClose;
+  }
   async readFinalClose(scope: WriterScope): Promise<CanonicalManagedClose | null> {
     const raw = await this.#request(scope, { action: 'READ_FINAL_CLOSE' });
     if (raw === null) return null;
