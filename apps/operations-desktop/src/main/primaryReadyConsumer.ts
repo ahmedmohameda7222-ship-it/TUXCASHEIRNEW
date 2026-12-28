@@ -314,6 +314,7 @@ export class PrimaryReadyHttpGateway {
       value['stockProofId'] !== request.stockProofId ||
       value['configurationVersion'] !== request.configurationVersion ||
       typeof value['startedAt'] !== 'string' ||
+      typeof value['reservationOnly'] !== 'boolean' ||
       typeof value['requiresPreviousDayClose'] !== 'boolean'
     )
       throw Error('Canonical attendance scope mismatch.');
@@ -325,6 +326,7 @@ export class PrimaryReadyHttpGateway {
       workerId: intent.workerId,
       workerSessionId: parseEntityId<WorkerSessionId>(uuid(value['workerSessionId'])),
       startedAt: instant(value['startedAt']),
+      reservationOnly:value['reservationOnly'],
       requiresPreviousDayClose: value['requiresPreviousDayClose'],
     };
   }

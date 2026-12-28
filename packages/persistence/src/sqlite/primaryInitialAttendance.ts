@@ -24,6 +24,7 @@ export interface PreparedInitialAttendance extends InitialAttendanceRequest {
   readonly workerId: WorkerId;
   readonly workerSessionId: WorkerSessionId;
   readonly startedAt: Instant;
+  readonly reservationOnly:boolean;
   readonly requiresPreviousDayClose: boolean;
 }
 export interface InitialAttendanceProof {
@@ -123,6 +124,7 @@ export async function hydratePreparedInitialAttendance(
   if (
     !request ||
     server.state !== 'ATTENDANCE_PREPARED' ||
+    typeof server.reservationOnly!=='boolean' ||
     server.shopId !== intent.shopId ||
     server.businessDayId !== h.business_day_id ||
     server.activationId !== intent.activationId ||
@@ -152,12 +154,13 @@ export async function hydratePreparedInitialAttendance(
       old.worker_session_id !== sessionId ||
       old.worker_id !== server.workerId ||
       old.started_at !== startedAt ||
-      old.digest !== digest
+      old.digest !== digest || old.reservation_only!==(server.reservationOnly?1:0)
     )
       throw Error('Initial attendance proof identity conflict.');
   } else {
     if ((await tx.workerSessions.listByBusinessDay(server.businessDayId)).length !== 0)
       throw Error('Existing attendance requires recovery; not silently adopted.');
+    if(!server.reservationOnly){
     db.prepare(
       'INSERT INTO operations_writer_initial_attendance_scope(singleton,shop_id,business_day_id,worker_id,worker_session_id,started_at) VALUES(1,?,?,?,?,?)',
     ).run(server.shopId, server.businessDayId, server.workerId, sessionId, startedAt);
@@ -170,8 +173,9 @@ export async function hydratePreparedInitialAttendance(
       endedAt: null,
     });
     db.prepare('DELETE FROM operations_writer_initial_attendance_scope WHERE singleton=1').run();
+    }
     db.prepare(
-      'INSERT INTO operations_writer_initial_attendance(shop_id,business_day_id,epoch,activation_id,worker_id,worker_session_id,stock_proof_id,configuration_version,started_at,digest) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO operations_writer_initial_attendance(shop_id,business_day_id,epoch,activation_id,worker_id,worker_session_id,stock_proof_id,configuration_version,started_at,digest,reservation_only) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
     ).run(
       server.shopId,
       server.businessDayId,
@@ -183,10 +187,12 @@ export async function hydratePreparedInitialAttendance(
       server.configurationVersion,
       startedAt,
       digest,
+      server.reservationOnly?1:0,
     );
   }
   const sessions = await tx.workerSessions.listByBusinessDay(server.businessDayId);
-  if (
+  if(server.reservationOnly){if(sessions.length!==0)throw Error('Reserved attendance must not create wage session.');}
+  else if (
     sessions.length !== 1 ||
     sessions[0]!.id !== sessionId ||
     sessions[0]!.workerId !== server.workerId ||

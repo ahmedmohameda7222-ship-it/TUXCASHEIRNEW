@@ -40,6 +40,7 @@ import {
   type ManagedOnlineRejectionIntent,
 } from './primaryOnlineRejection';
 import { fencePreparedEmptyDay, type PreparedEmptyServerPreview } from './primaryPreparedRecovery';
+import {persistPreparedActivationProof,importCanonicalPrimaryActivation,type PreparedActivationProof,type CanonicalPrimaryActivation} from './primaryActivation';
 import {
   assertLegacyOutboxReadable,
   beginPrimaryCommand,
@@ -1269,6 +1270,8 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async persistPreparedActivationProof(scope:VerifiedWriterEpoch,proof:PreparedActivationProof){return this.transaction(tx=>persistPreparedActivationProof(this.#database,tx,scope,proof));}
+  async importCanonicalPrimaryActivation(scope:VerifiedWriterEpoch,outcome:CanonicalPrimaryActivation){return this.transaction(tx=>importCanonicalPrimaryActivation(this.#database,tx,scope,outcome));}
   async prepareManagedOnlineRejection(
     intent: ManagedOnlineRejectionIntent,
     canonicalClaim: unknown,

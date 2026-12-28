@@ -42,3 +42,5 @@ export type {
   PreparedEmptyServerPreview,
   PreparedEmptyLocalFence,
 } from './primaryPreparedRecovery';
+
+export type {PreparedActivationProof,CanonicalPrimaryActivation} from './primaryActivation';

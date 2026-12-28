@@ -295,3 +295,20 @@ ${guardedDayWrites('business_days', 'id', ['UPDATE']).replace('BEGIN\n SELECT RA
 ${guardedDayWrites('worker_sessions', 'business_day_id', ['UPDATE']).replace('BEGIN\n SELECT RAISE', "AND NOT (EXISTS(SELECT 1 FROM operations_writer_canonical_close_scope c JOIN operations_writer_state w ON c.shop_id=w.shop_id AND c.business_day_id=w.business_day_id AND c.epoch=w.epoch WHERE w.state='FENCED' AND c.shop_id=OLD.shop_id AND c.business_day_id=OLD.business_day_id AND NEW.shop_id=OLD.shop_id AND NEW.business_day_id=OLD.business_day_id AND NEW.id=OLD.id AND NEW.worker_id=OLD.worker_id AND NEW.started_at=OLD.started_at AND OLD.ended_at IS NULL AND NEW.ended_at=c.ended_at))\nBEGIN\n SELECT RAISE")}
 ${guardedDayWrites('reconciliations', 'business_day_id', ['INSERT']).replace('BEGIN\n SELECT RAISE', "AND NOT (EXISTS(SELECT 1 FROM operations_writer_canonical_close_scope c JOIN operations_writer_state w ON c.shop_id=w.shop_id AND c.business_day_id=w.business_day_id AND c.epoch=w.epoch WHERE w.state='FENCED' AND c.shop_id=NEW.shop_id AND c.business_day_id=NEW.business_day_id AND c.reconciliation_id=NEW.id AND c.worker_id=NEW.created_by_worker_id AND c.ended_at=NEW.created_at))\nBEGIN\n SELECT RAISE")}
 `;
+
+/** Reservation-only attendance and exact final activation receipt. */
+export const PRIMARY_RESERVED_ACTIVATION_SCHEMA = `
+ALTER TABLE operations_writer_initial_attendance ADD COLUMN reservation_only INTEGER NOT NULL DEFAULT 0 CHECK(reservation_only IN (0,1));
+CREATE TABLE operations_writer_activation_preflights (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL,attempt_id TEXT PRIMARY KEY,
+ proof_digest TEXT NOT NULL,proof_json TEXT NOT NULL CHECK(json_valid(proof_json)),
+ FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+${immutable('operations_writer_activation_preflights')}
+CREATE TABLE operations_writer_activation_acks (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL UNIQUE,attempt_id TEXT NOT NULL UNIQUE,
+ worker_session_id TEXT NOT NULL UNIQUE,outcome_json TEXT NOT NULL CHECK(json_valid(outcome_json)),
+ PRIMARY KEY(shop_id,business_day_id),FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch),FOREIGN KEY(attempt_id) REFERENCES operations_writer_activation_preflights(attempt_id)
+);
+${immutable('operations_writer_activation_acks')}
+`;

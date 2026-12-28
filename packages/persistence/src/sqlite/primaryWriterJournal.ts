@@ -432,7 +432,7 @@ export function beginPrimaryCommand(
   if (
     db
       .prepare(
-        'SELECT 1 FROM operations_writer_open_hydrations WHERE shop_id=? AND business_day_id=?',
+        'SELECT 1 FROM operations_writer_open_hydrations h WHERE h.shop_id=? AND h.business_day_id=? AND NOT EXISTS(SELECT 1 FROM operations_writer_activation_acks a WHERE a.shop_id=h.shop_id AND a.business_day_id=h.business_day_id AND a.epoch=h.epoch AND a.activation_id=h.activation_id)',
       )
       .get(c.shopId, c.businessDayId)
   )
