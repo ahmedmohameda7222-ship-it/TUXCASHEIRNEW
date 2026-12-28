@@ -208,6 +208,7 @@ test('authenticated mobile delivery draft and pending save survive another windo
   await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
   const other = await context.newPage();
   await other.setViewportSize({ width: 390, height: 844 });
+  await other.clock.install();
   await other.goto(`${origin}/delivery`);
   await other.getByRole('button', { name: 'Add zone' }).click();
   await other.getByLabel('Zone name').fill('Unsaved zone');
@@ -228,6 +229,14 @@ test('authenticated mobile delivery draft and pending save survive another windo
     false,
   );
   await other.screenshot({ path: test.info().outputPath('mobile-dirty-update-preserved.png') });
+  const notice = other.locator('[data-sonner-toast]').filter({ hasText: 'New version ready' });
+  await notice.getByRole('button', { name: 'Close toast' }).click();
+  await expect(other.getByRole('button', { name: 'Reload this window' })).toHaveCount(0);
+  await expect(other.getByLabel('Zone name')).toHaveValue('Unsaved zone');
+  // Deliberate dismissal is temporary; the foreground update check reoffers it.
+  await other.bringToFront();
+  await other.clock.fastForward(6 * 60_000);
+  await expect(other.getByRole('button', { name: 'Reload this window' })).toBeVisible();
   holdSave = true;
   await other.getByRole('button', { name: 'Save zone' }).click();
   await expect.poll(() => Boolean(releaseSave)).toBe(true);

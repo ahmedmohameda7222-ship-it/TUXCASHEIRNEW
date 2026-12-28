@@ -58,13 +58,23 @@ export function registerAdminPwa() {
     .then((registration) => {
       let controllerChanged = false;
       let checkAt = 0;
+      let announceAfter = 0;
+      const remindLater = () => {
+        announceAfter = Date.now() + 5 * 60_000;
+      };
       const showUpdate = () => {
-        if (!initialController || !registration.waiting || controllerChanged) return;
+        if (
+          !initialController ||
+          !registration.waiting ||
+          controllerChanged ||
+          Date.now() < announceAfter
+        )
+          return;
         toast.info('TUX Admin update ready', {
           id: toastId,
-          description: 'Finish your current work, then update when ready.',
           duration: Infinity,
-          dismissible: false,
+          closeButton: true,
+          onDismiss: remindLater,
           action: {
             label: 'Update now',
             onClick: (event) => {
@@ -82,11 +92,12 @@ export function registerAdminPwa() {
       const showReload = () => {
         if (!initialController || serviceWorker.controller === initialController) return;
         controllerChanged = true;
-        toast.info('TUX Admin has been updated', {
+        if (Date.now() < announceAfter) return;
+        toast.info('New version ready', {
           id: toastId,
-          description: 'Reload this window to use the new version. Other windows stay open.',
           duration: Infinity,
-          dismissible: false,
+          closeButton: true,
+          onDismiss: remindLater,
           action: {
             label: 'Reload this window',
             onClick: (event) => {
@@ -104,18 +115,26 @@ export function registerAdminPwa() {
       const watch = () => registration.installing?.addEventListener('statechange', showUpdate);
       const checkUpdate = () => {
         if (document.visibilityState !== 'visible' || navigator.onLine === false) return;
+        showReload();
+        showUpdate();
         if (Date.now() - checkAt < 60_000) return;
         checkAt = Date.now();
         void registration
           .update()
-          .then(showUpdate)
+          .then(() => {
+            showReload();
+            showUpdate();
+          })
           .catch(() => {
             // Existing cached shell remains usable if the network is unavailable.
           });
       };
       registration.addEventListener('updatefound', watch);
       watch();
-      serviceWorker.addEventListener('controllerchange', showReload);
+      serviceWorker.addEventListener('controllerchange', () => {
+        announceAfter = 0;
+        showReload();
+      });
       window.addEventListener('focus', checkUpdate);
       window.addEventListener('online', checkUpdate);
       document.addEventListener('visibilitychange', checkUpdate);
