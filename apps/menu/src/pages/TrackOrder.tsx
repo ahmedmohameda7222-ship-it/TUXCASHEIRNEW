@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ReceiptText, Check } from 'lucide-react';
+import { useSearch } from 'wouter';
+import { isOwnedTrackingNumber, trackOwnedOrder } from '@/account/customerTracking';
 import { NavLink } from '@/components/NavLink';
 import { useCustomerAccount } from '@/account/CustomerAccount';
 import { CustomerReceiptButton } from '@/account/CustomerReceiptButton';
@@ -34,13 +36,61 @@ export default function TrackOrder() {
   const account = useCustomerAccount();
   const verifiedAccountId =
     account.configured && !account.loading && account.verified ? account.userId : null;
+  const search = new URLSearchParams(useSearch());
+  const requested = search.get('order');
+  if (requested !== null) {
+    // An explicit account deep link never falls back to local guest data.
+    if (!isOwnedTrackingNumber(requested) || search.getAll('order').length !== 1)
+      return <TrackingUnavailable message="This order link is invalid." />;
+    if (account.loading) return <TrackingUnavailable message="Checking your account…" loading />;
+    if (!verifiedAccountId)
+      return <TrackingUnavailable message="Sign in to your account to track this order." />;
+    return (
+      <TrackingPane
+        key={verifiedAccountId + ':' + requested}
+        customerAuthUserId={verifiedAccountId}
+        ownedNumber={requested}
+      />
+    );
+  }
   // Changing identity unmounts the prior selection and aborts its read before
   // any result can be rendered under a different customer account.
   return <TrackingPane key={verifiedAccountId ?? 'guest'} customerAuthUserId={verifiedAccountId} />;
 }
-function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | null }) {
-  const [orders] = useState(() => trackedOrders(customerAuthUserId));
-  const [selected, setSelected] = useState<TrackedOrder | undefined>(orders[0]);
+function TrackingUnavailable({ message, loading = false }: { message: string; loading?: boolean }) {
+  return (
+    <main className="shell tracking-page">
+      <div className="menu-heading">
+        <h1>Track your order</h1>
+      </div>
+      <section className="tracking-card">
+        <p role={loading ? 'status' : 'alert'}>{message}</p>
+        {!loading && (
+          <NavLink href="/account" className="primary">
+            My account
+          </NavLink>
+        )}
+      </section>
+    </main>
+  );
+}
+type Selection = TrackedOrder | { orderNumber: string; trackingToken?: never };
+function TrackingPane({
+  customerAuthUserId,
+  ownedNumber,
+}: {
+  customerAuthUserId: string | null;
+  ownedNumber?: string;
+}) {
+  const account = useCustomerAccount();
+  const getAccessToken = useRef(account.getVerifiedAccessToken);
+  useEffect(() => {
+    getAccessToken.current = account.getVerifiedAccessToken;
+  }, [account.getVerifiedAccessToken]);
+  const [orders] = useState<Selection[]>(() =>
+    ownedNumber ? [{ orderNumber: ownedNumber }] : trackedOrders(customerAuthUserId),
+  );
+  const [selected, setSelected] = useState<Selection | undefined>(orders[0]);
   const [receivedResult, setResult] = useState<OrderTrackingResult | null>(null);
   const result = receivedResult?.orderNumber === selected?.orderNumber ? receivedResult : null;
   const [error, setError] = useState('');
@@ -103,7 +153,15 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
       terminal = false;
       let delay = interval;
       try {
-        const next = await trackOnlineOrder(selected!, currentRequest.controller.signal);
+        const next =
+          ownedNumber && customerAuthUserId
+            ? await trackOwnedOrder(
+                ownedNumber,
+                customerAuthUserId,
+                getAccessToken.current,
+                currentRequest.controller.signal,
+              )
+            : await trackOnlineOrder(selected as TrackedOrder, currentRequest.controller.signal);
         if (!active || currentRequest.suppressed) return;
         setResult(next);
         setError('');
@@ -117,10 +175,17 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
           cooldownUntil.current = Date.now() + backoff;
           setRateLimited(true);
         }
+        const denied = e instanceof Error && e.message === 'tracking_access_denied';
+        if (denied) {
+          setResult(null);
+          terminal = true;
+        }
         setError(
-          limited
-            ? 'Too many checks. Try again shortly.'
-            : 'Could not refresh order status. Try again.',
+          denied
+            ? 'This order is not available in your account.'
+            : limited
+              ? 'Too many checks. Try again shortly.'
+              : 'Could not refresh order status. Try again.',
         );
         delay = backoff;
       } finally {
@@ -169,7 +234,7 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
       window.removeEventListener('online', wakeFromEvent);
       window.removeEventListener('offline', offline);
     };
-  }, [selected]);
+  }, [selected, ownedNumber, customerAuthUserId]);
   const stages = result?.fulfillmentPreference === 'DELIVERY' ? deliveryStages : pickupStages;
   const current = result ? stages.findIndex((stage) => stage.id === result.status) : -1;
   const terminal = result && terminalStatuses.includes(result.status);
@@ -210,8 +275,12 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
                 </select>
               </label>
             )}
-            <span className="tracking-order-label">Tracking order</span>
-            <div className="tracking-number">{selected.orderNumber}</div>
+            {(!ownedNumber || result) && (
+              <>
+                <span className="tracking-order-label">Tracking order</span>
+                <div className="tracking-number">{selected.orderNumber}</div>
+              </>
+            )}
             {loading && !result && <p role="status">Checking order status…</p>}
             {error && (
               <p role="alert" className="error">
@@ -269,8 +338,8 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
                 {loading ? 'Checking…' : 'Refresh status'}
               </button>
             )}
-            <NavLink href="/menu" className="primary">
-              Back to menu
+            <NavLink href={ownedNumber ? '/account' : '/menu'} className="primary">
+              {ownedNumber ? 'Back to my account' : 'Back to menu'}
             </NavLink>
           </>
         )}

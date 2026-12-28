@@ -59,6 +59,7 @@ begin
  if public.ingest_tux_operations_materialization_v1(a,d,env,repeat('a',64),plan)<>'APPLIED' or public.ingest_tux_operations_materialization_v1(a,d,env,repeat('a',64),plan)<>'REPLAY' then raise exception 'Pending placement failed';end if;
  perform set_config('request.jwt.claim.sub',customer::text,true);
  receipt:=public.read_tux_menu_customer_thermal_receipt_v1(tracking->>'onlineOrderNumber');
+ if public.read_tux_menu_customer_order_tracking_v1(tracking->>'onlineOrderNumber')->>'status' is distinct from 'PREPARING' then raise exception 'Owner tracker did not see acceptance';end if;
  if receipt is null or receipt->>'status'<>'ACTIVE' or receipt#>>'{order,items,0,productName}'<>'Counter Burger'
  or receipt#>>'{order,onlinePaymentIntent,paymentAllocations,0,amountMinor}'<>'94000'
  or receipt#>'{order,payments}'<>'[]'::jsonb or receipt::text ~ 'trackingToken|shopId|businessDayId|idempotencyKey|workerId|requestId|lifecycle' then raise exception 'Pending owner receipt invalid: %',receipt;end if;
@@ -80,6 +81,7 @@ begin
  ready_plan:=jsonb_build_object('eventId',ev,'shopId',s,'idempotencyKey','pending-ready','eventType','ORDER_READY_FOR_PICKUP','mutations',jsonb_build_array(jsonb_build_object('table','orders','mode','UPDATE','conflictColumns','["id"]'::jsonb,'row',jsonb_build_object('id',o,'shop_id',s,'status','ACTIVE','updated_at',stamp+interval '1 minute','operational_revision',1,'snapshot_json',order_json),'guard',jsonb_build_object('kind','COMPARE_AND_SWAP_REVISION','column','operational_revision','incomingRevision',1,'expectedRevision',0,'statusColumn','status','expectedStatus','ACTIVE')),jsonb_build_object('table','order_status_events','mode','UPSERT','conflictColumns','["id"]'::jsonb,'guard',null,'row',jsonb_build_object('id',ev,'shop_id',s,'business_day_id',bd,'order_id',o,'event_type','READY_FOR_PICKUP','worker_id',w,'worker_name_snapshot','QA Worker','operational_revision',1,'from_status','ACTIVE','to_status','ACTIVE','idempotency_key','pending-ready','created_at',stamp+interval '1 minute'))));
  if public.ingest_tux_operations_materialization_v1(a,d,ready_env,repeat('b',64),ready_plan)<>'APPLIED' then raise exception 'Ready failed';end if;
  if exists(select 1 from public.payments where order_id=o) then raise exception 'Ready posted money';end if;
+ if public.read_tux_menu_customer_order_tracking_v1(tracking->>'onlineOrderNumber')->>'status' is distinct from 'READY_FOR_PICKUP' then raise exception 'Owner tracker did not see readiness';end if;
  done_at:=stamp+interval '2 minutes';
  order_json:=jsonb_set(jsonb_set(jsonb_set(order_json,'{status}','"DONE"'),'{lifecycle,revision}','2'),'{lifecycle,doneAt}',to_jsonb(done_at))||jsonb_build_object('onlinePaymentSettlement',jsonb_build_object('settledAt',done_at,'workerId',w),'payments',jsonb_build_array(jsonb_build_object('id',pay,'method',jsonb_build_object('id',method,'label','Cash','logicType','CASH'),'allocatedMinor',40001,'receivedMinor',50000,'changeMinor',9999),jsonb_build_object('id',pay2,'method',jsonb_build_object('id',digital,'label','InstaPay','logicType','DIGITAL'),'allocatedMinor',53999,'receivedMinor',null,'changeMinor',null)));
  ev:=gen_random_uuid();env:=ready_env||jsonb_build_object('eventId',ev,'eventType','ORDER_MARKED_DONE','idempotencyKey','pending-done','createdAt',done_at);
@@ -98,6 +100,7 @@ begin
  snap:=public.read_tux_operations_business_day_snapshot_v3(a,d,bd);
  if snap#>'{snapshot,orders,0,onlinePaymentIntent}' is distinct from intent or snap#>>'{snapshot,orders,0,status}' is distinct from 'DONE' then raise exception 'Final snapshot incorrect';end if;
  if private.read_tux_online_order_public_status_v1(req)->>'status'<>'COLLECTED' then raise exception 'Tracking not collected';end if;
+ if public.read_tux_menu_customer_order_tracking_v1(tracking->>'onlineOrderNumber')->>'status' is distinct from 'COLLECTED' then raise exception 'Owner tracker did not see collection';end if;
  if (select sum(allocated_minor) from private.recognized_order_payments_v2 where order_id=o)<>94000 or (select min(recognized_at) from private.recognized_order_payments_v2 where order_id=o) is distinct from done_at then raise exception 'Recognition date/amount incorrect';end if;
  -- Explicit existing Undo keeps immutable tender but compensates recognition.
  order_json:=jsonb_set(jsonb_set(jsonb_set(order_json,'{status}','"ACTIVE"'),'{lifecycle,revision}','3'),'{lifecycle,doneAt}','null');
@@ -108,6 +111,7 @@ begin
  if public.ingest_tux_operations_materialization_v1(a,d,env,repeat('f',64),plan)<>'APPLIED' or public.ingest_tux_operations_materialization_v1(a,d,env,repeat('f',64),plan)<>'REPLAY' then raise exception 'Undo failed';end if;
  if exists(select 1 from private.recognized_order_payments_v2 where order_id=o) or (select sum(allocated_minor) from public.payments where order_id=o)<>94000 or (select sum(amount_minor) from public.finance_movements where shop_id=s and source_kind in ('PAYMENT','ONLINE_PICKUP_SETTLEMENT'))<>0 then raise exception 'Undo erased receipt or retained recognized money';end if;
  if public.read_tux_menu_customer_thermal_receipt_v1(tracking->>'onlineOrderNumber') is not null then raise exception 'Undone settlement misrepresented';end if;
+ if public.read_tux_menu_customer_order_tracking_v1(tracking->>'onlineOrderNumber')->>'status' is distinct from 'READY_FOR_PICKUP' then raise exception 'Owner tracker did not follow undo';end if;
  order_json:=jsonb_set(jsonb_set(jsonb_set(order_json,'{status}','"DONE"'),'{lifecycle,revision}','4'),'{lifecycle,doneAt}',to_jsonb(done_at+interval '2 seconds'));
  ev:=gen_random_uuid();env:=ready_env||jsonb_build_object('eventId',ev,'eventType','ORDER_MARKED_DONE','idempotencyKey','pending-redo','createdAt',done_at+interval '2 seconds');
  env:=jsonb_set(jsonb_set(jsonb_set(env,'{payload,eventType}','"ORDER_MARKED_DONE"'),'{payload,order}',order_json),'{payload,transition}',(ready_env#>'{payload,transition}')||jsonb_build_object('revision',4,'fromStatus','ACTIVE','toStatus','DONE','at',done_at+interval '2 seconds'));

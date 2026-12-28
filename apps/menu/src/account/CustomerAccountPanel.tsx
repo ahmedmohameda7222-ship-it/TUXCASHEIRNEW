@@ -470,10 +470,18 @@ export function CustomerAccountPanel() {
                           Estimated item subtotal:{' '}
                           <strong>{money(order.estimatedItemsSubtotalMinor)}</strong>
                         </p>
-                        <CustomerReceiptButton
-                          orderNumber={order.orderNumber}
-                          status={order.status}
-                        />
+                        <div className="tux-account-actions">
+                          <Link
+                            className="tux-account-outline"
+                            href={'/track-order?order=' + encodeURIComponent(order.orderNumber)}
+                          >
+                            Track order
+                          </Link>
+                          <CustomerReceiptButton
+                            orderNumber={order.orderNumber}
+                            status={order.status}
+                          />
+                        </div>
                       </article>
                     ))
                   )}
