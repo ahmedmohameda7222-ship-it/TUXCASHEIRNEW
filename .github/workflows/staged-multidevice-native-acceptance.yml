@@ -1,0 +1,165 @@
+name: Staged multi-device native acceptance
+
+on:
+  push:
+    branches: [qa/multidevice-combined-stage-20261228]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tux-staged-multidevice-qa
+  cancel-in-progress: true
+
+jobs:
+  native-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install disposable PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+      - name: Exact staged migrations and native business-day regressions
+        run: |
+          git rev-parse HEAD
+          node scripts/test-operations-business-day-sync-postgres.mjs
+  source-and-sqlite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:domain
+      - run: npm run typecheck -w @tux/persistence
+      - run: npm run typecheck -w @tux/application
+      - run: npm run typecheck -w @tux/operations-desktop
+      - run: npx tsc --noEmit -p tsconfig.api.json
+      - run: npm run test:admin-deployment
+      - run: npx vitest run packages/persistence/src/sqlite/primaryWriterJournal.test.ts
+      - run: npm test
+
+  product-stage-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:domain
+      - run: npm run typecheck -w @tux/operations
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config playwright.multidevice-stage.config.ts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: staged-managed-operations-browser-evidence
+          path: test-results
+          if-no-files-found: warn
+
+  customer-regression-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:domain
+      - run: npm run typecheck -w @tux/admin
+      - run: npm run typecheck -w @tux/menu
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:e2e:menu
+      - run: npm run test:e2e:admin
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: combined-customer-browser-evidence
+          path: test-results
+          if-no-files-found: warn
+
+  two-device-native-broker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      TUX_NATIVE_READY_BROWSER_FIXTURE: '1'
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save --ignore-scripts pg@8.23.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client openssl
+      - run: npx playwright install --with-deps chromium
+      - name: Native PostgreSQL / SQLite / Chromium two-device lost ACK acceptance
+        run: |
+          set -euo pipefail
+          mkdir -p native-broker-evidence
+          export TUX_READY_BROWSER_EVIDENCE="$PWD/native-broker-evidence"
+          export TUX_TEST_PG_MODULE="$(node -p "require.resolve('pg')")"
+          export TUX_TEST_CHROMIUM="$(node -p "require('@playwright/test').chromium.executablePath()")"
+          node scripts/test-operations-business-day-sync-postgres.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: staged-two-device-native-broker-evidence
+          path: native-broker-evidence
+          if-no-files-found: warn

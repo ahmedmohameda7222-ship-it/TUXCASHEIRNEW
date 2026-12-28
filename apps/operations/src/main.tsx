@@ -16,8 +16,10 @@ import './styles/final-pos-corrections.css';
 import './styles/menu-edit-stability.css';
 import './styles/system-color-picker.css';
 import './styles/acceptance-shell.css';
+import './styles/managed-operations-stage.css';
 import '../../../packages/ui/src/mobile-safe-area.css';
 import { BrowserBootstrapGate } from './app/BrowserBootstrapGate';
+import { ManagedOperationsStage, managedStageAllowed } from './app/ManagedOperationsStage';
 
 const rootElement = document.getElementById('root');
 
@@ -27,6 +29,14 @@ if (rootElement === null) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <BrowserBootstrapGate />
+    {managedStageAllowed(
+      import.meta.env.MODE,
+      window.location.hostname,
+      import.meta.env.VITE_TUX_MANAGED_OPERATIONS_STAGE,
+    ) ? (
+      <ManagedOperationsStage />
+    ) : (
+      <BrowserBootstrapGate />
+    )}
   </StrictMode>,
 );

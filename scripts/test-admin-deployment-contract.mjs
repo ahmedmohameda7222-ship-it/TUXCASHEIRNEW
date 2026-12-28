@@ -240,10 +240,18 @@ const expectedOperations = {
   outputDirectory: 'dist',
   functions: {
     'api/**/*.ts': {
-      includeFiles: '../../packages/{domain,application}/src/**',
+      includeFiles: '../../packages/{domain,application,sync}/src/**',
     },
   },
   rewrites: [
+    {
+      source: '/api/operations-multidevice-secondary',
+      destination: '/api/operations-sync?route=managed-secondary',
+    },
+    {
+      source: '/api/operations-multidevice-primary',
+      destination: '/api/operations-sync?route=managed-primary',
+    },
     {
       source: '/api/operations-purchases',
       destination: '/api/operations-inventory?route=purchases',

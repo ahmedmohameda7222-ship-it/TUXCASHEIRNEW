@@ -12,6 +12,7 @@ import type {
   Expense,
   InventoryItem,
   InventoryMovement,
+  JsonValue,
   OperationsConfigurationSnapshot,
   OrderId,
   OrderSnapshot,
@@ -24,13 +25,64 @@ import type {
   WorkerId,
   WorkerSession,
 } from '@tux/domain';
-import { moneyMinor, toExpenseLedgerRecord, type Instant } from '@tux/domain';
+import { moneyMinor, parseEntityId, toExpenseLedgerRecord, type Instant } from '@tux/domain';
 import {
   OUTBOX_MAX_RETRY_DELAY_MS,
   type OperationsDatabase,
   type OperationsTransaction,
 } from '../contracts';
 import { applySqliteMigrations } from './migrations';
+import { importCanonicalManagedClose, type CanonicalManagedClose } from './primaryManagedClose';
+import {
+  assertLegacyOutboxReadable,
+  beginPrimaryCommand,
+  finishPrimaryCommand,
+  persistWriterEpoch,
+  readVerifiedWriterState,
+  prepareWriterClose,
+  fenceWriter,
+  fenceWriterForRemoteClose,
+  readJournalProof,
+  readPrimaryEnvelope,
+  readPendingSecondaryReady,
+  readPendingSecondarySettlement,
+  readPendingSecondaryManagedWork,
+  readPendingLocalPosWork,
+  readPendingLocalTypedWork,
+  recordPrimaryPosRejection,
+  readPendingPrimaryRejection,
+  acknowledgePrimaryRejection,
+  type PrimaryNegativeReceipt,
+  type PrimaryPosRejectionReason,
+  type VerifiedWriterEpoch,
+  type VerifiedPrimaryCommand,
+  type PrimaryCommandOutcome,
+  type LocalJournalFence,
+  type StrictRemoteCloseProof,
+  type PrimaryJournalEnvelope,
+} from './primaryWriterJournal';
+import {
+  prepareLocalPrimaryOpen,
+  hydratePreparedPrimaryOpen,
+  type LocalOpeningIntent,
+  type ServerPreparedOpening,
+} from './primaryOpenPreparation';
+import {
+  readPreparedLocalStockBaseline,
+  type LocalStockBaselineProof,
+} from './primaryStockBaseline';
+import {
+  prepareInitialAttendanceRequest,
+  markInitialAttendanceRequestStale,
+  hydratePreparedInitialAttendance,
+  type InitialAttendanceRequest,
+  type PreparedInitialAttendance,
+} from './primaryInitialAttendance';
+import {
+  persistPrimaryClockAnchor,
+  readPrimaryClockAnchor,
+  type DurablePrimaryClockAnchor,
+} from './primaryClockAnchor';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
 
 function sqliteFileExists(file: string): boolean {
@@ -530,6 +582,43 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           );
       },
       async upsertCanonicalMovement(movement: InventoryMovement) {
+        const existing = database
+          .prepare('SELECT * FROM inventory_movements WHERE id=?')
+          .get(movement.id);
+        if (
+          existing &&
+          typeof existing.shop_id === 'string' &&
+          typeof existing.business_day_id === 'string' &&
+          database
+            .prepare('SELECT 1 FROM operations_writer_state WHERE shop_id=? AND business_day_id=?')
+            .get(existing.shop_id, existing.business_day_id)
+        ) {
+          const old = JSON.parse(String(existing.payload_json)) as InventoryMovement & {
+            localRejectedAt?: string;
+          };
+          // Managed historical movement is immutable. A feed replay of the exact
+          // canonical fact is a no-op, not an UPDATE through the day guard.
+          if (
+            old.localRejectedAt !== undefined ||
+            old.id !== movement.id ||
+            old.shopId !== movement.shopId ||
+            old.businessDayId !== movement.businessDayId ||
+            old.itemId !== movement.itemId ||
+            old.movementType !== movement.movementType ||
+            old.quantityDeltaMicros !== movement.quantityDeltaMicros ||
+            (old.reservedDeltaMicros ?? 0) !== (movement.reservedDeltaMicros ?? 0) ||
+            old.idempotencyKey !== movement.idempotencyKey ||
+            old.workerId !== movement.workerId ||
+            old.unitCostMinor !== movement.unitCostMinor ||
+            old.orderId !== movement.orderId ||
+            old.createdAt !== movement.createdAt ||
+            old.compensatesMovementId !== movement.compensatesMovementId
+          )
+            throw Error(
+              'Managed inventory movement conflicts with canonical evidence. Preserve local event.',
+            );
+          return;
+        }
         database
           .prepare(
             `INSERT INTO inventory_movements(
@@ -747,6 +836,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         appendSqliteOutbox(database, event);
       },
       async getPendingByIdempotencyKey(shopId, key) {
+        assertLegacyOutboxReadable(database, shopId);
         return parseOutboxPayload(
           database
             .prepare(
@@ -756,6 +846,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         );
       },
       async listPending(now: Instant, limit: number, shopId?: ShopId) {
+        assertLegacyOutboxReadable(database, shopId);
         if (!Number.isSafeInteger(limit) || limit <= 0) {
           throw new RangeError('Outbox pending limit must be a positive safe integer.');
         }
@@ -1168,6 +1259,179 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
         throw error;
       }
     });
+  }
+
+  /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async readPendingCanonicalCloseScope(): Promise<VerifiedWriterEpoch | null> {
+    return this.transaction(async () => {
+      const rows = this.#database
+        .prepare(
+          "SELECT w.* FROM operations_writer_state w JOIN business_days d ON d.id=w.business_day_id AND d.shop_id=w.shop_id JOIN operations_writer_remote_close_proofs p ON p.shop_id=w.shop_id AND p.business_day_id=w.business_day_id AND p.epoch=w.epoch WHERE d.status='OPEN' AND w.state='FENCED' LIMIT 2",
+        )
+        .all();
+      if (rows.length > 1)
+        throw Error('Multiple pending canonical close scopes. Preserve local evidence.');
+      const r = rows[0];
+      return r
+        ? {
+            shopId: parseEntityId<ShopId>(String(r.shop_id)),
+            businessDayId: parseEntityId<BusinessDayId>(String(r.business_day_id)),
+            writerDeviceId: parseEntityId<DeviceId>(String(r.writer_device_id)),
+            writerEpoch: Number(r.epoch),
+            activationId: String(r.activation_id),
+          }
+        : null;
+    });
+  }
+  async importCanonicalManagedClose(scope: VerifiedWriterEpoch, outcome: CanonicalManagedClose) {
+    return this.transaction((tx) =>
+      importCanonicalManagedClose(this.#database, tx, scope, outcome),
+    );
+  }
+  async persistPrimaryClockAnchor(intent: LocalOpeningIntent, anchor: DurablePrimaryClockAnchor) {
+    return this.transaction(async () => persistPrimaryClockAnchor(this.#database, intent, anchor));
+  }
+  async readPrimaryClockAnchor(intent: LocalOpeningIntent, bootIdentity: string) {
+    return this.transaction(async () =>
+      readPrimaryClockAnchor(this.#database, intent, bootIdentity),
+    );
+  }
+  async prepareInitialAttendanceRequest(
+    intent: LocalOpeningIntent,
+    proof: LocalStockBaselineProof,
+  ) {
+    return this.transaction((tx) =>
+      prepareInitialAttendanceRequest(this.#database, tx, intent, proof),
+    );
+  }
+  async markInitialAttendanceRequestStale(
+    intent: LocalOpeningIntent,
+    request: InitialAttendanceRequest,
+  ) {
+    return this.transaction(async () =>
+      markInitialAttendanceRequestStale(this.#database, intent, request),
+    );
+  }
+  async hydratePreparedInitialAttendance(
+    intent: LocalOpeningIntent,
+    server: PreparedInitialAttendance,
+  ) {
+    return this.transaction((tx) =>
+      hydratePreparedInitialAttendance(this.#database, tx, intent, server),
+    );
+  }
+  async readPreparedLocalStockBaseline(intent: LocalOpeningIntent) {
+    return this.transaction(async () => readPreparedLocalStockBaseline(this.#database, intent));
+  }
+  async prepareLocalPrimaryOpen(request: LocalOpeningIntent) {
+    return this.transaction(async () => prepareLocalPrimaryOpen(this.#database, request));
+  }
+  async hydratePreparedPrimaryOpen(server: ServerPreparedOpening) {
+    return this.transaction((tx) => hydratePreparedPrimaryOpen(this.#database, tx, server));
+  }
+  async verifyPersistedPrimaryWriter(
+    scope: VerifiedWriterEpoch,
+  ): Promise<ReturnType<typeof readVerifiedWriterState>> {
+    return this.transaction(async () => readVerifiedWriterState(this.#database, scope));
+  }
+  async persistVerifiedWriterEpoch(scope: VerifiedWriterEpoch): Promise<void> {
+    return this.transaction(async () => persistWriterEpoch(this.#database, scope));
+  }
+
+  async executePrimaryCommand(
+    command: VerifiedPrimaryCommand,
+    work: (transaction: OperationsTransaction) => Promise<JsonValue>,
+  ): Promise<PrimaryCommandOutcome> {
+    return this.transaction(async (transaction) => {
+      const replay = beginPrimaryCommand(this.#database, command);
+      if (replay) return replay;
+      const outcome = await work(transaction);
+      return finishPrimaryCommand(this.#database, command, outcome);
+    });
+  }
+
+  async recordPrimaryPosRejection(
+    c: VerifiedPrimaryCommand,
+    rejectionId: string,
+    reason: PrimaryPosRejectionReason,
+  ): Promise<PrimaryNegativeReceipt> {
+    return this.transaction(async () =>
+      recordPrimaryPosRejection(this.#database, c, rejectionId, reason),
+    );
+  }
+  async readPendingPrimaryRejection(
+    scope: VerifiedWriterEpoch,
+  ): Promise<PrimaryNegativeReceipt | null> {
+    return this.transaction(async () => readPendingPrimaryRejection(this.#database, scope));
+  }
+  async acknowledgePrimaryRejection(
+    scope: VerifiedWriterEpoch,
+    proof: PrimaryNegativeReceipt,
+  ): Promise<void> {
+    return this.transaction(async () => acknowledgePrimaryRejection(this.#database, scope, proof));
+  }
+  async preparePrimaryClose(scope: VerifiedWriterEpoch, sealId: string): Promise<void> {
+    return this.transaction(async () => prepareWriterClose(this.#database, scope, sealId));
+  }
+
+  async fencePrimaryWriter(
+    scope: VerifiedWriterEpoch,
+    sealId: string,
+    localFenceId: string,
+  ): Promise<LocalJournalFence> {
+    return this.transaction(async () => fenceWriter(this.#database, scope, sealId, localFenceId));
+  }
+
+  async fencePrimaryWriterForRemoteClose(
+    scope: VerifiedWriterEpoch,
+    sealId: string,
+    localFenceId: string,
+  ): Promise<StrictRemoteCloseProof> {
+    return this.transaction(async () =>
+      fenceWriterForRemoteClose(this.#database, scope, sealId, localFenceId),
+    );
+  }
+
+  async readFencedJournalProof(
+    scope: VerifiedWriterEpoch,
+    sealId: string,
+    localFenceId: string,
+  ): Promise<LocalJournalFence> {
+    return this.transaction(async () =>
+      readJournalProof(this.#database, scope, sealId, localFenceId),
+    );
+  }
+
+  async readPendingSecondaryReady(
+    scope: VerifiedWriterEpoch,
+  ): Promise<ReturnType<typeof readPendingSecondaryReady>> {
+    return this.transaction(async () => readPendingSecondaryReady(this.#database, scope));
+  }
+
+  async readPendingSecondarySettlement(
+    scope: VerifiedWriterEpoch,
+  ): Promise<ReturnType<typeof readPendingSecondarySettlement>> {
+    return this.transaction(async () => readPendingSecondarySettlement(this.#database, scope));
+  }
+
+  async readPendingSecondaryManagedWork(
+    scope: VerifiedWriterEpoch,
+  ): Promise<ReturnType<typeof readPendingSecondaryManagedWork>> {
+    return this.transaction(async () => readPendingSecondaryManagedWork(this.#database, scope));
+  }
+  async readPendingLocalTypedWork<K extends VerifiedPrimaryCommand['kind']>(
+    scope: VerifiedWriterEpoch,
+    acceptedKinds: readonly K[],
+  ) {
+    return this.transaction(async () =>
+      readPendingLocalTypedWork(this.#database, scope, acceptedKinds),
+    );
+  }
+  async readPendingLocalPosWork(scope: VerifiedWriterEpoch) {
+    return this.transaction(async () => readPendingLocalPosWork(this.#database, scope));
+  }
+  async readPrimaryJournalEnvelope(eventId: string): Promise<PrimaryJournalEnvelope | null> {
+    return this.transaction(async () => readPrimaryEnvelope(this.#database, eventId));
   }
 
   async close(): Promise<void> {

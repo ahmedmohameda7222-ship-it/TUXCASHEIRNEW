@@ -1,4 +1,17 @@
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  PRIMARY_WRITER_JOURNAL_SCHEMA,
+  REMOTE_CLOSE_PROOF_SCHEMA,
+  PRIMARY_REJECTION_SCHEMA,
+  PRIMARY_LOCAL_INTENT_SCHEMA,
+  PRIMARY_OPEN_PREPARATION_SCHEMA,
+  PRIMARY_STOCK_BASELINE_SCHEMA,
+  PRIMARY_INITIAL_ATTENDANCE_SCHEMA,
+  PRIMARY_CLOCK_ANCHOR_SCHEMA,
+  PRIMARY_MANAGED_CLOSE_HISTORY_SCHEMA,
+} from './primaryWriterJournalSchema';
+
+import { PRIMARY_PURCHASE_INTENT_SCHEMA } from './primaryPurchaseIntentSchema';
 
 export interface SqliteMigration {
   readonly version: number;
@@ -672,6 +685,20 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
     name: 'visible_pos_receipt_identity',
     sql: `CREATE UNIQUE INDEX idx_orders_pos_visible_identity ON orders(shop_id,business_day_id,coalesce(json_extract(payload_json,'$.posOrderNumber'),display_order_no)) WHERE source='POS';`,
   },
+  {
+    version: 23,
+    name: 'dormant_primary_writer_journal',
+    sql: PRIMARY_WRITER_JOURNAL_SCHEMA,
+  },
+  { version: 24, name: 'strict_remote_close_proof', sql: REMOTE_CLOSE_PROOF_SCHEMA },
+  { version: 25, name: 'durable_primary_negative_receipts', sql: PRIMARY_REJECTION_SCHEMA },
+  { version: 26, name: 'durable_local_intents', sql: PRIMARY_LOCAL_INTENT_SCHEMA },
+  { version: 27, name: 'prepared_primary_opening', sql: PRIMARY_OPEN_PREPARATION_SCHEMA },
+  { version: 28, name: 'prepared_stock_baseline', sql: PRIMARY_STOCK_BASELINE_SCHEMA },
+  { version: 29, name: 'prepared_initial_attendance', sql: PRIMARY_INITIAL_ATTENDANCE_SCHEMA },
+  { version: 30, name: 'prepared_clock_anchors', sql: PRIMARY_CLOCK_ANCHOR_SCHEMA },
+  { version: 31, name: 'managed_close_history', sql: PRIMARY_MANAGED_CLOSE_HISTORY_SCHEMA },
+  { version: 32, name: 'managed_purchase_intents', sql: PRIMARY_PURCHASE_INTENT_SCHEMA },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

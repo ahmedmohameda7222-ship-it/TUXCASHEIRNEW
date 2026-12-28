@@ -111,3 +111,35 @@ console.log(sql(readFileSync(resolve('scripts/operations-previous-delivery-conta
 
 console.log(sql(readFileSync(resolve('scripts/operations-modifier-historical-replay-postgres.sql'),'utf8'),'Historical POS modifier authority acceptance'));
 console.log(sql(readFileSync(resolve('supabase/tests/admin_catalog_direct_publish.sql'),'utf8'),'Admin catalog direct publication and Menu/Operations projection'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-protocol-postgres.sql'),'utf8'),'inert multi-device protocol acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-presence-postgres.sql'),'utf8'),'inert multi-device authenticated presence acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-ready-atomic-postgres.sql'),'utf8'),'inert multi-device atomic Ready materialization acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-ready-claim-postgres.sql'),'utf8'),'inert multi-device authenticated Ready first claim acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-secondary-read-postgres.sql'),'utf8'),'inert multi-device private PIN/canonical secondary read acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-done-postgres.sql'),'utf8'),'inert multi-device exact first collection acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-expense-purchase-postgres.sql'),'utf8'),'typed expense and purchase authority acceptance'));
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-delivery-postgres.sql'),'utf8'),'typed owned online delivery and rejection acceptance'));
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-enrollment-recovery-postgres.sql'),'utf8'),'designated primary enrollment and prepared recovery acceptance'));
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-attendance-admission-postgres.sql'),'utf8'),'attendance admission and exact empty recovery close acceptance'));
+
+// Opt-in only: requires installed pg client, Chromium, openssl and workspace
+// dependencies. TEST_DATABASE_URL is loopback-only above and schemas were
+// recreated by this disposable runner. Never run this against a shared DB.
+if (process.env.TUX_NATIVE_READY_BROWSER_FIXTURE === '1') {
+  if (!process.env.TUX_TEST_PG_MODULE || !process.env.TUX_TEST_CHROMIUM) {
+    throw new Error('TUX_TEST_PG_MODULE and TUX_TEST_CHROMIUM required for the native Ready browser fixture.');
+  }
+  sql('create table private.tux_fixture_only(marker boolean primary key); insert into private.tux_fixture_only values(true);','disposable native fixture marker');
+  const browserFixture = spawnSync(process.execPath, [
+    'node_modules/vitest/vitest.mjs','run','apps/operations-desktop/src/main/primaryReadyBrowserNativeFixture.test.ts','apps/operations-desktop/src/main/primarySettlementBrowserNativeFixture.test.ts','--maxWorkers=1',
+  ], { encoding:'utf8', env:{...process.env,TUX_TEST_POSTGRES_URL:url}, timeout:145000 });
+  if(browserFixture.status!==0) throw new Error('Native Ready browser acceptance failed: '+browserFixture.stderr+browserFixture.stdout);
+  console.log(browserFixture.stdout);
+}

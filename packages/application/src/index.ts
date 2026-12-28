@@ -84,7 +84,14 @@ export {
 } from './printerConfiguration';
 export type { ReceiptPaperWidthMm, ReceiptPrinterConfiguration } from './printerConfiguration';
 export type { OrderPrintAttempt, OrderPrinter } from './orderPrinter';
-export { createEmptyOrderDraft, OperationsOrdersService } from './orders';
+export {
+  createEmptyOrderDraft,
+  OperationsOrdersService,
+  type VerifiedPrimaryPosPlacement,
+  VerifiedPrimaryPosRejectedError,
+  type ManagedPosRejectionReason,
+  type VerifiedPrimaryPosOutcome,
+} from './orders';
 export { OperationsOrdersBoardService } from './ordersBoard';
 export type {
   CancelOrderInput,
@@ -93,6 +100,10 @@ export type {
   OrdersBoardRuntime,
   OrdersBoardSnapshot,
   ReturnDeliveryInput,
+  VerifiedPrimaryReadyCommand,
+  VerifiedPrimaryDoneCommand,
+  VerifiedPrimaryLocalPosDoneCommand,
+  PrimaryReadyCommandOutcome,
 } from './ordersBoard';
 export type {
   OrderPlacement,
@@ -198,3 +209,20 @@ export {
   readPreviousDeliveryContact,
   previousDeliveryContactFromVerifiedOrders,
 } from './previousDeliveryContact';
+
+
+export {
+  createManagedClockAnchor,
+  managedClockDecision,
+  type NativeClockSample,
+  type ManagedClockAnchor,
+  type ManagedClockDecision,
+} from './managedPrimaryClock';
+
+export {
+  parseManagedDeliveryInput,
+  parseManagedOnlineAcceptanceInput,
+  type ManagedDeliveryCommand,
+  type ManagedOnlineAcceptanceCommand,
+  type ManagedDeliveryKind,
+} from './managedDeliveryCommands';
