@@ -76,9 +76,10 @@ android {
     if(updateQa) testBuildType="updateqa"
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.isReturnDefaultValues = false }
 }
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
 tasks.matching { it.name=="assembleRelease" || it.name=="bundleRelease" || it.name=="packageRelease" }.configureEach {
     doFirst {
         require(!updateQa&&hasReleaseSigning) {"Production signing is not configured"}
