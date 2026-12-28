@@ -22,6 +22,8 @@ import {
   type AuditEvent,
   type AuditEventId,
   type BusinessDayId,
+  type DeviceId,
+  type WorkerId,
   type EntityId,
   type Expense,
   type ExpenseId,
@@ -95,6 +97,38 @@ export interface ReturnDeliveryInput {
 
 export type OrdersBoardResult = Result<OrdersBoardSnapshot, ApplicationError>;
 export type OrderTransitionResult = Result<OrderSnapshot, ApplicationError>;
+/** Internal-only first authenticated broker command; never bind directly to untrusted IPC or HTTP. */
+export interface VerifiedPrimaryReadyCommand {
+  readonly shopId: ShopId;
+  readonly businessDayId: BusinessDayId;
+  readonly writerDeviceId: DeviceId;
+  readonly writerEpoch: number;
+  readonly activationId: string;
+  readonly commandId: string;
+  readonly kind: 'READY_FOR_PICKUP';
+  readonly source: 'SECONDARY';
+  readonly requesterDeviceId: DeviceId;
+  readonly workerId: WorkerId;
+  readonly input: JsonValue;
+  readonly serverInputDigest: string;
+  readonly expectedOrderRevision: number;
+  readonly expectedConfigurationVersion: null;
+}
+export interface PrimaryReadyCommandOutcome {
+  readonly status: 'COMMITTED_LOCALLY' | 'REPLAYED_LOCALLY';
+  readonly outcome: JsonValue;
+  readonly receipts: readonly {
+    readonly eventId: string;
+    readonly writerSequence: number;
+    readonly payloadDigest: string;
+  }[];
+}
+interface PrimaryReadyExecutor {
+  executePrimaryCommand(
+    command: VerifiedPrimaryReadyCommand,
+    work: (transaction: OperationsTransaction) => Promise<JsonValue>,
+  ): Promise<PrimaryReadyCommandOutcome>;
+}
 
 interface MutationContext {
   readonly shopId: ShopId;
@@ -267,29 +301,106 @@ export class OperationsOrdersBoardService {
   }
 
   async readyForPickup(orderId: OrderId): Promise<OrderTransitionResult> {
-    return this.#mutate(async (transaction, context, now) => {
-      const order = await this.#currentOrder(transaction, context, orderId);
-      const updated = markOnlinePickupReady(order, now);
-      const transition = this.#transition(
-        'ORDER_READY_FOR_PICKUP',
-        order,
-        updated,
-        context.operator,
-        now,
-      );
-      await transaction.orders.updateOperationalState(updated);
-      await transaction.audit.append(
-        this.#audit(updated, context.operator, now, 'ORDER_READY_FOR_PICKUP', {
-          fromStatus: 'ACTIVE',
-          toStatus: 'ACTIVE',
-          operationalRevision: transition.revision,
-        }),
-      );
-      await transaction.outbox.append(
-        this.#outbox(updated, now, 'ORDER_READY_FOR_PICKUP', transition, [], null),
-      );
-      return updated;
+    return this.#mutate((transaction, context, now) =>
+      this.#readyForPickupInTransaction(transaction, context, now, orderId),
+    );
+  }
+
+  /**
+   * Staged writer-side adapter. The caller must be the authenticated broker
+   * consumer, not a local renderer or untrusted HTTP transport. The exact
+   * queued order revision and actor are bound inside the journal transaction.
+   * No current application route invokes this method.
+   */
+  async executeVerifiedPrimaryReady(
+    command: VerifiedPrimaryReadyCommand,
+  ): Promise<PrimaryReadyCommandOutcome> {
+    // Snapshot the authenticated command before waiting for the coordinator.
+    const candidate = structuredClone(command);
+    return this.#coordinator.runExclusive(async () => {
+      const input = candidate.input;
+      if (
+        candidate.kind !== 'READY_FOR_PICKUP' ||
+        candidate.source !== 'SECONDARY' ||
+        candidate.expectedConfigurationVersion !== null ||
+        !Number.isSafeInteger(candidate.expectedOrderRevision) ||
+        candidate.expectedOrderRevision < 0 ||
+        input === null ||
+        typeof input !== 'object' ||
+        Array.isArray(input) ||
+        Object.keys(input).length !== 1 ||
+        !Object.hasOwn(input, 'orderId') ||
+        !('orderId' in input) ||
+        typeof input.orderId !== 'string'
+      ) {
+        throw new DomainInvariantError('Invalid verified Ready command payload.');
+      }
+      const orderId = parseEntityId<OrderId>(input.orderId);
+      const executor = this.#database as OperationsDatabase & Partial<PrimaryReadyExecutor>;
+      if (typeof executor.executePrimaryCommand !== 'function') {
+        throw new DomainInvariantError('Durable primary writer is required.');
+      }
+      return executor.executePrimaryCommand(candidate, async (transaction) => {
+        const shop = await transaction.shops.getById(candidate.shopId);
+        const actor = await transaction.workers.getById(candidate.workerId);
+        if (!shop?.active || !actor?.active || actor.shopId !== candidate.shopId) {
+          throw new DomainInvariantError('Verified command worker is unavailable.');
+        }
+        const verification = await transaction.businessDays.getCanonicalVerification(
+          candidate.businessDayId,
+        );
+        if (verification?.match(/^(CONFLICT|RECOVERY_ONLY)/)) {
+          throw new DomainInvariantError(
+            'Business Day recovery required; local events have been preserved.',
+          );
+        }
+        const context = {
+          shopId: candidate.shopId,
+          businessDayId: candidate.businessDayId,
+          operator: actor,
+        };
+        const order = await this.#currentOrder(transaction, context, orderId);
+        if (orderLifecycle(order).revision !== candidate.expectedOrderRevision) {
+          throw new DomainInvariantError('Stale order revision.');
+        }
+        const updated = await this.#readyForPickupInTransaction(
+          transaction,
+          context,
+          this.#runtime.now(),
+          orderId,
+        );
+        return { orderId: updated.id, revision: orderLifecycle(updated).revision };
+      });
     });
+  }
+
+  async #readyForPickupInTransaction(
+    transaction: OperationsTransaction,
+    context: MutationContext,
+    now: Instant,
+    orderId: OrderId,
+  ): Promise<OrderSnapshot> {
+    const order = await this.#currentOrder(transaction, context, orderId);
+    const updated = markOnlinePickupReady(order, now);
+    const transition = this.#transition(
+      'ORDER_READY_FOR_PICKUP',
+      order,
+      updated,
+      context.operator,
+      now,
+    );
+    await transaction.orders.updateOperationalState(updated);
+    await transaction.audit.append(
+      this.#audit(updated, context.operator, now, 'ORDER_READY_FOR_PICKUP', {
+        fromStatus: 'ACTIVE',
+        toStatus: 'ACTIVE',
+        operationalRevision: transition.revision,
+      }),
+    );
+    await transaction.outbox.append(
+      this.#outbox(updated, now, 'ORDER_READY_FOR_PICKUP', transition, [], null),
+    );
+    return updated;
   }
 
   async markDone(orderId: OrderId, finalPayment?: PaymentDraft): Promise<OrderTransitionResult> {
