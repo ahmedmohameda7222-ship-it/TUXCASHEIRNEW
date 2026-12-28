@@ -13,6 +13,7 @@ import { StickyCartBar } from '@/components/cart/StickyCartBar';
 import Home from '@/pages/Home';
 import OrderNow from '@/pages/OrderNow';
 import TrackOrder from '@/pages/TrackOrder';
+import PrivacyNotice from '@/pages/PrivacyNotice';
 import { CustomerAccountProvider } from '@/account/CustomerAccount';
 import { CustomerAccountPanel } from '@/account/CustomerAccountPanel';
 import { EmailActionPanel } from '@/account/EmailActionPanel';
@@ -41,13 +42,14 @@ function Router() {
   return (
     <div className="site-layout" data-has-bag={totalItems > 0}>
       <Navbar />
-      <CatalogAvailabilityBanner />
+      {location !== '/privacy' && <CatalogAvailabilityBanner />}
       <div className="site-main">
         <Switch>
           <Route path="/" component={Home} />
           <Route path="/menu">{() => <OrderNow />}</Route>
           <Route path="/order-now">{() => <OrderNow />}</Route>
           <Route path="/track-order" component={TrackOrder} />
+          <Route path="/privacy" component={PrivacyNotice} />
           <Route path="/account" component={CustomerAccountPanel} />
           <Route path="/account/confirm" component={CustomerAccountPanel} />
           <Route path="/account/reset" component={CustomerAccountPanel} />
