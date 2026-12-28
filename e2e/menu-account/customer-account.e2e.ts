@@ -69,25 +69,53 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
         'access-control-allow-methods': 'GET, POST, PUT, PATCH, OPTIONS',
       },
     });
+  const directGeoapify = process.env.TEST_GEOAPIFY_BROWSER === '1';
+  let reverseRequests = 0;
+  let providerUnavailable = false;
+  await page.route('https://api.geoapify.com/**', async (route) => {
+    reverseRequests++;
+    const url = new URL(route.request().url());
+    expect(url.pathname).toBe('/v1/geocode/reverse');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      lat: '29.95',
+      lon: '31.25',
+      limit: '1',
+      apiKey: 'fixture-geoapify',
+    });
+    const headers = await route.request().allHeaders();
+    expect(headers.referer).toBe('http://127.0.0.1:4179/');
+    expect(headers.authorization).toBeUndefined();
+    expect(headers.cookie).toBeUndefined();
+    return respond(
+      route,
+      { features: [{ properties: { formatted: 'Fixture Cairo Street' } }] },
+      providerUnavailable ? 429 : 200,
+    );
+  });
   let failingTile: string | null = null;
   let failTiles = true;
   let slowTiles = false;
-  await page.route('https://tiles.test/**', async (route) => {
-    failingTile ??= route.request().url();
-    if (failTiles && route.request().url() === failingTile)
-      return route.fulfill({
-        status: 404,
+  await page.route(
+    directGeoapify ? 'https://maps.geoapify.com/**' : 'https://tiles.test/**',
+    async (route) => {
+      if (directGeoapify)
+        expect((await route.request().allHeaders()).referer).toBe('http://127.0.0.1:4179/');
+      failingTile ??= route.request().url();
+      if (failTiles && route.request().url() === failingTile)
+        return route.fulfill({
+          status: 404,
+          headers: { 'cache-control': 'no-store' },
+          body: 'not found',
+        });
+      if (slowTiles) await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.fulfill({
+        status: 200,
+        contentType: 'image/svg+xml',
         headers: { 'cache-control': 'no-store' },
-        body: 'not found',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e7e6da"/></svg>',
       });
-    if (slowTiles) await new Promise((resolve) => setTimeout(resolve, 700));
-    await route.fulfill({
-      status: 200,
-      contentType: 'image/svg+xml',
-      headers: { 'cache-control': 'no-store' },
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e7e6da"/></svg>',
-    });
-  });
+    },
+  );
   await page.route('https://customer-auth.test/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -332,8 +360,28 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     account.getByText('Detect your location or place the delivery pin first.'),
   ).toBeVisible();
   expect(saved).toHaveLength(0);
+  if (directGeoapify) {
+    await expect(account.getByText('Geoapify', { exact: false }).first()).toBeVisible();
+    expect(reverseRequests).toBe(0);
+    await account.getByLabel('Address', { exact: true }).clear();
+  }
   await account.getByRole('button', { name: 'Detect my location' }).click();
   await expect(account.getByText('Delivery location detected.', { exact: false })).toBeVisible();
+  if (directGeoapify) {
+    await expect(account.getByLabel('Address', { exact: true })).toHaveValue(
+      'Fixture Cairo Street',
+    );
+    await account.getByLabel('Address', { exact: true }).fill('Test Street');
+    expect(reverseRequests).toBe(1);
+    providerUnavailable = true;
+    await account.getByRole('button', { name: 'Detect my location' }).click();
+    await expect(account.getByText('Address lookup unavailable.', { exact: false })).toBeVisible();
+    await expect(account.getByLabel('Address', { exact: true })).toHaveValue('Test Street');
+    expect(reverseRequests).toBe(2);
+    await expect(
+      account.getByRole('button', { name: 'Location lookup cooling down' }),
+    ).toBeDisabled();
+  }
   failTiles = false;
   slowTiles = true;
   await account.getByRole('button', { name: 'Retry map' }).click();
