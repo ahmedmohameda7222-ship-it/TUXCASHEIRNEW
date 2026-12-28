@@ -32,6 +32,8 @@ export default defineConfig({
       VITE_MENU_GOOGLE_AUTH_ORIGIN: 'http://127.0.0.1:4179',
       VITE_MENU_PUBLIC_DELIVERY_ENABLED: 'true',
       VITE_MENU_REVERSE_GEOCODE_URL: 'https://geocode.test/reverse',
+      VITE_MENU_GEOAPIFY_API_KEY:
+        process.env['TEST_GEOAPIFY_BROWSER'] === '1' ? 'fixture-geoapify' : '',
       VITE_TUX_MAP_TILE_URL: 'https://tiles.test/{z}/{x}/{y}.png',
       VITE_TUX_MAP_ATTRIBUTION: 'Fixture maps',
       VITE_SUPABASE_URL: 'https://customer-auth.test',
