@@ -2,13 +2,13 @@ name: Staged multi-device native acceptance
 
 on:
   push:
-    branches: [qa/multidevice-combined-stage-20261228]
+    branches: [qa/multidevice-combined-stage-20261228, qa/multidevice-active-wip-20261228]
 
 permissions:
   contents: read
 
 concurrency:
-  group: tux-staged-multidevice-qa
+  group: tux-staged-multidevice-qa-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
