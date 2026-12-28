@@ -119,7 +119,10 @@ Existing order snapshots do not change when an address is edited or removed.
 
 Address form: address, building number, optional apartment and landmark, plus
 location detection or manual map selection. Coordinates are not displayed.
-Optional configuration: `VITE_MENU_REVERSE_GEOCODE_URL` (HTTPS reverse-geocoder
+Optional Geoapify browser configuration: `VITE_MENU_GEOAPIFY_API_KEY` (see
+[Geoapify setup](../../docs/deployment/GEOAPIFY_PROVIDER.md)); if configured it
+takes precedence over the generic adapters. Otherwise optional configuration:
+`VITE_MENU_REVERSE_GEOCODE_URL` (HTTPS reverse-geocoder
 adapter accepting `lat` and `lon`, returning `features[0].properties.formatted`),
 `VITE_TUX_MAP_TILE_URL` (HTTPS XYZ tile template), and `VITE_TUX_MAP_ATTRIBUTION`.
 No external geocoder or tile traffic occurs before the user's location/map action.
