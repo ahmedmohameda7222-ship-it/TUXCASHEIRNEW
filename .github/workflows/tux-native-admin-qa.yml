@@ -1,0 +1,259 @@
+name: TUX Native Android Admin QA (isolated)
+on:
+  push:
+    branches: ['qa/native-admin-*']
+    paths: ['android/native-admin/**', '.github/workflows/tux-native-admin-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tux-native-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android/native-admin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install verified Android SDK command-line tools
+        run: |
+          java -version
+          sdk="$RUNNER_TEMP/tux-android-sdk"
+          mkdir -p "$sdk/cmdline-tools" "$RUNNER_TEMP/tux-sdk-unzip"
+          curl --fail --location --retry 3 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/tux-sdk.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/tux-sdk.zip" -d "$RUNNER_TEMP/tux-sdk-unzip"
+          mv "$RUNNER_TEMP/tux-sdk-unzip/cmdline-tools" "$sdk/cmdline-tools/latest"
+          export ANDROID_HOME="$sdk"
+          export ANDROID_SDK_ROOT="$sdk"
+          export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$sdk/emulator:$PATH"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk/cmdline-tools/latest/bin" "$sdk/platform-tools" "$sdk/emulator" >> "$GITHUB_PATH"
+          sdkmanager --version
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$ANDROID_HOME/platform-tools/adb" version
+      - name: Build native APK and instrumentation APK (no production keys)
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Upload compiled QA APKs before emulator
+        uses: actions/upload-artifact@v4
+        with:
+          name: tux-native-android-build
+          path: |
+            android/native-admin/app/build/outputs/apk/debug/*.apk
+            android/native-admin/app/build/outputs/apk/androidTest/debug/*.apk
+            android/native-admin/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Prepare Android 35 emulator
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export ANDROID_SERIAL=emulator-5554
+          echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle --timeout=10
+          ls -l /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          timeout -k 5s 240s sdkmanager "platform-tools" "platforms;android-35" "emulator" "system-images;android-35;google_apis;x86_64"
+          timeout -k 5s 20s "$ANDROID_HOME/emulator/emulator" -accel-check
+          # An image's optional devices.xml must not prevent AVD creation.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/tux-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          image_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          test -s "$image_dir/system.img"
+          # The installed CLI scans the optional profile metadata; the API35 r09 image lacks it.
+          # Make an empty device-list only when absent, preserving any actual vendor definitions.
+          if [[ ! -e "$image_dir/devices.xml" ]]; then
+            printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<d:devices xmlns:d="http://schemas.android.com/sdk/devices/7"/>' > "$image_dir/devices.xml"
+          fi
+          mkdir -p native-evidence
+          printf 'no\n' | timeout -k 5s 45s "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force -n tux-native-qa -k "system-images;android-35;google_apis;x86_64" -p "$ANDROID_AVD_HOME/tux-native-qa.avd" 2>&1 | tee native-evidence/avd-creation.txt
+          test -s "$ANDROID_AVD_HOME/tux-native-qa.ini"
+          test -s "$ANDROID_AVD_HOME/tux-native-qa.avd/config.ini"
+          timeout -k 5s 15s "$ANDROID_HOME/emulator/emulator" -list-avds | tee native-evidence/avd-list.txt
+          grep -Fxq tux-native-qa native-evidence/avd-list.txt
+          timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" start-server
+          "$ANDROID_HOME/emulator/emulator" -avd tux-native-qa -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2048 > emulator.log 2>&1 &
+          emu=$!
+          echo "$emu" > emulator.pid
+          deadline=$((SECONDS+420))
+          booted=false
+          while ((SECONDS < deadline)); do
+              if ! kill -0 "$emu" 2>/dev/null; then
+                  echo "Emulator exited before Android boot"
+                  tail -n 150 emulator.log
+                  exit 1
+              fi
+              if timeout -k 2s 8s "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then
+                  if timeout -k 2s 8s "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" shell pm path android | grep -q '^package:'; then
+                      booted=true
+                      break
+                  fi
+              fi
+              sleep 3
+          done
+          if [[ $booted != true ]]; then
+              tail -n 150 emulator.log
+              timeout -k 2s 8s "$ANDROID_HOME/platform-tools/adb" devices -l || true
+              exit 1
+          fi
+          timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" shell input keyevent 82
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+              timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" shell settings put global "$scale" 0
+          done
+      - name: Render actual native Compose fixture screens
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          mkdir -p native-evidence
+          adb_bin="$ANDROID_HOME/platform-tools/adb"
+          serial=emulator-5554
+          app_apk=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -s "$app_apk"
+          test -s "$test_apk"
+          timeout -k 5s 90s "$adb_bin" -s "$serial" install -r -t "$app_apk"
+          timeout -k 5s 90s "$adb_bin" -s "$serial" install -r -t "$test_apk"
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell pm list instrumentation | tee native-evidence/instrumentation-runners.txt
+          grep -Fq 'com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner' native-evidence/instrumentation-runners.txt
+          # Real software keyboard must remain available despite the emulator hardware keyboard.
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings put secure show_ime_with_hard_keyboard 1
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings get secure show_ime_with_hard_keyboard | tr -d '\r' | tee native-evidence/ime-configuration.txt | grep -Fxq 1
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings get secure default_input_method >> native-evidence/ime-configuration.txt
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell ime list -s >> native-evidence/ime-configuration.txt
+          # Each fixture method starts from a fresh QA package process/data state.
+          # Save its exact screenshots immediately before clearing for the next method.
+          # Wait for the emulator transport to recover, but never accept a truncated PNG.
+          # The complete IEND chunk is required in addition to the file signature.
+          pull_png() {
+            local name="$1" prefix="$2" attempt dest
+            dest="native-evidence/$prefix$name.png"
+            for attempt in 1 2 3; do
+              if timeout -k 2s 10s "$adb_bin" -s "$serial" wait-for-device &&
+                 timeout -k 2s 15s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name.png" > "$dest.partial" &&
+                 python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); assert len(b)>80 and b[:8]==bytes.fromhex("89504e470d0a1a0a") and b[-12:]==bytes.fromhex("0000000049454e44ae426082")' "$dest.partial"; then
+                mv "$dest.partial" "$dest"
+                return 0
+              fi
+              rm -f "$dest.partial"
+              sleep 1
+            done
+            return 1
+          }
+          run_case() {
+            local method="$1"; shift
+            local class="${qa_class:-NativeAdminUiTest}"
+            local prefix="${qa_prefix:-}"
+            local rc=0 name
+            timeout -k 2s 15s "$adb_bin" -s "$serial" shell am force-stop com.tux.admin.nativeqa.test || return 1
+            timeout -k 2s 15s "$adb_bin" -s "$serial" shell pm clear com.tux.admin.nativeqa || return 1
+            timeout -k 2s 10s "$adb_bin" -s "$serial" logcat -c || true
+            if ! timeout -k 5s 240s "$adb_bin" -s "$serial" shell am instrument -w -r -e class "com.tux.admin.$class#$method" com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner | tee "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
+            if ! tr -d '\r' < "native-evidence/$prefix$method-instrumentation.txt" | grep -Eq '^OK \(1 test\)$'; then rc=1; fi
+            if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS_CODE: -[12]' "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
+            for name in "$@"; do
+              pull_png "$name" "$prefix" || rc=1
+            done
+            if ((rc!=0)); then
+              local diag
+              for diag in failure-light.txt failure-dark.txt failure-light.png failure-dark.png failure-extended.txt failure-extended.png; do
+                if [[ "$diag" == *.png ]]; then
+                  pull_png "${diag%.png}" "$prefix" || true
+                else
+                  timeout -k 2s 10s "$adb_bin" -s "$serial" wait-for-device &&
+                    timeout -k 2s 10s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$diag" > "native-evidence/$prefix$diag" 2>/dev/null || rm -f "native-evidence/$prefix$diag"
+                  if [[ -f "native-evidence/$prefix$diag" ]] && grep -q "^cat:" "native-evidence/$prefix$diag"; then rm -f "native-evidence/$prefix$diag"; fi
+                fi
+              done
+            fi
+            timeout -k 2s 15s "$adb_bin" -s "$serial" logcat -d > "native-evidence/$prefix$method-logcat.txt" 2>&1 || true
+            return "$rc"
+          }
+          result=0
+          qa_prefix=""
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm size > native-evidence/narrow-screen.txt
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm density >> native-evidence/narrow-screen.txt
+          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower || result=1
+          run_case actualNativeHomeDarkMode 06-home-dark || result=1
+          run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
+          qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
+          # Real modern handset dimensions (~411 dp) with larger text, not a rescaled screenshot.
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm size 1080x2400
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm density 420
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell settings put system font_scale 1.15
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm size > native-evidence/modern-screen.txt
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell wm density >> native-evidence/modern-screen.txt
+          timeout -k 2s 10s "$adb_bin" -s "$serial" shell settings get system font_scale >> native-evidence/modern-screen.txt
+          qa_prefix="modern-"
+          run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower || result=1
+          run_case actualNativeHomeDarkMode 06-home-dark || result=1
+          run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
+          qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
+          cat native-evidence/*-instrumentation.txt > native-evidence/instrumentation.txt
+          test "$result" = 0
+          touch native-evidence/instrumentation-passed
+      - name: Collect native screenshots and device logs
+        if: always()
+        timeout-minutes: 3
+        run: |
+          set -eu
+          mkdir -p native-evidence
+          adb_bin="${ANDROID_HOME:-$RUNNER_TEMP/tux-android-sdk}/platform-tools/adb"
+          if [[ ! -x "$adb_bin" ]]; then test ! -f native-evidence/instrumentation-passed; exit; fi
+          timeout -k 2s 8s "$adb_bin" devices -l > native-evidence/adb-devices.txt 2>&1 || true
+          serial=emulator-5554
+          state="$(timeout -k 2s 8s "$adb_bin" -s "$serial" get-state 2>/dev/null || true)"
+          if [[ "$state" != device ]]; then
+            echo "Emulator not online; no screenshots or logcat available." > native-evidence/device-unavailable.txt
+            test ! -f native-evidence/instrumentation-passed; exit
+          fi
+          timeout -k 3s 30s "$adb_bin" -s "$serial" logcat -d > native-evidence/logcat.txt 2>&1 || true
+          timeout -k 2s 15s "$adb_bin" -s "$serial" shell run-as com.tux.admin.nativeqa ls files/native-qa > native-evidence/screenshots-list.txt 2>/dev/null || true
+          while IFS= read -r name; do
+            name="${name%$'\r'}"
+            [[ "$name" =~ ^[A-Za-z0-9._-]+[.]png$ ]] || continue
+            [[ ! -s "native-evidence/$name" ]] || continue
+            if ! timeout -k 2s 15s "$adb_bin" -s "$serial" exec-out run-as com.tux.admin.nativeqa cat "files/native-qa/$name" > "native-evidence/$name.partial"; then
+              rm -f "native-evidence/$name.partial"
+              continue
+            fi
+            if python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); assert len(b)>80 and b[:8]==bytes.fromhex("89504e470d0a1a0a") and b[-12:]==bytes.fromhex("0000000049454e44ae426082")' "native-evidence/$name.partial"; then
+              mv "native-evidence/$name.partial" "native-evidence/$name"
+            else
+              rm -f "native-evidence/$name.partial"
+            fi
+          done < native-evidence/screenshots-list.txt
+          if [[ -f native-evidence/instrumentation-passed ]]; then
+            for prefix in "" modern-; do
+              for name in 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower 06-home-dark 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp; do
+                test -s "native-evidence/$prefix$name.png"
+              done
+            done
+          fi
+      - name: Upload QA only artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tux-native-android-qa
+          path: |
+            android/native-admin/app/build/outputs/apk/debug/*.apk
+            android/native-admin/app/build/outputs/apk/androidTest/debug/*.apk
+            android/native-admin/app/build/test-results/testDebugUnitTest/
+            android/native-admin/app/build/outputs/androidTest-results/
+            android/native-admin/native-evidence/
+            android/native-admin/emulator.log
+          retention-days: 7
