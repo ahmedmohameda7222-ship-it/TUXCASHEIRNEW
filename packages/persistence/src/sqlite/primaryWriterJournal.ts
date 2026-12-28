@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toOperationsSyncEnvelopeV1,
+  parseOrderDraft,
+  hasMeaningfulOrderDraft,
   type BusinessDayId,
   type DeviceId,
   type JsonValue,
@@ -95,6 +97,9 @@ export interface LocalJournalFence {
   readonly localFenceId: string;
   readonly highwater: number;
   readonly journalDigest: string;
+}
+export interface StrictRemoteCloseProof extends LocalJournalFence {
+  readonly draftsResolved: true;
 }
 type WriterRow = {
   shop_id: ShopId;
@@ -760,6 +765,102 @@ export function fenceWriter(
   ).run(localFenceId, w.shop_id, w.business_day_id, w.epoch);
   return fenceValue(requireWriter(db, scope), sealId, localFenceId);
 }
+/** Atomic local proof: every draft scope, parked evidence and delivered
+ * immutable journal are checked in the same SQLite write transaction.
+ * Earlier journal-only fences cannot be retroactively upgraded. */
+export function fenceWriterForRemoteClose(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+  sealId: string,
+  localFenceId: string,
+): StrictRemoteCloseProof {
+  assertTransaction(db);
+  assertNoScope(db);
+  const w = requireWriter(db, scope);
+  const existing = db
+    .prepare(
+      'SELECT * FROM operations_writer_remote_close_proofs WHERE shop_id=? AND business_day_id=? AND epoch=?',
+    )
+    .get(w.shop_id, w.business_day_id, w.epoch);
+  if (w.state === 'FENCED' && !existing)
+    throw new Error('Journal-only fence lacks strict remote close proof. Preserve local evidence.');
+  if (existing && (existing.seal_id !== sealId || existing.local_fence_id !== localFenceId))
+    throw new Error('Strict remote close seal identity conflict.');
+  for (const name of ['local_draft_schema_migrations', 'order_drafts', 'parked_order_drafts'])
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name))
+      throw new Error('Remote close requires initialized draft schema.');
+  if (!db.prepare('SELECT 1 FROM local_draft_schema_migrations WHERE version=2').get())
+    throw new Error('Remote close draft schema is incomplete.');
+  for (const row of db
+    .prepare(
+      'SELECT payload_json,draft_scope_id FROM order_drafts WHERE shop_id=? AND business_day_id=?',
+    )
+    .all(w.shop_id, w.business_day_id)) {
+    if (typeof row.payload_json !== 'string')
+      throw new Error('Remote close draft evidence invalid.');
+    const draft = parseOrderDraft(JSON.parse(row.payload_json));
+    if (
+      draft.shopId !== w.shop_id ||
+      draft.businessDayId !== w.business_day_id ||
+      draft.draftScopeId !== row.draft_scope_id
+    )
+      throw new Error('Remote close draft scope evidence invalid.');
+    if (hasMeaningfulOrderDraft(draft))
+      throw new Error('Unfinished order draft must be resolved before remote close.');
+  }
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM parked_order_drafts WHERE shop_id=? AND business_day_id=? AND state='PARKED' LIMIT 1",
+      )
+      .get(w.shop_id, w.business_day_id)
+  )
+    throw new Error('Parked order drafts must be resolved before remote close.');
+  // The drafts store uses an independent connection. SQLite BEGIN IMMEDIATE
+  // plus durable triggers prevent another tab/process inserting a draft after
+  // the exact proof. Other business days and legacy shops are unaffected.
+  for (const table of ['order_drafts', 'parked_order_drafts']) {
+    for (const action of ['INSERT', 'UPDATE', 'DELETE']) {
+      const rows = action === 'INSERT' ? ['NEW'] : action === 'DELETE' ? ['OLD'] : ['OLD', 'NEW'];
+      const condition = rows
+        .map(
+          (row) =>
+            `EXISTS(SELECT 1 FROM operations_writer_state w WHERE w.shop_id=${row}.shop_id AND w.business_day_id=${row}.business_day_id AND w.state='FENCED')`,
+        )
+        .join(' OR ');
+      db.exec(
+        `CREATE TRIGGER IF NOT EXISTS remote_close_fenced_${table}_${action.toLowerCase()} BEFORE ${action} ON ${table} WHEN ${condition} BEGIN SELECT RAISE(ABORT,'Remote close draft authority is fenced.'); END;`,
+      );
+    }
+  }
+  const proof = fenceWriter(db, scope, sealId, localFenceId);
+  // If pending/quarantined events exist this throws, rolling back both fence
+  // and trigger changes; the primary can reconnect and safely retry.
+  const verified = readJournalProof(db, scope, sealId, localFenceId);
+  if (proof.highwater !== verified.highwater || proof.journalDigest !== verified.journalDigest)
+    throw new Error('Strict remote close journal mismatch.');
+  if (existing) {
+    if (
+      existing.highwater !== verified.highwater ||
+      existing.journal_digest !== verified.journalDigest ||
+      existing.drafts_resolved !== 1
+    )
+      throw new Error('Strict remote close durable proof mismatch.');
+  } else
+    db.prepare(
+      'INSERT INTO operations_writer_remote_close_proofs(shop_id,business_day_id,epoch,seal_id,local_fence_id,highwater,journal_digest,drafts_resolved) VALUES(?,?,?,?,?,?,?,1)',
+    ).run(
+      w.shop_id,
+      w.business_day_id,
+      w.epoch,
+      sealId,
+      localFenceId,
+      verified.highwater,
+      verified.journalDigest,
+    );
+  return { ...verified, draftsResolved: true };
+}
+
 /** Journal completeness only, NOT remote End Day approval or proof of draft state. */
 export function readJournalProof(
   db: DatabaseSync,

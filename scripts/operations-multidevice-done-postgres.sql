@@ -10,7 +10,7 @@ declare
  second_order uuid:=gen_random_uuid(); second_line uuid:=gen_random_uuid(); second_pay1 uuid:=gen_random_uuid(); second_pay2 uuid:=gen_random_uuid();
  owner uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); tracking jsonb; ready_env jsonb; ready_plan jsonb; done_at timestamptz; intent jsonb; original jsonb; variant text; item_id uuid; pay_id uuid;
  stamp timestamptz:=now()-interval '10 minutes'; item_json jsonb; order_json jsonb; row_data jsonb;
- env jsonb; plan jsonb; snap jsonb; n bigint; bad_env jsonb; bad_plan jsonb; bad_order jsonb; phone_auth uuid:=gen_random_uuid(); phone uuid:=gen_random_uuid(); presence uuid:=gen_random_uuid(); cmd uuid:=gen_random_uuid(); epoch bigint; ack jsonb;
+ env jsonb; plan jsonb; snap jsonb; n bigint; bad_env jsonb; bad_plan jsonb; bad_order jsonb; phone_auth uuid:=gen_random_uuid(); phone uuid:=gen_random_uuid(); presence uuid:=gen_random_uuid(); cmd uuid:=gen_random_uuid(); epoch bigint; ack jsonb; seal uuid:=gen_random_uuid(); fence uuid:=gen_random_uuid(); v_draft_id uuid:=gen_random_uuid(); digest text;
 begin
  insert into public.businesses(id,name) values(b,'Receipt counter QA');
  insert into public.shops(id,name) values(s,'Receipt counter QA');
@@ -70,6 +70,14 @@ begin
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_STALE_ORDER_REVISION' then raise;end if;end;
  begin perform private.tux_ops_presence_enqueue_done_v1(phone_auth,phone,bd,presence,repeat('b',64),cmd,o,1,2);raise exception 'Stale collection config admitted';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_STALE_CONFIGURATION' then raise;end if;end;
+ insert into private.operations_multidevice_secondary_drafts(shop_id,business_day_id,epoch,device_id,worker_id,presence_id,draft_id,state)
+ values(s,bd,epoch,phone,w,presence,v_draft_id,'OPEN');
+ if private.tux_ops_close_prepare_v1(phone_auth,phone,bd,presence,repeat('b',64),seal)->>'state'<>'CLOSE_PREPARING' then raise exception 'Phone cannot request close preparation';end if;
+ if private.tux_ops_close_prepare_v1(phone_auth,phone,bd,presence,repeat('b',64),seal)->>'state'<>'CLOSE_PREPARING' then raise exception 'Close prepare replay failed';end if;
+ begin perform private.tux_ops_close_final_freeze_v1(a,d,bd,epoch,seal);raise exception 'Active order final freeze accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_NOT_READY' then raise;end if;end;
+ begin perform private.tux_ops_protocol_enqueue_v1(phone_auth,phone,bd,presence,gen_random_uuid(),'PLACE_ORDER','{}',null,1);raise exception 'New sale admitted during close preparation';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_ADMISSION_FENCED' then raise;end if;end;
  ack:=private.tux_ops_presence_enqueue_done_v1(phone_auth,phone,bd,presence,repeat('b',64),cmd,o,1,1);
  if ack->>'state'<>'QUEUED' or private.tux_ops_claim_settlement_v1(a,d,bd,epoch)->>'commandId' is distinct from cmd::text then raise exception 'Collection not queued/claimed';end if;
  done_at:=stamp+interval '2 minutes';
@@ -93,6 +101,21 @@ begin
  if snap#>'{snapshot,orders,0,onlinePaymentIntent}' is distinct from intent or snap#>>'{snapshot,orders,0,status}' is distinct from 'DONE' then raise exception 'Final snapshot incorrect';end if;
  if private.read_tux_online_order_public_status_v1(req)->>'status'<>'COLLECTED' then raise exception 'Tracking not collected';end if;
  if (select sum(allocated_minor) from private.recognized_order_payments_v2 where order_id=o)<>94000 or (select min(recognized_at) from private.recognized_order_payments_v2 where order_id=o) is distinct from done_at then raise exception 'Recognition date/amount incorrect';end if;
+ -- Existing Ready order settlement is permitted during CLOSE_PREPARING.
+ if private.tux_ops_close_status_v1(phone_auth,phone,bd,presence,repeat('b',64),seal)->>'state'<>'CLOSE_PREPARING' then raise exception 'Preparation state lost';end if;
+ begin perform private.tux_ops_close_final_freeze_v1(a,d,bd,epoch,seal);raise exception 'Open secondary draft final freeze accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_NOT_READY' then raise;end if;end;
+ update private.operations_multidevice_secondary_drafts set state='RESOLVED',resolved_at=clock_timestamp() where shop_id=s and draft_id=v_draft_id; -- fixture only
+ begin perform private.tux_ops_close_final_freeze_v1(phone_auth,phone,bd,epoch,seal);raise exception 'Secondary final freeze accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_WRITER_STALE' then raise;end if;end;
+ if private.tux_ops_close_final_freeze_v1(a,d,bd,epoch,seal)<>'FINAL_SEAL_REQUESTED' then raise exception 'Primary final freeze failed';end if;
+ digest:=private.tux_ops_protocol_journal_digest_v1(s,bd,epoch,3);
+ begin perform private.tux_ops_close_verify_journal_v1(a,d,bd,epoch,seal,fence,3,digest,false);raise exception 'Unresolved local draft proof accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_DRAFT_PROOF_REQUIRED' then raise;end if;end;
+ begin perform private.tux_ops_close_verify_journal_v1(a,d,bd,epoch,seal,fence,2,digest,true);raise exception 'Incomplete local journal accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_JOURNAL_INCOMPLETE' then raise;end if;end;
+ if private.tux_ops_close_verify_journal_v1(a,d,bd,epoch,seal,fence,3,digest,true)<>'JOURNAL_VERIFIED' then raise exception 'Verified exact close journal failed';end if;
+ if (select status from public.business_days where id=bd)<>'OPEN' or exists(select 1 from public.reconciliations where business_day_id=bd) then raise exception 'Journal proof auto-closed day';end if;
 end $test$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';
 rollback;

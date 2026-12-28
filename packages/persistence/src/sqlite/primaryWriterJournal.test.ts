@@ -650,3 +650,109 @@ it('matches the independent actual PostgreSQL journal digest vector', () => {
     advancePrimaryJournalDigest(first, 2, 'c5478612-fd2a-4dea-90ba-7d0b599c077b', 'b'.repeat(64)),
   ).toBe('2d977402785ebc5403658167be7ef566e62eb8ad8ba02b4ef582122a590b73b7');
 });
+
+it('strict remote-close fence rejects uninitialized/multi-scope/parked drafts and unsynced journal; survives restart and blocks later writes', async () => {
+  await withDb(async (db, file) => {
+    const { SqliteOrderDraftStore } = await import('./SqliteOrderDraftStore');
+    const draftStore = new SqliteOrderDraftStore(file);
+    const sealId = randomUUID(),
+      fenceId = randomUUID(),
+      expense = expenseFixture();
+    const draft = {
+      shopId,
+      businessDayId,
+      draftScopeId: 'secondary-local-tab',
+      revision: 0,
+      updatedAt: at,
+      checkoutIntentKey: randomUUID(),
+      orderTypeId: null,
+      lines: [],
+      orderNote: 'unfinished',
+      discountMinor: moneyMinor(0),
+      payment: { mode: 'NONE' as const },
+      delivery: {
+        displayPhone: '',
+        normalizedPhone: '',
+        customerName: '',
+        address: '',
+        zoneId: null,
+        zoneLabel: '',
+        configuredFeeMinor: moneyMinor(0),
+        finalFeeMinor: moneyMinor(0),
+      },
+    };
+    try {
+      await commit(db, expense);
+      await db.preparePrimaryClose(authority, sealId);
+      await expect(db.fencePrimaryWriterForRemoteClose(authority, sealId, fenceId)).rejects.toThrow(
+        /draft.*schema/i,
+      );
+      await draftStore.initialize();
+      await draftStore.put(draft);
+      await expect(db.fencePrimaryWriterForRemoteClose(authority, sealId, fenceId)).rejects.toThrow(
+        /unfinished.*draft/i,
+      );
+      const empty = { ...draft, revision: 0, checkoutIntentKey: randomUUID(), orderNote: null };
+      await draftStore.parkAndReplace({
+        activeKey: { shopId, businessDayId, draftScopeId: draft.draftScopeId },
+        expectedActiveRevision: 0,
+        parked: {
+          id: randomUUID(),
+          shopId,
+          businessDayId,
+          draftScopeId: draft.draftScopeId,
+          draft: (await draftStore.get({
+            shopId,
+            businessDayId,
+            draftScopeId: draft.draftScopeId,
+          }))!,
+          parkedAt: at,
+          parkedByWorkerId: workerId,
+          state: 'PARKED',
+          resolvedAt: null,
+          resolvedByWorkerId: null,
+        },
+        replacement: empty,
+      });
+      await expect(db.fencePrimaryWriterForRemoteClose(authority, sealId, fenceId)).rejects.toThrow(
+        /parked/i,
+      );
+      const parked = (await draftStore.listParked(shopId, businessDayId))[0]!;
+      await draftStore.discardParked({
+        shopId,
+        businessDayId,
+        parkedId: parked.id,
+        resolvedAt: at,
+        resolvedByWorkerId: workerId,
+      });
+      await expect(db.fencePrimaryWriterForRemoteClose(authority, sealId, fenceId)).rejects.toThrow(
+        /pending|quarantined/i,
+      );
+      await db.transaction((tx) => tx.outbox.markDelivered(expense.event.id, at));
+      const proof = await db.fencePrimaryWriterForRemoteClose(authority, sealId, fenceId);
+      expect(proof).toMatchObject({
+        sealId,
+        localFenceId: fenceId,
+        highwater: 1,
+        draftsResolved: true,
+      });
+      await expect(draftStore.put({ ...empty, revision: 1, orderNote: 'late' })).rejects.toThrow(
+        /fenced/i,
+      );
+      const restarted = new SqliteOperationsDatabase(file);
+      await restarted.initialize();
+      try {
+        expect(
+          await restarted.fencePrimaryWriterForRemoteClose(authority, sealId, fenceId),
+        ).toEqual(proof);
+        await expect(
+          restarted.fencePrimaryWriterForRemoteClose(authority, sealId, randomUUID()),
+        ).rejects.toThrow(/seal|fence/i);
+      } finally {
+        await restarted.close();
+      }
+    } finally {
+      await draftStore.close();
+    }
+  });
+});

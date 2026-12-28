@@ -1,5 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { PRIMARY_WRITER_JOURNAL_SCHEMA } from './primaryWriterJournalSchema';
+import {
+  PRIMARY_WRITER_JOURNAL_SCHEMA,
+  REMOTE_CLOSE_PROOF_SCHEMA,
+} from './primaryWriterJournalSchema';
 
 export interface SqliteMigration {
   readonly version: number;
@@ -678,6 +681,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
     name: 'dormant_primary_writer_journal',
     sql: PRIMARY_WRITER_JOURNAL_SCHEMA,
   },
+  { version: 24, name: 'strict_remote_close_proof', sql: REMOTE_CLOSE_PROOF_SCHEMA },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

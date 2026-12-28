@@ -134,3 +134,17 @@ CREATE TRIGGER primary_writer_no_local_close BEFORE UPDATE OF status ON business
 WHEN NEW.status='CLOSED' AND EXISTS(SELECT 1 FROM operations_writer_state w WHERE w.shop_id=OLD.shop_id AND w.business_day_id=OLD.id)
 BEGIN SELECT RAISE(ABORT,'Primary writer close authority is not integrated.'); END;
 `;
+
+/** Strict remote-close proof is distinct from the earlier journal-only fence. */
+export const REMOTE_CLOSE_PROOF_SCHEMA = `
+CREATE TABLE operations_writer_remote_close_proofs (
+ shop_id TEXT NOT NULL, business_day_id TEXT NOT NULL, epoch INTEGER NOT NULL,
+ seal_id TEXT NOT NULL UNIQUE, local_fence_id TEXT NOT NULL UNIQUE,
+ highwater INTEGER NOT NULL CHECK(highwater BETWEEN 0 AND 1000000),
+ journal_digest TEXT NOT NULL CHECK(length(journal_digest)=64 AND journal_digest NOT GLOB '*[^0-9a-f]*'),
+ drafts_resolved INTEGER NOT NULL CHECK(drafts_resolved=1),
+ PRIMARY KEY(shop_id,business_day_id,epoch),
+ FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+${immutable('operations_writer_remote_close_proofs')}
+`;

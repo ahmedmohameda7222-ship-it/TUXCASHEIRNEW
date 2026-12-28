@@ -39,6 +39,7 @@ import {
   persistWriterEpoch,
   prepareWriterClose,
   fenceWriter,
+  fenceWriterForRemoteClose,
   readJournalProof,
   readPrimaryEnvelope,
   readPendingSecondaryReady,
@@ -47,6 +48,7 @@ import {
   type VerifiedPrimaryCommand,
   type PrimaryCommandOutcome,
   type LocalJournalFence,
+  type StrictRemoteCloseProof,
   type PrimaryJournalEnvelope,
 } from './primaryWriterJournal';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
@@ -1217,6 +1219,16 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
     localFenceId: string,
   ): Promise<LocalJournalFence> {
     return this.transaction(async () => fenceWriter(this.#database, scope, sealId, localFenceId));
+  }
+
+  async fencePrimaryWriterForRemoteClose(
+    scope: VerifiedWriterEpoch,
+    sealId: string,
+    localFenceId: string,
+  ): Promise<StrictRemoteCloseProof> {
+    return this.transaction(async () =>
+      fenceWriterForRemoteClose(this.#database, scope, sealId, localFenceId),
+    );
   }
 
   async readFencedJournalProof(
