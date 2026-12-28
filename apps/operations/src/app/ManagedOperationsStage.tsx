@@ -175,6 +175,7 @@ export function ManagedOperationsStage() {
       if (!session) return;
       const next = seal ?? crypto.randomUUID();
       setSeal(next);
+      setNotice(null);
       setScreen('CLOSE');
       setClose(await session.gateway.prepareClose(next));
       await refreshClose(next);
@@ -247,7 +248,10 @@ export function ManagedOperationsStage() {
       }
       setClosing(input);
       const result = await session.gateway.finalizeClose({ ...input, sealId: seal });
-      if (result.state === 'CLOSED') setScreen('CLOSED');
+      if (result.state === 'CLOSED') {
+        setNotice(null);
+        setScreen('CLOSED');
+      }
     });
   }
   return (
@@ -344,12 +348,26 @@ export function ManagedOperationsStage() {
             <h1>End Day</h1>
             {close ? (
               <>
-                <p>Active orders: {close.activeOrderCount}</p>
-                <p>Pending actions: {close.pendingCommandCount}</p>
-                <p>Unfinished drafts: {close.registeredDraftCount}</p>
-                <p>Sync conflicts: {close.conflictCount}</p>
+                <dl className="managed-close-counts">
+                  <div>
+                    <dt>Active orders</dt>
+                    <dd>{close.activeOrderCount}</dd>
+                  </div>
+                  <div>
+                    <dt>Pending actions</dt>
+                    <dd>{close.pendingCommandCount}</dd>
+                  </div>
+                  <div>
+                    <dt>Unfinished drafts</dt>
+                    <dd>{close.registeredDraftCount}</dd>
+                  </div>
+                  <div>
+                    <dt>Sync conflicts</dt>
+                    <dd>{close.conflictCount}</dd>
+                  </div>
+                </dl>
                 {!close.primaryProofReceived ? (
-                  <p>
+                  <p className="managed-sync-note" role="status">
                     Waiting for the primary laptop to finish and sync all local work. No orders have
                     been discarded.
                   </p>

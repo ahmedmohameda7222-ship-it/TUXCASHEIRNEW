@@ -85,3 +85,57 @@ jobs:
           name: staged-managed-operations-browser-evidence
           path: test-results
           if-no-files-found: warn
+
+  customer-chain-overlay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: multidevice
+      - uses: actions/checkout@v7
+        with:
+          ref: 05c915fc89026dbf9c5d7fd57affe7d7f0a748be
+          persist-credentials: false
+          path: customer
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+      - name: Overlay exact disjoint local migration files without merge or push
+        run: |
+          set -euo pipefail
+          git -C multidevice rev-parse HEAD
+          git -C customer rev-parse HEAD
+          for f in multidevice/supabase/migrations/*operations_multidevice*.sql; do
+            name="$(basename "$f")"
+            prefix="${name%%_*}"
+            if compgen -G "customer/supabase/migrations/${prefix}_*.sql" >/dev/null; then
+              echo "Migration slot collision: $prefix"
+              exit 1
+            fi
+            cp "$f" "customer/supabase/migrations/$name"
+          done
+          echo "Combined migrations: $(find customer/supabase/migrations -maxdepth 1 -name '*.sql' | wc -l)"
+          cd customer
+          node scripts/test-operations-business-day-sync-postgres.mjs
+      - name: Execute each staged multidevice SQL regression on the exact combined chain
+        run: |
+          set -euo pipefail
+          for f in protocol presence ready-atomic ready-claim secondary-read done; do
+            psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "multidevice/scripts/operations-multidevice-$f-postgres.sql"
+          done

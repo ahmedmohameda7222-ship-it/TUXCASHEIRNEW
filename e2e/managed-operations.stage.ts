@@ -138,6 +138,8 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
   await expect(page.getByRole('heading', { name: 'ON-1' })).toHaveCount(0);
   await page.getByRole('button', { name: 'End Day' }).click();
   await expect(page.getByText('Waiting for the primary laptop', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check sync status' })).toBeEnabled();
+  await expect(page.getByText('Confirmed by primary laptop')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('waiting-close.png'), fullPage: true });
   closeState = 'JOURNAL_VERIFIED';
   await page.getByRole('button', { name: 'Check sync status' }).click();
