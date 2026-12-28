@@ -10,7 +10,7 @@ declare
  second_order uuid:=gen_random_uuid(); second_line uuid:=gen_random_uuid(); second_pay1 uuid:=gen_random_uuid(); second_pay2 uuid:=gen_random_uuid();
  owner uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); tracking jsonb; ready_env jsonb; ready_plan jsonb; done_at timestamptz; intent jsonb; original jsonb; variant text; item_id uuid; pay_id uuid;
  stamp timestamptz:=now()-interval '10 minutes'; item_json jsonb; order_json jsonb; row_data jsonb;
- env jsonb; plan jsonb; snap jsonb; n bigint; bad_env jsonb; bad_plan jsonb; bad_order jsonb; phone_auth uuid:=gen_random_uuid(); phone uuid:=gen_random_uuid(); presence uuid:=gen_random_uuid(); cmd uuid:=gen_random_uuid(); epoch bigint; ack jsonb; seal uuid:=gen_random_uuid(); fence uuid:=gen_random_uuid(); v_draft_id uuid:=gen_random_uuid(); digest text;
+ env jsonb; plan jsonb; snap jsonb; n bigint; bad_env jsonb; bad_plan jsonb; bad_order jsonb; phone_auth uuid:=gen_random_uuid(); phone uuid:=gen_random_uuid(); presence uuid:=gen_random_uuid(); cmd uuid:=gen_random_uuid(); epoch bigint; ack jsonb; seal uuid:=gen_random_uuid(); fence uuid:=gen_random_uuid(); v_draft_id uuid:=gen_random_uuid(); digest text; preview jsonb; counts jsonb; close_id uuid:=gen_random_uuid(); closed jsonb; next_day uuid:=gen_random_uuid();
 begin
  insert into public.businesses(id,name) values(b,'Receipt counter QA');
  insert into public.shops(id,name) values(s,'Receipt counter QA');
@@ -116,6 +116,21 @@ begin
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_JOURNAL_INCOMPLETE' then raise;end if;end;
  if private.tux_ops_close_verify_journal_v1(a,d,bd,epoch,seal,fence,3,digest,true)<>'JOURNAL_VERIFIED' then raise exception 'Verified exact close journal failed';end if;
  if (select status from public.business_days where id=bd)<>'OPEN' or exists(select 1 from public.reconciliations where business_day_id=bd) then raise exception 'Journal proof auto-closed day';end if;
+ preview:=private.tux_ops_close_preview_v1(phone_auth,phone,bd,presence,repeat('b',64),seal);
+ if (select sum((x->>'expectedMinor')::bigint) from jsonb_array_elements(preview->'methods') x)<>94000 then raise exception 'Wrong authoritative reconciliation amounts';end if;
+ counts:=jsonb_build_array(jsonb_build_object('paymentMethodId',method,'actualMinor',40001),jsonb_build_object('paymentMethodId',digital,'actualMinor',53999));
+ begin perform private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('b',64),seal,close_id,repeat('a',64),counts);raise exception 'Stale close accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_PREVIEW_STALE' then raise;end if;end;
+ begin perform private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('b',64),seal,close_id,preview->>'fingerprint',counts-1);raise exception 'Missing count accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_COUNTS_INVALID' then raise;end if;end;
+ closed:=private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('b',64),seal,close_id,preview->>'fingerprint',counts);
+ if closed->>'state'<>'CLOSED' or private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('b',64),seal,close_id,preview->>'fingerprint',counts) is distinct from closed then raise exception 'Exact close replay failed';end if;
+ if (select status from public.business_days where id=bd)<>'CLOSED' or (select count(*) from public.reconciliations where business_day_id=bd)<>1 or (select count(*) from public.reconciliation_lines where shop_id=s)<>2 or exists(select 1 from public.worker_sessions where business_day_id=bd and ended_at is null) then raise exception 'Close not atomic';end if;
+ begin perform private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('b',64),seal,close_id,preview->>'fingerprint',jsonb_set(counts,'{0,actualMinor}','0'));raise exception 'Changed close replay accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_REPLAY_CONFLICT' then raise;end if;end;
+ insert into public.business_days(id,shop_id,status,started_at,started_by_worker_id,last_allocated_display_order_no) values(next_day,s,'OPEN',clock_timestamp(),w,0);
+ if (private.tux_ops_protocol_claim_writer_v1(a,d,next_day,gen_random_uuid())->>'epoch')::bigint<=epoch then raise exception 'New day did not receive new epoch';end if;
+ if not exists(select 1 from private.operations_multidevice_writer_epochs where business_day_id=bd and retired_at is not null) then raise exception 'Old exact epoch not retained';end if;
 end $test$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';
 rollback;
