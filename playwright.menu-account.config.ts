@@ -30,6 +30,8 @@ export default defineConfig({
       VITE_MENU_CUSTOMER_AUTH_ENABLED: 'true',
       VITE_MENU_PUBLIC_DELIVERY_ENABLED: 'true',
       VITE_MENU_REVERSE_GEOCODE_URL: 'https://geocode.test/reverse',
+      VITE_TUX_MAP_TILE_URL: 'https://tiles.test/{z}/{x}/{y}.png',
+      VITE_TUX_MAP_ATTRIBUTION: 'Fixture maps',
       VITE_SUPABASE_URL: 'https://customer-auth.test',
       VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
       VITE_CATALOG_PUBLIC_URL: 'https://catalog.test/functions/v1/catalog-public',
