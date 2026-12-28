@@ -570,7 +570,8 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
           .get(movement.id);
         if (
           existing &&
-          existing.business_day_id !== null &&
+          typeof existing.shop_id === 'string' &&
+          typeof existing.business_day_id === 'string' &&
           database
             .prepare('SELECT 1 FROM operations_writer_state WHERE shop_id=? AND business_day_id=?')
             .get(existing.shop_id, existing.business_day_id)
