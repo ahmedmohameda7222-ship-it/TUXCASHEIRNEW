@@ -153,6 +153,44 @@ export function parseCanonicalDayState(
 
 export class CanonicalTransportUnavailableError extends Error {}
 export class CanonicalPendingEventsError extends Error {}
+
+const canonicalSnapshotConflicts = {
+  active_orders_need_original_device:
+    'This Business Day has active orders that must be recovered on the original device. Open Operations there to continue and synchronize. Do not clear local records or pending events.',
+  unsupported_financial_history:
+    'This Business Day has financial history that needs review on the original device. Contact an owner before continuing. Do not clear local records or pending events.',
+  missing_or_stale_canonical_records:
+    'The server could not verify complete Business Day history. Reconnect the original device and synchronize, or contact an owner. Do not clear local records or pending events.',
+} as const;
+
+export class CanonicalSnapshotIncompleteError extends Error {
+  constructor(public readonly reason: keyof typeof canonicalSnapshotConflicts) {
+    super(canonicalSnapshotConflicts[reason]);
+    this.name = 'CanonicalSnapshotIncompleteError';
+  }
+}
+
+async function readCanonicalSnapshotConflict(
+  response: Response,
+): Promise<CanonicalSnapshotIncompleteError | null> {
+  if (response.status !== 409) return null;
+  try {
+    const body = object(await response.json());
+    if (body.error !== 'canonical_snapshot_incomplete') return null;
+    const reason = body.reason;
+    // Never echo arbitrary backend fields or reinterpret a conflict as offline.
+    if (
+      reason === 'active_orders_need_original_device' ||
+      reason === 'unsupported_financial_history' ||
+      reason === 'missing_or_stale_canonical_records'
+    ) {
+      return new CanonicalSnapshotIncompleteError(reason);
+    }
+  } catch {
+    // Malformed/unrecognized responses retain the generic fail-closed diagnostic.
+  }
+  return null;
+}
 export class CanonicalConfigurationPendingError extends Error {
   constructor(public readonly minimumVersion?: number) {
     super(
@@ -178,12 +216,15 @@ export async function fetchCanonicalResponse(fetcher: () => Promise<Response>): 
     throw new CanonicalTransportUnavailableError(
       'Canonical Business Day authority is temporarily unavailable.',
     );
-  if (!response.ok)
+  if (!response.ok) {
+    const conflict = await readCanonicalSnapshotConflict(response);
+    if (conflict !== null) throw conflict;
     throw new Error(
       'Canonical Business Day verification failed (HTTP ' +
         response.status +
         '). Preserve local events.',
     );
+  }
   return response;
 }
 const CONFLICT =

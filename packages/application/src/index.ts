@@ -187,6 +187,7 @@ export {
   CanonicalTransportUnavailableError,
   CanonicalConfigurationPendingError,
   CanonicalPendingEventsError,
+  CanonicalSnapshotIncompleteError,
   fetchCanonicalResponse,
   parseCanonicalDayState,
   reconcileCanonicalDayRecovery,

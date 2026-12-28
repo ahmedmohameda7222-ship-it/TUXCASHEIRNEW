@@ -13,6 +13,7 @@ import {
   reconcileCanonicalDayRecovery,
   CanonicalTransportUnavailableError,
   CanonicalConfigurationPendingError,
+  fetchCanonicalResponse,
 } from './canonicalDayRecovery';
 
 const shopId = parseEntityId<ShopId>('11111111-1111-4111-8111-111111111111');
@@ -242,5 +243,55 @@ describe('canonical business day recovery', () => {
   it('allows cached same day with no conflict or queue', async () => {
     const { database } = fixture();
     await expect(assertSafeOfflineDay(database, shopId)).resolves.toBeUndefined();
+  });
+});
+
+describe('canonical snapshot HTTP conflict diagnostics', () => {
+  const response = (reason: unknown, error = 'canonical_snapshot_incomplete') =>
+    Response.json({ error, reason, detail: 'private customer record' }, { status: 409 });
+
+  it.each([
+    ['active_orders_need_original_device', /active orders.*original device/i],
+    ['unsupported_financial_history', /financial history.*review/i],
+    ['missing_or_stale_canonical_records', /complete.*Business Day.*history/i],
+  ] as const)('reports only an allowlisted snapshot reason: %s', async (reason, message) => {
+    await expect(fetchCanonicalResponse(async () => response(reason))).rejects.toMatchObject({
+      name: 'CanonicalSnapshotIncompleteError',
+      reason,
+      message: expect.stringMatching(message),
+    });
+  });
+
+  it.each([
+    () => response('secret customer phone 01234'),
+    () => response('active_orders_need_original_device', 'unrelated_error'),
+    () => new Response('private customer record', { status: 409 }),
+  ])('does not expose malformed, unknown, or unrelated response details', async (makeResponse) => {
+    await expect(fetchCanonicalResponse(async () => makeResponse())).rejects.toThrow(
+      'Canonical Business Day verification failed (HTTP 409). Preserve local events.',
+    );
+  });
+
+  it('still fences a verified local day on an authoritative explained 409', async () => {
+    const { database, tx } = fixture();
+    await expect(
+      reconcileCanonicalDayRecovery({
+        database,
+        shopId,
+        drainLocalOutbox: async () => {},
+        readCanonicalState: async () => {
+          await fetchCanonicalResponse(async () => response('active_orders_need_original_device'));
+          throw new Error('unreachable');
+        },
+      }),
+    ).rejects.toMatchObject({ name: 'CanonicalSnapshotIncompleteError' });
+    expect(tx.businessDays.putCanonicalVerification).toHaveBeenCalledWith(day.id, 'CONFLICT');
+    expect(tx.businessDays.put).not.toHaveBeenCalled();
+  });
+
+  it('keeps actual upstream transport outages separately classified', async () => {
+    await expect(
+      fetchCanonicalResponse(async () => new Response(null, { status: 503 })),
+    ).rejects.toBeInstanceOf(CanonicalTransportUnavailableError);
   });
 });
