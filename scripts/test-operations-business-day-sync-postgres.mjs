@@ -14,6 +14,7 @@ sql([
 'create schema public; create schema private; create schema auth; create schema storage;',
 'create table auth.users(id uuid primary key, email text, email_confirmed_at timestamptz);',
 'create table storage.buckets(id text primary key,name text not null unique,public boolean not null default false);',
+'create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text not null,name text not null);',
 "do $body$ begin if not exists(select 1 from pg_roles where rolname='anon') then create role anon noinherit; end if; if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated noinherit; end if; if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role noinherit; end if; end $body$;",
 'grant usage on schema public to anon,authenticated,service_role;',
 "create function auth.uid() returns uuid language sql stable as $body$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $body$;"
@@ -106,3 +107,6 @@ console.log(sql(readFileSync(resolve('scripts/menu-customer-thermal-receipt-post
 console.log(sql(readFileSync(resolve('scripts/menu-customer-owned-tracking-postgres.sql'),'utf8'),'Owned cross-device tracking acceptance'));
 
 console.log(sql(readFileSync(resolve('scripts/operations-previous-delivery-contact-postgres.sql'),'utf8'),'Authenticated prior POS delivery contact acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-modifier-historical-replay-postgres.sql'),'utf8'),'Historical POS modifier authority acceptance'));
+console.log(sql(readFileSync(resolve('supabase/tests/admin_catalog_direct_publish.sql'),'utf8'),'Admin catalog direct publication and Menu/Operations projection'));

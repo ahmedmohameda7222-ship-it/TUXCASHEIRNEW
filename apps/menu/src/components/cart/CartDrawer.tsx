@@ -54,7 +54,15 @@ const money = (amount: number) =>
   `EGP ${amount.toLocaleString('en-EG', { maximumFractionDigits: 2 })}`;
 
 export function CartDrawer() {
-  const { items, isCartOpen, setIsCartOpen, updateQuantity, removeFromCart, clearCart } = useCart();
+  const {
+    items,
+    isCartOpen,
+    setIsCartOpen,
+    updateQuantity,
+    removeFromCart,
+    clearCart,
+    settleSubmittedCart,
+  } = useCart();
   const { extrasByProduct, comboBeveragesByProduct, products, checkoutPolicy, refreshMenu } =
     useMenu();
   const account = useCustomerAccount();
@@ -95,6 +103,7 @@ export function CartDrawer() {
 
   const [stage, setStage] = useState<'bag' | 'checkout'>('bag');
   const [trackedOrderNumber, setTrackedOrderNumber] = useState<string | null>(null);
+  const [successOwner, setSuccessOwner] = useState<string | null | undefined>(undefined);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('');
   const [splitCash, setSplitCash] = useState('');
   const [splitInstaPay, setSplitInstaPay] = useState('');
@@ -132,6 +141,13 @@ export function CartDrawer() {
     account.verified && account.userId !== null && account.profile === null;
   const selectedAccountId = orderMode === 'account' && accountReady ? account.userId : null;
   const accountModeUnavailable = orderMode === 'account' && !selectedAccountId;
+  const activeAccountRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeAccountRef.current = accountReady ? account.userId : null;
+  }, [accountReady, account.userId]);
+  const canViewSuccess =
+    successOwner === null ||
+    (typeof successOwner === 'string' && accountReady && account.userId === successOwner);
   const [fulfillment, setFulfillment] = useState<'PICKUP' | 'DELIVERY'>('PICKUP');
   const [addressSelection, setAddressSelection] = useState<{
     owner: string;
@@ -203,7 +219,7 @@ export function CartDrawer() {
   }, [isCartOpen]);
 
   useEffect(() => {
-    if (submissionStatus === 'success' && items.length > 0 && !completionBlocked) {
+    if (submissionStatus === 'success' && !isCartOpen && items.length > 0 && !completionBlocked) {
       setSubmissionStatus('idle');
       setTrackedOrderNumber(null);
       setPendingRequestId(null);
@@ -217,7 +233,7 @@ export function CartDrawer() {
       setSplitInstaPay('');
       setQuoteReviewMinor(null);
     }
-  }, [items.length, submissionStatus, completionBlocked, setSelectedAddress]);
+  }, [items.length, isCartOpen, submissionStatus, completionBlocked, setSelectedAddress]);
 
   const [comboBeverageSelections, setComboBeverageSelections] = useState<Record<string, string>>(
     {},
@@ -614,6 +630,7 @@ export function CartDrawer() {
             fingerprint,
             idempotencyKey: crypto.randomUUID(),
             customerAuthUserId: selectedAccountId,
+            cartSnapshot: JSON.stringify(items),
           };
         }
         if (!checkoutAttemptIdentityMatches(attempt, selectedAccountId)) {
@@ -651,6 +668,7 @@ export function CartDrawer() {
         const timeout = window.setTimeout(() => abort.abort(), CHECKOUT_TIMEOUT_MS);
         try {
           const response = await submitOnlineOrder(request, abort.signal, accessToken);
+          setSuccessOwner(attempt.customerAuthUserId);
           setPendingRequestId(response.requestId);
           let receiptDurable = true;
           if (response.orderNumber && response.trackingToken) {
@@ -669,7 +687,13 @@ export function CartDrawer() {
           setSubmissionStatus('success');
           try {
             if (!receiptDurable) throw new Error('checkout_receipt_storage_unavailable');
-            generationRef.current = finishDurableCheckout(clearCart);
+            generationRef.current = finishDurableCheckout(() =>
+              settleSubmittedCart(
+                attempt.cartSnapshot ?? null,
+                attempt.customerAuthUserId === null ||
+                  activeAccountRef.current === attempt.customerAuthUserId,
+              ),
+            );
             setPendingAttempt(null);
           } catch {
             // The server received the order. Preserve the exact pending request
@@ -770,7 +794,7 @@ export function CartDrawer() {
   };
 
   const handleWhatsAppContinuation = () => {
-    if (!pendingRequestId) return;
+    if (!pendingRequestId || !canViewSuccess) return;
     const message = encodeURIComponent(
       `Hello TUX Burger, I placed online order ${trackedOrderNumber ?? pendingRequestId} and would like to continue on WhatsApp.`,
     );
@@ -977,35 +1001,53 @@ export function CartDrawer() {
             <div className="v14-cart-confirm-icon">
               <Check size={28} />
             </div>
-            <h3>Order submitted</h3>
-            {trackedOrderNumber ? (
-              <strong className="v14-cart-order-number">{trackedOrderNumber}</strong>
+            {canViewSuccess ? (
+              <>
+                <h3>Order submitted</h3>
+                {trackedOrderNumber ? (
+                  <strong className="v14-cart-order-number">{trackedOrderNumber}</strong>
+                ) : (
+                  pendingRequestId && (
+                    <p className="v14-cart-reference">Request: {pendingRequestId}</p>
+                  )
+                )}
+                <p>
+                  Your order is pending confirmation. TUX will confirm the final order details
+                  before it is processed.
+                </p>
+                {trackedOrderNumber && (
+                  <button
+                    type="button"
+                    className="v14-cart-primary"
+                    onClick={() => {
+                      setIsCartOpen(false);
+                      navigate('/track-order');
+                    }}
+                  >
+                    Track your order
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="v14-cart-outline"
+                  onClick={handleWhatsAppContinuation}
+                >
+                  Continue on WhatsApp
+                </button>
+              </>
             ) : (
-              pendingRequestId && <p className="v14-cart-reference">Request: {pendingRequestId}</p>
+              <>
+                <h3>Previous checkout completed</h3>
+                <p>
+                  This order belongs to the account that placed it. Sign in with that account to
+                  view its status or receipt.
+                </p>
+              </>
             )}
-            <p>
-              Your order is pending confirmation. TUX will confirm the final order details before it
-              is processed.
-            </p>
-            {trackedOrderNumber && (
-              <button
-                type="button"
-                className="v14-cart-primary"
-                onClick={() => {
-                  setIsCartOpen(false);
-                  navigate('/track-order');
-                }}
-              >
-                Track your order
-              </button>
-            )}
-            <button type="button" className="v14-cart-outline" onClick={handleWhatsAppContinuation}>
-              Continue on WhatsApp
-            </button>
             {completionBlocked && (
               <p role="status" className="v14-cart-alert">
-                Your order was received, but checkout could not finish saving. Track your order or
-                refresh and retry the previous order before starting another.
+                The order was received, but checkout could not finish saving. Restore the original
+                checkout account and verify the order before starting another.
               </p>
             )}
             <button

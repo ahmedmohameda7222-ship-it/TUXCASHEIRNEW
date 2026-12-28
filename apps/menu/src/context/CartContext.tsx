@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 
 export interface CartExtra {
   id: string;
@@ -28,6 +28,7 @@ interface CartContextType {
   removeFromCart: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
   clearCart: () => void;
+  settleSubmittedCart: (expectedSnapshot: string | null, mayClear: boolean) => void;
   totalItems: number;
   totalPrice: number;
   isCartOpen: boolean;
@@ -51,8 +52,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const adoptedCart = useRef<CartItem[] | null>(null);
 
   useEffect(() => {
+    if (adoptedCart.current === items) {
+      adoptedCart.current = null;
+      return;
+    }
     localStorage.setItem('tux-cart', JSON.stringify(items));
   }, [items]);
 
@@ -87,6 +93,21 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setItems([]);
   };
 
+  const settleSubmittedCart = (expectedSnapshot: string | null, mayClear: boolean) => {
+    const persisted = localStorage.getItem('tux-cart');
+    // Another tab can edit the shared cart independently of the checkout lock.
+    // A previous account's success must not erase a newer cart.
+    if (mayClear && expectedSnapshot !== null && persisted === expectedSnapshot) {
+      clearCart();
+      return;
+    }
+    const fresh: unknown = JSON.parse(persisted ?? '[]');
+    if (!Array.isArray(fresh)) throw new Error('checkout_cart_storage_invalid');
+    const next = fresh as CartItem[];
+    adoptedCart.current = next;
+    setItems(next); // Do not write the adopted snapshot back over later tab edits.
+  };
+
   const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
   const totalPrice = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
@@ -98,6 +119,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         removeFromCart,
         updateQuantity,
         clearCart,
+        settleSubmittedCart,
         totalItems,
         totalPrice,
         isCartOpen,

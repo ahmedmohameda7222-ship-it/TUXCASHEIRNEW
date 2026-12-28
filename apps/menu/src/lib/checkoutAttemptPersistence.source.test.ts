@@ -12,7 +12,7 @@ describe('Menu checkout idempotency recovery', () => {
     expect(source).toContain('withCheckoutLock');
     expect(source).toMatch(/persistPendingCheckoutAttempt\(attempt\)[\s\S]*?submitOnlineOrder/);
     expect(source).toMatch(
-      /setSubmissionStatus\('success'\)[\s\S]*?finishDurableCheckout\(clearCart\)/,
+      /setSubmissionStatus\('success'\)[\s\S]*?finishDurableCheckout\([\s\S]*?settleSubmittedCart/,
     );
     expect(source).toMatch(/if \(!shared\) \{[\s\S]*?retirePendingCheckoutAttempt\(\)/);
     expect(source).toMatch(

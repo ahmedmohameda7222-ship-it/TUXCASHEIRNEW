@@ -53,6 +53,18 @@ describe('checkout retry identity', () => {
     expect(checkoutAttemptIdentityMatches(pending, userB)).toBe(false);
     expect(checkoutAttemptIdentityMatches(pending, null)).toBe(false);
   });
+  it('retains the original cart snapshot across retries without extending the identity authority', () => {
+    installStore();
+    const attempt = {
+      fingerprint,
+      idempotencyKey: attemptId,
+      customerAuthUserId: userA,
+      cartSnapshot: '[{"id":"cart-origin","quantity":1}]',
+    };
+    persistPendingCheckoutAttempt(attempt);
+    expect(loadPendingCheckoutAttempt()).toEqual(attempt);
+    expect(checkoutAttemptIdentityMatches(loadPendingCheckoutAttempt()!, userB)).toBe(false);
+  });
   it('fails closed without clearing a valid idempotency key if the identity binding is corrupted', () => {
     const map = installStore({ fingerprint, idempotencyKey: attemptId, customerAuthUserId: 42 });
     const pending = loadPendingCheckoutAttempt()!;
