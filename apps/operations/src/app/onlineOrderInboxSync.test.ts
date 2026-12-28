@@ -191,14 +191,12 @@ describe('online order review lifecycle', () => {
     await store.upsertMany([cachedRequest(REQUEST_A, SHOP_A)]);
     store.upsertCalls = 0;
     const remote = {
-      claim: vi
-        .fn()
-        .mockResolvedValue({
-          ...processingResponse(),
-          onlineOrderNumber: 'ON-1234',
-          promotionId: null,
-          loyaltyPointsToRedeem: 0,
-        }),
+      claim: vi.fn().mockResolvedValue({
+        ...processingResponse(),
+        onlineOrderNumber: 'ON-1234',
+        promotionId: null,
+        loyaltyPointsToRedeem: 0,
+      }),
     };
 
     const claimed = await claimOnlineOrderForReview({

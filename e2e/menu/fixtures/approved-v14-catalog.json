@@ -3726,14 +3726,8 @@
     "temporaryClosed": false,
     "onlineOrdersPaused": false,
     "minimumOrderMinor": 0,
-    "fulfillmentPreferences": [
-      "PICKUP"
-    ],
-    "paymentPreferences": [
-      "CASH",
-      "INSTAPAY",
-      "MIXED"
-    ],
+    "fulfillmentPreferences": ["PICKUP"],
+    "paymentPreferences": ["CASH", "INSTAPAY", "MIXED"],
     "requireCustomerPhone": true
   }
 }
