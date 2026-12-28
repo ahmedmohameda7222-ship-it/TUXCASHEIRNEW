@@ -51,6 +51,8 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   let profile: { user_id: string; name: string; contact_number: string } | null = null;
   let historyRequests = 0;
   let profileWrites = 0;
+  let signupMetadata: Record<string, unknown> = {};
+  let signupUsesContactDetails = false;
   let signedOut = false;
   let receiptReads = 0;
   let paid = false;
@@ -72,8 +74,17 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
     const url = new URL(request.url());
     const method = request.method();
     if (method === 'OPTIONS') return respond(route, {});
-    if (url.pathname === '/auth/v1/signup')
+    if (url.pathname === '/auth/v1/signup') {
+      signupMetadata = request.postDataJSON().data ?? {};
+      if (signupUsesContactDetails)
+        expect(signupMetadata).toEqual({
+          tux_name: 'Test Customer',
+          tux_contact_number: '01012345678',
+        });
       return respond(route, { ...user, email_confirmed_at: null });
+    }
+    if (url.pathname === '/rest/v1/menu_customer_saved_addresses') return respond(route, []);
+
     if (
       url.pathname === '/auth/v1/token' &&
       url.searchParams.get('grant_type') === 'password' &&
@@ -107,7 +118,7 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
     }
     if (url.pathname === '/auth/v1/user') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
-      return respond(route, user);
+      return respond(route, { ...user, user_metadata: signupMetadata });
     }
     if (url.pathname === '/auth/v1/logout') {
       signedOut = true;
@@ -239,6 +250,11 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('account-sign-in.png') });
   await account.getByRole('button', { name: 'Create account' }).click();
+  signupUsesContactDetails = await account.getByLabel('Your name', { exact: true }).isVisible();
+  if (signupUsesContactDetails) {
+    await account.getByLabel('Your name', { exact: true }).fill('Test Customer');
+    await account.getByLabel('Contact number', { exact: true }).fill('+20 1012345678');
+  }
   await account.getByLabel('Email', { exact: true }).fill(email);
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByLabel('Confirm password', { exact: true }).fill('example-fixture-password');
@@ -252,10 +268,12 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await account.getByLabel('Email', { exact: true }).fill(email);
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(account.getByRole('heading', { name: 'Your contact details' })).toBeVisible();
-  await account.getByLabel('Your name').fill('Test Customer');
-  await account.getByLabel('Contact number').fill('+20 1012345678');
-  await account.getByRole('button', { name: 'Save profile' }).click();
+  if (!signupUsesContactDetails) {
+    await expect(account.getByRole('heading', { name: 'Your contact details' })).toBeVisible();
+    await account.getByLabel('Your name').fill('Test Customer');
+    await account.getByLabel('Contact number').fill('+20 1012345678');
+    await account.getByRole('button', { name: 'Save profile' }).click();
+  }
   await expect(account.getByRole('heading', { name: 'My account' })).toBeVisible();
   await expect(account.getByText('Ready for pickup')).toBeVisible();
   await expect(account.getByText('ON-4')).toBeVisible();
