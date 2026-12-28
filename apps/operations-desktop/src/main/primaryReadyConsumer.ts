@@ -14,7 +14,9 @@ import {
   type WorkerId,
   type OrderId,
 } from '@tux/domain';
+import { createHash } from 'node:crypto';
 import type { SupabaseDeviceSessionRecord } from '@tux/sync';
+import { closeStatus, closeDigest, closeInteger, type CloseStatus } from '@tux/sync';
 
 interface WriterScope {
   readonly shopId: ShopId;
@@ -125,6 +127,38 @@ export class PrimaryReadyHttpGateway {
         `Primary Ready gateway failed HTTP ${response.status}. Preserve local events.`,
       );
     return response.json();
+  }
+  async primaryCloseStatus(scope: WriterScope): Promise<CloseStatus | null> {
+    const value = await this.#request(scope, { action: 'PRIMARY_CLOSE_STATUS' });
+    if (value === null) return null;
+    const parsed = closeStatus(value, scope.businessDayId);
+    if (parsed.epoch !== scope.writerEpoch) throw new Error('Close writer epoch mismatch.');
+    return parsed;
+  }
+  async requestFinalCloseFreeze(scope: WriterScope, sealId: string) {
+    uuid(sealId);
+    const value = await this.#request(scope, { action: 'PRIMARY_CLOSE_FREEZE', sealId });
+    if (value !== 'FINAL_SEAL_REQUESTED' && value !== 'JOURNAL_VERIFIED')
+      throw new Error('Final close freeze not confirmed.');
+    return value;
+  }
+  async verifyCloseProof(scope: WriterScope, proof: CloseProof) {
+    if (proof.writerEpoch !== scope.writerEpoch || proof.draftsResolved !== true)
+      throw new Error('Strict close proof scope mismatch.');
+    uuid(proof.sealId);
+    uuid(proof.localFenceId);
+    closeDigest(proof.journalDigest);
+    closeInteger(proof.highwater, 0, 1000000);
+    const value = await this.#request(scope, {
+      action: 'PRIMARY_CLOSE_VERIFY',
+      sealId: proof.sealId,
+      localFenceId: proof.localFenceId,
+      highwater: proof.highwater,
+      journalDigest: proof.journalDigest,
+      draftsResolved: true,
+    });
+    if (value !== 'JOURNAL_VERIFIED') throw new Error('Journal proof not confirmed.');
+    return value;
   }
   async claim(scope: WriterScope): Promise<VerifiedPrimaryReadyCommand | null> {
     const claim = commandFromClaim(scope, await this.#request(scope, { action: 'CLAIM_READY' }));
@@ -279,5 +313,91 @@ export class PrimarySettlementConsumer {
       this.#running = null;
     });
     return this.#running;
+  }
+}
+
+interface CloseProof {
+  readonly writerEpoch: number;
+  readonly sealId: string;
+  readonly localFenceId: string;
+  readonly highwater: number;
+  readonly journalDigest: string;
+  readonly draftsResolved: true;
+}
+interface LocalCloseJournal {
+  preparePrimaryClose(scope: WriterScope, sealId: string): Promise<void>;
+  fencePrimaryWriterForRemoteClose(
+    scope: WriterScope,
+    sealId: string,
+    localFenceId: string,
+  ): Promise<CloseProof>;
+}
+function deterministicLocalFence(scope: WriterScope, sealId: string): string {
+  // Same identity after power loss; unique to activation, day, epoch and seal.
+  const bytes = createHash('sha256')
+    .update(
+      'tux-primary-close-fence-v1:' +
+        scope.activationId +
+        ':' +
+        scope.businessDayId +
+        ':' +
+        scope.writerEpoch +
+        ':' +
+        sealId,
+    )
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6]! & 15) | 80;
+  bytes[8] = (bytes[8]! & 63) | 128;
+  const hex = bytes.toString('hex');
+  return (
+    hex.slice(0, 8) +
+    '-' +
+    hex.slice(8, 12) +
+    '-' +
+    hex.slice(12, 16) +
+    '-' +
+    hex.slice(16, 20) +
+    '-' +
+    hex.slice(20)
+  );
+}
+/** One deliberately opt-in primary handshake tick. It never closes or discards
+ * local work. A disconnected/unsynced primary throws and retries after sync. */
+export class PrimaryRemoteCloseConsumer {
+  constructor(
+    readonly scope: WriterScope,
+    readonly gateway: Pick<
+      PrimaryReadyHttpGateway,
+      'primaryCloseStatus' | 'requestFinalCloseFreeze' | 'verifyCloseProof'
+    >,
+    readonly local: LocalCloseJournal,
+  ) {}
+  async tick(): Promise<'IDLE' | 'WAITING_FOR_WORK' | 'JOURNAL_VERIFIED'> {
+    const status = await this.gateway.primaryCloseStatus(this.scope);
+    if (status === null) return 'IDLE';
+    if (status.state === 'CLOSED')
+      throw new Error('Canonical day closed: recover final snapshot, do not write locally.');
+    if (status.state === 'JOURNAL_VERIFIED') return 'JOURNAL_VERIFIED';
+    await this.local.preparePrimaryClose(this.scope, status.sealId);
+    if (
+      status.activeOrderCount ||
+      status.pendingCommandCount ||
+      status.registeredDraftCount ||
+      status.conflictCount
+    )
+      return 'WAITING_FOR_WORK';
+    await this.gateway.requestFinalCloseFreeze(this.scope, status.sealId);
+    const id = deterministicLocalFence(this.scope, status.sealId);
+    const proof = await this.local.fencePrimaryWriterForRemoteClose(this.scope, status.sealId, id);
+    if (
+      proof.sealId !== status.sealId ||
+      proof.localFenceId !== id ||
+      proof.writerEpoch !== this.scope.writerEpoch ||
+      !proof.draftsResolved
+    )
+      throw new Error('Local close proof scope mismatch.');
+    await this.gateway.verifyCloseProof(this.scope, proof);
+    return 'JOURNAL_VERIFIED';
   }
 }

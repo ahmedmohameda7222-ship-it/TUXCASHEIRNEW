@@ -51,3 +51,10 @@ export * from './orderLifecycleConvergence';
 export * from './revisionProbe';
 
 export * from './privateRealtimeHints';
+
+export {
+  closeStatus,
+  closeDigest,
+  closeInteger,
+  type CloseStatus,
+} from './multideviceCloseContract';

@@ -3,6 +3,12 @@
 // before adding any Deno.serve or privilege grants. No live route invokes it.
 import { parseEntityId, parseOperationsSyncEnvelopeV1 } from '@tux/domain';
 import {
+  closeCounts,
+  closeDigest,
+  closeInteger,
+  type CloseCount,
+} from './multideviceCloseContract';
+import {
   buildRemoteMaterializationPlanV1,
   type RemoteMaterializationPlanV1,
 } from './remoteMaterializer';
@@ -27,6 +33,19 @@ interface ReadyBroker {
     },
   ) => Promise<'ACKNOWLEDGED'>;
   readonly materializeDone?: ReadyBroker['materialize'];
+  readonly close?: {
+    readonly status: (scope: Scope) => Promise<unknown>;
+    readonly freeze: (scope: Scope & { sealId: string }) => Promise<unknown>;
+    readonly verify: (
+      scope: Scope & {
+        sealId: string;
+        localFenceId: string;
+        highwater: number;
+        journalDigest: string;
+        draftsResolved: true;
+      },
+    ) => Promise<unknown>;
+  };
 }
 const MAX_BODY_BYTES = 256 * 1024;
 function record(value: unknown): Record<string, unknown> {
@@ -155,6 +174,49 @@ export function createPrimaryReadyBrokerHandler(
         return response(503, { error: 'primary_claim_unavailable' });
       }
     }
+    if (
+      source['action'] === 'PRIMARY_CLOSE_STATUS' ||
+      source['action'] === 'PRIMARY_CLOSE_FREEZE' ||
+      source['action'] === 'PRIMARY_CLOSE_VERIFY'
+    ) {
+      if (!broker.close) return response(400, { error: 'invalid_primary_request' });
+      const keys = ['action', 'dayId', 'epoch'];
+      try {
+        if (source['action'] === 'PRIMARY_CLOSE_STATUS' && exactKeys(source, keys))
+          return response(200, await broker.close.status(scope));
+        if (source['action'] === 'PRIMARY_CLOSE_FREEZE' && exactKeys(source, [...keys, 'sealId']))
+          return response(
+            200,
+            await broker.close.freeze({ ...scope, sealId: uuid(source['sealId']) }),
+          );
+        if (
+          source['action'] === 'PRIMARY_CLOSE_VERIFY' &&
+          exactKeys(source, [
+            ...keys,
+            'sealId',
+            'localFenceId',
+            'highwater',
+            'journalDigest',
+            'draftsResolved',
+          ]) &&
+          source['draftsResolved'] === true
+        )
+          return response(
+            200,
+            await broker.close.verify({
+              ...scope,
+              sealId: uuid(source['sealId']),
+              localFenceId: uuid(source['localFenceId']),
+              highwater: closeInteger(source['highwater'], 0, 1000000),
+              journalDigest: closeDigest(source['journalDigest']),
+              draftsResolved: true,
+            }),
+          );
+      } catch {
+        return response(503, { error: 'primary_close_unavailable' });
+      }
+      return response(400, { error: 'invalid_primary_request' });
+    }
     const materialize =
       source['action'] === 'MATERIALIZE_READY'
         ? broker.materialize
@@ -241,6 +303,19 @@ interface SecondaryReadyBroker {
   readonly status: (input: PresenceScope & { readonly commandId: string }) => Promise<unknown>;
   readonly read: (input: PresenceScope & { readonly orderId: string }) => Promise<unknown>;
   readonly disconnect: (input: PresenceScope) => Promise<unknown>;
+  readonly close?: {
+    readonly prepare: (input: PresenceScope & { sealId: string }) => Promise<unknown>;
+    readonly status: (input: PresenceScope & { sealId: string }) => Promise<unknown>;
+    readonly preview: (input: PresenceScope & { sealId: string }) => Promise<unknown>;
+    readonly finalize: (
+      input: PresenceScope & {
+        sealId: string;
+        commandId: string;
+        fingerprint: string;
+        counts: readonly CloseCount[];
+      },
+    ) => Promise<unknown>;
+  };
 }
 function hexBytes(hex: string): Uint8Array<ArrayBuffer> {
   if (!/^[a-f0-9]+$/i.test(hex) || hex.length % 2 !== 0) throw new Error('Invalid PIN hash.');
@@ -417,6 +492,30 @@ export function createSecondaryReadyBrokerHandler(
         );
       if (source['action'] === 'READ_READY' && exactKeys(source, [...keys, 'orderId']))
         return response(200, await broker.read({ ...scope, orderId: uuid(source['orderId']) }));
+      if (broker.close && exactKeys(source, [...keys, 'sealId'])) {
+        const input = { ...scope, sealId: uuid(source['sealId']) };
+        if (source['action'] === 'CLOSE_PREPARE')
+          return response(200, await broker.close.prepare(input));
+        if (source['action'] === 'CLOSE_STATUS')
+          return response(200, await broker.close.status(input));
+        if (source['action'] === 'CLOSE_PREVIEW')
+          return response(200, await broker.close.preview(input));
+      }
+      if (
+        broker.close &&
+        source['action'] === 'CLOSE_FINALIZE' &&
+        exactKeys(source, [...keys, 'sealId', 'commandId', 'fingerprint', 'counts'])
+      )
+        return response(
+          200,
+          await broker.close.finalize({
+            ...scope,
+            sealId: uuid(source['sealId']),
+            commandId: uuid(source['commandId']),
+            fingerprint: closeDigest(source['fingerprint']),
+            counts: closeCounts(source['counts']),
+          }),
+        );
       if (source['action'] === 'DISCONNECT_READY' && exactKeys(source, keys))
         return response(200, await broker.disconnect(scope));
     } catch {

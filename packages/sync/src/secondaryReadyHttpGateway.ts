@@ -1,6 +1,14 @@
 // Dormant browser transport: online-only, no local business mutation fallback.
 // A presence proof remains in memory, bound to the enrolled device session.
 import { parseEntityId, parseRequestedOnlinePaymentIntent, type ShopId } from '@tux/domain';
+import {
+  closeStatus,
+  closePreview,
+  closeCounts,
+  closeDigest,
+  closedOutcome,
+  type CloseCount,
+} from './multideviceCloseContract';
 import type { SupabaseDeviceSessionRecord } from './supabaseDeviceSession';
 interface Input {
   readonly projectUrl: string;
@@ -203,6 +211,41 @@ export class SecondaryReadyHttpGateway {
       status: status as 'ACTIVE' | 'DONE' | 'CANCELLED' | 'RETURNED',
       readyForPickup,
     };
+  }
+  async prepareClose(sealId: string) {
+    this.#requireSignIn();
+    uuid(sealId);
+    return closeStatus(await this.#request('CLOSE_PREPARE', { sealId }), this.#input.dayId, sealId);
+  }
+  async closeStatus(sealId: string) {
+    this.#requireSignIn();
+    uuid(sealId);
+    return closeStatus(await this.#request('CLOSE_STATUS', { sealId }), this.#input.dayId, sealId);
+  }
+  async previewClose(sealId: string) {
+    this.#requireSignIn();
+    uuid(sealId);
+    return closePreview(
+      await this.#request('CLOSE_PREVIEW', { sealId }),
+      this.#input.dayId,
+      sealId,
+    );
+  }
+  async finalizeClose(input: {
+    sealId: string;
+    commandId: string;
+    fingerprint: string;
+    counts: readonly CloseCount[];
+  }) {
+    this.#requireSignIn();
+    uuid(input.sealId);
+    uuid(input.commandId);
+    closeDigest(input.fingerprint);
+    const result = await this.#request('CLOSE_FINALIZE', {
+      ...input,
+      counts: closeCounts(input.counts),
+    });
+    return closedOutcome(result, this.#input.dayId, input.sealId);
   }
   async disconnect() {
     this.#requireSignIn();
