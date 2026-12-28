@@ -47,6 +47,17 @@ describe('customer receipt contract', () => {
     expect(html).toContain('&lt;img src=x&gt;');
     expect(html).not.toContain('<img src=x>');
   });
+  it('uses the same receipt content and assets in the responsive digital presentation without modifying thermal output', () => {
+    const { order } = parseCustomerReceipt(raw, 'ON-4');
+    const printed = renderOrderReceiptHtml(order, { paperWidthMm: 80 });
+    const digital = renderOrderReceiptHtml(order, { presentation: 'digital' });
+    expect(digital).toContain('/* Digital receipt preview */');
+    expect(digital).toContain('max-width: 420px;');
+    expect(digital.split('<body>')[1]).toBe(printed.split('<body>')[1]);
+    expect(printed).not.toContain('/* Digital receipt preview */');
+    expect(printed).toContain('width: 80mm;');
+    expect(renderOrderReceiptHtml(order, { paperWidthMm: 58 })).toContain('width: 58mm;');
+  });
   it('refuses incorrect identity, status, arithmetic, unpaid/paid ambiguity', () => {
     expect(() => parseCustomerReceipt(raw, 'ON-5')).toThrow();
     expect(() => parseCustomerReceipt({ ...raw, status: 'CANCELLED' }, 'ON-4')).toThrow();

@@ -276,11 +276,11 @@ button.tux-delivery-zone-row:focus-visible {
   display: block;
 }
 .delivery-boundary button {
-  min-height: 36px;
-  border: 1px solid var(--tux-border, #ddd);
-  border-radius: 6px;
+  min-height: var(--tux-touch-target, 44px);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-control);
   padding: 4px 8px;
-  background: var(--tux-surface, #fff);
+  background: var(--tux-surface-panel);
 }
 .delivery-boundary ol {
   margin: 0;

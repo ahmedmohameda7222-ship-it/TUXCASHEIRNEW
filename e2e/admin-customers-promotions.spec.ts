@@ -331,7 +331,7 @@ test('modern ON receipt is named ON across Customer history, not internal #83', 
   await page.screenshot({ path: info.outputPath('customer-identity.png') });
 });
 
-for (const width of [390, 1440])
+for (const width of [390, 768, 1440])
   test(`Owner online accounts are independent and usable at ${width}px`, async ({ page }) => {
     await mock(page);
     await page.route('**/api/admin/customers**', async (route) => {
@@ -339,11 +339,16 @@ for (const width of [390, 1440])
       if (query.get('view') === 'online-accounts')
         return route.fulfill({
           json: {
-            total: 2,
-            matching: 2,
+            total: 10,
+            matching: 10,
             accounts: [
-              { id: customerId, name: 'Online Mona', contactNumber: '01012345678' },
               { id: otherId, name: 'Online Nour', contactNumber: '01012345678' },
+              ...Array.from({ length: 8 }, (_, index) => ({
+                id: `00000000-0000-4000-8000-00000000000${index}`,
+                name: `Online customer ${index + 1}`,
+                contactNumber: '01012345678',
+              })),
+              { id: customerId, name: 'Online Mona', contactNumber: '01012345678' },
             ],
           },
         });
@@ -384,16 +389,24 @@ for (const width of [390, 1440])
         });
       return route.fallback();
     });
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: width < 1101 ? 720 : 900 });
     await page.goto('/customers');
     await page.getByRole('button', { name: 'Online Accounts', exact: true }).click();
     const panel = page.getByRole('region', { name: 'Online accounts' });
     await expect(panel.getByRole('button', { name: /Online Mona/ })).toBeVisible();
     await expect(panel.getByRole('button', { name: /Online Nour/ })).toBeVisible();
-    await panel.getByRole('button', { name: /Online Mona/ }).click();
-    await expect(panel.getByText('First street')).toBeVisible();
-    await expect(panel.getByText('Second street')).toBeVisible();
-    await expect(panel.getByRole('link', { name: 'ON-12' })).toHaveAttribute(
+    const search = panel.getByRole('searchbox', { name: 'Search online accounts' });
+    await search.fill('Online');
+    await page.waitForResponse((r) => r.url().includes('q=Online'));
+    const target = panel.getByRole('button', { name: /Online Mona/ });
+    await target.scrollIntoViewIfNeeded();
+    const scrollBefore = await page.evaluate(() => scrollY);
+    await target.click();
+    const detail = page.getByRole('complementary', { name: 'Online account details' });
+    await expect(detail.getByText('First street')).toBeVisible();
+    await expect(detail.getByText('Second street')).toBeVisible();
+    await expect(detail.getByRole('heading', { name: 'Online Mona' })).toBeInViewport();
+    await expect(detail.getByRole('link', { name: 'ON-12' })).toHaveAttribute(
       'href',
       `/orders/${orderId}`,
     );
@@ -404,4 +417,24 @@ for (const width of [390, 1440])
       path: test.info().outputPath(`online-accounts-${width}.png`),
       fullPage: true,
     });
+    if (width < 1101) {
+      await expect(panel).toBeHidden();
+      await detail.getByRole('link', { name: /Back to online accounts/ }).click();
+      await expect(panel).toBeVisible();
+      await expect(search).toHaveValue('Online');
+      await expect
+        .poll(async () => Math.abs((await page.evaluate(() => scrollY)) - scrollBefore))
+        .toBeLessThanOrEqual(5);
+      await expect(target).toBeInViewport();
+      await expect(target).toBeFocused();
+    } else {
+      await expect(panel).toBeVisible();
+      await expect(
+        page.locator('.admin-record-panel[data-panel-owner="admin-online-accounts"]'),
+      ).toHaveAttribute('data-panel-mode', 'split');
+      await detail.getByRole('button', { name: 'Close online account details' }).click();
+      await expect(detail).toBeHidden();
+      await expect(search).toHaveValue('Online');
+      await expect(target).toBeFocused();
+    }
   });

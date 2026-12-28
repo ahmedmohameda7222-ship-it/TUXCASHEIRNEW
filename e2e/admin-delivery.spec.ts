@@ -284,7 +284,7 @@ test('owner can save geographic boundary and retain it across reload while manua
   await page.getByRole('button', { name: 'Add zone' }).click();
   await page.getByLabel('Zone name').fill('GPS Area');
   await page.getByLabel('Delivery fee (EGP)').fill('30');
-  await page.getByLabel('Geographic delivery area').check();
+  await page.getByLabel('Map delivery area').check();
   for (const [lat, lng] of [
     ['30', '31'],
     ['30.02', '31'],
@@ -294,7 +294,7 @@ test('owner can save geographic boundary and retain it across reload while manua
     await page.getByLabel('Longitude', { exact: true }).fill(lng!);
     await page.getByRole('button', { name: 'Add point' }).click();
   }
-  await expect(page.getByText('Valid boundary')).toBeVisible();
+  await expect(page.getByText('Boundary ready')).toBeVisible();
   // Do not publish a synthetic fixture raster as real visual map evidence.
   if (!process.env.VITE_GEOAPIFY_API_KEY)
     await capturePremiumScreenshot(page, 'delivery-geographic-boundary');
@@ -309,11 +309,13 @@ test('owner can save geographic boundary and retain it across reload while manua
     ],
   });
   await page.getByRole('button', { name: /GPS Area/ }).click();
-  await expect(page.getByLabel('Geographic delivery area')).toBeChecked();
-  await expect(page.getByText('Valid boundary')).toBeVisible();
-  await page.getByLabel('Manual fee zone (POS only)').check();
+  await expect(page.getByLabel('Map delivery area')).toBeChecked();
+  await expect(page.getByText('Boundary ready')).toBeVisible();
+  await page.getByLabel('Manual zone (Operations only)').check();
   await page.getByRole('button', { name: 'Save zone' }).click();
-  await expect(page.getByRole('button', { name: /GPS Area/ })).toContainText('Manual · POS only');
+  await expect(page.getByRole('button', { name: /GPS Area/ })).toContainText(
+    'Manual · Operations only',
+  );
   expect(commands[1]).toMatchObject({
     type: 'delivery.zone.upsert',
     zoneId: 'new-zone',
@@ -322,7 +324,7 @@ test('owner can save geographic boundary and retain it across reload while manua
     feeMinor: 3000,
   });
   await page.getByRole('button', { name: /GPS Area/ }).click();
-  await expect(page.getByLabel('Manual fee zone (POS only)')).toBeChecked();
+  await expect(page.getByLabel('Manual zone (Operations only)')).toBeChecked();
 });
 
 test('unavailable map imagery cannot create a geographic point', async ({ page }) => {
@@ -333,19 +335,19 @@ test('unavailable map imagery cannot create a geographic point', async ({ page }
   await page.getByRole('button', { name: 'Add zone' }).click();
   await page.getByLabel('Zone name').fill('Unavailable map');
   await page.getByLabel('Delivery fee (EGP)').fill('30');
-  await page.getByLabel('Geographic delivery area').check();
+  await page.getByLabel('Map delivery area').check();
   await expect(page.getByRole('alert')).toContainText(
-    'Street map unavailable. Drawing is disabled.',
+    'Map unavailable. Enter verified coordinates below or use a manual zone.',
   );
   await expect(page.getByLabel('Click to add boundary point')).toHaveCount(0);
   await page.getByRole('group', { name: 'Delivery area map' }).click();
-  await expect(page.getByText('0 points — boundary must not cross itself')).toBeVisible();
+  await expect(page.getByText('0 of 3 points needed')).toBeVisible();
   await page.getByRole('button', { name: 'Save zone' }).click();
   expect(commands).toHaveLength(0);
   await page.getByLabel('Latitude', { exact: true }).fill('30');
   await page.getByLabel('Longitude', { exact: true }).fill('31');
   await page.getByRole('button', { name: 'Add point' }).click();
-  await expect(page.getByText('1 points — boundary must not cross itself')).toBeVisible();
+  await expect(page.getByText('1 of 3 points needed')).toBeVisible();
 });
 
 test('pointer-drawn geographic boundary persists exact Web Mercator coordinates after reopening', async ({
@@ -357,7 +359,7 @@ test('pointer-drawn geographic boundary persists exact Web Mercator coordinates 
   await page.getByRole('button', { name: 'Add zone' }).click();
   await page.getByLabel('Zone name').fill('Pointer area');
   await page.getByLabel('Delivery fee (EGP)').fill('30.50');
-  await page.getByLabel('Geographic delivery area').check();
+  await page.getByLabel('Map delivery area').check();
   const overlay = page.getByLabel('Click to add boundary point');
   await expect(overlay).toBeVisible();
   expect(mapRequests[0]?.pathname).toBe('/v1/staticmap');
@@ -404,7 +406,7 @@ test('pointer-drawn geographic boundary persists exact Web Mercator coordinates 
     );
     expected.push({ latitude, longitude });
   }
-  await expect(page.getByText('Valid boundary')).toBeVisible();
+  await expect(page.getByText('Boundary ready')).toBeVisible();
   await expect(overlay.locator('circle')).toHaveCount(3);
   await page.getByRole('button', { name: 'Save zone' }).click();
   await expect(page.getByRole('button', { name: /Pointer area/ })).toBeVisible();
@@ -416,7 +418,7 @@ test('pointer-drawn geographic boundary persists exact Web Mercator coordinates 
   });
   await page.reload();
   await page.getByRole('button', { name: /Pointer area/ }).click();
-  await expect(page.getByLabel('Geographic delivery area')).toBeChecked();
+  await expect(page.getByLabel('Map delivery area')).toBeChecked();
   await expect(overlay).toBeVisible();
   await expect(overlay.locator('circle')).toHaveCount(3);
   for (const point of expected)
@@ -427,3 +429,39 @@ test('pointer-drawn geographic boundary persists exact Web Mercator coordinates 
     ).toBeVisible();
   expect(commands).toHaveLength(1);
 });
+
+for (const width of [390, 1440]) {
+  test(`manual zone and unavailable map are distinct at ${width}px`, async ({ page }, info) => {
+    const hasMapKey = Boolean(process.env.VITE_GEOAPIFY_API_KEY);
+    await mockDelivery(page);
+    await page.route('https://maps.geoapify.com/**', (route) => route.abort('failed'));
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/delivery');
+    await page.getByRole('button', { name: 'Add zone' }).click();
+    await expect(page.getByLabel('Manual zone (Operations only)')).toBeChecked();
+    await expect(page.getByLabel('Latitude', { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('manual-zone.png') });
+    await page.getByLabel('Map delivery area').check();
+    await expect(
+      page.getByText(
+        hasMapKey
+          ? 'Map unavailable. Enter verified coordinates below or use a manual zone.'
+          : 'Map not connected. Enter verified coordinates below or use a manual zone.',
+      ),
+    ).toBeVisible();
+    await expect(page.getByLabel('Click to add boundary point')).toHaveCount(0);
+    for (const field of [
+      page.getByLabel('Latitude', { exact: true }),
+      page.getByLabel('Longitude', { exact: true }),
+    ]) {
+      await expect(field).toBeVisible();
+      expect(
+        await field.evaluate((node) => Number.parseFloat(getComputedStyle(node).borderTopWidth)),
+      ).toBeGreaterThanOrEqual(1);
+    }
+    await expect(page.getByText('0 of 3 points needed')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('map-not-connected.png') });
+    await page.getByLabel('Manual zone (Operations only)').check();
+    await expect(page.getByLabel('Latitude', { exact: true })).toHaveCount(0);
+  });
+}
