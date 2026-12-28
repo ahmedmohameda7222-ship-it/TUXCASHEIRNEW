@@ -1,85 +1,88 @@
-import { Switch, Route, Router as WouterRouter } from 'wouter';
+import { useEffect } from 'react';
+import { Switch, Route, Router as WouterRouter, useLocation } from 'wouter';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
-import { PageTransitionProvider } from '@/components/PageTransition';
 import { Navbar } from '@/components/Navbar';
 import { Footer } from '@/components/Footer';
-import { CartProvider } from '@/context/CartContext';
+import { CartProvider, useCart } from '@/context/CartContext';
 import { MenuProvider, useMenu } from '@/context/MenuContext';
 import { CartDrawer } from '@/components/cart/CartDrawer';
 import { StickyCartBar } from '@/components/cart/StickyCartBar';
 import Home from '@/pages/Home';
 import OrderNow from '@/pages/OrderNow';
-import ProductCategoryPage from '@/pages/ProductCategoryPage';
+import TrackOrder from '@/pages/TrackOrder';
+import { CustomerAccountProvider } from '@/account/CustomerAccount';
+import { CustomerAccountPanel } from '@/account/CustomerAccountPanel';
 import { resolveCanonicalCategoryRoute } from '@/lib/product-routes';
 
 const queryClient = new QueryClient();
-
 function CanonicalCategoryRoute({ slug }: { slug: string }) {
-  const { sections } = useMenu();
   const target = resolveCanonicalCategoryRoute(slug);
-  const sectionId = sections.find((section) => section.slug === target.categorySlug)?.id;
-  return <ProductCategoryPage sectionId={sectionId} family={target.family} />;
+  return <OrderNow key={slug} initialCategorySlug={target.categorySlug} family={target.family} />;
 }
-
 function CatalogAvailabilityBanner() {
   const { error } = useMenu();
   if (!error) return null;
   return (
-    <div
-      role="alert"
-      className="fixed inset-x-4 top-24 z-[80] mx-auto max-w-xl rounded-xl border border-[#D4AF37]/40 bg-black/95 px-5 py-4 text-center text-sm font-semibold text-white shadow-2xl"
-    >
+    <div role="alert" className="catalog-banner">
       {error}
     </div>
   );
 }
-
 function Router() {
+  const [location] = useLocation();
+  const { totalItems } = useCart();
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [location]);
   return (
-    <div className="flex flex-col min-h-screen bg-black text-white selection:bg-[#D4AF37] selection:text-black">
+    <div className="site-layout" data-has-bag={totalItems > 0}>
       <Navbar />
       <CatalogAvailabilityBanner />
-      <main className="flex-grow">
+      <div className="site-main">
         <Switch>
           <Route path="/" component={Home} />
-          <Route path="/order-now" component={OrderNow} />
+          <Route path="/menu">{() => <OrderNow />}</Route>
+          <Route path="/order-now">{() => <OrderNow />}</Route>
+          <Route path="/track-order" component={TrackOrder} />
+          <Route path="/account" component={CustomerAccountPanel} />
+          <Route path="/account/confirm" component={CustomerAccountPanel} />
+          <Route path="/account/reset" component={CustomerAccountPanel} />
           <Route path="/tux-burger">{() => <CanonicalCategoryRoute slug="tux-burger" />}</Route>
           <Route path="/tuxify">{() => <CanonicalCategoryRoute slug="tuxify" />}</Route>
           <Route path="/hawawshi">{() => <CanonicalCategoryRoute slug="hawawshi" />}</Route>
           <Route path="/fries">{() => <CanonicalCategoryRoute slug="fries" />}</Route>
-          <Route path="/combos">{() => <CanonicalCategoryRoute slug="combos" />}</Route>
+          <Route path="/combos">{() => <CanonicalCategoryRoute slug="combo" />}</Route>
           <Route path="/drinks">{() => <CanonicalCategoryRoute slug="drinks" />}</Route>
-          <Route path="/products/:slug">{() => <ProductCategoryPage />}</Route>
+          <Route path="/products/:slug">
+            {(params) => <CanonicalCategoryRoute slug={params.slug} />}
+          </Route>
           <Route component={NotFound} />
         </Switch>
-      </main>
+      </div>
       <Footer />
+      <CartDrawer />
+      <StickyCartBar />
     </div>
   );
 }
-
-function App() {
+export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <MenuProvider>
-          <CartProvider>
-            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-              <PageTransitionProvider>
+          <CustomerAccountProvider>
+            <CartProvider>
+              <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
                 <Router />
-              </PageTransitionProvider>
-            </WouterRouter>
-            <CartDrawer />
-            <StickyCartBar />
-            <Toaster />
-          </CartProvider>
+              </WouterRouter>
+              <Toaster />
+            </CartProvider>
+          </CustomerAccountProvider>
         </MenuProvider>
       </TooltipProvider>
     </QueryClientProvider>
   );
 }
-
-export default App;

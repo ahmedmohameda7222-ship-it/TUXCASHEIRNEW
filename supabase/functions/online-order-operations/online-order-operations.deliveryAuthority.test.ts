@@ -9,6 +9,7 @@ const ZONE_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 
 function pendingDelivery() {
   return {
+    onlineOrderNumber: 'ON-1234',
     requestId: REQUEST_ID,
     shopId: SHOP_ID,
     status: 'PENDING',
@@ -63,6 +64,7 @@ describe('online-order Operations delivery authority', () => {
       requests: Array<Record<string, unknown>>;
     };
     expect(body.requests[0]).toMatchObject({
+      onlineOrderNumber: 'ON-1234',
       deliveryZoneId: ZONE_ID,
       deliveryZoneName: 'Nasr City',
       deliveryFeeMinor: 3000,

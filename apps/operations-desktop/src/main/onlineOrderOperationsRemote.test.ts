@@ -59,6 +59,7 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             apikey: 'publishable-key',
             'x-tux-device-id': '11111111-1111-4111-8111-111111111111',
             accept: 'application/json',
+            'x-tux-online-order-reference': '1',
           },
           signal: expect.any(AbortSignal),
         },
@@ -72,6 +73,7 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             apikey: 'publishable-key',
             'x-tux-device-id': '11111111-1111-4111-8111-111111111111',
             accept: 'application/json',
+            'x-tux-online-order-reference': '1',
             'content-type': 'application/json',
           },
           body: JSON.stringify({ action: 'CLAIM', requestId: REQUEST_ID }),
@@ -87,6 +89,7 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             apikey: 'publishable-key',
             'x-tux-device-id': '11111111-1111-4111-8111-111111111111',
             accept: 'application/json',
+            'x-tux-online-order-reference': '1',
             'content-type': 'application/json',
           },
           body: JSON.stringify({
@@ -106,6 +109,7 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             apikey: 'publishable-key',
             'x-tux-device-id': '11111111-1111-4111-8111-111111111111',
             accept: 'application/json',
+            'x-tux-online-order-reference': '1',
             'content-type': 'application/json',
           },
           body: JSON.stringify({

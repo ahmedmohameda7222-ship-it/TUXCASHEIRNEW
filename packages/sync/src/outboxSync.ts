@@ -152,14 +152,16 @@ async function reconcileRejectedOrderPlacement(
   if (order === null) return null;
 
   const dispatched = order.status === 'ACTIVE' && order.lifecycle?.dispatchedAt != null;
+  const readyForPickup = order.status === 'ACTIVE' && order.lifecycle?.readyForPickupAt != null;
   const fulfilledTerminal =
+    readyForPickup ||
     dispatched ||
     order.status === 'DONE' ||
     order.status === 'RETURNED' ||
     (order.status === 'CANCELLED' && order.lifecycle?.cancellation?.foodPrepared === true);
 
   if (fulfilledTerminal) {
-    const detail = `Order ${order.displayOrderNo} is already ${dispatched ? 'Out for delivery' : order.status} locally after canonical inventory rejection; manual reconciliation required.`;
+    const detail = `Order ${order.displayOrderNo} is already ${dispatched ? 'Out for delivery' : readyForPickup ? 'Ready for pickup' : order.status} locally after canonical inventory rejection; manual reconciliation required.`;
     await transaction.audit.append({
       id: newEntityId<AuditEventId>(),
       shopId: order.shopId,
@@ -172,6 +174,7 @@ async function reconcileRejectedOrderPlacement(
       details: {
         syncConflict: 'inventory_reservation_rejected_after_fulfillment',
         localStatus: order.status,
+        ...(readyForPickup ? { readyForPickupAt: order.lifecycle?.readyForPickupAt ?? null } : {}),
         ...(dispatched ? { dispatchedAt: order.lifecycle?.dispatchedAt ?? null } : {}),
         manualReconciliationRequired: true,
         rejectedOutboxEventId: event.id,

@@ -1133,6 +1133,7 @@ export function createOperationsOrdersBoardClient(): OperationsOrdersBoardClient
   if (desktop !== undefined) return desktop.ordersBoard;
   return {
     loadBoard: async () => (await browserRuntime()).ordersBoard.loadBoard(),
+    readyForPickup: async (orderId) => (await browserRuntime()).ordersBoard.readyForPickup(orderId),
     dispatchDelivery: async (orderId) =>
       (await browserRuntime()).ordersBoard.dispatchDelivery(orderId),
     markDone: async (orderId) => (await browserRuntime()).ordersBoard.markDone(orderId),

@@ -1,0 +1,221 @@
+.tux-account {
+  width: min(660px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: clamp(24px, 5vw, 48px) 0 64px;
+  color: #171717;
+  font-family: Arial, Helvetica, sans-serif;
+  display: grid;
+  gap: 18px;
+}
+.tux-account h1,
+.tux-account h2,
+.tux-account h3,
+.tux-account p,
+.tux-account dl {
+  margin: 0;
+  color: inherit;
+  font-family: inherit;
+  overflow-wrap: anywhere;
+}
+.tux-account h1 {
+  font-size: clamp(30px, 5vw, 40px);
+  font-weight: 850;
+  line-height: 1.12;
+}
+.tux-account h2 {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.tux-account h3 {
+  font-size: 17px;
+  font-weight: 800;
+}
+.tux-account p {
+  color: #626262;
+  line-height: 1.5;
+  font-size: 14px;
+}
+.tux-account-heading {
+  display: grid;
+  gap: 9px;
+}
+.tux-account a,
+.tux-account button {
+  text-decoration: none;
+}
+.tux-account-back {
+  color: #9f1c21;
+  font-weight: 750;
+  font-size: 14px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+}
+.tux-account-card {
+  background: #fff;
+  border: 1px solid #e6e4e0;
+  border-radius: 14px;
+  padding: clamp(16px, 4vw, 25px);
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+}
+.tux-account-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.tux-account-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 750;
+}
+.tux-account-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid #d5d3d0;
+  border-radius: 10px;
+  background: #fff;
+  color: #171717;
+  font-size: 16px;
+  font-weight: 400;
+}
+.tux-account-primary,
+.tux-account-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 10px 15px;
+  border-radius: 12px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 15px;
+}
+.tux-account-primary {
+  background: #b92228;
+  color: #fff;
+  border: 1px solid #b92228;
+}
+.tux-account-primary:hover {
+  background: #a21920;
+}
+.tux-account-outline {
+  background: #fff;
+  border: 1px solid #d5d3d0;
+  color: #171717;
+}
+.tux-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+.tux-account-actions button,
+.tux-account-card-head button {
+  min-height: 44px;
+  color: #9f1c21;
+  font-size: 14px;
+  border: 0;
+  background: transparent;
+  padding: 6px 0;
+  text-align: left;
+  font-weight: 750;
+}
+.tux-account button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+.tux-account button:focus-visible,
+.tux-account input:focus-visible,
+.tux-account a:focus-visible {
+  outline: 3px solid #1268c9;
+  outline-offset: 3px;
+}
+.tux-account .tux-account-alert,
+.tux-account .tux-account-notice {
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.tux-account .tux-account-alert {
+  color: #8d101b;
+  background: #fdf2f2;
+  border: 1px solid #f1c2c3;
+}
+.tux-account .tux-account-alert p {
+  color: inherit;
+}
+.tux-account .tux-account-notice {
+  color: #294c32;
+  background: #f0f7f1;
+  border: 1px solid #cce2cf;
+}
+.tux-account dl {
+  display: grid;
+  gap: 12px;
+}
+.tux-account dl > div {
+  display: grid;
+  gap: 2px;
+}
+.tux-account dt {
+  color: #626262;
+  font-size: 12px;
+}
+.tux-account dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.tux-account .tux-account-caption {
+  font-size: 13px;
+  color: #626262;
+}
+.tux-account-order {
+  border-top: 1px solid #e6e4e0;
+  padding: 14px 0 2px;
+  display: grid;
+  gap: 8px;
+}
+.tux-account-order ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+.tux-account-status {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 750;
+  border-radius: 8px;
+  padding: 5px 8px;
+  background: #f6f5f2;
+  color: #484643;
+  text-align: center;
+}
+.tux-account-status-ready_for_pickup,
+.tux-account-status-collected {
+  background: #e8f4e9;
+  color: #24552e;
+}
+.tux-account-status-rejected,
+.tux-account-status-cancelled {
+  background: #fdf2f2;
+  color: #8d101b;
+}
+@media (max-width: 360px) {
+  .tux-account {
+    width: calc(100% - 24px);
+  }
+  .tux-account-card-head {
+    align-items: start;
+  }
+}

@@ -45,6 +45,9 @@ export async function handleOnlineOrderOperationsGateway(
         apikey: config.publishableKey,
         authorization: `Bearer ${session.accessToken}`,
         'x-tux-device-id': session.deviceId,
+        ...(request.headers['x-tux-online-order-reference'] === '1'
+          ? { 'x-tux-online-order-reference': '1' }
+          : {}),
         accept: 'application/json',
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },

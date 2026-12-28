@@ -3,12 +3,7 @@ const REVISION_PATTERN = /^[0-9a-f]{64}$/i;
 const MAX_BODY_BYTES = 16 * 1024;
 
 export type OnlineOrderOperationsStoreErrorCode =
-  | 'FORBIDDEN'
-  | 'NOT_FOUND'
-  | 'CONFLICT'
-  | 'RESERVATION_OWNED'
-  | 'INVALID'
-  | 'UNAVAILABLE';
+  'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'RESERVATION_OWNED' | 'INVALID' | 'UNAVAILABLE';
 
 export class OnlineOrderOperationsStoreError extends Error {
   constructor(readonly code: OnlineOrderOperationsStoreErrorCode) {
@@ -18,7 +13,9 @@ export class OnlineOrderOperationsStoreError extends Error {
 }
 
 /** Classify PostgreSQL business fences separately from transport/service outages. */
-export function classifyOnlineOrderOperationsStoreError(message: string): OnlineOrderOperationsStoreError {
+export function classifyOnlineOrderOperationsStoreError(
+  message: string,
+): OnlineOrderOperationsStoreError {
   if (message.includes('TUX_DEVICE_NOT_AUTHORIZED')) {
     return new OnlineOrderOperationsStoreError('FORBIDDEN');
   }
@@ -73,6 +70,7 @@ export interface OnlineOrderOperationsDependencies {
 }
 
 interface PendingRequest {
+  readonly onlineOrderNumber?: string;
   readonly requestId: string;
   readonly shopId: string;
   readonly status: 'PENDING' | 'PROCESSING';
@@ -153,6 +151,12 @@ function nullableNonNegativeInteger(value: unknown): number | null | undefined {
 function parsePendingRequest(value: unknown): PendingRequest | null {
   const source = object(value);
   if (source === null) return null;
+  const onlineOrderNumber = source.onlineOrderNumber;
+  if (
+    onlineOrderNumber !== undefined &&
+    (typeof onlineOrderNumber !== 'string' || !/^ON-[1-9][0-9]{0,18}$/.test(onlineOrderNumber))
+  )
+    return null;
   const requestId = uuid(source.requestId);
   const shopId = uuid(source.shopId);
   const status = source.status;
@@ -169,12 +173,12 @@ function parsePendingRequest(value: unknown): PendingRequest | null {
   const deliveryMinimumOrderMinor = nullableNonNegativeInteger(source.deliveryMinimumOrderMinor);
   const deliveryFallbackUsed = source.deliveryFallbackUsed;
   const orderNote = nullableString(source.orderNote, 1000);
-  const promotionId =
-    source.promotionId === undefined ? null : nullableUuid(source.promotionId);
+  const promotionId = source.promotionId === undefined ? null : nullableUuid(source.promotionId);
   const loyaltyPointsToRedeem =
     source.loyaltyPointsToRedeem === undefined ? 0 : source.loyaltyPointsToRedeem;
   const createdAt = isoInstant(source.createdAt);
-  const processingOrderId = source.processingOrderId === null ? null : uuid(source.processingOrderId);
+  const processingOrderId =
+    source.processingOrderId === null ? null : uuid(source.processingOrderId);
   const processingStartedAt =
     source.processingStartedAt === null ? null : isoInstant(source.processingStartedAt);
   const processingExpiresAt =
@@ -252,6 +256,7 @@ function parsePendingRequest(value: unknown): PendingRequest | null {
   }
   return {
     requestId,
+    ...(onlineOrderNumber === undefined ? {} : { onlineOrderNumber }),
     shopId,
     status,
     catalogRevision,

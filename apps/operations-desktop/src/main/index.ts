@@ -113,6 +113,7 @@ const IPC_ORDERS_FIND_CUSTOMER = 'tux:orders:find-customer';
 const IPC_ORDERS_PLACE = 'tux:orders:place';
 const IPC_ORDERS_REPRINT = 'tux:orders:reprint';
 const IPC_BOARD_LOAD = 'tux:orders-board:load';
+const IPC_BOARD_READY_FOR_PICKUP = 'tux:orders-board:ready-for-pickup';
 const IPC_BOARD_DISPATCH_DELIVERY = 'tux:orders-board:dispatch-delivery';
 const IPC_BOARD_MARK_DONE = 'tux:orders-board:mark-done';
 const IPC_BOARD_UNDO_DONE = 'tux:orders-board:undo-done';
@@ -842,6 +843,7 @@ function registerIpcHandlers(window: BrowserWindow): void {
     IPC_ORDERS_PLACE,
     IPC_ORDERS_REPRINT,
     IPC_BOARD_LOAD,
+    IPC_BOARD_READY_FOR_PICKUP,
     IPC_BOARD_DISPATCH_DELIVERY,
     IPC_BOARD_MARK_DONE,
     IPC_BOARD_UNDO_DONE,
@@ -1027,6 +1029,11 @@ function registerIpcHandlers(window: BrowserWindow): void {
     assertTrustedIpcSender(event, window.webContents.id);
     if (typeof orderId !== 'string') throw new TypeError('Order ID must be a string.');
     return currentOrdersBoardService().dispatchDelivery(parseEntityId<OrderId>(orderId));
+  });
+  ipcMain.handle(IPC_BOARD_READY_FOR_PICKUP, async (event, orderId: unknown) => {
+    assertTrustedIpcSender(event, window.webContents.id);
+    if (typeof orderId !== 'string') throw new TypeError('Order ID must be a string.');
+    return currentOrdersBoardService().readyForPickup(parseEntityId<OrderId>(orderId));
   });
   ipcMain.handle(IPC_BOARD_MARK_DONE, async (event, orderId: unknown) => {
     assertTrustedIpcSender(event, window.webContents.id);

@@ -445,12 +445,14 @@ describe('OperationsOnlineOrderAcceptanceService', () => {
     };
     const service = new OperationsOnlineOrderAcceptanceService(orders, runtime);
 
-    await expect(service.accept(request(), deliveryConfirmation())).resolves.toBe(placement);
+    await expect(
+      service.accept(request({ onlineOrderNumber: 'ON-1234' }), deliveryConfirmation()),
+    ).resolves.toBe(placement);
 
     expect(orders.loadWorkspace).toHaveBeenCalledWith(`online-order:${REQUEST_ID}`);
     expect(orders.placeOrder).toHaveBeenCalledWith(
       expect.objectContaining({ checkoutIntentKey: REQUEST_ID }),
-      { source: 'ONLINE', orderId: PROCESSING_ORDER_ID },
+      { source: 'ONLINE', orderId: PROCESSING_ORDER_ID, onlineOrderNumber: 'ON-1234' },
     );
   });
 });

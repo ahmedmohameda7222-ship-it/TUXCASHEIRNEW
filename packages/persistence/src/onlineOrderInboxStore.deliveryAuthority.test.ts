@@ -8,6 +8,7 @@ const ZONE_ID = '33333333-3333-4333-8333-333333333333';
 describe('cached online-order delivery authority', () => {
   it('retains canonical route and fee fields for trusted acceptance', () => {
     const parsed = parseCachedOnlineOrderRequest({
+      onlineOrderNumber: 'ON-1234',
       requestId: REQUEST_ID,
       shopId: SHOP_ID,
       status: 'PENDING',
@@ -37,6 +38,7 @@ describe('cached online-order delivery authority', () => {
     });
 
     expect(parsed).toMatchObject({
+      onlineOrderNumber: 'ON-1234',
       deliveryZoneId: ZONE_ID,
       deliveryZoneName: 'Nasr City',
       deliveryFeeMinor: 3000,

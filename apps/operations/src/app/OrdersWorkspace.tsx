@@ -71,7 +71,7 @@ import {
 } from './menuLayoutEditorSession';
 import { MenuEditProductCard, menuEditProductSortableId } from './MenuEditProductCard';
 import { MenuProductCard } from './MenuProductCard';
-import { ProductCardPresentation } from './ProductCardPresentation';
+import { ProductCardPresentation, ProductMedia } from './ProductCardPresentation';
 import {
   filterProductsForMenu as filterProductsForMenuWithPreference,
   moveProductWithinCategory,
@@ -216,30 +216,6 @@ interface PrintNoticeState {
   readonly message: string;
 }
 
-function ProductImage({ product }: { readonly product: Product }) {
-  const [failed, setFailed] = useState(false);
-  if (product.imageKey === null || failed) {
-    return (
-      <div className="product-image-fallback" aria-hidden="true">
-        {product.name
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((part) => part.slice(0, 1).toUpperCase())
-          .join('')}
-      </div>
-    );
-  }
-  return (
-    <img
-      className="product-image"
-      src={product.imageKey}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-    />
-  );
-}
-
 function restoreDraftContents(current: OrderDraft, snapshot: OrderDraft): OrderDraft {
   return {
     ...current,
@@ -276,7 +252,7 @@ function QuickInfo({
         aria-labelledby="quick-info-title"
       >
         <div className="quick-info-media">
-          <ProductImage product={product} />
+          <ProductMedia product={product} />
         </div>
         <div className="quick-info-body">
           <span className="drawer-kicker">Quick Info</span>

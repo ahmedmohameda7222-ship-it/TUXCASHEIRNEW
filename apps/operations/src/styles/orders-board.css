@@ -524,3 +524,15 @@
 .active-order-card {
   box-shadow: var(--tux-shadow-xs);
 }
+
+/* Customer and POS references share one history grid cell. Long numbers wrap. */
+.history-order-reference,
+.active-card-main > header strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.history-order-reference > small {
+  display: block;
+  color: var(--tux-text-secondary);
+  font-weight: 500;
+}

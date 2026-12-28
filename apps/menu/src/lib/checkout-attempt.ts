@@ -1,6 +1,8 @@
 export interface PendingCheckoutAttempt {
   readonly fingerprint: string;
   readonly idempotencyKey: string;
+  readonly customerAuthUserId: string | null;
+  readonly identityBindingInvalid?: true;
 }
 
 const STORAGE_KEY = 'tux:menu:pending-online-order-attempt:v1';
@@ -30,14 +32,43 @@ export function loadPendingCheckoutAttempt(): PendingCheckoutAttempt | null {
       clearPendingCheckoutAttempt();
       return null;
     }
-    return { fingerprint: source.fingerprint, idempotencyKey: source.idempotencyKey };
+    // Pre-account checkout attempts were always guest requests. Missing identity is therefore
+    // explicitly guest, not the current signed-in user. Malformed binding must fail closed.
+    const binding = source.customerAuthUserId;
+    const base = { fingerprint: source.fingerprint, idempotencyKey: source.idempotencyKey };
+    if (binding === undefined || binding === null) return { ...base, customerAuthUserId: null };
+    if (typeof binding === 'string' && UUID_PATTERN.test(binding)) {
+      return { ...base, customerAuthUserId: binding };
+    }
+    return { ...base, customerAuthUserId: null, identityBindingInvalid: true };
   } catch {
     return null;
   }
 }
 
 export function persistPendingCheckoutAttempt(attempt: PendingCheckoutAttempt): void {
-  browserStorage().setItem(STORAGE_KEY, JSON.stringify(attempt));
+  if (
+    attempt.identityBindingInvalid ||
+    (attempt.customerAuthUserId !== null && !UUID_PATTERN.test(attempt.customerAuthUserId))
+  ) {
+    throw new Error('checkout_attempt_invalid_identity');
+  }
+  // Write an explicit allowlist to ensure bearer credentials cannot leak into retry storage.
+  browserStorage().setItem(
+    STORAGE_KEY,
+    JSON.stringify({
+      fingerprint: attempt.fingerprint,
+      idempotencyKey: attempt.idempotencyKey,
+      customerAuthUserId: attempt.customerAuthUserId,
+    }),
+  );
+}
+
+export function checkoutAttemptIdentityMatches(
+  attempt: PendingCheckoutAttempt,
+  customerAuthUserId: string | null,
+): boolean {
+  return !attempt.identityBindingInvalid && attempt.customerAuthUserId === customerAuthUserId;
 }
 
 export function clearPendingCheckoutAttempt(): void {

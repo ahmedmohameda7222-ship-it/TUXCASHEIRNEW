@@ -587,7 +587,11 @@ export class OperationsOrdersService {
     draft: OrderDraft,
     placement:
       | { readonly source: 'POS'; readonly expectedConfigurationVersion?: number }
-      | { readonly source: 'ONLINE'; readonly orderId: OrderId } = {
+      | {
+          readonly source: 'ONLINE';
+          readonly orderId: OrderId;
+          readonly onlineOrderNumber?: string;
+        } = {
       source: 'POS',
     },
   ): Promise<OrderPlacementResult> {
@@ -883,6 +887,9 @@ export class OperationsOrdersService {
               status: 'ACTIVE',
               lifecycle: { revision: 0, doneAt: null, cancellation: null, returned: null },
               source: placement.source,
+              ...(placement.source === 'ONLINE' && placement.onlineOrderNumber !== undefined
+                ? { onlineOrderNumber: placement.onlineOrderNumber }
+                : {}),
               operatorWorkerId: currentWorker.id,
               operatorName: currentWorker.displayName,
               createdAt: committedAt,

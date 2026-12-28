@@ -54,8 +54,24 @@ function needsDispatch(order: OrderSnapshot): boolean {
     !isOutForDelivery(order)
   );
 }
+function needsPickupReady(order: OrderSnapshot): boolean {
+  return (
+    order.status === 'ACTIVE' &&
+    order.source === 'ONLINE' &&
+    order.fulfillment.behavior === 'TAKE_AWAY' &&
+    orderLifecycle(order).readyForPickupAt == null
+  );
+}
 function displayStatus(order: OrderSnapshot): string {
-  return isOutForDelivery(order) ? 'Out for delivery' : order.status;
+  return isOutForDelivery(order)
+    ? 'Out for delivery'
+    : order.status === 'ACTIVE' &&
+        order.source === 'ONLINE' &&
+        order.fulfillment.behavior === 'TAKE_AWAY'
+      ? needsPickupReady(order)
+        ? 'Preparing'
+        : 'Ready for pickup'
+      : order.status;
 }
 
 function money(minor: number): string {
@@ -97,8 +113,12 @@ function productConfiguration(order: OrderSnapshot): ReactNode {
 }
 
 function orderNoMatches(order: OrderSnapshot, query: string): boolean {
-  const normalized = query.trim().replace(/^#/, '');
-  return normalized.length === 0 || String(order.displayOrderNo).includes(normalized);
+  const normalized = query.trim().replace(/^#/, '').toUpperCase();
+  return (
+    normalized.length === 0 ||
+    String(order.displayOrderNo).includes(normalized) ||
+    (order.onlineOrderNumber?.includes(normalized) ?? false)
+  );
 }
 
 function DetailsDrawer({
@@ -107,6 +127,7 @@ function DetailsDrawer({
   onClose,
   onMarkDone,
   onDispatch,
+  onReadyForPickup,
   onCancel,
   onReturn,
   onReprint,
@@ -116,6 +137,7 @@ function DetailsDrawer({
   readonly busy: boolean;
   readonly onClose: () => void;
   readonly onMarkDone: (order: OrderSnapshot) => Promise<void>;
+  readonly onReadyForPickup: (order: OrderSnapshot) => Promise<void>;
   readonly onDispatch: (order: OrderSnapshot) => Promise<void>;
   readonly onCancel: (order: OrderSnapshot) => void;
   readonly onReturn: (order: OrderSnapshot) => void;
@@ -141,7 +163,10 @@ function DetailsDrawer({
         <header className="board-drawer-heading">
           <div>
             <p className="eyebrow">{displayStatus(order)}</p>
-            <h2 id="board-details-title">Order #{order.displayOrderNo}</h2>
+            <h2 id="board-details-title">
+              {order.onlineOrderNumber ?? `Order #${order.displayOrderNo}`}
+            </h2>
+            {order.onlineOrderNumber ? <p>POS #{order.displayOrderNo}</p> : null}
             <p>
               {order.fulfillment.orderTypeLabel} · {timeLabel(order.createdAt)}
             </p>
@@ -284,9 +309,19 @@ function DetailsDrawer({
                 type="button"
                 className="board-primary-button"
                 disabled={busy}
-                onClick={() => void (needsDispatch(order) ? onDispatch(order) : onMarkDone(order))}
+                onClick={() =>
+                  void (needsDispatch(order)
+                    ? onDispatch(order)
+                    : needsPickupReady(order)
+                      ? onReadyForPickup(order)
+                      : onMarkDone(order))
+                }
               >
-                {needsDispatch(order) ? 'Out for delivery' : 'Mark Done'}
+                {needsDispatch(order)
+                  ? 'Out for delivery'
+                  : needsPickupReady(order)
+                    ? 'Ready for pickup'
+                    : 'Mark Done'}
               </button>
               {isOutForDelivery(order) ? (
                 <p className="board-note">
@@ -739,6 +774,12 @@ export function OrdersBoardWorkspace({
     );
   }
 
+  async function readyForPickup(order: OrderSnapshot): Promise<void> {
+    await mutate(
+      () => client.readyForPickup(order.id),
+      `Order #${order.displayOrderNo} ready for pickup.`,
+    );
+  }
   async function markDone(order: OrderSnapshot): Promise<void> {
     const changed = await mutate(
       () => client.markDone(order.id),
@@ -787,10 +828,12 @@ export function OrdersBoardWorkspace({
           <span>Order #</span>
           <input
             type="search"
-            inputMode="numeric"
+            inputMode="text"
             placeholder="Search order #"
             value={query}
-            onChange={(event) => setQuery(event.target.value.replace(/[^0-9#]/g, ''))}
+            onChange={(event) =>
+              setQuery(event.target.value.replace(/[^0-9ON#-]/gi, '').toUpperCase())
+            }
           />
         </label>
       </header>
@@ -839,7 +882,8 @@ export function OrdersBoardWorkspace({
               <button className="active-card-main" type="button" onClick={() => setSelected(order)}>
                 <header>
                   <div>
-                    <strong>#{order.displayOrderNo}</strong>
+                    <strong>{order.onlineOrderNumber ?? `#${order.displayOrderNo}`}</strong>
+                    {order.onlineOrderNumber ? <span>POS #{order.displayOrderNo}</span> : null}
                     <span>{order.fulfillment.orderTypeLabel}</span>
                   </div>
                   <time>{ageLabel(order.createdAt, nowMs)}</time>
@@ -855,6 +899,11 @@ export function OrdersBoardWorkspace({
                     ) : null}
                   </div>
                 ) : null}
+                {order.source === 'ONLINE' && order.fulfillment.behavior === 'TAKE_AWAY' ? (
+                  <div className="delivery-card-meta">
+                    <strong className="board-dispatch-status">{displayStatus(order)}</strong>
+                  </div>
+                ) : null}
                 <ul className="board-items">{productConfiguration(order)}</ul>
                 {order.orderNote === null ? null : (
                   <p className="board-note">Order note: {order.orderNote}</p>
@@ -865,9 +914,19 @@ export function OrdersBoardWorkspace({
                   type="button"
                   className="board-primary-button"
                   disabled={busy}
-                  onClick={() => void (needsDispatch(order) ? dispatch(order) : markDone(order))}
+                  onClick={() =>
+                    void (needsDispatch(order)
+                      ? dispatch(order)
+                      : needsPickupReady(order)
+                        ? readyForPickup(order)
+                        : markDone(order))
+                  }
                 >
-                  {needsDispatch(order) ? 'Out for delivery' : 'Mark Done'}
+                  {needsDispatch(order)
+                    ? 'Out for delivery'
+                    : needsPickupReady(order)
+                      ? 'Ready for pickup'
+                      : 'Mark Done'}
                 </button>
                 <button
                   type="button"
@@ -892,7 +951,10 @@ export function OrdersBoardWorkspace({
               type="button"
               onClick={() => setSelected(order)}
             >
-              <strong>#{order.displayOrderNo}</strong>
+              <strong className="history-order-reference">
+                {order.onlineOrderNumber ?? `#${order.displayOrderNo}`}
+                {order.onlineOrderNumber ? <small>POS #{order.displayOrderNo}</small> : null}
+              </strong>
               <span>
                 {searching
                   ? `${displayStatus(order)} · ${order.fulfillment.orderTypeLabel}`
@@ -922,6 +984,7 @@ export function OrdersBoardWorkspace({
           onClose={() => setSelected(null)}
           onMarkDone={markDone}
           onDispatch={dispatch}
+          onReadyForPickup={readyForPickup}
           onCancel={(order) => setCancelTarget(order)}
           onReturn={(order) => setReturnTarget(order)}
           onReprint={reprint}

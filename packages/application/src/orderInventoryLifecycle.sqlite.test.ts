@@ -643,6 +643,7 @@ describe('Operations order inventory lifecycle', () => {
       const pos = await shopA.orders.placeOrder(draft(intent));
       const online = await shopB.orders.placeOrder(draft(intent, OTHER_SHOP_ID, 18_000), {
         source: 'ONLINE',
+        onlineOrderNumber: 'ON-1234',
         orderId: parseEntityId<OrderId>('14141414-1414-4414-8414-141414141414'),
       });
       expect(pos.ok).toBe(true);
@@ -650,6 +651,11 @@ describe('Operations order inventory lifecycle', () => {
       if (!pos.ok || !online.ok) return;
       expect(pos.value.order.source).toBe('POS');
       expect(online.value.order.source).toBe('ONLINE');
+      expect(online.value.order.onlineOrderNumber).toBe('ON-1234');
+      expect(online.value.order.displayOrderNo).toBe(1);
+      expect(
+        await shopB.database.transaction((tx) => tx.orders.getById(online.value.order.id)),
+      ).toMatchObject({ onlineOrderNumber: 'ON-1234', displayOrderNo: 1 });
       expect(pos.value.order.shopId).toBe(SHOP_ID);
       expect(online.value.order.shopId).toBe(OTHER_SHOP_ID);
 
@@ -682,8 +688,16 @@ describe('Operations order inventory lifecycle', () => {
         await shopB.database.transaction((tx) => tx.inventory.getBalance(INVENTORY_ITEM_ID)),
       ).toMatchObject({ onHandMicros: 650_000, reservedMicros: 500_000 });
 
+      expect((await shopB.board.markDone(online.value.order.id)).ok).toBe(false);
+      const ready = await shopB.board.readyForPickup(online.value.order.id);
+      expect(ready.ok).toBe(true);
+      expect((await shopB.board.readyForPickup(online.value.order.id)).ok).toBe(false);
+      expect(
+        await shopB.database.transaction((tx) => tx.inventory.getBalance(INVENTORY_ITEM_ID)),
+      ).toMatchObject({ onHandMicros: 650_000, reservedMicros: 500_000 });
       const secondDone = await shopB.board.markDone(online.value.order.id);
       expect(secondDone.ok).toBe(true);
+      if (secondDone.ok) expect(secondDone.value.onlineOrderNumber).toBe('ON-1234');
       const secondDoneAgain = await shopB.board.markDone(online.value.order.id);
       expect(secondDoneAgain.ok).toBe(false);
 

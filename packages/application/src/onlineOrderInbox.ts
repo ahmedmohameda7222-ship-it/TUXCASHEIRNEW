@@ -34,6 +34,7 @@ const CLAIM_ENVELOPE_KEYS = [
   'processingDeviceId',
   'reservationOriginDeviceId',
 ] as const;
+const OPTIONAL_CLAIM_KEYS = ['onlineOrderNumber', 'promotionId', 'loyaltyPointsToRedeem'] as const;
 const REVIEW_ACK_KEYS = ['schemaVersion', 'requestId', 'status'] as const;
 const REMOTE_UNAVAILABLE_MESSAGE = 'Online orders could not refresh. Showing the saved inbox.';
 
@@ -94,6 +95,7 @@ function sameLifecycle(
 ): boolean {
   if (left === undefined || right === undefined) return left === right;
   return (
+    left.onlineOrderNumber === right.onlineOrderNumber &&
     left.status === right.status &&
     left.processingOrderId === right.processingOrderId &&
     left.processingStartedAt === right.processingStartedAt &&
@@ -111,7 +113,13 @@ function byRequestId(
 
 function parseClaim(value: unknown, expectedShopId: ShopId, expectedRequestId: string) {
   const source = record(value, 'Online-order claim response');
-  if (!hasExactKeys(source, CLAIM_ENVELOPE_KEYS) || source.schemaVersion !== 1) {
+  if (
+    !hasExactKeys(source, [
+      ...CLAIM_ENVELOPE_KEYS,
+      ...OPTIONAL_CLAIM_KEYS.filter((key) => key in source),
+    ]) ||
+    source.schemaVersion !== 1
+  ) {
     throw new Error('Online-order claim response is invalid.');
   }
   const cachedValue = { ...source };
@@ -218,6 +226,12 @@ export class OperationsOnlineOrderInboxService {
     return onlineOrderMutationLock.run(requestId, async () => {
       const shopId = await this.#getActiveShopId();
       const claimed = parseClaim(await this.#remote.claim(requestId), shopId, requestId);
+      const previous = await this.#store.get(shopId, requestId);
+      if (
+        previous?.onlineOrderNumber !== undefined &&
+        claimed.onlineOrderNumber !== previous.onlineOrderNumber
+      )
+        throw new Error('Online-order reference changed unexpectedly.');
       await this.#store.upsertMany([claimed]);
       await this.#publishSynced(shopId);
       return claimed;

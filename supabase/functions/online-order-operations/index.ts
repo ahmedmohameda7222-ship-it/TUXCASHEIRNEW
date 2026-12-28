@@ -29,15 +29,16 @@ Deno.serve(async (request) => {
     return data;
   };
 
+  const references = request.headers.get('x-tux-online-order-reference') === '1';
   const store: OnlineOrderOperationsStore = {
     list: ({ authUserId, deviceId, limit }) =>
-      rpc('list_tux_online_order_requests_v1', {
+      rpc(references ? 'list_tux_online_order_requests_v2' : 'list_tux_online_order_requests_v1', {
         p_auth_user_id: authUserId,
         p_device_id: deviceId,
         p_limit: limit,
       }),
     claim: ({ authUserId, deviceId, requestId }) =>
-      rpc('claim_tux_online_order_request_v1', {
+      rpc(references ? 'claim_tux_online_order_request_v2' : 'claim_tux_online_order_request_v1', {
         p_auth_user_id: authUserId,
         p_device_id: deviceId,
         p_request_id: requestId,

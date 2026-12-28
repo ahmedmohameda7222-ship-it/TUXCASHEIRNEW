@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import {
   attachMenuLayoutScreenshot,
   expectNoHorizontalOverflow,
@@ -109,12 +110,17 @@ test('menu editor keeps selected category reachable and preserves Product Card g
   baseURL,
 }, testInfo) => {
   if (!baseURL) throw new Error('Configured local fixture origin required');
-  const thumbnail = new URL('/qa-menu-layout-thumbnail.svg', baseURL).href;
-  await page.route('**/qa-menu-layout-thumbnail.svg', (route) =>
-    route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#205443"/><text x="12" y="38" fill="white" font-size="20">QA</text></svg>',
-    }),
+  const origin = JSON.parse(readFileSync('deployments/operations-public.json', 'utf8'))
+    .projectUrl as string;
+  const thumbnail =
+    '00000000-0000-4000-8000-000000000001/10000000-0000-4000-8000-000000000001/40000000-0000-4000-8000-000000000002/aa000000-0000-4000-8000-000000000001.png';
+  await page.route(
+    `${origin}/storage/v1/object/public/catalog-product-images/${thumbnail}`,
+    (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#205443"/><text x="12" y="38" fill="white" font-size="20">QA</text></svg>',
+      }),
   );
   await startMenuLayoutActiveOrders(page, thumbnail);
   await expectNoHorizontalOverflow(page);

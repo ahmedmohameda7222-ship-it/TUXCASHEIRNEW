@@ -100,6 +100,7 @@ export {
   canUndoOrderDone,
   DONE_UNDO_WINDOW_MS,
   dispatchDeliveryOrder,
+  markOnlinePickupReady,
   markOrderDone,
   orderLifecycle,
   returnFailedDelivery,

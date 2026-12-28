@@ -44,3 +44,8 @@ console.log(concurrentFence.stdout);
 console.log(sql(readFileSync(resolve('scripts/tux-revision-probe-postgres.sql'),'utf8'),'revision probe acceptance'));
 
 console.log(sql(readFileSync(resolve("scripts/operations-canonical-day-wire-postgres.sql"),"utf8"),"canonical snapshot exact UTC wire acceptance"));
+
+console.log(sql(readFileSync(resolve("scripts/menu-guest-tracking-postgres.sql"),"utf8"),"Menu guest tracking acceptance"));
+console.log(sql(readFileSync(resolve('scripts/operations-ready-for-pickup-postgres.sql'),'utf8'),'Online pickup Ready acceptance'));
+console.log(sql(readFileSync(resolve('scripts/menu-customer-accounts-postgres.sql'),'utf8'),'Menu account ownership acceptance'));
+console.log(sql(readFileSync(resolve('scripts/operations-online-order-reference-postgres.sql'),'utf8'),'Online order reference acceptance'));

@@ -5,7 +5,7 @@ import {
   type OnlineOrderRequestV1,
 } from '@tux/order-intake-contracts';
 
-const orderIntakeUrl = (): string => {
+export const orderIntakeUrl = (): string => {
   const explicit = import.meta.env.VITE_ORDER_INTAKE_URL?.trim();
   if (explicit) return explicit;
 
@@ -51,13 +51,15 @@ const definiteRejections = new Set([
 export async function submitOnlineOrder(
   request: OnlineOrderRequestV1,
   signal?: AbortSignal,
-): Promise<OnlineOrderIntakeSuccessV1> {
+  accessToken?: string,
+): Promise<OnlineOrderIntakeSuccessV1 & { orderNumber?: string; trackingToken?: string }> {
   const validated = parseOnlineOrderRequestV1(request);
   const response = await fetch(orderIntakeUrl(), {
     method: 'POST',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
     body: JSON.stringify(validated),
     signal,
@@ -84,5 +86,18 @@ export async function submitOnlineOrder(
     throw new Error('order_intake_unavailable');
   }
 
-  return parseOnlineOrderIntakeSuccessV1(await response.json());
+  const body: unknown = await response.json();
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    return parseOnlineOrderIntakeSuccessV1(body);
+  const { orderNumber, trackingToken, ...base } = body as Record<string, unknown>;
+  const parsed = parseOnlineOrderIntakeSuccessV1(base);
+  if (orderNumber === undefined && trackingToken === undefined) return parsed;
+  if (
+    typeof orderNumber !== 'string' ||
+    !/^ON-[1-9]\d{0,15}$/.test(orderNumber) ||
+    typeof trackingToken !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(trackingToken)
+  )
+    throw new Error('order_intake_invalid_tracking_response');
+  return { ...parsed, orderNumber, trackingToken };
 }

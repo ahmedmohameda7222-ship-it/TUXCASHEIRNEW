@@ -207,3 +207,25 @@ describe('online order intake transport contract', () => {
     ).toThrow(OnlineOrderIntakeContractError);
   });
 });
+
+describe('public pickup tracking proof', () => {
+  const receipt = {
+    schemaVersion: 1,
+    requestId: REQUEST_ID,
+    status: 'PENDING',
+    orderNumber: 'ON-123',
+    trackingToken: 'a'.repeat(64),
+  };
+  it('accepts a complete cryptographic tracking proof and never zero-padded number', () => {
+    expect(parseOnlineOrderIntakeSuccessV1(receipt)).toEqual(receipt);
+    expect(() => parseOnlineOrderIntakeSuccessV1({ ...receipt, orderNumber: 'ON-000123' })).toThrow(
+      OnlineOrderIntakeContractError,
+    );
+    expect(() => parseOnlineOrderIntakeSuccessV1({ ...receipt, trackingToken: '123' })).toThrow(
+      OnlineOrderIntakeContractError,
+    );
+    const { trackingToken, ...partial } = receipt;
+    void trackingToken;
+    expect(() => parseOnlineOrderIntakeSuccessV1(partial)).toThrow(OnlineOrderIntakeContractError);
+  });
+});

@@ -93,7 +93,12 @@ describe('OperationsOnlineOrderInboxService', () => {
   it('uses one validated lifecycle for claim, release, and reject', async () => {
     const store = new MemoryStore();
     await store.upsertMany([request()]);
-    const processing = request('PROCESSING');
+    const processing = {
+      ...request('PROCESSING'),
+      onlineOrderNumber: 'ON-1234',
+      promotionId: null,
+      loyaltyPointsToRedeem: 0,
+    };
     const remote = {
       fetchActiveRequests: vi.fn(),
       claim: vi.fn().mockResolvedValue({ schemaVersion: 1, ...processing }),

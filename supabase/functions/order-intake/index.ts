@@ -108,10 +108,7 @@ function mapDeliveryZone(value: unknown): DeliveryRoutingZone {
     id: stringField(row.id, 'delivery zone.id'),
     name: stringField(row.name, 'delivery zone.name'),
     feeMinor: moneyField(row.fee_minor, 'delivery zone.fee_minor'),
-    minimumOrderMinor: moneyField(
-      row.minimum_order_minor,
-      'delivery zone.minimum_order_minor',
-    ),
+    minimumOrderMinor: moneyField(row.minimum_order_minor, 'delivery zone.minimum_order_minor'),
     priority: integerField(row.priority, 'delivery zone.priority'),
     active: booleanField(row.active, 'delivery zone.active'),
     boundary: deliveryBoundary(row.boundary_json),
@@ -234,34 +231,27 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
             : stringField(row.standalone_product_id, 'modifier.standalone_product_id'),
       };
     });
-    const productModifierLinks: OnlineOrderProductModifierLink[] = linksRows.map(
-      (value) => {
-        const row = record(value, 'product modifier link');
-        return {
-          productId: stringField(row.product_id, 'product modifier link.product_id'),
-          modifierId: stringField(row.modifier_id, 'product modifier link.modifier_id'),
-          maxQuantity: nullablePositiveInteger(
-            row.max_quantity,
-            'product modifier link.max_quantity',
-          ),
-        };
-      },
-    );
-    const comboBeverageOptions: OnlineOrderComboBeverageOption[] = combosRows.map(
-      (value) => {
-        const row = record(value, 'combo beverage option');
-        return {
-          comboProductId: stringField(
-            row.combo_product_id,
-            'combo beverage option.combo_product_id',
-          ),
-          beverageProductId: stringField(
-            row.beverage_product_id,
-            'combo beverage option.beverage_product_id',
-          ),
-        };
-      },
-    );
+    const productModifierLinks: OnlineOrderProductModifierLink[] = linksRows.map((value) => {
+      const row = record(value, 'product modifier link');
+      return {
+        productId: stringField(row.product_id, 'product modifier link.product_id'),
+        modifierId: stringField(row.modifier_id, 'product modifier link.modifier_id'),
+        maxQuantity: nullablePositiveInteger(
+          row.max_quantity,
+          'product modifier link.max_quantity',
+        ),
+      };
+    });
+    const comboBeverageOptions: OnlineOrderComboBeverageOption[] = combosRows.map((value) => {
+      const row = record(value, 'combo beverage option');
+      return {
+        comboProductId: stringField(row.combo_product_id, 'combo beverage option.combo_product_id'),
+        beverageProductId: stringField(
+          row.beverage_product_id,
+          'combo beverage option.beverage_product_id',
+        ),
+      };
+    });
 
     return {
       shop: {
@@ -307,7 +297,10 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       .maybeSingle();
     if (membership.error) throw membership.error;
     if (!membership.data) return { ok: false, code: 'delivery_unavailable' };
-    const businessId = stringField(record(membership.data, 'business shop').business_id, 'business_id');
+    const businessId = stringField(
+      record(membership.data, 'business shop').business_id,
+      'business_id',
+    );
 
     const loadShop = async (shopId: string): Promise<boolean> => {
       const result = await this.client
@@ -558,7 +551,8 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
         ...item,
         productId,
         addonProductIds,
-        modifierSelections: modifierSelections as OnlineOrderRequestV1['items'][number]['modifierSelections'],
+        modifierSelections:
+          modifierSelections as OnlineOrderRequestV1['items'][number]['modifierSelections'],
         comboBeverageProductId,
       });
     }
@@ -576,7 +570,7 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
   ): Promise<OnlineOrderStoredRequest | null> {
     const { data, error } = await this.client
       .from('online_order_requests')
-      .select('id,shop_id,idempotency_key,request_sha256,status')
+      .select('id,shop_id,idempotency_key,request_sha256,status,customer_auth_user_id')
       .eq('idempotency_key', idempotencyKey)
       .or(
         `requested_shop_id.eq.${requestedShopId},and(requested_shop_id.is.null,shop_id.eq.${requestedShopId})`,
@@ -600,7 +594,52 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       idempotencyKey: stringField(row.idempotency_key, 'online order request.idempotency_key'),
       requestSha256: stringField(row.request_sha256, 'online order request.request_sha256'),
       status,
+      customerAuthUserId:
+        row.customer_auth_user_id === null
+          ? null
+          : stringField(row.customer_auth_user_id, 'customer_auth_user_id'),
     };
+  }
+
+  async authenticateCustomer(token: string): Promise<{ userId: string } | { status: 401 | 403 }> {
+    const { data, error } = await this.client.auth.getUser(token);
+    if (error || !data.user) return { status: 401 };
+    if (!data.user.email || !data.user.email_confirmed_at) return { status: 403 };
+    const profile = await this.client
+      .from('menu_customer_profiles')
+      .select('user_id')
+      .eq('user_id', data.user.id)
+      .maybeSingle();
+    if (profile.error) throw profile.error;
+    if (!profile.data) return { status: 403 };
+    return { userId: data.user.id };
+  }
+
+  async readTrackingReceipt(identity: {
+    requestId: string;
+    requestedShopId: string;
+    idempotencyKey: string;
+    requestSha256: string;
+    customerAuthUserId: string | null;
+  }): Promise<unknown> {
+    const { data, error } = await this.client.rpc('read_tux_online_order_receipt_v2', {
+      p_request_id: identity.requestId,
+      p_requested_shop_id: identity.requestedShopId,
+      p_idempotency_key: identity.idempotencyKey,
+      p_request_sha256: identity.requestSha256,
+      p_customer_auth_user_id: identity.customerAuthUserId,
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async trackOnlineOrder(token: string, sourceFingerprint: string): Promise<unknown> {
+    const { data, error } = await this.client.rpc('read_tux_online_order_tracking_v1', {
+      p_token: token,
+      p_source_fingerprint: sourceFingerprint,
+    });
+    if (error) throw error;
+    return data;
   }
 
   async insertPending(recordToInsert: OnlineOrderPendingInsert): Promise<void> {
@@ -609,6 +648,7 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       shop_id: recordToInsert.shopId,
       idempotency_key: recordToInsert.idempotencyKey,
       request_sha256: recordToInsert.requestSha256,
+      customer_auth_user_id: recordToInsert.customerAuthUserId ?? null,
       source_fingerprint: recordToInsert.sourceFingerprint,
       catalog_revision: recordToInsert.catalogRevision,
       status: recordToInsert.status,

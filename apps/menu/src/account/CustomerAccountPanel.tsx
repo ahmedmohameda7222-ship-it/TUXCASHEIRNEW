@@ -1,0 +1,487 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'wouter';
+import { useCustomerAccount } from './CustomerAccount';
+import type { HistoryPage, HistoryStatus } from './accountContract';
+import './account.css';
+
+type Mode = 'signin' | 'signup' | 'reset';
+const statusLabels: Record<HistoryStatus, string> = {
+  SUBMITTED: 'Submitted',
+  PREPARING: 'Preparing',
+  READY_FOR_PICKUP: 'Ready for pickup',
+  COLLECTED: 'Collected',
+  REJECTED: 'Not accepted',
+  CANCELLED: 'Cancelled',
+};
+const formatDate = (date: string) =>
+  new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Africa/Cairo',
+  }).format(new Date(date));
+const money = (minor: number) =>
+  new Intl.NumberFormat('en-EG', {
+    style: 'currency',
+    currency: 'EGP',
+    maximumFractionDigits: 2,
+  }).format(minor / 100);
+const errorMessage = (cause: unknown) =>
+  cause instanceof Error ? cause.message : 'Something went wrong. Please try again.';
+
+export function CustomerAccountPanel() {
+  const account = useCustomerAccount();
+  const [mode, setMode] = useState<Mode>(() =>
+    window.location.pathname === '/account/reset' ? 'reset' : 'signin',
+  );
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [history, setHistory] = useState<{ subject: string; page: HistoryPage } | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const subject = account.verified && account.profile ? account.userId : null;
+
+  useEffect(() => {
+    setName(account.profile?.name ?? '');
+    setPhone(account.profile?.contactNumber ?? '');
+    setEditing(false);
+    setError('');
+    setMessage('');
+  }, [account.userId, account.profile?.name, account.profile?.contactNumber]);
+
+  useEffect(() => {
+    if (!subject) {
+      setHistory(null);
+      setHistoryError('');
+      setHistoryBusy(false);
+      return;
+    }
+    let active = true;
+    setHistory(null);
+    setHistoryBusy(true);
+    setHistoryError('');
+    void account
+      .getHistory(subject)
+      .then((page) => {
+        if (active) setHistory({ subject, page });
+      })
+      .catch(() => {
+        if (active) setHistoryError('Could not load your order history. Please retry.');
+      })
+      .finally(() => {
+        if (active) setHistoryBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [subject, account.getHistory, historyRevision]);
+
+  const changeMode = (next: Mode) => {
+    setMode(next);
+    setPassword('');
+    setConfirmPassword('');
+    setMessage('');
+    setError('');
+  };
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      if (account.recovery) {
+        if (password !== confirmPassword) throw new Error('Passwords do not match.');
+        await account.updatePassword(password);
+        setMessage('Your password has been updated.');
+      } else if (account.verified && (!account.profile || editing)) {
+        await account.saveProfile(name, phone);
+        setEditing(false);
+        setMessage('Your profile is saved.');
+      } else if (mode === 'signup') {
+        if (password !== confirmPassword) throw new Error('Passwords do not match.');
+        await account.signUp(email, password);
+        setMessage(
+          'Check your email for a confirmation link. After confirming, sign in and complete your profile.',
+        );
+      } else if (mode === 'reset') {
+        await account.requestPasswordReset(email);
+        setMessage(
+          'If the email belongs to an account, you will receive a reset link. Open it in this browser.',
+        );
+      } else {
+        await account.signIn(email, password);
+      }
+      setPassword('');
+      setConfirmPassword('');
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await account.signOut();
+      setHistory(null);
+      setName('');
+      setPhone('');
+      setEmail('');
+      changeMode('signin');
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadMore = async () => {
+    const cursor = history?.subject === subject ? history.page.nextCursor : null;
+    if (!cursor || !subject || historyBusy) return;
+    setHistoryBusy(true);
+    setHistoryError('');
+    try {
+      const page = await account.getHistory(subject, cursor);
+      setHistory((previous) =>
+        previous?.subject === subject
+          ? {
+              subject,
+              page: {
+                orders: [...previous.page.orders, ...page.orders],
+                nextCursor: page.nextCursor,
+              },
+            }
+          : previous,
+      );
+    } catch {
+      setHistoryError('Could not load more orders. Please retry.');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const profileForm = account.verified && (!account.profile || editing);
+  const passwordForm = account.recovery || (!account.verified && mode !== 'reset');
+  const title = account.recovery
+    ? 'Choose a new password'
+    : profileForm
+      ? 'Your contact details'
+      : account.verified
+        ? 'My account'
+        : mode === 'signup'
+          ? 'Create your account'
+          : mode === 'reset'
+            ? 'Reset your password'
+            : 'Sign in';
+  const visibleHistory = history?.subject === subject ? history.page : null;
+
+  return (
+    <section className="tux-account" aria-label="Customer account">
+      <div className="tux-account-heading">
+        <Link href="/menu" className="tux-account-back">
+          ← Back to menu
+        </Link>
+        <h1>{account.configured ? title : 'My account'}</h1>
+        <p>Keep your contact details and see orders you place with your account.</p>
+      </div>
+      {!account.configured ? (
+        <div className="tux-account-card">
+          <h2>Accounts are currently unavailable</h2>
+          <p>You can still order and track your pickup as a guest. No account is required.</p>
+          <Link href="/menu" className="tux-account-primary">
+            Continue as guest
+          </Link>
+        </div>
+      ) : account.loading ? (
+        <div role="status" className="tux-account-card">
+          <p>Checking your account…</p>
+        </div>
+      ) : (
+        <>
+          {account.error && (
+            <div role="alert" className="tux-account-card tux-account-alert">
+              <p>{account.error}</p>
+              <div className="tux-account-actions">
+                <button type="button" onClick={account.retry}>
+                  Retry
+                </button>
+                <button type="button" onClick={() => void signOut()} disabled={busy}>
+                  Sign out
+                </button>
+              </div>
+            </div>
+          )}
+          {error && (
+            <p className="tux-account-alert" role="alert">
+              {error}
+            </p>
+          )}
+          {message && (
+            <p className="tux-account-notice" role="status">
+              {message}
+            </p>
+          )}
+          {account.emailConfirmationPending && !message && (
+            <p className="tux-account-notice" role="status">
+              Check your email and open the confirmation link in this browser.
+            </p>
+          )}
+          {!account.recovery &&
+            !account.verified &&
+            window.location.pathname === '/account/confirm' && (
+              <p className="tux-account-notice">
+                Sign in after confirming your email. If you cannot sign in, request a new
+                confirmation or reset link.
+              </p>
+            )}
+          {account.recovery || profileForm || !account.verified ? (
+            <form className="tux-account-card tux-account-form" onSubmit={(e) => void submit(e)}>
+              {profileForm ? (
+                <>
+                  <p>
+                    Your email is verified. Complete your contact details before placing an account
+                    order.
+                  </p>
+                  <label>
+                    Your name
+                    <input
+                      autoComplete="name"
+                      required
+                      maxLength={100}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Contact number
+                    <input
+                      autoComplete="tel"
+                      type="tel"
+                      inputMode="tel"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                    />
+                  </label>
+                  <p className="tux-account-caption">
+                    We use your number for order contact, not account sign-in.
+                  </p>
+                </>
+              ) : (
+                <>
+                  {!account.recovery && (
+                    <label>
+                      Email
+                      <input
+                        autoComplete="email"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  {passwordForm && (
+                    <>
+                      <label>
+                        {account.recovery ? 'New password' : 'Password'}
+                        <input
+                          type="password"
+                          autoComplete={
+                            account.recovery || mode === 'signup'
+                              ? 'new-password'
+                              : 'current-password'
+                          }
+                          required
+                          minLength={account.recovery || mode === 'signup' ? 8 : undefined}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                        />
+                      </label>
+                      {(account.recovery || mode === 'signup') && (
+                        <label>
+                          Confirm password
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            required
+                            minLength={8}
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                          />
+                        </label>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+              <button type="submit" className="tux-account-primary" disabled={busy}>
+                {busy
+                  ? 'Please wait…'
+                  : account.recovery
+                    ? 'Update password'
+                    : profileForm
+                      ? 'Save profile'
+                      : mode === 'signup'
+                        ? 'Create account'
+                        : mode === 'reset'
+                          ? 'Send reset link'
+                          : 'Sign in'}
+              </button>
+              {profileForm ? (
+                <div className="tux-account-actions">
+                  {account.profile && (
+                    <button type="button" onClick={() => setEditing(false)}>
+                      Cancel edit
+                    </button>
+                  )}
+                  <button type="button" onClick={() => void signOut()} disabled={busy}>
+                    Sign out
+                  </button>
+                </div>
+              ) : (
+                !account.recovery && (
+                  <div className="tux-account-actions">
+                    {mode !== 'signin' && (
+                      <button type="button" onClick={() => changeMode('signin')}>
+                        Already have an account? Sign in
+                      </button>
+                    )}
+                    {mode === 'signin' && (
+                      <button type="button" onClick={() => changeMode('signup')}>
+                        Create account
+                      </button>
+                    )}
+                    {mode !== 'reset' && (
+                      <button type="button" onClick={() => changeMode('reset')}>
+                        Forgot password?
+                      </button>
+                    )}
+                    <Link href="/menu" className="tux-account-back">
+                      Continue as guest
+                    </Link>
+                  </div>
+                )
+              )}
+            </form>
+          ) : (
+            account.profile && (
+              <>
+                <div className="tux-account-card">
+                  <div className="tux-account-card-head">
+                    <h2>Your contact details</h2>
+                    <button type="button" onClick={() => setEditing(true)}>
+                      Edit
+                    </button>
+                  </div>
+                  <dl>
+                    <div>
+                      <dt>Name</dt>
+                      <dd>{account.profile.name}</dd>
+                    </div>
+                    <div>
+                      <dt>Email</dt>
+                      <dd>{account.email}</dd>
+                    </div>
+                    <div>
+                      <dt>Contact number</dt>
+                      <dd>{account.profile.contactNumber}</dd>
+                    </div>
+                  </dl>
+                  <button
+                    type="button"
+                    className="tux-account-outline"
+                    onClick={() => void signOut()}
+                    disabled={busy}
+                  >
+                    Sign out
+                  </button>
+                </div>
+                <div className="tux-account-card">
+                  <div className="tux-account-card-head">
+                    <h2>Order history</h2>
+                    <button
+                      type="button"
+                      disabled={historyBusy}
+                      onClick={() => setHistoryRevision((value) => value + 1)}
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  <p className="tux-account-caption">
+                    Only orders you placed with this account appear here. Guest orders use their own
+                    tracking link.
+                  </p>
+                  {historyError && (
+                    <p role="alert" className="tux-account-alert">
+                      {historyError}
+                    </p>
+                  )}
+                  {historyBusy && !visibleHistory ? (
+                    <p role="status">Loading orders…</p>
+                  ) : visibleHistory?.orders.length === 0 ? (
+                    <p>No account orders yet.</p>
+                  ) : (
+                    visibleHistory?.orders.map((order, index) => (
+                      <article
+                        key={order.orderNumber + order.createdAt + index}
+                        className="tux-account-order"
+                      >
+                        <div className="tux-account-card-head">
+                          <h3>{order.orderNumber}</h3>
+                          <span
+                            className={
+                              'tux-account-status tux-account-status-' + order.status.toLowerCase()
+                            }
+                          >
+                            {statusLabels[order.status]}
+                          </span>
+                        </div>
+                        <p className="tux-account-caption">{formatDate(order.createdAt)}</p>
+                        <ul>
+                          {order.items.map((item, itemIndex) => (
+                            <li key={item.productName + itemIndex}>
+                              {item.quantity} × {item.productName}
+                            </li>
+                          ))}
+                        </ul>
+                        <p>
+                          Estimated item subtotal:{' '}
+                          <strong>{money(order.estimatedItemsSubtotalMinor)}</strong>
+                        </p>
+                      </article>
+                    ))
+                  )}
+                  {visibleHistory?.nextCursor && (
+                    <button
+                      className="tux-account-outline"
+                      type="button"
+                      disabled={historyBusy}
+                      onClick={() => void loadMore()}
+                    >
+                      {historyBusy ? 'Loading…' : 'Load more orders'}
+                    </button>
+                  )}
+                  <Link href="/menu" className="tux-account-primary">
+                    Explore our menu
+                  </Link>
+                </div>
+              </>
+            )
+          )}
+        </>
+      )}
+    </section>
+  );
+}

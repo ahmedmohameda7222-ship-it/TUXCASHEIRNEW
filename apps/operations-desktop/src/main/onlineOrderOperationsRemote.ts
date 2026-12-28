@@ -55,9 +55,10 @@ export class SupabaseDesktopOnlineOrderOperationsRemote {
       method,
       headers:
         body === undefined
-          ? { ...authHeaders, accept: 'application/json' }
+          ? { ...authHeaders, accept: 'application/json', 'x-tux-online-order-reference': '1' }
           : {
               ...authHeaders,
+              'x-tux-online-order-reference': '1',
               accept: 'application/json',
               'content-type': 'application/json',
             },

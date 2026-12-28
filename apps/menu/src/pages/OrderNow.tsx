@@ -1,231 +1,222 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Search } from 'lucide-react';
 import { useMenu } from '@/context/MenuContext';
-import { CategoryTabs } from '@/components/order/CategoryTabs';
 import { ProductOrderCard } from '@/components/order/ProductOrderCard';
-import { motion } from 'framer-motion';
+import { RestaurantInfo } from '@/components/order/RestaurantInfo';
+import { DesktopBag } from '@/components/order/DesktopBag';
+import { NavLink } from '@/components/NavLink';
 import { getOrderProductElementId, isOrderProductElementId } from '@/lib/product-routes';
+import { STORE_HOURS } from '@/lib/menu-presentation';
 
-export default function OrderNow() {
-  const { sections, products, extrasByProduct, loading } = useMenu();
-  const [activeCategory, setActiveCategory] = useState<string>('');
-  const [targetProductElementId, setTargetProductElementId] = useState<string>('');
-  const categoryRefs = useRef<{ [key: string]: HTMLDivElement | null }>({});
-  const isScrollingProgrammatically = useRef(false);
-
-  const extrasSectionId = useMemo(
-    () => sections.find((section) => section.slug === 'extras')?.id ?? null,
-    [sections],
-  );
-
+export default function OrderNow({
+  initialCategorySlug,
+  family,
+}: { initialCategorySlug?: string; family?: string | null } = {}) {
+  const { sections, products, extrasByProduct, loading, error, checkoutPolicy } = useMenu();
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [familyFilter, setFamilyFilter] = useState(family);
+  const [query, setQuery] = useState('');
+  const [target, setTarget] = useState('');
   const menuSections = useMemo(
     () =>
       sections
-        .filter((section) => section.id !== extrasSectionId)
+        .filter((section) => section.is_active && section.slug !== 'extras')
         .sort((a, b) => a.sort_order - b.sort_order),
-    [sections, extrasSectionId],
+    [sections],
   );
-
-  // Set initial active category once sections load.
   useEffect(() => {
-    if (menuSections.length > 0 && !activeCategory) {
-      setActiveCategory(menuSections[0].id);
-    }
-  }, [menuSections, activeCategory]);
-
-  // Resolve product deep links after menu data and product cards are rendered.
-  useEffect(() => {
-    if (loading) return;
-
-    const elementId = window.location.hash.slice(1);
-    if (!elementId || !isOrderProductElementId(elementId)) {
-      setTargetProductElementId('');
-      return;
-    }
-
-    const targetProduct = products.find(
-      (product) => getOrderProductElementId(product.id) === elementId,
-    );
-
-    if (!targetProduct) {
-      setTargetProductElementId('');
-      return;
-    }
-
-    setTargetProductElementId(elementId);
-    setActiveCategory(targetProduct.section_id);
-
-    let releaseScrollLockTimer: number | undefined;
-    const scrollTimer = window.setTimeout(() => {
-      const targetElement = document.getElementById(elementId);
-      if (!targetElement) return;
-
-      isScrollingProgrammatically.current = true;
-      const y = targetElement.getBoundingClientRect().top + window.scrollY - 150;
-      window.scrollTo({ top: y, behavior: 'smooth' });
-      targetElement.focus({ preventScroll: true });
-
-      releaseScrollLockTimer = window.setTimeout(() => {
-        isScrollingProgrammatically.current = false;
-      }, 900);
-    }, 120);
-
-    return () => {
-      window.clearTimeout(scrollTimer);
-      if (releaseScrollLockTimer !== undefined) {
-        window.clearTimeout(releaseScrollLockTimer);
-      }
-    };
-  }, [loading, products]);
-
-  // Scroll-spy: observe which section is in view.
-  useEffect(() => {
-    if (menuSections.length === 0) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (isScrollingProgrammatically.current) return;
-        let maxRatio = 0;
-        let topCandidateId = '';
-        entries.forEach((entry) => {
-          if (entry.isIntersecting && entry.intersectionRatio > maxRatio) {
-            maxRatio = entry.intersectionRatio;
-            topCandidateId = entry.target.id;
-          }
-        });
-        if (topCandidateId) {
-          setActiveCategory(topCandidateId);
-        }
-      },
-      {
-        root: null,
-        rootMargin: '-30% 0px -60% 0px',
-        threshold: [0, 0.25, 0.5, 0.75, 1],
-      },
-    );
-
-    Object.values(categoryRefs.current).forEach((el) => {
-      if (el) observer.observe(el);
-    });
-
-    return () => observer.disconnect();
-  }, [menuSections, loading]);
-
-  const scrollToCategory = useCallback((categoryId: string) => {
-    setActiveCategory(categoryId);
-    setTargetProductElementId('');
-    const element = categoryRefs.current[categoryId];
-    if (element) {
-      isScrollingProgrammatically.current = true;
-      const y = element.getBoundingClientRect().top + window.scrollY - 130;
-      window.scrollTo({ top: y, behavior: 'smooth' });
-      setTimeout(() => {
-        isScrollingProgrammatically.current = false;
-      }, 800);
-    }
+    document.title = 'TUX | Our menu';
   }, []);
-
+  const routeCategory = menuSections.find(
+    (item) =>
+      item.slug === initialCategorySlug ||
+      item.id === initialCategorySlug ||
+      (initialCategorySlug === 'combo' && item.slug === 'combos'),
+  )?.id;
+  const activeCategory =
+    selectedCategory &&
+    (selectedCategory === 'all' || menuSections.some((item) => item.id === selectedCategory))
+      ? selectedCategory
+      : (routeCategory ?? 'all');
+  const selectCategory = (id: string) => {
+    setSelectedCategory(id);
+    setFamilyFilter(null);
+    setTarget('');
+  };
+  useEffect(() => {
+    const apply = () => {
+      const id = window.location.hash.slice(1);
+      if (!isOrderProductElementId(id)) return;
+      const product = products.find((item) => getOrderProductElementId(item.id) === id);
+      if (!product) return;
+      setQuery('');
+      setSelectedCategory(product.section_id);
+      setFamilyFilter(null);
+      setTarget(id);
+    };
+    apply();
+    window.addEventListener('hashchange', apply);
+    return () => window.removeEventListener('hashchange', apply);
+  }, [products]);
+  useEffect(() => {
+    if (!target) return;
+    const raf = requestAnimationFrame(() => {
+      const element = document.getElementById(target);
+      element?.scrollIntoView({ block: 'center', behavior: 'auto' });
+      element?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [target, activeCategory]);
+  const normalized = query.trim().toLowerCase();
+  const visibleSections = menuSections
+    .filter((section) => activeCategory === 'all' || section.id === activeCategory)
+    .map((section) => ({
+      section,
+      items: products
+        .filter(
+          (product) =>
+            product.section_id === section.id &&
+            product.is_published_active !== false &&
+            (!familyFilter || product.family === familyFilter) &&
+            (!normalized ||
+              `${product.name} ${product.description ?? ''}`.toLowerCase().includes(normalized)),
+        )
+        .sort((a, b) => a.sort_order - b.sort_order),
+    }))
+    .filter(({ items }) => items.length > 0);
+  const available = checkoutPolicy?.available === true;
   return (
-    <div className="min-h-screen bg-black pt-24 pb-32 font-sans text-white relative">
-      <div className="container mx-auto px-4 max-w-4xl relative z-10">
-        {/* Header */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="text-center mb-10"
-        >
-          <h1 className="text-4xl md:text-5xl font-black mb-4 uppercase tracking-tighter text-white">
-            Order <span className="text-[#D4AF37]">Now</span>
-          </h1>
-          <p className="text-gray-400 max-w-2xl mx-auto text-lg">
-            Choose your favorites and checkout directly via WhatsApp.
-          </p>
-        </motion.div>
-
-        {/* Category Tabs (sticky + scroll-spy driven) */}
-        {menuSections.length > 0 && (
-          <CategoryTabs
-            categories={menuSections}
-            activeCategory={activeCategory}
-            onSelectCategory={scrollToCategory}
-          />
-        )}
-
-        {/* Loading State */}
-        {loading && (
-          <div className="mt-16 flex flex-col items-center gap-4">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="w-full h-24 bg-white/5 rounded-xl animate-pulse" />
-            ))}
+    <main className="shell menu-shell" data-page="menu">
+      <div className="menu-heading">
+        <NavLink href="/" className="crumb">
+          Home <span aria-hidden="true">/</span>
+        </NavLink>
+        <h1>Our menu</h1>
+      </div>
+      <div className="pickup">
+        <div className="pickup-left">
+          <div className="pickup-status">
+            <strong>
+              <span className={`dot${available ? '' : ' closed'}`} />
+              {loading
+                ? 'Checking pickup availability'
+                : available
+                  ? 'Accepting pickup orders'
+                  : 'Pickup currently unavailable'}
+            </strong>
+            <p>{STORE_HOURS}</p>
           </div>
-        )}
-
-        {/* Empty State */}
-        {!loading && menuSections.length === 0 && (
-          <div className="mt-20 text-center text-gray-600">
-            <p className="text-xl">No menu items available yet.</p>
-            <p className="text-sm mt-2">Check back soon!</p>
-          </div>
-        )}
-
-        {/* Menu Sections */}
-        {!loading && (
-          <div className="mt-8 space-y-14">
-            {menuSections.map((section) => {
-              const sectionProducts = products
-                .filter((p) => p.section_id === section.id)
-                .sort((a, b) => a.sort_order - b.sort_order);
-              const categoryUnavailable = !section.is_active;
-
-              return (
-                <div
-                  key={section.id}
-                  id={section.id}
-                  ref={(el) => {
-                    categoryRefs.current[section.id] = el;
+          <div className="separator" />
+          <span className="tiny delivery">Delivery currently unavailable</span>
+        </div>
+        <RestaurantInfo />
+      </div>
+      <div className="workspace">
+        <section>
+          <div className="menu-tools">
+            <div className="menubar">
+              <label className="search">
+                <Search size={19} />
+                <span className="sr-only">Search menu</span>
+                <input
+                  type="search"
+                  placeholder="Search menu"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setTarget('');
                   }}
-                  className={`scroll-mt-32 rounded-2xl ${categoryUnavailable ? 'bg-gray-900/40 p-4 border border-gray-700' : ''}`}
+                />
+              </label>
+            </div>
+            <div className="categories" aria-label="Categories">
+              <button
+                type="button"
+                className={activeCategory === 'all' ? 'active' : ''}
+                aria-pressed={activeCategory === 'all'}
+                onClick={() => selectCategory('all')}
+              >
+                All
+              </button>
+              {menuSections.map((section) => (
+                <button
+                  key={section.id}
+                  type="button"
+                  className={activeCategory === section.id ? 'active' : ''}
+                  aria-pressed={activeCategory === section.id}
+                  onClick={() => selectCategory(section.id)}
                 >
-                  <h2
-                    className={`text-2xl font-black uppercase tracking-wide mb-3 border-b pb-2 ${categoryUnavailable ? 'text-gray-400 border-gray-700' : 'text-[#D4AF37] border-white/10'}`}
-                  >
-                    {section.name}
-                  </h2>
-
-                  {categoryUnavailable && (
-                    <p className="mb-5 rounded-lg border border-gray-700 bg-gray-800/80 px-4 py-3 text-sm font-semibold text-gray-200">
-                      This categorie is currently not available.
-                    </p>
-                  )}
-
-                  {sectionProducts.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-gray-500">
-                      No products in this category yet.
-                    </div>
+                  {section.name}
+                </button>
+              ))}
+            </div>
+          </div>
+          {loading && (
+            <div className="grid skeleton-rail" aria-busy="true" aria-label="Loading menu">
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} />
+              ))}
+            </div>
+          )}
+          {!loading &&
+            visibleSections.map(({ section, items }) => {
+              const availableItems = items.filter(
+                (product) => product.is_active && product.price_minor > 0,
+              );
+              const unavailable = items.filter(
+                (product) => !product.is_active || product.price_minor <= 0,
+              );
+              const card = (product: (typeof items)[number]) => (
+                <ProductOrderCard
+                  key={product.id}
+                  product={product}
+                  extras={extrasByProduct[product.id]}
+                  elementId={getOrderProductElementId(product.id)}
+                  isTargeted={target === getOrderProductElementId(product.id)}
+                />
+              );
+              return (
+                <section className="menu-section" key={section.id}>
+                  <div className="section-title">
+                    <h2>{section.name}</h2>
+                    <span className="tiny">{availableItems.length} available</span>
+                  </div>
+                  {availableItems.length ? (
+                    <div className="grid">{availableItems.map(card)}</div>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {sectionProducts.map((product) => {
-                        const elementId = getOrderProductElementId(product.id);
-
-                        return (
-                          <ProductOrderCard
-                            key={product.id}
-                            product={product}
-                            extras={extrasByProduct[product.id] ?? []}
-                            categoryUnavailable={categoryUnavailable}
-                            elementId={elementId}
-                            isTargeted={targetProductElementId === elementId}
-                          />
-                        );
-                      })}
-                    </div>
+                    <div className="empty-section">Currently unavailable</div>
                   )}
-                </div>
+                  {unavailable.length > 0 && (
+                    <details
+                      className="unavailable-list"
+                      open={
+                        unavailable.some(
+                          (product) => target === getOrderProductElementId(product.id),
+                        ) || undefined
+                      }
+                    >
+                      <summary>
+                        {unavailable.length} unavailable{' '}
+                        {unavailable.length === 1 ? 'item' : 'items'}
+                      </summary>
+                      <div className="grid">{unavailable.map(card)}</div>
+                    </details>
+                  )}
+                </section>
               );
             })}
-          </div>
-        )}
+          {!loading && !visibleSections.length && (
+            <div className="empty-section">
+              {error
+                ? 'No items to display.'
+                : query
+                  ? 'No matching items. Try another search.'
+                  : 'No menu items available yet.'}
+            </div>
+          )}
+        </section>
+        <DesktopBag />
       </div>
-    </div>
+    </main>
   );
 }
