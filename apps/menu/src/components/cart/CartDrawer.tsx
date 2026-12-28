@@ -5,6 +5,7 @@ import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
 import { resolveMenuExtraSelections } from '@/context/menuProjection';
 import { useCustomerAccount } from '@/account/CustomerAccount';
+import { awaitWithAbort } from '@/lib/await-with-abort';
 import type { SavedAddress } from '@/account/savedAddressContract';
 import { DeliveryAddressPicker } from './DeliveryAddressPicker';
 import {
@@ -333,7 +334,10 @@ export function CartDrawer() {
     setDeliveryQuoteState({ key: deliveryRequest.key });
     void (async () => {
       try {
-        const token = await account.getVerifiedAccessToken(deliveryRequest.userId);
+        const token = await awaitWithAbort(
+          account.getVerifiedAccessToken(deliveryRequest.userId),
+          controller.signal,
+        );
         if (controller.signal.aborted) throw new DeliveryQuoteError('delivery_quote_unavailable');
         const quote = await requestDeliveryQuote({
           url: orderIntakeUrl(),
@@ -621,13 +625,24 @@ export function CartDrawer() {
         const request = originalCheckoutRequest(attempt);
         let accessToken: string | undefined;
         if (attempt.customerAuthUserId !== null) {
+          const authorityAbort = new AbortController();
+          const authorityTimeout = window.setTimeout(
+            () => authorityAbort.abort(),
+            CHECKOUT_TIMEOUT_MS,
+          );
           try {
-            accessToken = await account.getVerifiedAccessToken(attempt.customerAuthUserId);
+            accessToken = await awaitWithAbort(
+              account.getVerifiedAccessToken(attempt.customerAuthUserId),
+              authorityAbort.signal,
+            );
+            authorityAbort.signal.throwIfAborted();
             if (!accessToken) throw new Error('customer_auth_unavailable');
           } catch {
             setRejectedCode('customer_auth_unavailable');
             setSubmissionStatus('error');
             return;
+          } finally {
+            window.clearTimeout(authorityTimeout);
           }
         }
         persistPendingCheckoutAttempt(attempt);

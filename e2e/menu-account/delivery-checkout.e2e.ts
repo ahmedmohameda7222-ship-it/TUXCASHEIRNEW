@@ -58,6 +58,8 @@ async function fixture(page: Page, addresses: ReturnType<typeof row>[]) {
   let delayA = 0;
   let feeOverride: number | null = null;
   let rejectNext = false;
+  let authorityHold: { wait: Promise<void>; release: () => void } | null = null;
+  let blockedAuthorityReads = 0;
   const saved = [...addresses];
   await page.route('https://customer-auth.test/**', async (route) => {
     const request = route.request(),
@@ -73,7 +75,18 @@ async function fixture(page: Page, addresses: ReturnType<typeof row>[]) {
         user,
       });
     expect(request.headers().authorization).toBe('Bearer ' + jwt);
-    if (url.pathname === '/auth/v1/user') return respond(route, user);
+    if (url.pathname === '/auth/v1/user') {
+      const hold = authorityHold;
+      if (hold) {
+        blockedAuthorityReads++;
+        await hold.wait;
+      }
+      try {
+        return await respond(route, user);
+      } catch {
+        return;
+      }
+    }
     if (url.pathname === '/rest/v1/menu_customer_profiles')
       return respond(route, [
         { user_id: userId, name: 'Delivery customer', contact_number: '01012345678' },
@@ -189,6 +202,20 @@ async function fixture(page: Page, addresses: ReturnType<typeof row>[]) {
   return {
     quotes,
     orders,
+    get blockedAuthorityReads() {
+      return blockedAuthorityReads;
+    },
+    holdAuthority: () => {
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      authorityHold = { wait, release };
+    },
+    releaseAuthority: () => {
+      authorityHold?.release();
+      authorityHold = null;
+    },
     delayFirst: (ms: number) => {
       delayA = ms;
     },
@@ -303,4 +330,57 @@ test('requires explicit review of updated fee before sending a fresh order', asy
     quotedTotalMinor: 22500,
     paymentAllocations: [{ method: 'CASH', amountMinor: 22500 }],
   });
+});
+
+test('stalled account verification during a delivery quote times out and can retry safely', async ({
+  page,
+}) => {
+  const f = await fixture(page, [row(first, 'First Street')]);
+  const bag = await checkout(page);
+  await bag.getByRole('button', { name: /Use my account/ }).click();
+  await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await page.clock.install();
+  f.holdAuthority();
+  try {
+    await bag.getByRole('button', { name: /First Street/ }).click();
+    await expect.poll(() => f.blockedAuthorityReads).toBeGreaterThan(0);
+    await expect(bag.getByText('Checking delivery availability and fee…')).toBeVisible();
+    await page.clock.fastForward(15_500);
+    await expect(bag.getByRole('button', { name: 'Retry delivery quote' })).toBeVisible();
+    expect(f.quotes).toHaveLength(0);
+    expect(f.orders).toHaveLength(0);
+    f.releaseAuthority();
+    await bag.getByRole('button', { name: 'Retry delivery quote' }).click();
+    await expect(bag.getByText('Zone A · Delivery EGP 25')).toBeVisible();
+    expect(f.quotes).toHaveLength(1);
+  } finally {
+    f.releaseAuthority();
+  }
+});
+
+test('stalled account verification before placement releases the lock and sends nothing until retry', async ({
+  page,
+}) => {
+  const f = await fixture(page, [row(first, 'First Street')]);
+  const bag = await checkout(page);
+  await bag.getByRole('button', { name: /Use my account/ }).click();
+  await bag.getByRole('button', { name: 'Cash', exact: true }).click();
+  await page.clock.install();
+  f.holdAuthority();
+  try {
+    await bag.getByRole('button', { name: /^Place order/ }).click();
+    await expect.poll(() => f.blockedAuthorityReads).toBeGreaterThan(0);
+    await expect(bag.getByRole('button', { name: 'Placing order…' })).toBeVisible();
+    await page.clock.fastForward(15_500);
+    await expect(
+      bag.getByText('Sign in again using the account you selected. No new order was sent.'),
+    ).toBeVisible();
+    expect(f.orders).toHaveLength(0);
+    f.releaseAuthority();
+    await bag.getByRole('button', { name: /^Place order/ }).click();
+    await expect(page.getByText('ON-9', { exact: true })).toBeVisible();
+    expect(f.orders).toHaveLength(1);
+  } finally {
+    f.releaseAuthority();
+  }
 });
