@@ -46,6 +46,11 @@ import {
   readPendingSecondaryReady,
   readPendingSecondarySettlement,
   readPendingSecondaryManagedWork,
+  recordPrimaryPosRejection,
+  readPendingPrimaryRejection,
+  acknowledgePrimaryRejection,
+  type PrimaryNegativeReceipt,
+  type PrimaryPosRejectionReason,
   type VerifiedWriterEpoch,
   type VerifiedPrimaryCommand,
   type PrimaryCommandOutcome,
@@ -1216,6 +1221,26 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
     });
   }
 
+  async recordPrimaryPosRejection(
+    c: VerifiedPrimaryCommand,
+    rejectionId: string,
+    reason: PrimaryPosRejectionReason,
+  ): Promise<PrimaryNegativeReceipt> {
+    return this.transaction(async () =>
+      recordPrimaryPosRejection(this.#database, c, rejectionId, reason),
+    );
+  }
+  async readPendingPrimaryRejection(
+    scope: VerifiedWriterEpoch,
+  ): Promise<PrimaryNegativeReceipt | null> {
+    return this.transaction(async () => readPendingPrimaryRejection(this.#database, scope));
+  }
+  async acknowledgePrimaryRejection(
+    scope: VerifiedWriterEpoch,
+    proof: PrimaryNegativeReceipt,
+  ): Promise<void> {
+    return this.transaction(async () => acknowledgePrimaryRejection(this.#database, scope, proof));
+  }
   async preparePrimaryClose(scope: VerifiedWriterEpoch, sealId: string): Promise<void> {
     return this.transaction(async () => prepareWriterClose(this.#database, scope, sealId));
   }

@@ -148,3 +148,23 @@ CREATE TABLE operations_writer_remote_close_proofs (
 );
 ${immutable('operations_writer_remote_close_proofs')}
 `;
+
+/** Durable negative result, distinct from an economic command/journal receipt. */
+export const PRIMARY_REJECTION_SCHEMA = `
+CREATE TABLE operations_writer_negative_receipts (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,
+ command_id TEXT NOT NULL,rejection_id TEXT NOT NULL UNIQUE,
+ worker_id TEXT NOT NULL,requester_device_id TEXT NOT NULL,command_kind TEXT NOT NULL CHECK(command_kind='PLACE_ORDER'),
+ input_digest TEXT NOT NULL CHECK(length(input_digest)=64 AND input_digest NOT GLOB '*[^0-9a-f]*'),
+ server_input_digest TEXT NOT NULL CHECK(length(server_input_digest)=64 AND server_input_digest NOT GLOB '*[^0-9a-f]*'),
+ reason TEXT NOT NULL CHECK(reason IN ('VALIDATION_FAILED','STALE_CONFIGURATION','STOCK_UNAVAILABLE','BUSINESS_DAY_RECOVERY_REQUIRED','WORKER_NOT_AUTHORIZED')),
+ acknowledged INTEGER NOT NULL DEFAULT 0 CHECK(acknowledged IN (0,1)),
+ PRIMARY KEY(shop_id,business_day_id,command_id),
+ FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+CREATE TRIGGER primary_negative_receipt_no_delete BEFORE DELETE ON operations_writer_negative_receipts
+BEGIN SELECT RAISE(ABORT,'Primary negative receipt is immutable.'); END;
+CREATE TRIGGER primary_negative_receipt_only_ack BEFORE UPDATE ON operations_writer_negative_receipts
+WHEN OLD.acknowledged<>0 OR NEW.acknowledged<>1 OR NEW.shop_id<>OLD.shop_id OR NEW.business_day_id<>OLD.business_day_id OR NEW.epoch<>OLD.epoch OR NEW.command_id<>OLD.command_id OR NEW.rejection_id<>OLD.rejection_id OR NEW.worker_id<>OLD.worker_id OR NEW.requester_device_id<>OLD.requester_device_id OR NEW.command_kind<>OLD.command_kind OR NEW.input_digest<>OLD.input_digest OR NEW.server_input_digest<>OLD.server_input_digest OR NEW.reason<>OLD.reason
+BEGIN SELECT RAISE(ABORT,'Primary negative receipt identity is immutable.'); END;
+`;

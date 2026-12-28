@@ -762,3 +762,62 @@ it('strict remote-close fence rejects uninitialized/multi-scope/parked drafts an
     }
   });
 });
+
+it('durable negative POS receipt blocks close and execution until exact ACK, survives restart, and never advances journal', async () => {
+  await withDb(async (db, file) => {
+    const { SqliteOrderDraftStore } = await import('./SqliteOrderDraftStore');
+    const drafts = new SqliteOrderDraftStore(file);
+    await drafts.initialize();
+    const command = {
+      ...authority,
+      commandId: randomUUID(),
+      kind: 'PLACE_ORDER' as const,
+      source: 'SECONDARY' as const,
+      requesterDeviceId: parseEntityId<DeviceId>(randomUUID()),
+      workerId,
+      input: { draft: {} },
+      serverInputDigest: 'a'.repeat(64),
+      expectedOrderRevision: null,
+      expectedConfigurationVersion: 1,
+    };
+    const rejectionId = randomUUID(),
+      seal = randomUUID(),
+      fence = randomUUID();
+    const proof = await db.recordPrimaryPosRejection(command, rejectionId, 'STOCK_UNAVAILABLE');
+    expect(await db.recordPrimaryPosRejection(command, rejectionId, 'STOCK_UNAVAILABLE')).toEqual(
+      proof,
+    );
+    await expect(
+      db.recordPrimaryPosRejection(command, randomUUID(), 'STOCK_UNAVAILABLE'),
+    ).rejects.toThrow(/identity conflict/i);
+    let ran = false;
+    await expect(
+      db.executePrimaryCommand(command, async () => {
+        ran = true;
+        return null;
+      }),
+    ).rejects.toThrow(/negative|reject/i);
+    expect(ran).toBe(false);
+    await db.preparePrimaryClose(authority, seal);
+    await expect(db.fencePrimaryWriterForRemoteClose(authority, seal, fence)).rejects.toThrow(
+      /pending durable rejection/i,
+    );
+    await db.close();
+    const reopened = new SqliteOperationsDatabase(file);
+    try {
+      await reopened.initialize();
+      expect(await reopened.readPendingPrimaryRejection(authority)).toEqual(proof);
+      await expect(
+        reopened.acknowledgePrimaryRejection(authority, { ...proof, rejectionId: randomUUID() }),
+      ).rejects.toThrow(/mismatch/i);
+      await reopened.acknowledgePrimaryRejection(authority, proof);
+      await reopened.acknowledgePrimaryRejection(authority, proof);
+      expect(await reopened.readPendingPrimaryRejection(authority)).toBeNull();
+      const closed = await reopened.fencePrimaryWriterForRemoteClose(authority, seal, fence);
+      expect(closed.highwater).toBe(0);
+    } finally {
+      await reopened.close();
+      await drafts.close();
+    }
+  });
+});

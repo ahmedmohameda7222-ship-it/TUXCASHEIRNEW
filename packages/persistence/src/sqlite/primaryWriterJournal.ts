@@ -381,6 +381,14 @@ export function beginPrimaryCommand(
   assertNoScope(db);
   const digest = validateCommand(c),
     w = requireWriter(db, c);
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM operations_writer_negative_receipts WHERE shop_id=? AND business_day_id=? AND command_id=?',
+      )
+      .get(c.shopId, c.businessDayId, c.commandId)
+  )
+    throw Error('Primary command has a durable negative receipt; never execute it.');
   const stored = db
     .prepare(
       'SELECT * FROM operations_command_receipts WHERE shop_id=? AND business_day_id=? AND command_id=?',
@@ -805,6 +813,14 @@ export function fenceWriterForRemoteClose(
   assertTransaction(db);
   assertNoScope(db);
   const w = requireWriter(db, scope);
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM operations_writer_negative_receipts WHERE shop_id=? AND business_day_id=? AND epoch=? AND acknowledged=0',
+      )
+      .get(w.shop_id, w.business_day_id, w.epoch)
+  )
+    throw Error('Pending durable rejection acknowledgment. Preserve local evidence.');
   const existing = db
     .prepare(
       'SELECT * FROM operations_writer_remote_close_proofs WHERE shop_id=? AND business_day_id=? AND epoch=?',
@@ -938,4 +954,148 @@ export function assertLegacyOutboxReadable(db: DatabaseSync, shopId?: ShopId): v
     throw new Error(
       'Primary writer journal requires versioned transport; legacy outbox is disabled. Preserve all local events.',
     );
+}
+
+export type PrimaryPosRejectionReason =
+  | 'VALIDATION_FAILED'
+  | 'STALE_CONFIGURATION'
+  | 'STOCK_UNAVAILABLE'
+  | 'BUSINESS_DAY_RECOVERY_REQUIRED'
+  | 'WORKER_NOT_AUTHORIZED';
+export interface PrimaryNegativeReceipt {
+  readonly commandId: string;
+  readonly rejectionId: string;
+  readonly serverInputDigest: string;
+  readonly reason: PrimaryPosRejectionReason;
+}
+const POS_REJECTION_REASONS = new Set<PrimaryPosRejectionReason>([
+  'VALIDATION_FAILED',
+  'STALE_CONFIGURATION',
+  'STOCK_UNAVAILABLE',
+  'BUSINESS_DAY_RECOVERY_REQUIRED',
+  'WORKER_NOT_AUTHORIZED',
+]);
+function noEconomicReceipt(db: DatabaseSync, scope: VerifiedWriterEpoch, commandId: string) {
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM operations_command_receipts WHERE shop_id=? AND business_day_id=? AND command_id=?',
+      )
+      .get(scope.shopId, scope.businessDayId, commandId) ||
+    db
+      .prepare(
+        'SELECT 1 FROM operations_writer_journal WHERE shop_id=? AND business_day_id=? AND command_id=?',
+      )
+      .get(scope.shopId, scope.businessDayId, commandId)
+  )
+    throw Error('Economic command receipt exists; negative rejection forbidden.');
+}
+function negativeValue(row: Record<string, unknown>): PrimaryNegativeReceipt {
+  const reason = row.reason as PrimaryPosRejectionReason;
+  if (
+    !POS_REJECTION_REASONS.has(reason) ||
+    typeof row.server_input_digest !== 'string' ||
+    !SHA.test(row.server_input_digest)
+  )
+    throw Error('Invalid durable negative receipt.');
+  const commandId = String(row.command_id),
+    rejectionId = String(row.rejection_id);
+  uuid(commandId);
+  uuid(rejectionId);
+  return { commandId, rejectionId, serverInputDigest: row.server_input_digest, reason };
+}
+export function recordPrimaryPosRejection(
+  db: DatabaseSync,
+  c: VerifiedPrimaryCommand,
+  rejectionId: string,
+  reason: PrimaryPosRejectionReason,
+): PrimaryNegativeReceipt {
+  assertTransaction(db);
+  assertNoScope(db);
+  const digest = validateCommand(c),
+    w = requireWriter(db, c);
+  uuid(rejectionId);
+  if (
+    c.kind !== 'PLACE_ORDER' ||
+    c.source !== 'SECONDARY' ||
+    c.serverInputDigest === null ||
+    !POS_REJECTION_REASONS.has(reason) ||
+    w.state === 'FENCED'
+  )
+    throw Error('Negative receipt authority invalid.');
+  assertTracked(db, w);
+  noEconomicReceipt(db, c, c.commandId);
+  const old = db
+    .prepare(
+      'SELECT * FROM operations_writer_negative_receipts WHERE shop_id=? AND business_day_id=? AND command_id=?',
+    )
+    .get(c.shopId, c.businessDayId, c.commandId);
+  if (old) {
+    if (
+      old.epoch !== c.writerEpoch ||
+      old.worker_id !== c.workerId ||
+      old.requester_device_id !== c.requesterDeviceId ||
+      old.input_digest !== digest ||
+      old.server_input_digest !== c.serverInputDigest ||
+      old.rejection_id !== rejectionId ||
+      old.reason !== reason
+    )
+      throw Error('Negative receipt identity conflict.');
+    return negativeValue(old);
+  }
+  db.prepare(
+    'INSERT INTO operations_writer_negative_receipts(shop_id,business_day_id,epoch,command_id,rejection_id,worker_id,requester_device_id,command_kind,input_digest,server_input_digest,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+  ).run(
+    c.shopId,
+    c.businessDayId,
+    c.writerEpoch,
+    c.commandId,
+    rejectionId,
+    c.workerId,
+    c.requesterDeviceId,
+    c.kind,
+    digest,
+    c.serverInputDigest,
+    reason,
+  );
+  return { commandId: c.commandId, rejectionId, serverInputDigest: c.serverInputDigest, reason };
+}
+export function readPendingPrimaryRejection(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+): PrimaryNegativeReceipt | null {
+  assertTransaction(db);
+  assertNoScope(db);
+  const w = requireWriter(db, scope);
+  assertTracked(db, w);
+  const row = db
+    .prepare(
+      'SELECT * FROM operations_writer_negative_receipts WHERE shop_id=? AND business_day_id=? AND epoch=? AND acknowledged=0 ORDER BY command_id LIMIT 1',
+    )
+    .get(scope.shopId, scope.businessDayId, scope.writerEpoch);
+  if (!row) return null;
+  const value = negativeValue(row);
+  noEconomicReceipt(db, scope, value.commandId);
+  return value;
+}
+export function acknowledgePrimaryRejection(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+  proof: PrimaryNegativeReceipt,
+): void {
+  assertTransaction(db);
+  assertNoScope(db);
+  requireWriter(db, scope);
+  noEconomicReceipt(db, scope, proof.commandId);
+  const row = db
+    .prepare(
+      'SELECT * FROM operations_writer_negative_receipts WHERE shop_id=? AND business_day_id=? AND epoch=? AND command_id=?',
+    )
+    .get(scope.shopId, scope.businessDayId, scope.writerEpoch, proof.commandId);
+  if (!row || stableJson(negativeValue(row)) !== stableJson(proof))
+    throw Error('Negative receipt acknowledgment mismatch.');
+  if (row.acknowledged === 0)
+    db.prepare(
+      'UPDATE operations_writer_negative_receipts SET acknowledged=1 WHERE shop_id=? AND business_day_id=? AND epoch=? AND command_id=?',
+    ).run(scope.shopId, scope.businessDayId, scope.writerEpoch, proof.commandId);
 }

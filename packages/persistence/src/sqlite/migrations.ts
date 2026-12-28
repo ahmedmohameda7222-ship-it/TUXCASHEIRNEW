@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   PRIMARY_WRITER_JOURNAL_SCHEMA,
   REMOTE_CLOSE_PROOF_SCHEMA,
+  PRIMARY_REJECTION_SCHEMA,
 } from './primaryWriterJournalSchema';
 
 export interface SqliteMigration {
@@ -682,6 +683,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
     sql: PRIMARY_WRITER_JOURNAL_SCHEMA,
   },
   { version: 24, name: 'strict_remote_close_proof', sql: REMOTE_CLOSE_PROOF_SCHEMA },
+  { version: 25, name: 'durable_primary_negative_receipts', sql: PRIMARY_REJECTION_SCHEMA },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {
