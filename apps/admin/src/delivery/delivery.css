@@ -245,9 +245,13 @@ button.tux-delivery-zone-row:focus-visible {
 }
 .delivery-map {
   position: relative;
-  aspect-ratio: 16/9;
+  aspect-ratio: 1;
   overflow: hidden;
   border-radius: 8px;
+  background: var(--tux-surface-subtle);
+  box-shadow: inset 0 0 0 1px var(--tux-border-subtle);
+  touch-action: none;
+  user-select: none;
 }
 .delivery-map > img,
 .delivery-map > svg {
@@ -257,8 +261,96 @@ button.tux-delivery-zone-row:focus-visible {
   height: 100%;
   object-fit: fill;
 }
-.delivery-map svg {
+.delivery-map {
+  cursor: grab;
+}
+.delivery-map[data-mode='draw'] {
   cursor: crosshair;
+}
+.delivery-map[data-dragging='true'] {
+  cursor: grabbing;
+}
+.delivery-map:focus-visible {
+  outline: 2px solid #0d6efd;
+  outline-offset: 3px;
+}
+.delivery-map polygon:focus-visible {
+  outline: none;
+  stroke-width: 4;
+}
+.delivery-map > img {
+  pointer-events: none;
+}
+.delivery-map-mode,
+.delivery-map-zoom {
+  display: flex;
+  gap: 4px;
+}
+.delivery-map-mode button[aria-pressed='true'] {
+  border-color: #2563eb;
+  background: #dbeafe;
+  color: #1e3a8a;
+  font-weight: 600;
+}
+.delivery-map-zoom button {
+  min-width: 44px;
+  font-size: 1.15rem;
+}
+.delivery-map-hint {
+  font-size: 0.8rem;
+  color: var(--tux-text-secondary);
+  margin: 0;
+}
+.delivery-map-label {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  border-radius: 6px;
+  background: #fff;
+  color: #17222a;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 6px 9px;
+  box-shadow: 0 2px 6px #0003;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.delivery-map-legend {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.delivery-map-legend-title {
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+.delivery-map-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.delivery-map-legend-item i {
+  flex: 0 0 16px;
+  height: 16px;
+  border: 2px solid;
+  border-radius: 4px;
+}
+.delivery-map-legend-item i[data-active='false'] {
+  border-style: dashed;
+  opacity: 0.65;
+}
+.delivery-map-legend-item small {
+  display: block;
+  color: var(--tux-text-secondary);
+}
+.delivery-map-legend > small {
+  color: var(--tux-text-secondary);
+  font-size: 0.75rem;
 }
 .delivery-map-controls,
 .delivery-coordinate-fields {
@@ -304,4 +396,81 @@ button.tux-delivery-zone-row:focus-visible {
   padding: 16px;
   background: var(--tux-surface, #fff);
   color: var(--tux-text, #1d2939);
+}
+
+.delivery-map-workspace {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.delivery-map-dialog {
+  margin: auto;
+  inset: 0;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: 16px;
+  padding: 20px;
+  max-width: min(900px, calc(100vw - 24px));
+  width: 900px;
+  max-height: calc(100dvh - 24px);
+  background: var(--tux-surface-panel);
+  color: var(--tux-text);
+  overflow: auto;
+}
+.delivery-map-dialog::backdrop {
+  background: #0b152680;
+}
+.delivery-map-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.delivery-map-dialog-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.delivery-map-dialog-header button {
+  min-width: 64px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.delivery-map-dialog .delivery-map {
+  width: min(100%, 58dvh);
+  justify-self: center;
+}
+.delivery-map-dialog .delivery-map-legend {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.delivery-map-dialog .delivery-map-legend-title,
+.delivery-map-dialog .delivery-map-legend > small {
+  grid-column: 1/-1;
+}
+@media (max-width: 600px) {
+  .delivery-map-dialog {
+    padding: 12px;
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  .delivery-map-dialog .delivery-map {
+    width: 100%;
+  }
+}
+
+.delivery-boundary .delivery-map-expand {
+  border-color: #2563eb;
+  color: #1e3a8a;
+  background: #dbeafe;
+  font-weight: 600;
+}
+
+.delivery-map-attribution {
+  font-size: 0.72rem;
+  color: var(--tux-text-secondary);
+  margin: 0;
+  line-height: 1.45;
+}
+.delivery-map-attribution a {
+  text-decoration: underline;
 }

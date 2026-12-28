@@ -1,11 +1,19 @@
-import { useState } from 'react';
-import type { DeliveryZonePoint, DeliveryZonePolygon } from '@tux/admin-contracts';
-import { validDeliveryPolygon } from './deliveryZone';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import type {
+  AdminDeliveryZone,
+  DeliveryZonePoint,
+  DeliveryZonePolygon,
+} from '@tux/admin-contracts';
+import { formatZoneFee, validDeliveryPolygon } from './deliveryZone';
 const width = 640,
-  height = 360;
-function project(point: DeliveryZonePoint, zoom: number) {
+  height = 640;
+type Pixel = { x: number; y: number };
+type View = { center: DeliveryZonePoint; zoom: number };
+const defaultCenter = { latitude: 30.0444, longitude: 31.2357 };
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+function project(point: DeliveryZonePoint, zoom: number): Pixel {
   const scale = 256 * 2 ** zoom;
-  const sin = Math.sin((point.latitude * Math.PI) / 180);
+  const sin = Math.sin((clamp(point.latitude, -85, 85) * Math.PI) / 180);
   return {
     x: ((point.longitude + 180) / 360) * scale,
     y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * scale,
@@ -20,37 +28,490 @@ function unproject(x: number, y: number, zoom: number): DeliveryZonePoint {
     ),
   };
 }
+function boundedCenter(x: number, y: number, zoom: number) {
+  const point = unproject(x, y, zoom);
+  return { latitude: clamp(point.latitude, -85, 85), longitude: clamp(point.longitude, -180, 180) };
+}
+function fit(points: DeliveryZonePoint[]): View {
+  if (!points.length) return { center: defaultCenter, zoom: 13 };
+  const projected = points.map((point) => project(point, 0));
+  const minX = Math.min(...projected.map((p) => p.x)),
+    maxX = Math.max(...projected.map((p) => p.x));
+  const minY = Math.min(...projected.map((p) => p.y)),
+    maxY = Math.max(...projected.map((p) => p.y));
+  const zoom = clamp(
+    Math.floor(
+      Math.log2(Math.min(520 / Math.max(maxX - minX, 1e-10), 520 / Math.max(maxY - minY, 1e-10))),
+    ),
+    3,
+    15,
+  );
+  return { center: boundedCenter((minX + maxX) / 2, (minY + maxY) / 2, 0), zoom };
+}
+function moveView(view: View, from: Pixel, to: Pixel, nextZoom: number): View {
+  const zoom = clamp(nextZoom, 3, 18);
+  const old = project(view.center, view.zoom);
+  const scale = 2 ** (zoom - view.zoom);
+  return {
+    zoom,
+    center: boundedCenter(
+      (old.x + from.x - width / 2) * scale - (to.x - width / 2),
+      (old.y + from.y - height / 2) * scale - (to.y - height / 2),
+      zoom,
+    ),
+  };
+}
+function zoneColor(id: string) {
+  // Stable by persistent ID, independent of list order or name edits.
+  let hash = 0;
+  for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
+  return `hsl(${(hash * 137.508) % 360} 75% 33%)`;
+}
+type Gesture = {
+  start: Pixel;
+  current: Pixel;
+  view: View;
+  moved: boolean;
+  pinch: boolean;
+  distance: number;
+  scale: number;
+  zoneId: string | null;
+};
+const middle = (a: Pixel, b: Pixel) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const distance = (a: Pixel, b: Pixel) => Math.hypot(a.x - b.x, a.y - b.y);
 export function DeliveryBoundaryEditor({
   value,
   onChange,
   disabled,
+  zones = [],
+  selectedZoneId,
+  active = true,
 }: {
   value: DeliveryZonePolygon | null;
   onChange(value: DeliveryZonePolygon | null): void;
   disabled: boolean;
+  zones?: readonly AdminDeliveryZone[] | undefined;
+  selectedZoneId?: string | undefined;
+  active?: boolean;
 }) {
-  const [center, setCenter] = useState<DeliveryZonePoint>(
-    value?.points[0] ?? { latitude: 30.0444, longitude: 31.2357 },
+  const others = zones.filter(
+    (zone) => zone.id !== selectedZoneId && zone.boundary && validDeliveryPolygon(zone.boundary),
   );
-  const [zoom, setZoom] = useState(13);
+  const allPoints = [...(value?.points ?? []), ...others.flatMap((zone) => zone.boundary!.points)];
+  const [view, setView] = useState<View>(() => fit(allPoints));
+  const [requested, setRequested] = useState(view);
+  const mapped = Boolean(value);
+  const [mode, setMode] = useState<'navigate' | 'draw'>('navigate');
+  const [focusedZone, setFocusedZone] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (expanded && dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
+  }, [expanded]);
+  const [preview, setPreview] = useState<string | undefined>();
+  const mapRef = useRef<HTMLDivElement>(null);
+  const pointers = useRef(new Map<number, Pixel>());
+  const gesture = useRef<Gesture | null>(null);
   const [mapStatus, setMapStatus] = useState<{ url: string; ready: boolean } | null>(null);
   const [lat, setLat] = useState(''),
     [lng, setLng] = useState('');
   const key = import.meta.env.VITE_GEOAPIFY_API_KEY as string | undefined;
-  const origin = project(center, zoom);
+  const isExact =
+    view.center.latitude === requested.center.latitude &&
+    view.center.longitude === requested.center.longitude &&
+    view.zoom === requested.zoom;
+  useEffect(() => {
+    // No requests during pointer movement; coalesce wheel/buttons/pinch into one settled viewport.
+    if (isExact) return;
+    const timeout = window.setTimeout(() => setRequested(view), 280);
+    return () => window.clearTimeout(timeout);
+  }, [view, isExact]);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapped || !map || !key || disabled) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (gesture.current || !event.deltaY) return;
+      const box = map.getBoundingClientRect();
+      const p = {
+        x: ((event.clientX - box.left) * width) / box.width,
+        y: ((event.clientY - box.top) * height) / box.height,
+      };
+      setView((v) => moveView(v, p, p, v.zoom + (event.deltaY < 0 ? 1 : -1)));
+    };
+    map.addEventListener('wheel', wheel, { passive: false });
+    return () => map.removeEventListener('wheel', wheel);
+  }, [mapped, key, disabled, expanded]);
+  const origin = project(view.center, view.zoom);
   const points = value?.points ?? [];
-  const coords = points.map((point) => {
-    const p = project(point, zoom);
+  const toScreen = (point: DeliveryZonePoint) => {
+    const p = project(point, view.zoom);
     return [p.x - origin.x + width / 2, p.y - origin.y + height / 2].join(',');
-  });
+  };
+  const coords = points.map(toScreen);
   const add = (point: DeliveryZonePoint) => {
-    if (!disabled && points.length < 100) onChange({ kind: 'POLYGON', points: [...points, point] });
+    if (
+      !disabled &&
+      points.length < 100 &&
+      Math.abs(point.latitude) <= 85 &&
+      Math.abs(point.longitude) <= 180
+    )
+      onChange({ kind: 'POLYGON', points: [...points, point] });
   };
   const mapUrl = key
-    ? `https://maps.geoapify.com/v1/staticmap?style=osm-bright&width=${width}&height=${height}&center=lonlat:${center.longitude},${center.latitude}&zoom=${zoom}&attribution=default&apiKey=${encodeURIComponent(key)}`
+    ? `https://maps.geoapify.com/v1/staticmap?style=osm-bright&lang=en&width=${width}&height=${height}&center=lonlat:${requested.center.longitude},${requested.center.latitude}&zoom=${requested.zoom}&attribution=default&apiKey=${encodeURIComponent(key)}`
     : null;
-  const mapReady = mapUrl !== null && mapStatus?.url === mapUrl && mapStatus.ready;
-  const mapFailed = mapUrl !== null && mapStatus?.url === mapUrl && !mapStatus.ready;
+  const mapReady = mapUrl !== null && isExact && mapStatus?.url === mapUrl && mapStatus.ready;
+  const mapFailed = mapUrl !== null && isExact && mapStatus?.url === mapUrl && !mapStatus.ready;
+  const draftColor = selectedZoneId ? zoneColor(selectedZoneId) : '#0d6efd';
+  const mapInfo = others.find((zone) => zone.id === focusedZone);
+  const local = (event: PointerEvent<HTMLDivElement>): Pixel => {
+    const box = event.currentTarget.getBoundingClientRect();
+    return {
+      x: ((event.clientX - box.left) * width) / box.width,
+      y: ((event.clientY - box.top) * height) / box.height,
+    };
+  };
+  function pointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (disabled || !mapReady || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    const p = local(event);
+    pointers.current.set(event.pointerId, p);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (pointers.current.size === 1) {
+      const shape = event.target instanceof Element ? event.target.closest('[data-zone-id]') : null;
+      gesture.current = {
+        start: p,
+        current: p,
+        view,
+        moved: false,
+        pinch: false,
+        distance: 0,
+        scale: 1,
+        zoneId: shape?.getAttribute('data-zone-id') ?? null,
+      };
+    } else if (pointers.current.size === 2 && gesture.current) {
+      const [a, b] = [...pointers.current.values()] as [Pixel, Pixel];
+      const center = middle(a, b);
+      gesture.current = {
+        ...gesture.current,
+        start: center,
+        current: center,
+        pinch: true,
+        moved: true,
+        distance: Math.max(distance(a, b), 1),
+        scale: 1,
+      };
+    }
+  }
+  function pointerMove(event: PointerEvent<HTMLDivElement>) {
+    const g = gesture.current;
+    if (!g || !pointers.current.has(event.pointerId)) return;
+    const p = local(event);
+    pointers.current.set(event.pointerId, p);
+    if (g.pinch) {
+      if (pointers.current.size !== 2) return;
+      const [a, b] = [...pointers.current.values()] as [Pixel, Pixel];
+      g.current = middle(a, b);
+      g.scale = clamp(distance(a, b) / g.distance, 0.5, 2);
+    } else {
+      g.current = p;
+      g.moved ||= distance(g.start, p) > 10;
+    }
+    if (g.moved) {
+      const box = event.currentTarget.getBoundingClientRect();
+      const tx =
+        ((g.current.x - g.start.x + (1 - g.scale) * (g.start.x - width / 2)) * box.width) / width;
+      const ty =
+        ((g.current.y - g.start.y + (1 - g.scale) * (g.start.y - height / 2)) * box.height) /
+        height;
+      setPreview(`translate(${tx}px,${ty}px) scale(${g.scale})`);
+    }
+  }
+  function pointerEnd(event: PointerEvent<HTMLDivElement>, cancelled = false) {
+    const g = gesture.current;
+    if (!g || !pointers.current.has(event.pointerId)) return;
+    if (!cancelled && !g.pinch) pointerMove(event);
+    pointers.current.delete(event.pointerId);
+    if (cancelled) {
+      pointers.current.clear();
+      gesture.current = null;
+      setPreview(undefined);
+      return;
+    }
+    if (pointers.current.size) return;
+    gesture.current = null;
+    setPreview(undefined);
+    if (g.moved || g.pinch) {
+      const step = g.pinch ? Math.round(Math.log2(g.scale)) : 0;
+      setView(moveView(g.view, g.start, g.current, g.view.zoom + step));
+    } else if (mode === 'draw' && mapReady) {
+      const projected = project(g.view.center, g.view.zoom);
+      add(
+        unproject(
+          projected.x + g.current.x - width / 2,
+          projected.y + g.current.y - height / 2,
+          g.view.zoom,
+        ),
+      );
+    } else setFocusedZone(g.zoneId);
+  }
+  const zoomBy = (step: number) =>
+    setView((v) =>
+      moveView(v, { x: width / 2, y: height / 2 }, { x: width / 2, y: height / 2 }, v.zoom + step),
+    );
+  const panBy = (x: number, y: number) =>
+    setView((v) => moveView(v, { x: 0, y: 0 }, { x: -x, y: -y }, v.zoom));
+  const mapWorkspace = (
+    <div className="delivery-map-workspace">
+      {' '}
+      {mapUrl && (
+        <>
+          <div className="delivery-map-controls">
+            <div className="delivery-map-mode" role="group" aria-label="Map editing mode">
+              <button
+                type="button"
+                aria-pressed={mode === 'navigate'}
+                onClick={() => setMode('navigate')}
+              >
+                Navigate
+              </button>
+              <button type="button" aria-pressed={mode === 'draw'} onClick={() => setMode('draw')}>
+                Draw boundary
+              </button>
+            </div>
+            <div className="delivery-map-zoom" role="group" aria-label="Map zoom">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                disabled={view.zoom <= 3}
+                onClick={() => zoomBy(-1)}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                disabled={view.zoom >= 18}
+                onClick={() => zoomBy(1)}
+              >
+                +
+              </button>
+            </div>
+            <button type="button" onClick={() => setView(fit(allPoints))}>
+              Fit zones
+            </button>
+            {mode === 'draw' && (
+              <button
+                type="button"
+                disabled={!points.length}
+                onClick={() => onChange({ kind: 'POLYGON', points: points.slice(0, -1) })}
+              >
+                Undo point
+              </button>
+            )}
+            {!expanded && (
+              <button
+                type="button"
+                className="delivery-map-expand"
+                onClick={() => setExpanded(true)}
+              >
+                Expand map
+              </button>
+            )}
+          </div>
+          <p className="delivery-map-hint">
+            {mode === 'draw'
+              ? 'Tap to add a point. Drag to move the map.'
+              : 'Drag to move the map. Select Draw boundary to add points.'}{' '}
+            Use scroll or pinch to zoom.
+          </p>
+        </>
+      )}
+      {mapUrl ? (
+        <div
+          className="delivery-map"
+          ref={mapRef}
+          role="group"
+          aria-label="Delivery area map"
+          tabIndex={0}
+          data-mode={mode}
+          data-dragging={!!preview}
+          onPointerDown={pointerDown}
+          onPointerMove={pointerMove}
+          onPointerUp={(event) => pointerEnd(event)}
+          onPointerCancel={(event) => pointerEnd(event, true)}
+          onLostPointerCapture={(event) => pointerEnd(event, true)}
+          onKeyDown={(event) => {
+            const actions: Record<string, () => void> = {
+              ArrowUp: () => panBy(0, -100),
+              ArrowDown: () => panBy(0, 100),
+              ArrowLeft: () => panBy(-100, 0),
+              ArrowRight: () => panBy(100, 0),
+              '+': () => zoomBy(1),
+              '=': () => zoomBy(1),
+              '-': () => zoomBy(-1),
+            };
+            if (actions[event.key]) {
+              event.preventDefault();
+              actions[event.key]!();
+            }
+          }}
+        >
+          <img
+            key={mapUrl}
+            src={mapUrl}
+            alt="Street map"
+            draggable={false}
+            referrerPolicy="origin"
+            style={{ transform: preview, visibility: mapReady ? 'visible' : 'hidden' }}
+            onLoad={(event) =>
+              setMapStatus({
+                url: mapUrl,
+                ready:
+                  event.currentTarget.naturalWidth === width &&
+                  event.currentTarget.naturalHeight === height,
+              })
+            }
+            onError={() => setMapStatus({ url: mapUrl, ready: false })}
+          />
+          {mapReady && (
+            <svg
+              viewBox={`0 0 ${width} ${height}`}
+              aria-label={mode === 'draw' ? 'Click to add boundary point' : 'Navigate delivery map'}
+              style={{ transform: preview }}
+            >
+              {others.map((zone) => {
+                const color = zoneColor(zone.id);
+                const label = `${zone.name} · ${zone.active ? 'Available' : 'Unavailable'} · ${formatZoneFee(zone.feeMinor)} EGP`;
+                return (
+                  <polygon
+                    key={zone.id}
+                    data-zone-id={zone.id}
+                    aria-label={label}
+                    tabIndex={mode === 'navigate' ? 0 : -1}
+                    points={zone.boundary!.points.map(toScreen).join(' ')}
+                    fill={color}
+                    fillOpacity={zone.active ? 0.22 : 0.09}
+                    stroke={color}
+                    strokeWidth={focusedZone === zone.id ? 4 : 2.5}
+                    strokeDasharray={zone.active ? undefined : '6 4'}
+                    vectorEffect="non-scaling-stroke"
+                    onPointerEnter={() => setFocusedZone(zone.id)}
+                    onPointerLeave={() => setFocusedZone(null)}
+                    onFocus={() => setFocusedZone(zone.id)}
+                    onBlur={() => setFocusedZone(null)}
+                  >
+                    <title>{label}</title>
+                  </polygon>
+                );
+              })}
+              <polygon
+                points={coords.join(' ')}
+                fill={draftColor}
+                fillOpacity={0.24}
+                stroke={draftColor}
+                strokeWidth="2.5"
+                strokeDasharray={active ? undefined : '6 4'}
+                vectorEffect="non-scaling-stroke"
+                pointerEvents="none"
+              />
+              {coords.map((point, index) => {
+                const [cx, cy] = point.split(',');
+                return (
+                  <circle
+                    key={index}
+                    cx={cx}
+                    cy={cy}
+                    r="5"
+                    fill={draftColor}
+                    stroke="white"
+                    strokeWidth="1.5"
+                    pointerEvents="none"
+                  />
+                );
+              })}
+            </svg>
+          )}
+          {mapReady && mapInfo && (
+            <div className="delivery-map-label" role="status">
+              {mapInfo.name} · {mapInfo.active ? 'Available' : 'Unavailable'} ·{' '}
+              {formatZoneFee(mapInfo.feeMinor)} EGP
+            </div>
+          )}
+          {!mapReady && (
+            <div className="delivery-map-status" role={mapFailed ? 'alert' : 'status'}>
+              {mapFailed
+                ? 'Map unavailable. Enter verified coordinates below or use a manual zone.'
+                : 'Loading street map…'}
+            </div>
+          )}
+        </div>
+      ) : (
+        <p>Map not connected. Enter verified coordinates below or use a manual zone.</p>
+      )}
+      {mapUrl && (
+        <p className="delivery-map-attribution">
+          Map labels: English where available. Powered by{' '}
+          <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">
+            Geoapify
+          </a>
+          {' · '}
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            © OpenStreetMap contributors
+          </a>
+          {' · '}
+          <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">
+            © OpenMapTiles
+          </a>
+        </p>
+      )}
+      {mapUrl && (
+        <div className="delivery-map-legend" aria-label="Mapped delivery zones">
+          <span className="delivery-map-legend-title">Mapped zones</span>
+          <span className="delivery-map-legend-item">
+            <i style={{ borderColor: draftColor, background: draftColor }} data-active={active} />
+            This boundary (draft)
+          </span>
+          {others.map((zone) => (
+            <button
+              type="button"
+              className="delivery-map-legend-item"
+              key={zone.id}
+              onFocus={() => setFocusedZone(zone.id)}
+              onBlur={() => setFocusedZone(null)}
+              onMouseEnter={() => setFocusedZone(zone.id)}
+              onMouseLeave={() => setFocusedZone(null)}
+              onClick={() => {
+                setFocusedZone(zone.id);
+                setView(fit(zone.boundary!.points));
+              }}
+            >
+              <i
+                style={{ borderColor: zoneColor(zone.id), background: zoneColor(zone.id) }}
+                data-active={zone.active}
+              />
+              <span>
+                {zone.name}
+                <small>
+                  {zone.active ? 'Available' : 'Unavailable'} · {formatZoneFee(zone.feeMinor)} EGP
+                </small>
+              </span>
+            </button>
+          ))}
+          {others.length > 0 && (
+            <small>
+              Overlapping areas are not a delivery guarantee. The server verifies coverage and
+              price.
+            </small>
+          )}
+        </div>
+      )}
+    </div>
+  );
   return (
     <fieldset className="delivery-boundary" disabled={disabled}>
       <legend>Zone coverage</legend>
@@ -63,114 +524,44 @@ export function DeliveryBoundaryEditor({
           type="radio"
           name="zone-coverage"
           checked={!!value}
-          onChange={() => onChange({ kind: 'POLYGON', points: [] })}
+          onChange={() => {
+            setMode('navigate');
+            onChange({ kind: 'POLYGON', points: [] });
+          }}
         />{' '}
         Map delivery area
       </label>
       {value && (
         <>
           <p>Mark at least three points around the delivery area.</p>
-          {mapUrl && (
-            <div className="delivery-map-controls">
-              <button type="button" onClick={() => setZoom((z) => Math.max(3, z - 1))}>
-                −
-              </button>
-              <button type="button" onClick={() => setZoom((z) => Math.min(18, z + 1))}>
-                +
-              </button>
-              {(
-                [
-                  ['North', 0, -100],
-                  ['South', 0, 100],
-                  ['West', -100, 0],
-                  ['East', 100, 0],
-                ] as const
-              ).map(([label, x, y]) => (
+          {expanded ? (
+            <dialog
+              ref={dialogRef}
+              className="delivery-map-dialog"
+              aria-label="Delivery zone map workspace"
+              onCancel={() => setExpanded(false)}
+            >
+              <div className="delivery-map-dialog-header">
+                <h2>Delivery area map</h2>
                 <button
                   type="button"
-                  key={label}
-                  onClick={() => setCenter(unproject(origin.x + x, origin.y + y, zoom))}
+                  onClick={() => setExpanded(false)}
+                  aria-label="Close large map"
                 >
-                  {label}
+                  Done
                 </button>
-              ))}
-            </div>
-          )}
-          {mapUrl ? (
-            <div className="delivery-map" role="group" aria-label="Delivery area map">
-              <img
-                key={mapUrl}
-                src={mapUrl}
-                alt="Street map"
-                draggable={false}
-                referrerPolicy="origin"
-                onLoad={(event) =>
-                  setMapStatus({
-                    url: mapUrl,
-                    ready:
-                      event.currentTarget.naturalWidth === width &&
-                      event.currentTarget.naturalHeight === height,
-                  })
-                }
-                onError={() => setMapStatus({ url: mapUrl, ready: false })}
-              />
-              {mapReady && (
-                <svg
-                  viewBox={`0 0 ${width} ${height}`}
-                  aria-label="Click to add boundary point"
-                  onClick={(e) => {
-                    if (!mapReady) return;
-                    const box = e.currentTarget.getBoundingClientRect();
-                    const point = unproject(
-                      origin.x + ((e.clientX - box.left) * width) / box.width - width / 2,
-                      origin.y + ((e.clientY - box.top) * height) / box.height - height / 2,
-                      zoom,
-                    );
-                    add(point);
-                  }}
-                >
-                  <polygon
-                    points={coords.join(' ')}
-                    fill="rgba(13,110,253,.24)"
-                    stroke="#0d6efd"
-                    strokeWidth="2"
-                  />
-                  {coords.map((point, index) => {
-                    const [cx, cy] = point.split(',');
-                    return <circle key={index} cx={cx} cy={cy} r="5" fill="#0d6efd" />;
-                  })}
-                </svg>
-              )}
-              {!mapReady && (
-                <div className="delivery-map-status" role={mapFailed ? 'alert' : 'status'}>
-                  {mapFailed
-                    ? 'Map unavailable. Enter verified coordinates below or use a manual zone.'
-                    : 'Loading street map…'}
-                </div>
-              )}
-            </div>
+              </div>
+              {mapWorkspace}
+              <p role="status">
+                {validDeliveryPolygon(value)
+                  ? 'Boundary ready — close map to save zone'
+                  : points.length < 3
+                    ? `${points.length} of 3 points needed`
+                    : 'Boundary must not cross itself'}
+              </p>
+            </dialog>
           ) : (
-            <p>Map not connected. Enter verified coordinates below or use a manual zone.</p>
-          )}
-          {mapUrl && (
-            <p>
-              Powered by{' '}
-              <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">
-                Geoapify
-              </a>
-              {' · '}
-              <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                © OpenStreetMap contributors
-              </a>
-              {' · '}
-              <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">
-                © OpenMapTiles
-              </a>
-            </p>
+            mapWorkspace
           )}
           <div className="delivery-coordinate-fields">
             <label className="admin-field">
@@ -195,7 +586,7 @@ export function DeliveryBoundaryEditor({
               onClick={() => {
                 const point = { latitude: Number(lat), longitude: Number(lng) };
                 add(point);
-                setCenter(point);
+                setView((v) => ({ ...v, center: point }));
                 setLat('');
                 setLng('');
               }}
