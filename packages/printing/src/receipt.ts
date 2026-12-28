@@ -1,4 +1,5 @@
-import type { MoneyMinor, OrderSnapshot } from '@tux/domain';
+import type { OrderSnapshot } from '@tux/domain';
+import type { CustomerReceiptOrder } from './customerReceipt';
 
 import { LEGACY_DELIVERY_LOGO, LEGACY_TUX_LOGO, MENU_QR } from './receiptAssets';
 
@@ -11,7 +12,7 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#039;');
 }
 
-function currency(value: MoneyMinor | bigint): string {
+function currency(value: number | bigint): string {
   const minor = BigInt(value);
   const absolute = minor < 0n ? -minor : minor;
   return `${minor < 0n ? '-' : ''}E£${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
@@ -86,7 +87,7 @@ export interface ReceiptRenderOptions {
 }
 
 export function renderOrderReceiptHtml(
-  order: OrderSnapshot,
+  order: OrderSnapshot | CustomerReceiptOrder,
   options: ReceiptRenderOptions = {},
 ): string {
   const receiptSnapshot = order.receiptSnapshot;
@@ -192,7 +193,7 @@ export function renderOrderReceiptHtml(
   const serviceCharge = order.serviceChargeMinor ?? order.checkoutSnapshot?.serviceChargeMinor;
   const tax = order.taxMinor ?? order.checkoutSnapshot?.taxMinor;
   // Display only actual immutable amounts, including legacy nonzero charges with no percentage snapshot.
-  const chargeRow = (label: string, rate: number, amount: MoneyMinor | undefined) =>
+  const chargeRow = (label: string, rate: number, amount: number | undefined) =>
     amount !== undefined && amount !== 0
       ? totalRow(
           rate > 0 ? `${label} (${formatBasisPointsPercent(rate)})` : label,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ReceiptText, Check } from 'lucide-react';
 import { NavLink } from '@/components/NavLink';
 import { useCustomerAccount } from '@/account/CustomerAccount';
+import { CustomerReceiptButton } from '@/account/CustomerReceiptButton';
 import {
   trackedOrders,
   trackOnlineOrder,
@@ -236,6 +237,7 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
                 {result.status === 'REJECTED' && result.rejectionReason && (
                   <p className="tracking-rejection-reason">{result.rejectionReason}</p>
                 )}
+                <CustomerReceiptButton orderNumber={result.orderNumber} status={result.status} />
                 {!terminal && (
                   <ol className="timeline">
                     {stages.map((stage, index) => (

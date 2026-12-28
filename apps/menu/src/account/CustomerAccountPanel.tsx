@@ -1,3 +1,4 @@
+import { CustomerReceiptButton } from './CustomerReceiptButton';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'wouter';
 import { useCustomerAccount } from './CustomerAccount';
@@ -469,6 +470,10 @@ export function CustomerAccountPanel() {
                           Estimated item subtotal:{' '}
                           <strong>{money(order.estimatedItemsSubtotalMinor)}</strong>
                         </p>
+                        <CustomerReceiptButton
+                          orderNumber={order.orderNumber}
+                          status={order.status}
+                        />
                       </article>
                     ))
                   )}
