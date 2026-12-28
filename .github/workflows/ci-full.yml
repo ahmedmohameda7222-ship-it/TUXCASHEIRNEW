@@ -190,6 +190,11 @@ jobs:
         run: >-
           deno test --allow-env --allow-net --allow-run --allow-read
           supabase/functions/device-bootstrap/security.deno.ts
+      - name: Worker PIN canonical compatibility behavioral tests
+        run: >-
+          deno test --allow-read --allow-env --allow-net=127.0.0.1
+          --config supabase/functions/worker-auth/deno.json
+          supabase/functions/worker-auth/worker-auth.deno.ts
       - name: Catalog public/admin boundary behavioral tests
         run: >-
           deno test
