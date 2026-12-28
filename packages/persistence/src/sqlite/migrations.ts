@@ -15,6 +15,8 @@ import {
 import { PRIMARY_PURCHASE_INTENT_SCHEMA } from './primaryPurchaseIntentSchema';
 import { PRIMARY_ONLINE_REJECTION_SCHEMA } from './primaryOnlineRejection';
 
+import {PRIMARY_PREPARED_RECOVERY_INTENT_SCHEMA} from './primaryPreparedRecoveryIntent';
+
 export interface SqliteMigration {
   readonly version: number;
   readonly name: string;
@@ -702,6 +704,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
   { version: 31, name: 'managed_close_history', sql: PRIMARY_MANAGED_CLOSE_HISTORY_SCHEMA },
   { version: 32, name: 'managed_purchase_intents', sql: PRIMARY_PURCHASE_INTENT_SCHEMA },
   { version: 33, name: 'durable_online_rejection_intents', sql: PRIMARY_ONLINE_REJECTION_SCHEMA },
+  {version:35,name:'durable_prepared_recovery_intent',sql:PRIMARY_PREPARED_RECOVERY_INTENT_SCHEMA},
   {version:36,name:'reserved_attendance_and_activation',sql:PRIMARY_RESERVED_ACTIVATION_SCHEMA},
 ];
 

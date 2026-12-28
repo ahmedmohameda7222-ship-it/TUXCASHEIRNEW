@@ -41,6 +41,7 @@ import {
 } from './primaryOnlineRejection';
 import { fencePreparedEmptyDay, type PreparedEmptyServerPreview } from './primaryPreparedRecovery';
 import {persistPreparedActivationProof,importCanonicalPrimaryActivation,type PreparedActivationProof,type CanonicalPrimaryActivation} from './primaryActivation';
+import {preparePreparedRecoveryIntent,readPreparedRecoveryIntent,acknowledgePreparedRecoveryIntent,type PreparedRecoveryCount} from './primaryPreparedRecoveryIntent';
 import {
   assertLegacyOutboxReadable,
   beginPrimaryCommand,
@@ -1270,6 +1271,9 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async readPreparedRecoveryIntent(scope:VerifiedWriterEpoch){return this.transaction(async()=>readPreparedRecoveryIntent(this.#database,scope));}
+  async preparePreparedRecoveryIntent(scope:VerifiedWriterEpoch,opening:LocalOpeningIntent,actor:WorkerId,ids:{commandId:string;sealId:string;localFenceId:string},preview:unknown,counts:readonly PreparedRecoveryCount[]){return this.transaction(async()=>preparePreparedRecoveryIntent(this.#database,scope,opening,actor,ids,preview,counts));}
+  async acknowledgePreparedRecoveryIntent(scope:VerifiedWriterEpoch,outcome:CanonicalManagedClose){return this.transaction(tx=>acknowledgePreparedRecoveryIntent(this.#database,tx,scope,outcome));}
   async persistPreparedActivationProof(scope:VerifiedWriterEpoch,proof:PreparedActivationProof){return this.transaction(tx=>persistPreparedActivationProof(this.#database,tx,scope,proof));}
   async importCanonicalPrimaryActivation(scope:VerifiedWriterEpoch,outcome:CanonicalPrimaryActivation){return this.transaction(tx=>importCanonicalPrimaryActivation(this.#database,tx,scope,outcome));}
   async prepareManagedOnlineRejection(

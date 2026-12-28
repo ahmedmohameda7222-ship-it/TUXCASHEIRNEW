@@ -43,6 +43,8 @@ jobs:
           node scripts/test-operations-business-day-sync-postgres.mjs
           node scripts/test-admin-pin-audience-postgres.mjs
           node scripts/test-worker-pin-public-audience-postgres.mjs
+          PGPASSWORD=postgres createdb -h 127.0.0.1 -U postgres -T tux_admin_pin_rate_qa tux_menu_work_budget_qa
+          TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/tux_menu_work_budget_qa node scripts/test-menu-public-work-budget-postgres.mjs
   source-and-sqlite:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -63,6 +65,7 @@ jobs:
       - run: npm run typecheck -w @tux/operations-desktop
       - run: npx tsc --noEmit -p tsconfig.api.json
       - run: npm run test:admin-deployment
+      - run: node scripts/test-menu-public-build-security.mjs
       - run: npx vitest run packages/persistence/src/sqlite/primaryWriterJournal.test.ts
       - run: npm test
 

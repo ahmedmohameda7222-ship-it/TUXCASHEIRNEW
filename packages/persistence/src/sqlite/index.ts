@@ -44,3 +44,6 @@ export type {
 } from './primaryPreparedRecovery';
 
 export type {PreparedActivationProof,CanonicalPrimaryActivation} from './primaryActivation';
+
+export {beginExplicitPreparedRecovery,resumePreparedRecovery,type PreparedRecoveryGateway,type PreparedRecoveryDatabase} from './primaryPreparedRecoveryCoordinator';
+export type {PreparedRecoveryIntent,PreparedRecoveryCount,DurablePreparedRecovery} from './primaryPreparedRecoveryIntent';

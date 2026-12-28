@@ -134,6 +134,20 @@ function mapDeliveryHours(value: unknown): DeliveryRoutingHours {
 class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
   constructor(private readonly client: SupabaseClient) {}
 
+  async claimPublicWorkBudget(
+    kind: 'INTAKE' | 'QUOTE',
+  ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+    const { data, error } = await this.client.rpc('claim_tux_menu_public_work_budget_v1', {
+      p_kind: kind,
+    });
+    if (error || !Array.isArray(data) || data.length !== 1)
+      throw new Error('public_work_budget_unavailable');
+    const row = record(data[0], 'public work budget');
+    if (typeof row.allowed !== 'boolean' || typeof row.retry_after_seconds !== 'number')
+      throw new Error('public_work_budget_unavailable');
+    return { allowed: row.allowed, retryAfterSeconds: row.retry_after_seconds };
+  }
+
   async loadCatalog(shopId: string): Promise<OnlineOrderCatalogAuthority | null> {
     const [shopResult, categoriesRows, productsRows, modifiersRows, linksRows, combosRows] =
       await Promise.all([
@@ -751,5 +765,6 @@ Deno.serve((request) => {
   }
   return handleOrderIntakeRequest(request, new SupabaseOnlineOrderIntakeStore(client), {
     requireRequestedPaymentAllocation: true,
+    requireWorkBudget: true,
   });
 });

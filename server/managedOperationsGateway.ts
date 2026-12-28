@@ -344,6 +344,14 @@ export function createManagedStageHandlers(
         preview: await rpc.call('open', 'READ_PREPARED_RECOVERY', input),
       };
     },
+    verifyPreparedRecoveryActor: async(token:string,deviceId:string,activationId:string,businessDayId:string,epoch:number,pin:string,expectedWorkerId:string)=>{
+      const user=await authenticate(token);if(!user)return false;
+      const previewInput={authUserId:user,deviceId,activationId,businessDayId};const preview=object(await rpc.call('open','READ_PREPARED_RECOVERY',previewInput));
+      if(preview['state']!=='PREPARED_EMPTY_RECONCILIATION_REQUIRED'||preview['businessDayId']!==businessDayId||preview['activationId']!==activationId||preview['writerEpoch']!==epoch)return false;
+      const raw=await rpc.call('open','PIN_CANDIDATES',{authUserId:user,deviceId});if(!Array.isArray(raw)||raw.length>100)throw Error('Prepared recovery workers invalid.');
+      const candidates=raw.map(x=>{const c=object(x);if(typeof c['workerId']!=='string'||typeof c['pinHash']!=='string')throw Error('Invalid worker candidate.');return {workerId:c['workerId'],pinHash:c['pinHash']}});
+      return (await verifyReadyWorkerPin(pin,candidates))?.workerId===expectedWorkerId;
+    },
     finalizePreparedRecovery: async (
       token: string,
       deviceId: string,
@@ -468,6 +476,11 @@ export async function managedOperationsGateway(
     return;
   }
   try {
+    if(lane==='primary'&&body['action']==='VERIFY_PREPARED_RECOVERY_ACTOR'){
+      const {activationId,dayId,epoch,pin,expectedWorkerId}=body;
+      if(Object.keys(body).length!==6||![activationId,dayId,expectedWorkerId].every(v=>typeof v==='string'&&uuidPattern.test(v))||typeof epoch!=='number'||!Number.isSafeInteger(epoch)||epoch<1||typeof pin!=='string'||!/^\d{4,12}$/.test(pin)){sendJson(response,400,{error:'invalid_prepared_recovery'});return;}
+      const verified=await handlers.verifyPreparedRecoveryActor(token,deviceId,activationId as string,dayId as string,epoch,pin,expectedWorkerId as string);await forwardResult(response,Response.json({verified}));return;
+    }
     if (
       lane === 'primary' &&
       (body['action'] === 'READ_PREPARED_RECOVERY' ||

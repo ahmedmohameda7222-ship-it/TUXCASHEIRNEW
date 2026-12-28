@@ -402,6 +402,10 @@ export class PrimaryReadyHttpGateway {
       activationId: uuid(data['activationId']),
     };
   }
+  async verifyPreparedRecoveryActor(scope:WriterScope,expectedWorkerId:string,pin:string):Promise<boolean>{
+    uuid(expectedWorkerId);if(!/^\d{4,12}$/.test(pin))return false;
+    const result=record(await this.#request(scope,{action:'VERIFY_PREPARED_RECOVERY_ACTOR',activationId:scope.activationId,expectedWorkerId,pin}));return result['verified']===true;
+  }
   async readPreparedRecovery(scope: WriterScope) {
     const result = record(
       await this.#request(scope, {

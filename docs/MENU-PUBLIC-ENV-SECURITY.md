@@ -1,0 +1,7 @@
+# Menu browser environment release gate
+
+Vite publishes client `VITE_*` values into browser assets at compilation time. Runtime validation cannot remove a misconfigured private key from an already built asset. The Menu Vite configuration must therefore validate the actual dotenv and process configuration before bundling, even when customer Auth is disabled.
+
+Use a Supabase publishable key or legacy JWT with `anon` role only. Never assign a service-role key, secret key, authenticated user access token, password, or other private credential to a `VITE_*` variable. The build rejects known private Supabase formats and obvious secret-bearing variable names without logging values. This is a defense-in-depth check, not a general secret scanner; all browser configuration is public. The server-only deployment secrets remain separate.
+
+On the clean fixture checkout, after local domain build, run `node scripts/test-menu-public-build-security.mjs`. It refuses local Menu dotenv files and strips inherited public variables, uses only synthetic markers, requires unsafe builds to fail without echoing their input and validates safe builds cannot contain the private fixtures. Unit `apps/menu/publicBuildEnv.test.ts` exercises alias/embedded JWT detection. Never replace fixture values with real keys. A previous deployed asset built with a private key would require immediate operator-approved key rotation and artifact/cache remediation; this guard does not retroactively revoke a leaked key.
