@@ -45,7 +45,7 @@ function message(reason: string | null) {
 function makeDraft(
   scope: ManagedDraftScope,
   configuration: OperationsConfigurationSnapshot,
-  key = crypto.randomUUID(),
+  key: string = crypto.randomUUID(),
 ) {
   return createEmptyOrderDraft({
     shopId: scope.shopId,
@@ -219,7 +219,7 @@ export function ManagedPosWorkspace({
         productId,
         lineId: parseEntityId<DraftLineId>(crypto.randomUUID()),
         addedSequence: nextDraftAddedSequence(draft),
-        customization,
+        ...(customization === undefined ? {} : { customization }),
       }),
     );
   }
