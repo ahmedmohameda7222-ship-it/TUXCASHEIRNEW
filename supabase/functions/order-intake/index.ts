@@ -327,16 +327,21 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       if (result.error) throw result.error;
       return (result.data ?? []).map(mapDeliveryHours);
     };
+    const zoneVersions = new Map<string, number>();
     const loadZones = async (shopId: string): Promise<DeliveryRoutingZone[]> => {
       const result = await this.client
         .from('delivery_zones')
         .select(
-          'id,name,fee_minor,minimum_order_minor,priority,active,boundary_json,fallback_shop_id,fallback_enabled,sort_order',
+          'id,name,fee_minor,minimum_order_minor,priority,active,boundary_json,fallback_shop_id,fallback_enabled,sort_order,admin_version',
         )
         .eq('shop_id', shopId)
         .is('deleted_at', null);
       if (result.error) throw result.error;
-      return (result.data ?? []).map(mapDeliveryZone);
+      return (result.data ?? []).map((row) => {
+        const zone = mapDeliveryZone(row);
+        zoneVersions.set(zone.id, integerField(row.admin_version, 'zone version'));
+        return zone;
+      });
     };
 
     const [requestedShopAvailable, requestedShopHours, zones] = await Promise.all([
@@ -384,15 +389,16 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
           }),
       );
     }
-    return resolveDeliveryRouting(
+    const result = resolveDeliveryRouting(
       {
         requestedShopAvailable,
         requestedShopHours,
-        zones,
+        zones: zones.filter((zone) => zone.boundary?.kind === 'POLYGON'),
         fallbackShops,
       },
       input,
     );
+    return result.ok ? { ...result, zoneVersion: zoneVersions.get(result.zoneId) } : result;
   }
 
   async translateRequestToShop(input: {

@@ -227,3 +227,64 @@ button.tux-delivery-zone-row:focus-visible {
     grid-row: 2;
   }
 }
+.delivery-boundary {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--tux-border, #ddd);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+.delivery-boundary legend {
+  font-weight: 600;
+}
+.delivery-boundary > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.delivery-map {
+  position: relative;
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.delivery-map > img,
+.delivery-map > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.delivery-map svg {
+  cursor: crosshair;
+}
+.delivery-map-controls,
+.delivery-coordinate-fields {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: end;
+}
+.delivery-coordinate-fields label {
+  min-width: 100px;
+  flex: 1;
+}
+.delivery-coordinate-fields input {
+  width: 100%;
+  display: block;
+}
+.delivery-boundary button {
+  min-height: 36px;
+  border: 1px solid var(--tux-border, #ddd);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--tux-surface, #fff);
+}
+.delivery-boundary ol {
+  margin: 0;
+  padding-left: 20px;
+  max-height: 160px;
+  overflow: auto;
+}

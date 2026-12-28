@@ -562,3 +562,67 @@ export function parseOnlineDeliveryQuoteRequestV1(value: unknown): OnlineDeliver
     items: record.items.map((entry, index) => parseItem(entry, `quote.items[${index}]`)),
   };
 }
+
+export function parseOnlineDeliveryQuoteV1(value: unknown): OnlineDeliveryQuoteV1 {
+  const r = asRecord(value, 'quoteResponse');
+  assertExactKeys(
+    r,
+    [
+      'schemaVersion',
+      'deliveryAddressId',
+      'deliveryAddressRevision',
+      'zoneId',
+      'zoneName',
+      'feeMinor',
+      'itemsSubtotalMinor',
+      'serviceChargeMinor',
+      'taxMinor',
+      'totalMinor',
+      'allowedPaymentPreferences',
+    ],
+    'quoteResponse',
+  );
+  if (r.schemaVersion !== 1) fail('invalid quote response version');
+  const deliveryAddressRevision = asNonNegativeInteger(
+    r.deliveryAddressRevision,
+    'quoteResponse.deliveryAddressRevision',
+  );
+  if (deliveryAddressRevision < 1) fail('invalid address revision');
+  const feeMinor = asNonNegativeInteger(r.feeMinor, 'quoteResponse.feeMinor');
+  const itemsSubtotalMinor = asNonNegativeInteger(
+    r.itemsSubtotalMinor,
+    'quoteResponse.itemsSubtotalMinor',
+  );
+  const serviceChargeMinor = asNonNegativeInteger(
+    r.serviceChargeMinor,
+    'quoteResponse.serviceChargeMinor',
+  );
+  const taxMinor = asNonNegativeInteger(r.taxMinor, 'quoteResponse.taxMinor');
+  const totalMinor = asNonNegativeInteger(r.totalMinor, 'quoteResponse.totalMinor');
+  const sum = feeMinor + itemsSubtotalMinor + serviceChargeMinor + taxMinor;
+  if (!Number.isSafeInteger(sum) || totalMinor !== sum || totalMinor < 1)
+    fail('invalid quote total');
+  const prefs = r.allowedPaymentPreferences;
+  if (
+    !Array.isArray(prefs) ||
+    prefs.length < 1 ||
+    prefs.length > 3 ||
+    new Set(prefs).size !== prefs.length ||
+    prefs.some((p) => p !== 'CASH' && p !== 'INSTAPAY' && p !== 'MIXED') ||
+    (prefs.includes('MIXED') && (!prefs.includes('CASH') || !prefs.includes('INSTAPAY')))
+  )
+    fail('invalid quote payment preferences');
+  return {
+    schemaVersion: 1,
+    deliveryAddressId: asUuid(r.deliveryAddressId, 'quoteResponse.deliveryAddressId'),
+    deliveryAddressRevision,
+    zoneId: asUuid(r.zoneId, 'quoteResponse.zoneId'),
+    zoneName: asBoundedString(r.zoneName, 'quoteResponse.zoneName', 160),
+    feeMinor,
+    itemsSubtotalMinor,
+    serviceChargeMinor,
+    taxMinor,
+    totalMinor,
+    allowedPaymentPreferences: prefs as OnlineOrderPaymentPreferenceV1[],
+  };
+}

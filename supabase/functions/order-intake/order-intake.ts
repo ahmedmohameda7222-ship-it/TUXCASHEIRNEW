@@ -76,6 +76,7 @@ export type OnlineOrderDeliveryRouteResult =
       shopId: string;
       zoneId: string;
       zoneName: string;
+      zoneVersion?: number;
       feeMinor: number;
       minimumOrderMinor: number;
       fallbackUsed: boolean;
@@ -1163,6 +1164,8 @@ export async function handleOrderIntakeRequest(
           : {
               deliveryAddressId: parsed.deliveryAddressId,
               deliveryAddressRevision: parsed.deliveryAddressRevision,
+              zoneVersion: deliveryRoute.zoneVersion,
+              configurationVersion: checkoutAuthority.configurationVersion,
               requestedShopId: parsed.shopId,
               resolvedShopId: deliveryRoute.shopId,
               zoneId: deliveryRoute.zoneId,
@@ -1190,6 +1193,13 @@ export async function handleOrderIntakeRequest(
       ) {
         return errorResponse(409, 'public_delivery_temporarily_disabled');
       }
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'message' in error &&
+        String(error.message).includes('TUX_DELIVERY_QUOTE_CHANGED')
+      )
+        return errorResponse(409, 'quote_changed');
       if (isIntakeRateLimitError(error)) {
         return errorResponse(429, 'intake_rate_limited');
       }
