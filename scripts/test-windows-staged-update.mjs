@@ -91,6 +91,7 @@ let mode = 'missing';
 let manifest;
 let artifact;
 const requests = { manifest: 0, download: 0 };
+let validManifestAttempts = 0;
 const server = createServer(
   { key: await readFile(tlsKey), cert: await readFile(ca) },
   (req, res) => {
@@ -100,6 +101,18 @@ const server = createServer(
       if (mode === 'offline') return req.socket.destroy();
       if (mode === 'missing') {
         res.writeHead(404).end();
+        return;
+      }
+      if (mode === 'valid') {
+        validManifestAttempts++;
+        if (validManifestAttempts === 1) return res.writeHead(503).end();
+        // Reproduce a measured cold feed response longer than the old 3s cap.
+        setTimeout(() => {
+          if (!res.destroyed)
+            res
+              .writeHead(200, { 'content-type': 'application/json' })
+              .end(JSON.stringify(manifest));
+        }, 6000);
         return;
       }
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(manifest));
@@ -163,14 +176,16 @@ async function build(version, env) {
   // origin. Never relax the shipped renderer's production origin validator.
   const rendererImageOrigin = 'https://catalog-image.fixture.invalid';
   run(process.execPath, [npmCli, 'run', 'build:domain'], env);
-  run(
-    process.execPath,
-    [npmCli, 'run', 'build', '-w', '@tux/operations'],
-    { ...env, TUX_SUPABASE_URL: rendererImageOrigin },
-  );
+  run(process.execPath, [npmCli, 'run', 'build', '-w', '@tux/operations'], {
+    ...env,
+    TUX_SUPABASE_URL: rendererImageOrigin,
+  });
   const rendererHtml = await readFile('apps/operations/dist/index.html', 'utf8');
   assert.ok(rendererHtml.includes(rendererImageOrigin), 'Fixture renderer Catalog CSP missing');
-  assert.ok(rendererHtml.includes('wss://catalog-image.fixture.invalid'), 'Fixture renderer realtime CSP missing');
+  assert.ok(
+    rendererHtml.includes('wss://catalog-image.fixture.invalid'),
+    'Fixture renderer realtime CSP missing',
+  );
   assert.ok(!rendererHtml.includes(origin), 'Loopback transport origin leaked into renderer CSP');
   run(process.execPath, [npmCli, 'run', 'build', '-w', '@tux/operations-desktop'], env);
   // Generated only in this CI workflow after Vite empties dist. No runtime
@@ -335,6 +350,10 @@ try {
     await pinWindow(corrupt)
   ).screenshot({ path: join(output, '02-corrupt-fallback-pin.png') });
   assert.equal(await corrupt.evaluate(({ app }) => app.getVersion()), oldVersion);
+  assert.equal(
+    JSON.parse(await readFile(join(profile, 'updates', 'startup-status.json'), 'utf8')).status,
+    'DOWNLOAD_FAILED',
+  );
   assert.equal(requests.download, downloadsBefore + 1);
   await close();
   assert.deepEqual(persisted(database), before);
@@ -349,6 +368,10 @@ try {
     await pinWindow(offline)
   ).screenshot({ path: join(output, '03-offline-fallback-pin.png') });
   assert.equal(await offline.evaluate(({ app }) => app.getVersion()), oldVersion);
+  assert.equal(
+    JSON.parse(await readFile(join(profile, 'updates', 'startup-status.json'), 'utf8')).status,
+    'MANIFEST_UNAVAILABLE',
+  );
   assert.ok(requests.manifest > manifestBefore);
   assert.equal(requests.download, downloadsBefore + 1);
   await close();
@@ -357,7 +380,12 @@ try {
   mode = 'valid';
   const upgrading = await open();
   const progress = await upgrading.firstWindow();
+  await progress.getByRole('heading', { name: 'Checking for updates' }).waitFor();
+  await progress.getByText('جارٍ التحقق من التحديثات').waitFor();
+  assert.equal(await progress.getByLabel(/Enter PIN/).count(), 0);
+  await progress.screenshot({ path: join(output, '04-cold-manifest-checking.png') });
   await progress.getByRole('heading', { name: 'Please wait, the system is updating' }).waitFor();
+  assert.equal(validManifestAttempts, 2, 'Temporary manifest failure was not retried exactly once');
   await progress.getByText('برجاء الانتظار، جارٍ تحديث النظام').waitFor();
   assert.equal(await progress.getByLabel(/Enter PIN/).count(), 0);
   await progress.waitForFunction(() => {
@@ -414,6 +442,9 @@ try {
     trustedLocalHttps: true,
     corruptedDownloadRejected: true,
     transportOfflinePinReachable: true,
+    coldManifest6SecondsAfterTransient503: true,
+    bilingualCheckingObserved: true,
+    typedFailureDiagnosticsVerified: true,
     automaticRestart: true,
     databasePreserved: true,
     standaloneBackupPreserved: true,
