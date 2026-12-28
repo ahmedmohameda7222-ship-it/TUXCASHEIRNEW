@@ -1,4 +1,5 @@
 import { useLocation } from 'wouter';
+import { NavLink } from './NavLink';
 import { useMenu } from '@/context/MenuContext';
 import { STORE_HOURS, storeContact } from '@/lib/menu-presentation';
 export function Footer() {
@@ -40,7 +41,15 @@ export function Footer() {
             </div>
           </>
         )}
-        <p className="copyright">© TUX</p>
+        <div className="copyright privacy-footer-meta">
+          <NavLink href="/privacy" aria-current={location === '/privacy' ? 'page' : undefined}>
+            Privacy policy
+          </NavLink>
+          <NavLink href="/terms" aria-current={location === '/terms' ? 'page' : undefined}>
+            Terms of service
+          </NavLink>
+          <span>© TUX</span>
+        </div>
       </div>
     </footer>
   );
