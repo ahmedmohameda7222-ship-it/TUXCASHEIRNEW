@@ -1,0 +1,42 @@
+name: Single laptop supplemental Windows renderer acceptance
+on:
+  push:
+    branches: [qa/single-device-rendered-20261228]
+permissions:
+  contents: read
+jobs:
+  electron-and-renderer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:domain
+      - name: Native Electron SQLite integrity
+        shell: pwsh
+        run: |
+          $electron=(node -p "require('electron')" | Select-Object -Last 1).Trim()
+          if (!(Test-Path -LiteralPath $electron -PathType Leaf)) { throw "Electron binary missing" }
+          $env:ELECTRON_RUN_AS_NODE='1'
+          & $electron --version
+          & $electron node_modules/vitest/vitest.mjs run --pool=threads --testTimeout=120000 --maxWorkers=1 apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts apps/operations-desktop/src/main/desktopPinActivation.integration.test.ts apps/operations-desktop/src/main/endDay.integration.test.ts apps/operations-desktop/src/main/sync.integration.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Chromium for independent renderer evidence
+        if: always() && !cancelled()
+        run: npx playwright install chromium
+      - name: Rendered exact 06:00 Cairo cutoff and recovery
+        if: always() && !cancelled()
+        run: npx playwright test e2e/operations.e2e.ts e2e/operations-recovery-prompt.e2e.ts --project=desktop-browser-fallback --grep "an overnight opened day|recovered same-day history" --reporter=line
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: single-laptop-rendered-cutoff-evidence
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
