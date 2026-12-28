@@ -17,6 +17,7 @@ interface ReadyBroker {
   readonly authenticate: (token: string) => Promise<string | null>;
   /** Trusted adapter binds auth user + enrolled device to private SQL lock/epoch. */
   readonly claim: (scope: Scope) => Promise<unknown>;
+  readonly claimSettlement?: (scope: Scope) => Promise<unknown>;
   /** owner-only atomic typed materialization RPC; never accept a client plan */
   readonly materialize: (
     input: Scope & {
@@ -25,6 +26,7 @@ interface ReadyBroker {
       readonly plan: RemoteMaterializationPlanV1;
     },
   ) => Promise<'ACKNOWLEDGED'>;
+  readonly materializeDone?: ReadyBroker['materialize'];
 }
 const MAX_BODY_BYTES = 256 * 1024;
 function record(value: unknown): Record<string, unknown> {
@@ -138,19 +140,30 @@ export function createPrimaryReadyBrokerHandler(
     } catch {
       return response(400, { error: 'invalid_primary_request' });
     }
-    if (source['action'] === 'CLAIM_READY') {
-      if (!exactKeys(source, ['action', 'dayId', 'epoch']))
+    if (source['action'] === 'CLAIM_READY' || source['action'] === 'CLAIM_SETTLEMENT') {
+      const claim =
+        source['action'] === 'CLAIM_READY'
+          ? broker.claim
+          : broker.materializeDone
+            ? broker.claimSettlement
+            : undefined;
+      if (!claim || !exactKeys(source, ['action', 'dayId', 'epoch']))
         return response(400, { error: 'invalid_primary_request' });
       try {
-        return response(200, await broker.claim(scope));
+        return response(200, await claim(scope));
       } catch {
         return response(503, { error: 'primary_claim_unavailable' });
       }
     }
-    if (
-      source['action'] !== 'MATERIALIZE_READY' ||
-      !exactKeys(source, ['action', 'dayId', 'epoch', 'envelope'])
-    )
+    const materialize =
+      source['action'] === 'MATERIALIZE_READY'
+        ? broker.materialize
+        : source['action'] === 'MATERIALIZE_DONE' && broker.claimSettlement
+          ? broker.materializeDone
+          : undefined;
+    const eventType =
+      source['action'] === 'MATERIALIZE_DONE' ? 'ORDER_MARKED_DONE' : 'ORDER_READY_FOR_PICKUP';
+    if (!materialize || !exactKeys(source, ['action', 'dayId', 'epoch', 'envelope']))
       return response(400, { error: 'invalid_primary_request' });
     let envelope: Record<string, unknown>,
       plan: RemoteMaterializationPlanV1,
@@ -173,8 +186,7 @@ export function createPrimaryReadyBrokerHandler(
         throw new Error('Invalid journal scope.');
       uuid(envelope['secondaryCommandId']);
       const validated = parseOperationsSyncEnvelopeV1(envelope);
-      if (validated.eventType !== 'ORDER_READY_FOR_PICKUP')
-        throw new Error('Unsupported typed command.');
+      if (validated.eventType !== eventType) throw new Error('Unsupported typed command.');
       eventId = validated.eventId;
       // Validate all business fields, but hash exact received extended envelope;
       // dropping even one writer identity field would corrupt the journal proof.
@@ -184,7 +196,7 @@ export function createPrimaryReadyBrokerHandler(
       return response(400, { error: 'invalid_primary_ready_envelope' });
     }
     try {
-      const status = await broker.materialize({ ...scope, envelope, payloadDigest, plan });
+      const status = await materialize({ ...scope, envelope, payloadDigest, plan });
       if (status !== 'ACKNOWLEDGED') throw new Error('Invalid atomic acknowledgment.');
       return response(200, { status, eventId, payloadDigest });
     } catch {
@@ -214,6 +226,17 @@ interface SecondaryReadyBroker {
       readonly orderId: string;
       readonly revision: number;
     },
+  ) => Promise<unknown>;
+  readonly submitDone?: (
+    input: PresenceScope & {
+      readonly commandId: string;
+      readonly orderId: string;
+      readonly revision: number;
+      readonly configurationVersion: number;
+    },
+  ) => Promise<unknown>;
+  readonly readCollection?: (
+    input: PresenceScope & { readonly orderId: string },
   ) => Promise<unknown>;
   readonly status: (input: PresenceScope & { readonly commandId: string }) => Promise<unknown>;
   readonly read: (input: PresenceScope & { readonly orderId: string }) => Promise<unknown>;
@@ -349,6 +372,44 @@ export function createSecondaryReadyBrokerHandler(
           }),
         );
       }
+      if (
+        source['action'] === 'SUBMIT_DONE' &&
+        broker.submitDone &&
+        broker.readCollection &&
+        exactKeys(source, [...keys, 'commandId', 'orderId', 'revision', 'configurationVersion'])
+      ) {
+        const revision = source['revision'],
+          configurationVersion = source['configurationVersion'];
+        if (
+          typeof revision !== 'number' ||
+          !Number.isSafeInteger(revision) ||
+          revision < 0 ||
+          typeof configurationVersion !== 'number' ||
+          !Number.isSafeInteger(configurationVersion) ||
+          configurationVersion < 1
+        )
+          return response(400, { error: 'invalid_secondary_request' });
+        return response(
+          200,
+          await broker.submitDone({
+            ...scope,
+            commandId: uuid(source['commandId']),
+            orderId: uuid(source['orderId']),
+            revision,
+            configurationVersion,
+          }),
+        );
+      }
+      if (
+        source['action'] === 'READ_COLLECTION' &&
+        broker.readCollection &&
+        broker.submitDone &&
+        exactKeys(source, [...keys, 'orderId'])
+      )
+        return response(
+          200,
+          await broker.readCollection({ ...scope, orderId: uuid(source['orderId']) }),
+        );
       if (source['action'] === 'STATUS_READY' && exactKeys(source, [...keys, 'commandId']))
         return response(
           200,

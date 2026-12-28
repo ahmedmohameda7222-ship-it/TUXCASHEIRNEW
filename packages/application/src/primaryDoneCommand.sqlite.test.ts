@@ -311,6 +311,28 @@ it('verified phone collects modern unpaid pickup exactly once, with immutable re
         },
       },
     });
+    await expect(db.readPendingSecondarySettlement(scope)).rejects.toThrow(/predecessor/i);
+    await db.transaction((tx) =>
+      tx.outbox.markDelivered(parseEntityId<OutboxEventId>(placement.receipts[0]!.eventId), at),
+    );
+    expect(await db.readPendingSecondarySettlement(scope)).toEqual({
+      kind: 'READY_FOR_PICKUP',
+      commandId: command.commandId,
+      ...first.receipts[0],
+    });
+    await db.transaction((tx) =>
+      tx.outbox.markDelivered(parseEntityId<OutboxEventId>(first.receipts[0]!.eventId), at),
+    );
+    await expect(db.readPendingSecondaryReady(scope)).rejects.toThrow(/predecessor/i);
+    expect(await db.readPendingSecondarySettlement(scope)).toEqual({
+      kind: 'MARK_DONE',
+      commandId: done.commandId,
+      ...settled.receipts[0],
+    });
+    await db.transaction((tx) =>
+      tx.outbox.markDelivered(parseEntityId<OutboxEventId>(settled.receipts[0]!.eventId), at),
+    );
+    expect(await db.readPendingSecondarySettlement(scope)).toBeNull();
     const stored = await db.transaction((tx) => tx.orders.getById(order.id));
     expect(stored).toMatchObject({
       status: 'DONE',

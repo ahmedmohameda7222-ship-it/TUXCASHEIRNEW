@@ -635,10 +635,15 @@ export function readPrimaryEnvelope(
 /** Resume from immutable local evidence before asking the broker for another claim.
  * An ACK may have succeeded remotely while its HTTP reply was lost.
  * No bypass of pending earlier events or review/quarantine evidence. */
-export function readPendingSecondaryReady(
+export function readPendingSecondarySettlement(
   db: DatabaseSync,
   scope: VerifiedWriterEpoch,
-): (JournalReceipt & { readonly commandId: string }) | null {
+):
+  | (JournalReceipt & {
+      readonly commandId: string;
+      readonly kind: 'READY_FOR_PICKUP' | 'MARK_DONE';
+    })
+  | null {
   assertTransaction(db);
   assertNoScope(db);
   const w = requireWriter(db, scope);
@@ -666,7 +671,7 @@ export function readPendingSecondaryReady(
     throw new Error('Primary Ready journal has unresolved review evidence.');
   const envelope = verifyEnvelope(db, row);
   if (
-    envelope.eventType !== 'ORDER_READY_FOR_PICKUP' ||
+    !['ORDER_READY_FOR_PICKUP', 'ORDER_MARKED_DONE'].includes(envelope.eventType) ||
     envelope.secondaryCommandId !== row.command_id
   )
     throw new Error(
@@ -677,6 +682,25 @@ export function readPendingSecondaryReady(
     writerSequence: row.writer_sequence,
     payloadDigest: row.payload_digest,
     commandId: row.command_id,
+    kind: envelope.eventType === 'ORDER_MARKED_DONE' ? 'MARK_DONE' : 'READY_FOR_PICKUP',
+  };
+}
+
+export function readPendingSecondaryReady(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+): (JournalReceipt & { readonly commandId: string }) | null {
+  const result = readPendingSecondarySettlement(db, scope);
+  if (result === null) return null;
+  if (result.kind !== 'READY_FOR_PICKUP')
+    throw new Error(
+      'Primary Ready predecessor requires versioned settlement transport. Preserve local events.',
+    );
+  return {
+    eventId: result.eventId,
+    writerSequence: result.writerSequence,
+    payloadDigest: result.payloadDigest,
+    commandId: result.commandId,
   };
 }
 export function prepareWriterClose(

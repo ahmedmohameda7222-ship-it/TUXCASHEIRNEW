@@ -114,7 +114,7 @@ if (process.env.TUX_NATIVE_READY_BROWSER_FIXTURE === '1') {
   }
   sql('create table private.tux_fixture_only(marker boolean primary key); insert into private.tux_fixture_only values(true);','disposable native fixture marker');
   const browserFixture = spawnSync(process.execPath, [
-    'node_modules/vitest/vitest.mjs','run','apps/operations-desktop/src/main/primaryReadyBrowserNativeFixture.test.ts',
+    'node_modules/vitest/vitest.mjs','run','apps/operations-desktop/src/main/primaryReadyBrowserNativeFixture.test.ts','apps/operations-desktop/src/main/primarySettlementBrowserNativeFixture.test.ts','--maxWorkers=1',
   ], { encoding:'utf8', env:{...process.env,TUX_TEST_POSTGRES_URL:url}, timeout:145000 });
   if(browserFixture.status!==0) throw new Error('Native Ready browser acceptance failed: '+browserFixture.stderr+browserFixture.stdout);
   console.log(browserFixture.stdout);

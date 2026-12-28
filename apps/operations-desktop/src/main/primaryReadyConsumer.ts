@@ -1,7 +1,11 @@
 // Dormant transport/consumer for the first supported typed command only.
 // Never expose or start this consumer before complete epoch activation,
 // versioned predecessor transport, canonical projection and closure gates.
-import type { VerifiedPrimaryReadyCommand, PrimaryReadyCommandOutcome } from '@tux/application';
+import type {
+  VerifiedPrimaryReadyCommand,
+  VerifiedPrimaryDoneCommand,
+  PrimaryReadyCommandOutcome,
+} from '@tux/application';
 import {
   parseEntityId,
   type ShopId,
@@ -33,18 +37,27 @@ function uuid(value: unknown): string {
   if (typeof value !== 'string') throw new Error('Invalid primary Ready identity.');
   return parseEntityId(value);
 }
-function commandFromClaim(scope: WriterScope, value: unknown): VerifiedPrimaryReadyCommand | null {
+type SettlementCommand = VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand;
+function commandFromClaim(
+  scope: WriterScope,
+  value: unknown,
+  allowDone = false,
+): SettlementCommand | null {
   if (value === null) return null;
   const claim = record(value),
     input = record(claim['input']),
     revision = claim['expectedOrderRevision'],
-    digest = claim['inputDigest'];
+    digest = claim['inputDigest'],
+    kind = claim['kind'],
+    config = claim['expectedConfigurationVersion'];
   if (
     claim['state'] !== 'CLAIMED' ||
-    claim['kind'] !== 'READY_FOR_PICKUP' ||
+    (kind !== 'READY_FOR_PICKUP' && !(allowDone && kind === 'MARK_DONE')) ||
     claim['receiptIds'] !== null ||
     claim['reason'] !== null ||
-    claim['expectedConfigurationVersion'] !== null ||
+    (kind === 'READY_FOR_PICKUP'
+      ? config !== null
+      : typeof config !== 'number' || !Number.isSafeInteger(config) || config < 1) ||
     typeof revision !== 'number' ||
     !Number.isSafeInteger(revision) ||
     revision < 0 ||
@@ -56,14 +69,15 @@ function commandFromClaim(scope: WriterScope, value: unknown): VerifiedPrimaryRe
     throw new Error('Unsupported or invalid primary Ready claim. Preserve pending work.');
   return {
     ...scope,
-    kind: 'READY_FOR_PICKUP',
+    ...(kind === 'MARK_DONE'
+      ? { kind: 'MARK_DONE' as const, expectedConfigurationVersion: config as number }
+      : { kind: 'READY_FOR_PICKUP' as const, expectedConfigurationVersion: null }),
     source: 'SECONDARY',
     commandId: uuid(claim['commandId']),
     workerId: parseEntityId<WorkerId>(uuid(claim['workerId'])),
     requesterDeviceId: parseEntityId<DeviceId>(uuid(claim['requesterDeviceId'])),
     input: { orderId: parseEntityId<OrderId>(uuid(input['orderId'])) },
     expectedOrderRevision: revision,
-    expectedConfigurationVersion: null,
     serverInputDigest: digest,
   };
 }
@@ -82,7 +96,7 @@ export class PrimaryReadyHttpGateway {
       throw new Error('Primary Ready gateway requires a secure project origin.');
     this.#origin = url.origin;
     this.#sessionManager = input.sessionManager;
-    this.#fetcher = input.fetcher ?? fetch;
+    this.#fetcher = input.fetcher ?? globalThis.fetch.bind(globalThis);
   }
   async #request(scope: WriterScope, body: Readonly<Record<string, unknown>>): Promise<unknown> {
     const session = await this.#sessionManager.requiredSession();
@@ -113,7 +127,26 @@ export class PrimaryReadyHttpGateway {
     return response.json();
   }
   async claim(scope: WriterScope): Promise<VerifiedPrimaryReadyCommand | null> {
-    return commandFromClaim(scope, await this.#request(scope, { action: 'CLAIM_READY' }));
+    const claim = commandFromClaim(scope, await this.#request(scope, { action: 'CLAIM_READY' }));
+    if (claim?.kind === 'MARK_DONE') throw new Error('Unsupported Ready claim.');
+    return claim;
+  }
+  async claimSettlement(scope: WriterScope): Promise<SettlementCommand | null> {
+    return commandFromClaim(
+      scope,
+      await this.#request(scope, { action: 'CLAIM_SETTLEMENT' }),
+      true,
+    );
+  }
+  async materializeSettlement(
+    scope: WriterScope,
+    envelope: unknown,
+    kind: SettlementCommand['kind'],
+  ): Promise<unknown> {
+    return this.#request(scope, {
+      action: kind === 'MARK_DONE' ? 'MATERIALIZE_DONE' : 'MATERIALIZE_READY',
+      envelope,
+    });
   }
   async materialize(scope: WriterScope, envelope: unknown): Promise<unknown> {
     return this.#request(scope, { action: 'MATERIALIZE_READY', envelope });
@@ -149,41 +182,102 @@ export class PrimaryReadyConsumer {
   }
   async #run(): Promise<'IDLE' | 'ACKNOWLEDGED'> {
     const { scope, gateway, execute, readEnvelope, readPending, markDelivered } = this.#input;
-    // A previous ACK may have committed even if the primary never received
-    // the response. Retry the persisted journal before requesting any new claim.
-    let receipt = await readPending();
-    if (receipt === null) {
-      const command = await gateway.claim(scope);
-      if (command === null) return 'IDLE';
-      const local = await execute(command);
-      const committed = local.receipts[0];
-      if (local.receipts.length !== 1 || !committed)
-        throw new Error('Primary Ready local receipt is incomplete.');
-      receipt = { ...committed, commandId: command.commandId };
-    }
-    if (!SHA.test(receipt.payloadDigest))
-      throw new Error('Primary Ready local receipt is incomplete.');
-    const envelope = record(await readEnvelope(receipt.eventId));
-    if (
-      envelope['eventId'] !== receipt.eventId ||
-      envelope['writerSequence'] !== receipt.writerSequence ||
-      envelope['shopId'] !== scope.shopId ||
-      envelope['businessDayId'] !== scope.businessDayId ||
-      envelope['writerEpoch'] !== scope.writerEpoch ||
-      envelope['writerDeviceId'] !== scope.writerDeviceId ||
-      envelope['writerProtocolVersion'] !== 1 ||
-      envelope['secondaryCommandId'] !== receipt.commandId ||
-      envelope['eventType'] !== 'ORDER_READY_FOR_PICKUP'
-    )
-      throw new Error('Primary Ready immutable receipt scope mismatch.');
-    const ack = record(await gateway.materialize(scope, envelope));
-    if (
-      ack['status'] !== 'ACKNOWLEDGED' ||
-      ack['eventId'] !== receipt.eventId ||
-      ack['payloadDigest'] !== receipt.payloadDigest
-    )
-      throw new Error('Primary Ready server receipt mismatch. Preserve local events.');
-    await markDelivered(receipt.eventId);
-    return 'ACKNOWLEDGED';
+    return runSettlementOnce({
+      scope,
+      claim: () => gateway.claim(scope),
+      execute: (c: VerifiedPrimaryReadyCommand) => execute(c),
+      readEnvelope,
+      readPending: async () => {
+        const p = await readPending();
+        return p ? { ...p, kind: 'READY_FOR_PICKUP' as const } : null;
+      },
+      materialize: (e) => gateway.materialize(scope, e),
+      markDelivered,
+    });
+  }
+}
+
+interface PendingSettlement extends PendingReady {
+  readonly kind: SettlementCommand['kind'];
+}
+interface SettlementRun<C extends SettlementCommand> {
+  readonly scope: WriterScope;
+  readonly claim: () => Promise<C | null>;
+  readonly execute: (command: C) => Promise<PrimaryReadyCommandOutcome>;
+  readonly readEnvelope: (eventId: string) => Promise<unknown>;
+  readonly readPending: () => Promise<PendingSettlement | null>;
+  readonly materialize: (envelope: unknown, kind: SettlementCommand['kind']) => Promise<unknown>;
+  readonly markDelivered: (eventId: string) => Promise<void>;
+}
+async function runSettlementOnce<C extends SettlementCommand>(
+  input: SettlementRun<C>,
+): Promise<'IDLE' | 'ACKNOWLEDGED'> {
+  const { scope, claim, execute, readEnvelope, readPending, materialize, markDelivered } = input;
+  let receipt = await readPending();
+  if (receipt === null) {
+    const command = await claim();
+    if (command === null) return 'IDLE';
+    const local = await execute(command),
+      committed = local.receipts[0];
+    if (local.receipts.length !== 1 || !committed)
+      throw new Error('Primary settlement local receipt is incomplete.');
+    receipt = { ...committed, commandId: command.commandId, kind: command.kind };
+  }
+  if (!['READY_FOR_PICKUP', 'MARK_DONE'].includes(receipt.kind) || !SHA.test(receipt.payloadDigest))
+    throw new Error('Primary settlement local receipt is incomplete.');
+  const envelope = record(await readEnvelope(receipt.eventId)),
+    expected = receipt.kind === 'MARK_DONE' ? 'ORDER_MARKED_DONE' : 'ORDER_READY_FOR_PICKUP';
+  if (
+    envelope['eventId'] !== receipt.eventId ||
+    envelope['writerSequence'] !== receipt.writerSequence ||
+    envelope['shopId'] !== scope.shopId ||
+    envelope['businessDayId'] !== scope.businessDayId ||
+    envelope['writerEpoch'] !== scope.writerEpoch ||
+    envelope['writerDeviceId'] !== scope.writerDeviceId ||
+    envelope['writerProtocolVersion'] !== 1 ||
+    envelope['secondaryCommandId'] !== receipt.commandId ||
+    envelope['eventType'] !== expected
+  )
+    throw new Error('Primary settlement immutable receipt scope mismatch.');
+  const ack = record(await materialize(envelope, receipt.kind));
+  if (
+    ack['status'] !== 'ACKNOWLEDGED' ||
+    ack['eventId'] !== receipt.eventId ||
+    ack['payloadDigest'] !== receipt.payloadDigest
+  )
+    throw new Error('Primary settlement server receipt mismatch. Preserve local events.');
+  await markDelivered(receipt.eventId);
+  return 'ACKNOWLEDGED';
+}
+interface SettlementConsumerInput {
+  readonly scope: WriterScope;
+  readonly gateway: Pick<PrimaryReadyHttpGateway, 'claimSettlement' | 'materializeSettlement'>;
+  readonly execute: (command: SettlementCommand) => Promise<PrimaryReadyCommandOutcome>;
+  readonly readEnvelope: (eventId: string) => Promise<unknown>;
+  readonly readPending: () => Promise<PendingSettlement | null>;
+  readonly markDelivered: (eventId: string) => Promise<void>;
+}
+/** Explicit opt-in typed Ready + first collection consumer. No startup caller. */
+export class PrimarySettlementConsumer {
+  readonly #input: SettlementConsumerInput;
+  #running: Promise<'IDLE' | 'ACKNOWLEDGED'> | null = null;
+  constructor(input: SettlementConsumerInput) {
+    this.#input = { ...input, scope: { ...input.scope } };
+  }
+  runOnce(): Promise<'IDLE' | 'ACKNOWLEDGED'> {
+    if (this.#running) return this.#running;
+    const { scope, gateway, execute, readEnvelope, readPending, markDelivered } = this.#input;
+    this.#running = runSettlementOnce({
+      scope,
+      claim: () => gateway.claimSettlement(scope),
+      execute,
+      readEnvelope,
+      readPending,
+      materialize: (e, k) => gateway.materializeSettlement(scope, e, k),
+      markDelivered,
+    }).finally(() => {
+      this.#running = null;
+    });
+    return this.#running;
   }
 }

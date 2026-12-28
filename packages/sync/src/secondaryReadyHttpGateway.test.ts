@@ -38,8 +38,20 @@ it('uses enrolled browser device session and one opaque presence across retry; n
     }
     expect(body['presenceId']).toBe(first?.['presenceId']);
     expect(body['proof']).toBe(first?.['proof']);
-    if (body['action'] === 'SUBMIT_READY')
+    if (body['action'] === 'SUBMIT_READY' || body['action'] === 'SUBMIT_DONE')
       return Response.json({ commandId, state: 'QUEUED', receiptIds: null, reason: null });
+    if (body['action'] === 'READ_COLLECTION')
+      return Response.json({
+        id: orderId,
+        status: 'ACTIVE',
+        revision: 1,
+        readyForPickup: true,
+        configurationVersion: 7,
+        eligible: true,
+        requestedTotalMinor: 1000,
+        paymentPreference: 'CASH',
+        paymentAllocations: [{ method: 'CASH', amountMinor: 1000 }],
+      });
     return Response.json({ id: orderId, status: 'ACTIVE', revision: 1, readyForPickup: true });
   });
   const gateway = new SecondaryReadyHttpGateway({
@@ -64,6 +76,14 @@ it('uses enrolled browser device session and one opaque presence across retry; n
   await expect(gateway.submitReady({ commandId, orderId, revision: 0 })).resolves.toMatchObject({
     state: 'QUEUED',
   });
+  await expect(gateway.readCollection(orderId)).resolves.toMatchObject({
+    configurationVersion: 7,
+    eligible: true,
+    requestedTotalMinor: 1000,
+  });
+  await expect(
+    gateway.submitDone({ commandId, orderId, revision: 1, configurationVersion: 7 }),
+  ).resolves.toMatchObject({ state: 'QUEUED' });
   await expect(gateway.readReady(orderId)).resolves.toMatchObject({
     revision: 1,
     readyForPickup: true,

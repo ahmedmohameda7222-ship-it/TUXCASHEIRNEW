@@ -7,7 +7,12 @@ import {
 
 const data = (
   window as unknown as {
-    __TUX_READY_FIXTURE__: { session: SupabaseDeviceSessionRecord; dayId: string; orderId: string };
+    __TUX_READY_FIXTURE__: {
+      session: SupabaseDeviceSessionRecord;
+      dayId: string;
+      orderId: string;
+      collectionEnabled?: boolean;
+    };
   }
 ).__TUX_READY_FIXTURE__;
 const manager = new SupabaseDeviceSessionManager({
@@ -28,14 +33,29 @@ const status = document.querySelector<HTMLElement>('#status')!,
 const login = document.querySelector<HTMLButtonElement>('#login')!,
   ready = document.querySelector<HTMLButtonElement>('#ready')!,
   refresh = document.querySelector<HTMLButtonElement>('#refresh')!,
-  pin = document.querySelector<HTMLInputElement>('#pin')!;
+  pin = document.querySelector<HTMLInputElement>('#pin')!,
+  done = document.querySelector<HTMLButtonElement>('#done'),
+  tender = document.querySelector<HTMLElement>('#tender');
 let revision = 0,
-  currentCommand: string | null = null;
+  currentCommand: string | null = null,
+  doneCommand: string | null = null;
 async function read() {
   const projection = await gateway.readReady(data.orderId);
-  status.textContent = projection.readyForPickup ? 'Ready for pickup' : 'Preparing';
+  status.textContent =
+    projection.status === 'DONE'
+      ? 'Collected'
+      : projection.readyForPickup
+        ? 'Ready for pickup'
+        : 'Preparing';
   revision = projection.revision;
   ready.disabled = projection.readyForPickup;
+  if (data.collectionEnabled && done && tender) {
+    const collection = await gateway.readCollection(data.orderId);
+    done.disabled = !collection.eligible;
+    tender.textContent = collection.paymentAllocations
+      .map((part) => part.method + ' ' + (part.amountMinor / 100).toFixed(2))
+      .join(' / ');
+  }
   if (currentCommand) command.textContent = (await gateway.status(currentCommand)).state;
 }
 function action(work: () => Promise<void>) {
@@ -66,3 +86,19 @@ ready.onclick = action(async () => {
   command.textContent = queued.state;
 });
 refresh.onclick = action(read);
+
+if (done)
+  done.onclick = action(async () => {
+    const collection = await gateway.readCollection(data.orderId);
+    if (!collection.eligible) throw new Error('Collection not eligible');
+    done.disabled = true;
+    doneCommand ??= crypto.randomUUID();
+    currentCommand = doneCommand;
+    const queued = await gateway.submitDone({
+      commandId: doneCommand,
+      orderId: data.orderId,
+      revision: collection.revision,
+      configurationVersion: collection.configurationVersion,
+    });
+    command.textContent = queued.state;
+  });

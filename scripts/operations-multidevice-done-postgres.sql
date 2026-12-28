@@ -51,6 +51,7 @@ begin
  env:=env||jsonb_build_object('writerProtocolVersion',1,'writerEpoch',epoch,'writerSequence',1,'writerDeviceId',d);
  if public.ingest_tux_operations_materialization_v1(a,d,env,repeat('a',64),plan)<>'APPLIED' or public.ingest_tux_operations_materialization_v1(a,d,env,repeat('a',64),plan)<>'REPLAY' then raise exception 'Pending placement failed';end if;
  perform private.tux_ops_protocol_register_receipt_v1(a,d,bd,epoch,1,ev);
+ if private.tux_ops_presence_read_collection_v1(phone_auth,phone,bd,presence,repeat('b',64),o)->>'eligible'<>'false' then raise exception 'Preparing order eligible for collection';end if;
  if exists(select 1 from public.payments where order_id=o) or exists(select 1 from public.finance_movements where shop_id=s and source_kind='PAYMENT') then raise exception 'Premature tender ledger';end if;
  if exists(select 1 from private.recognized_order_payments_v2 where order_id=o) or (public.finance_day_report_v1(owner,s,bd)->>'grossOrderTotalMinor')::numeric is distinct from 0 then raise exception 'Pending order counted toward revenue';end if;
  begin insert into public.payments(id,shop_id,order_id,part_index,payment_method_id,payment_method_label_snapshot,logic_type_snapshot,allocated_minor,received_minor,change_minor,created_at) values(pay,s,o,1,method,'Cash','CASH',94000,94000,0,stamp);raise exception 'Premature payment accepted';exception when raise_exception then if sqlerrm<>'TUX_SYNC_ONLINE_PAYMENT_SETTLEMENT_REQUIRED' then raise;end if;end;
@@ -64,6 +65,7 @@ begin
  if public.ingest_tux_operations_materialization_v1(a,d,ready_env,repeat('b',64),ready_plan)<>'APPLIED' then raise exception 'Ready failed';end if;
  perform private.tux_ops_protocol_register_receipt_v1(a,d,bd,epoch,2,ev);
  if exists(select 1 from public.payments where order_id=o) then raise exception 'Ready posted money';end if;
+ if private.tux_ops_presence_read_collection_v1(phone_auth,phone,bd,presence,repeat('b',64),o)->>'eligible'<>'true' then raise exception 'Ready unpaid order not eligible';end if;
  begin perform private.tux_ops_presence_enqueue_done_v1(phone_auth,phone,bd,presence,repeat('b',64),cmd,o,0,1);raise exception 'Stale collection revision admitted';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_STALE_ORDER_REVISION' then raise;end if;end;
  begin perform private.tux_ops_presence_enqueue_done_v1(phone_auth,phone,bd,presence,repeat('b',64),cmd,o,1,2);raise exception 'Stale collection config admitted';
@@ -84,6 +86,7 @@ begin
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_TENDER_MISMATCH' then raise;end if;end;
  if private.tux_ops_materialize_done_v1(a,d,bd,epoch,env,repeat('c',64),plan)<>'ACKNOWLEDGED' or private.tux_ops_materialize_done_v1(a,d,bd,epoch,env,repeat('c',64),plan)<>'ACKNOWLEDGED' then raise exception 'Collection apply/replay failed';end if;
  if private.tux_ops_presence_enqueue_done_v1(phone_auth,phone,bd,presence,repeat('b',64),cmd,o,1,1)->>'state'<>'ACKNOWLEDGED' then raise exception 'Lost collection submit replay not exact';end if;
+ if private.tux_ops_presence_read_collection_v1(phone_auth,phone,bd,presence,repeat('b',64),o)->>'eligible'<>'false' then raise exception 'Collected order remains eligible';end if;
  if (select count(*) from private.operations_multidevice_journal_receipts where shop_id=s and business_day_id=bd)<>3 or (select count(*) from public.payments where order_id=o)<>2 or (select count(*) from public.order_status_events where order_id=o and event_type='MARKED_DONE')<>1 then raise exception 'Duplicate tender or canonical receipt';end if;
  if (select sum(allocated_minor) from public.payments where order_id=o)<>94000 or (select sum(amount_minor) from public.finance_movements where shop_id=s and finance_account_id=cash_account and source_kind='PAYMENT')<>40001 or (select sum(amount_minor) from public.finance_movements where shop_id=s and finance_account_id=digital_account and source_kind='PAYMENT')<>53999 then raise exception 'Actual tender ledger mismatch';end if;
  snap:=public.read_tux_operations_business_day_snapshot_v3(a,d,bd);

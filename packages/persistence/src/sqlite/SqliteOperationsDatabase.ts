@@ -42,6 +42,7 @@ import {
   readJournalProof,
   readPrimaryEnvelope,
   readPendingSecondaryReady,
+  readPendingSecondarySettlement,
   type VerifiedWriterEpoch,
   type VerifiedPrimaryCommand,
   type PrimaryCommandOutcome,
@@ -1232,6 +1233,12 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
     scope: VerifiedWriterEpoch,
   ): Promise<ReturnType<typeof readPendingSecondaryReady>> {
     return this.transaction(async () => readPendingSecondaryReady(this.#database, scope));
+  }
+
+  async readPendingSecondarySettlement(
+    scope: VerifiedWriterEpoch,
+  ): Promise<ReturnType<typeof readPendingSecondarySettlement>> {
+    return this.transaction(async () => readPendingSecondarySettlement(this.#database, scope));
   }
 
   async readPrimaryJournalEnvelope(eventId: string): Promise<PrimaryJournalEnvelope | null> {

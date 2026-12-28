@@ -34,6 +34,7 @@ it('issues only verified worker presence, hashes opaque token, refuses client-su
     readyForPickup: false,
     input,
   }));
+  const submitDone = vi.fn(async (input: unknown) => ({ commandId, state: 'QUEUED', input }));
   const handler = createSecondaryReadyBrokerHandler({
     authenticate: auth,
     authenticatePin,
@@ -42,6 +43,8 @@ it('issues only verified worker presence, hashes opaque token, refuses client-su
     status: read,
     read,
     disconnect: read,
+    submitDone,
+    readCollection: read,
   });
   const req = (body: unknown, token = 'correct') =>
     handler(
@@ -97,5 +100,41 @@ it('issues only verified worker presence, hashes opaque token, refuses client-su
     presenceId,
     proofDigest,
     orderId,
+  });
+  expect(
+    (
+      await req({
+        ...base,
+        action: 'SUBMIT_DONE',
+        commandId,
+        orderId,
+        revision: 1,
+        configurationVersion: 7,
+        payment: { mode: 'CASH' },
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await req({
+        ...base,
+        action: 'SUBMIT_DONE',
+        commandId,
+        orderId,
+        revision: 1,
+        configurationVersion: 7,
+      })
+    ).status,
+  ).toBe(200);
+  expect(submitDone).toHaveBeenCalledWith({
+    authUserId,
+    deviceId,
+    dayId,
+    presenceId,
+    proofDigest,
+    commandId,
+    orderId,
+    revision: 1,
+    configurationVersion: 7,
   });
 });

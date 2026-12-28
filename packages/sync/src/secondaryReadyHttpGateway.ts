@@ -1,6 +1,6 @@
 // Dormant browser transport: online-only, no local business mutation fallback.
 // A presence proof remains in memory, bound to the enrolled device session.
-import { parseEntityId, type ShopId } from '@tux/domain';
+import { parseEntityId, parseRequestedOnlinePaymentIntent, type ShopId } from '@tux/domain';
 import type { SupabaseDeviceSessionRecord } from './supabaseDeviceSession';
 interface Input {
   readonly projectUrl: string;
@@ -119,6 +119,62 @@ export class SecondaryReadyHttpGateway {
       await this.#request('SUBMIT_READY', { commandId, orderId, revision }),
       commandId,
     );
+  }
+  async submitDone(input: {
+    readonly commandId: string;
+    readonly orderId: string;
+    readonly revision: number;
+    readonly configurationVersion: number;
+  }) {
+    this.#requireSignIn();
+    const { commandId, orderId, revision, configurationVersion } = input;
+    uuid(commandId);
+    uuid(orderId);
+    if (
+      !Number.isSafeInteger(revision) ||
+      revision < 0 ||
+      !Number.isSafeInteger(configurationVersion) ||
+      configurationVersion < 1
+    )
+      throw new Error('Invalid collection authority.');
+    return commandStatus(
+      await this.#request('SUBMIT_DONE', { commandId, orderId, revision, configurationVersion }),
+      commandId,
+    );
+  }
+  async readCollection(orderId: string) {
+    this.#requireSignIn();
+    uuid(orderId);
+    const result = record(await this.#request('READ_COLLECTION', { orderId })),
+      revision = result['revision'],
+      configurationVersion = result['configurationVersion'],
+      eligible = result['eligible'],
+      status = result['status'];
+    if (
+      result['id'] !== orderId ||
+      typeof revision !== 'number' ||
+      !Number.isSafeInteger(revision) ||
+      revision < 0 ||
+      typeof configurationVersion !== 'number' ||
+      !Number.isSafeInteger(configurationVersion) ||
+      configurationVersion < 1 ||
+      typeof eligible !== 'boolean' ||
+      !['ACTIVE', 'DONE', 'CANCELLED', 'RETURNED'].includes(String(status))
+    )
+      throw new Error('Invalid canonical collection projection.');
+    const tender = parseRequestedOnlinePaymentIntent({
+      requestedTotalMinor: result['requestedTotalMinor'],
+      paymentPreference: result['paymentPreference'],
+      paymentAllocations: result['paymentAllocations'],
+    });
+    return {
+      id: orderId,
+      revision,
+      configurationVersion,
+      eligible,
+      status: status as 'ACTIVE' | 'DONE' | 'CANCELLED' | 'RETURNED',
+      ...tender,
+    };
   }
   async status(commandId: string) {
     this.#requireSignIn();
