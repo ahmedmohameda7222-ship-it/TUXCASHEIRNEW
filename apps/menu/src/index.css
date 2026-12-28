@@ -354,6 +354,19 @@ img {
   );
   overscroll-behavior-x: contain;
 }
+.feature-grid:not(.one-feature) {
+  touch-action: pan-y pinch-zoom;
+  cursor: grab;
+}
+.feature-grid:not(.one-feature) > .product {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.feature-grid.is-dragging,
+.feature-grid.is-dragging > .product {
+  cursor: grabbing;
+}
 .feature-grid::-webkit-scrollbar {
   display: none;
 }
