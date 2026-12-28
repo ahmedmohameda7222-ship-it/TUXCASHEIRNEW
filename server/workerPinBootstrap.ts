@@ -1,4 +1,5 @@
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { trustedClientNetwork } from './trustedClientNetwork.js';
 import type { GatewayRequest, GatewayResponse } from './supabaseGateway.js';
 import {
   readJsonBody,
@@ -71,9 +72,11 @@ function trustedClientAddress(request: GatewayRequest): string {
   );
 }
 
-function rateLimitKey(request: GatewayRequest): string {
-  return createHash('sha256')
-    .update(`tux-worker-pin-bootstrap:v2\n${trustedClientAddress(request)}`)
+function rateLimitKey(request: GatewayRequest, secret: string): string {
+  return createHmac('sha256', secret)
+    .update(
+      `tux-worker-pin-bootstrap-rate:v3\n${trustedClientNetwork(trustedClientAddress(request))}`,
+    )
     .digest('hex');
 }
 
@@ -163,7 +166,7 @@ export async function bootstrapDeviceWithWorkerPin(
     pin,
     deviceId,
     deviceLabel,
-    rateLimitKey: rateLimitKey(request),
+    rateLimitKey: rateLimitKey(request, hmacSecret),
     ...(requestedShopId === undefined || requestedShopId === null
       ? {}
       : { shopId: requestedShopId }),
