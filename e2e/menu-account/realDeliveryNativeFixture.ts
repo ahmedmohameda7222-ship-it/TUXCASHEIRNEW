@@ -719,14 +719,25 @@ export async function nativeDeliveryFixture(input: {
     let revision = 0;
     async function transition(
       eventType: string,
-      status: 'ACTIVE' | 'DONE',
+      status: 'ACTIVE' | 'DONE' | 'RETURNED',
       at: string,
       extraRow: Record<string, unknown>,
       payments: Record<string, unknown>[] = [],
+      options: {
+        fromStatus?: 'ACTIVE' | 'DONE';
+        reason?: string;
+        expense?: Record<string, unknown>;
+      } = {},
     ) {
       const eventId = randomUUID(),
         key = 'native-' + eventType + '-' + requestId;
-      const eventName = eventType === 'ORDER_DISPATCHED' ? 'DISPATCHED' : 'MARKED_DONE';
+      const eventName =
+        eventType === 'ORDER_DISPATCHED'
+          ? 'DISPATCHED'
+          : eventType === 'DELIVERY_RETURNED'
+            ? 'DELIVERY_RETURNED'
+            : 'MARKED_DONE';
+      const fromStatus = options.fromStatus ?? 'ACTIVE';
       const nextRevision = revision + 1;
       const mutations: unknown[] = [
         {
@@ -748,7 +759,7 @@ export async function nativeDeliveryFixture(input: {
             incomingRevision: nextRevision,
             expectedRevision: revision,
             statusColumn: 'status',
-            expectedStatus: 'ACTIVE',
+            expectedStatus: fromStatus,
           },
         },
         {
@@ -765,7 +776,7 @@ export async function nativeDeliveryFixture(input: {
             worker_id: worker,
             worker_name_snapshot: 'QA Worker',
             operational_revision: nextRevision,
-            from_status: 'ACTIVE',
+            from_status: fromStatus,
             to_status: status,
             idempotency_key: key,
             created_at: at,
@@ -784,19 +795,19 @@ export async function nativeDeliveryFixture(input: {
           transition: {
             at,
             revision: nextRevision,
-            fromStatus: 'ACTIVE',
+            fromStatus,
             toStatus: status,
             workerId: worker,
             workerName: 'QA Worker',
-            reason: null,
+            reason: options.reason ?? null,
             stockRestored: null,
             foodPrepared: null,
           },
           inventoryMovements: [],
-          deliveryFailedExpense: null,
+          deliveryFailedExpense: options.expense ?? null,
         },
         mutations,
-        (nextRevision === 1 ? 'b' : 'c').repeat(64),
+        (nextRevision === 1 ? 'b' : nextRevision === 2 ? 'c' : 'd').repeat(64),
       );
       revision = nextRevision;
     }
@@ -858,6 +869,67 @@ export async function nativeDeliveryFixture(input: {
           })),
         );
       },
+      returnFailed: async (reason: string) => {
+        const returnedAt = new Date(Date.parse(stamp) + 180_000).toISOString();
+        const fromStatus = order.status === 'DONE' ? 'DONE' : 'ACTIVE';
+        order = {
+          ...order,
+          status: 'RETURNED',
+          lifecycle: {
+            ...(order.lifecycle as Record<string, unknown>),
+            revision: revision + 1,
+            returned: { at: returnedAt, workerId: worker, workerName: 'QA Worker', reason },
+          },
+        };
+        const expense = {
+          id: randomUUID(),
+          shopId: input.shop,
+          businessDayId: day,
+          kind: 'DELIVERY_FAILED',
+          description: 'Delivery Failed — native QA',
+          amountMinor: null,
+          paidFrom: null,
+          note: reason,
+          orderId,
+          createdByWorkerId: worker,
+          createdAt: returnedAt,
+        };
+        await transition(
+          'DELIVERY_RETURNED',
+          'RETURNED',
+          returnedAt,
+          {
+            returned_at: returnedAt,
+            returned_by_worker_id: worker,
+            returned_by_worker_name_snapshot: 'QA Worker',
+            return_reason: reason,
+          },
+          [
+            {
+              table: 'expenses',
+              mode: 'UPSERT',
+              conflictColumns: ['id'],
+              row: {
+                id: expense.id,
+                shop_id: input.shop,
+                business_day_id: day,
+                kind: expense.kind,
+                description: expense.description,
+                amount_minor: null,
+                paid_from: null,
+                note: reason,
+                order_id: orderId,
+                created_by_worker_id: worker,
+                created_at: returnedAt,
+                updated_at: returnedAt,
+                lifecycle_revision: 0,
+                snapshot_json: expense,
+              },
+            },
+          ],
+          { fromStatus, reason, expense },
+        );
+      },
     };
   };
   let ackLoss = false;
@@ -865,6 +937,29 @@ export async function nativeDeliveryFixture(input: {
     zoneId,
     manualZone,
     acceptDelivery,
+    rejectDelivery: async (requestId: string, reason: string) => {
+      const claim = (
+        await q<{ result: { processingOrderId: string } }>(
+          'select public.claim_tux_online_order_request_v3($1,$2,$3) result',
+          [deviceUser, device, requestId],
+        )
+      ).rows[0]!.result;
+      const reject = () =>
+        q<{ result: unknown }>(
+          'select public.reject_tux_online_order_request_v2($1,$2,$3,$4,$5) result',
+          [deviceUser, device, requestId, claim.processingOrderId, reason],
+        );
+      await reject();
+      await reject();
+    },
+    dayReport: async () =>
+      (
+        await q<{ result: unknown }>('select public.finance_day_report_v1($1,$2,$3) result', [
+          owner,
+          input.shop,
+          day,
+        ])
+      ).rows[0]?.result,
     adminAccount: async () =>
       (
         await q<{ result: unknown }>(

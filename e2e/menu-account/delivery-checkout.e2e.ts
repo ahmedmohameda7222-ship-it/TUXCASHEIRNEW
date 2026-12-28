@@ -586,6 +586,271 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
     await page.goto('/account');
     await expect(page.getByText(order.orderNumber, { exact: true })).toBeVisible();
     await expect(page.getByText('Delivered', { exact: true })).toBeVisible();
+    // A collected delivery can later be returned. Keep the two original
+    // immutable tender rows, reverse recognition exactly once, and withhold a
+    // misleading paid receipt from the now-returned customer order.
+    await page.goto('/track-order?order=' + order.orderNumber);
+    await expect(page.locator('.status-label')).toHaveText('Delivered');
+    await order.returnFailed('Returned after delivery');
+    await page.getByRole('button', { name: 'Refresh status' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Order returned');
+    await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    expect(
+      await native.asCustomer(
+        'select public.read_tux_menu_customer_thermal_receipt_v1($1) result',
+        [order.orderNumber],
+      ),
+    ).toBeNull();
+    expect(
+      (
+        await native.q<{ count: string; total: string }>(
+          'select count(*) count,sum(allocated_minor) total from public.payments where order_id=$1',
+          [order.orderId],
+        )
+      ).rows[0],
+    ).toMatchObject({ count: '2', total: '22500' });
+    expect(
+      (
+        await native.q<{ total: string }>(
+          "select sum(amount_minor) total from public.finance_movements where shop_id=$1 and source_kind in ('PAYMENT','ONLINE_PICKUP_SETTLEMENT')",
+          [shop],
+        )
+      ).rows[0]?.total,
+    ).toBe('0');
+    expect(
+      (
+        await native.q<{ count: string }>(
+          "select count(*) from public.expenses where order_id=$1 and kind='DELIVERY_FAILED'",
+          [order.orderId],
+        )
+      ).rows[0]?.count,
+    ).toBe('1');
+    expect(await native.dayReport()).toMatchObject({ grossOrderTotalMinor: 0 });
+    expect(await native.adminAccount()).toMatchObject({
+      orders: [{ orderId: order.orderId, status: 'RETURNED', totalMinor: 22500 }],
+    });
+  } finally {
+    await native.close();
+  }
+});
+
+test('Native PostgreSQL + actual Edge: address GPS fields, stale revision, out-of-zone, Cash rejection and no tender', async ({
+  page,
+  context,
+}) => {
+  test.skip(
+    !process.env.TUX_DELIVERY_NATIVE_DATABASE_URL || !process.env.TUX_DELIVERY_PG_MODULE,
+    'Requires isolated native delivery runner',
+  );
+  const native = await nativeDeliveryFixture({
+    shop,
+    userId,
+    token: jwt,
+    addressId: first,
+    productId: '352b11c1-16be-5ef3-99fc-f7f4e597d75d',
+    productName: 'Native Burger',
+  });
+  try {
+    await context.grantPermissions(['geolocation']);
+    await context.setGeolocation({ latitude: 29.97, longitude: 31.25 });
+    await fixture(page, [], native);
+    const bag = await checkout(page);
+    await bag.getByRole('button', { name: /Use my account/ }).click();
+    await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
+    await bag.getByRole('button', { name: 'Create new address' }).click();
+    await bag.getByRole('button', { name: 'Detect my location' }).click();
+    await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Detected street');
+    await bag.getByLabel('Address', { exact: true }).fill('Native GPS Street');
+    await bag.getByLabel('Building number').fill('22');
+    await bag.getByLabel(/Apartment number/).fill('5');
+    await bag.getByLabel(/Landmark/).fill('Blue gate');
+    await bag.getByRole('button', { name: 'Save and use address' }).click();
+    await expect(bag.getByText('Native Zone · Delivery EGP 25')).toBeVisible();
+    const saved = (await native.addresses()).find((a) => a.address === 'Native GPS Street')!;
+    expect(saved).toMatchObject({
+      auth_user_id: userId,
+      building_number: '22',
+      apartment_number: '5',
+      landmark: 'Blue gate',
+      latitude: 29.97,
+      longitude: 31.25,
+      revision: 1,
+    });
+    await native.saveAddress({
+      p_id: saved.id,
+      p_expected_revision: saved.revision,
+      p_address: 'Changed outside zone',
+      p_building_number: '22',
+      p_apartment_number: '5',
+      p_landmark: 'Blue gate',
+      p_latitude: 30.3,
+      p_longitude: 31.8,
+    });
+    await bag.getByRole('button', { name: 'Cash', exact: true }).click();
+    await bag.getByRole('button', { name: 'Place order · EGP 205' }).click();
+    await expect(
+      bag.getByText('Select your saved address again before placing your order.'),
+    ).toBeVisible();
+    await bag.getByRole('button', { name: /Changed outside zone/ }).click();
+    await expect(bag.getByText('Delivery is unavailable at this address right now.')).toBeVisible();
+    expect(await native.pending()).toHaveLength(0);
+    await bag.getByRole('button', { name: /Native First Street/ }).click();
+    await expect(bag.getByText('Native Zone · Delivery EGP 25')).toBeVisible();
+    await bag.getByRole('button', { name: 'Cash', exact: true }).click();
+    await bag.getByRole('button', { name: 'Place order · EGP 205' }).click();
+    await expect(page.getByText(/^ON-\d+$/).first()).toBeVisible();
+    const requests = await native.pending();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      payment_allocations: [{ method: 'CASH', amountMinor: 20500 }],
+      status: 'PENDING',
+    });
+    await page.getByRole('button', { name: 'Track your order' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Submitted');
+    await native.rejectDelivery(String(requests[0]?.id), 'Kitchen cannot deliver this order');
+    await page.getByRole('button', { name: 'Refresh status' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Order rejected');
+    await expect(
+      page.getByText('Kitchen cannot deliver this order', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    expect(await native.pending()).toHaveLength(1);
+    for (const table of ['orders', 'payments', 'inventory_movements', 'finance_movements'])
+      expect(
+        (
+          await native.q<{ count: string }>(
+            `select count(*) from public.${table} where shop_id=$1`,
+            [shop],
+          )
+        ).rows[0]?.count,
+      ).toBe('0');
+    expect(await native.adminAccount()).toMatchObject({
+      orders: [{ status: 'REJECTED', totalMinor: null }],
+    });
+  } finally {
+    await native.close();
+  }
+});
+test('Native PostgreSQL + actual Edge: InstaPay delivery fails after dispatch without posting tender', async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.TUX_DELIVERY_NATIVE_DATABASE_URL || !process.env.TUX_DELIVERY_PG_MODULE,
+    'Requires isolated native delivery runner',
+  );
+  const native = await nativeDeliveryFixture({
+    shop,
+    userId,
+    token: jwt,
+    addressId: first,
+    productId: '352b11c1-16be-5ef3-99fc-f7f4e597d75d',
+    productName: 'Native Burger',
+  });
+  try {
+    await fixture(page, [], native);
+    const bag = await checkout(page);
+    await bag.getByRole('button', { name: /Use my account/ }).click();
+    await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
+    await bag.getByRole('button', { name: /Native First Street/ }).click();
+    await expect(bag.getByText('Native Zone · Delivery EGP 25')).toBeVisible();
+    await bag.getByRole('button', { name: 'InstaPay', exact: true }).click();
+    await bag.getByRole('button', { name: 'Place order · EGP 205' }).click();
+    await expect(page.getByText(/^ON-\d+$/).first()).toBeVisible();
+    const requests = await native.pending();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      payment_allocations: [{ method: 'INSTAPAY', amountMinor: 20500 }],
+    });
+    await page.getByRole('button', { name: 'Track your order' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Submitted');
+    const order = await native.acceptDelivery(String(requests[0]?.id));
+    await order.dispatch();
+    await page.getByRole('button', { name: 'Refresh status' }).click();
+    await expect(page.locator('.status-label')).toHaveText('In delivery');
+    await order.returnFailed('Customer refused delivery');
+    await page.getByRole('button', { name: 'Refresh status' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Order returned');
+    await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    expect(
+      (
+        await native.q<{ count: string }>(
+          'select count(*) from public.payments where order_id=$1',
+          [order.orderId],
+        )
+      ).rows[0]?.count,
+    ).toBe('0');
+    expect(
+      (
+        await native.q<{ count: string }>(
+          "select count(*) from public.finance_movements where shop_id=$1 and source_kind in ('PAYMENT','ONLINE_PICKUP_SETTLEMENT')",
+          [shop],
+        )
+      ).rows[0]?.count,
+    ).toBe('0');
+    expect(
+      (
+        await native.q<{ count: string }>(
+          "select count(*) from public.expenses where order_id=$1 and kind='DELIVERY_FAILED'",
+          [order.orderId],
+        )
+      ).rows[0]?.count,
+    ).toBe('1');
+    expect(await native.dayReport()).toMatchObject({ grossOrderTotalMinor: 0 });
+    expect(await native.adminAccount()).toMatchObject({
+      orders: [{ orderId: order.orderId, status: 'RETURNED', totalMinor: 20500 }],
+    });
+  } finally {
+    await native.close();
+  }
+});
+test('Native PostgreSQL + actual Edge: guest checkout is pickup-only and creates no account ownership', async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.TUX_DELIVERY_NATIVE_DATABASE_URL || !process.env.TUX_DELIVERY_PG_MODULE,
+    'Requires isolated native delivery runner',
+  );
+  const native = await nativeDeliveryFixture({
+    shop,
+    userId,
+    token: jwt,
+    addressId: first,
+    productId: '352b11c1-16be-5ef3-99fc-f7f4e597d75d',
+    productName: 'Native Burger',
+  });
+  try {
+    const f = await fixture(page, [], native);
+    await page.goto('/order-now');
+    await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
+    await page.getByRole('button', { name: 'Add · EGP 180' }).click();
+    await page.getByRole('button', { name: 'View bag' }).click();
+    await page.getByRole('button', { name: /^Checkout ·/ }).click();
+    const bag = page.getByRole('dialog', { name: 'Checkout' });
+    await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toHaveCount(0);
+    await bag.getByPlaceholder('Full name').fill('Guest Native');
+    await bag.getByLabel('Contact number').fill('01012345678');
+    await bag.getByRole('button', { name: 'Cash', exact: true }).click();
+    await bag.getByRole('button', { name: 'Place order · EGP 180' }).click();
+    await expect(page.getByText(/^ON-\d+$/).first()).toBeVisible();
+    expect(f.orders).toHaveLength(1);
+    expect(f.orders[0]).toMatchObject({
+      fulfillmentPreference: 'PICKUP',
+      customer: { name: 'Guest Native', phone: '01012345678', address: null },
+      paymentAllocations: [{ method: 'CASH', amountMinor: 18000 }],
+    });
+    expect(f.orders[0]).not.toHaveProperty('deliveryAddressId');
+    const requests = await native.pending();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      customer_auth_user_id: null,
+      delivery_address: null,
+      delivery_fee_minor: null,
+      requested_total_minor: 18000,
+    });
+    expect(await native.adminAccount()).toMatchObject({ orderCount: 0, orders: [] });
+    await page.getByRole('button', { name: 'Track your order' }).click();
+    await expect(page.locator('.status-label')).toHaveText('Submitted');
+    await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
   } finally {
     await native.close();
   }
