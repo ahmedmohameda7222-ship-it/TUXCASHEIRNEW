@@ -45,7 +45,6 @@ function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId:
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [paper, setPaper] = useState<58 | 80>(() => (window.innerWidth < 380 ? 58 : 80));
   const [receipt, setReceipt] = useState<{
     order: CustomerReceiptOrder;
     render: typeof renderOrderReceiptHtml;
@@ -148,23 +147,11 @@ function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId:
         {busy && <p role="status">Loading receipt…</p>}
         {error && <p role="alert">{error}</p>}
         {receipt && (
-          <>
-            <label className="tux-customer-receipt-paper">
-              Paper width{' '}
-              <select
-                value={paper}
-                onChange={(event) => setPaper(event.target.value === '58' ? 58 : 80)}
-              >
-                <option value="58">58 mm</option>
-                <option value="80">80 mm</option>
-              </select>
-            </label>
-            <iframe
-              title="TUX thermal receipt"
-              sandbox=""
-              srcDoc={receipt.render(receipt.order, { paperWidthMm: paper })}
-            />
-          </>
+          <iframe
+            title="TUX thermal receipt"
+            sandbox=""
+            srcDoc={receipt.render(receipt.order, { presentation: 'digital' })}
+          />
         )}
       </dialog>
     </>

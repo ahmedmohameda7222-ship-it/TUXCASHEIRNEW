@@ -84,6 +84,8 @@ function noteBlock(label: string, note: string | null): string {
 
 export interface ReceiptRenderOptions {
   readonly paperWidthMm?: 58 | 80;
+  /** Screen-only, responsive presentation; POS thermal layouts remain unchanged. */
+  readonly presentation?: 'digital';
 }
 
 export function renderOrderReceiptHtml(
@@ -258,7 +260,46 @@ export function renderOrderReceiptHtml(
   .logos img.menu { width: 42%; image-rendering: pixelated; }
   .logos img.delivery { width: 52%; }
   @media screen { body { background: #f6f6f6; } .receipt { box-shadow: 0 0 6px rgba(0,0,0,.12); margin: 8px auto; } }
-  @media print { .receipt { box-shadow: none; margin: 0; } }
+  @media print { .receipt { box-shadow: none; margin: 0; } }${
+    options.presentation === 'digital'
+      ? `
+  /* Digital receipt preview */
+  @media screen {
+    body { background: #f6f6f6; }
+    .receipt {
+      width: calc(100% - 12px);
+      max-width: 420px;
+      padding: 14px;
+      margin: 6px auto;
+      font: 14px/1.45 "Segoe UI", Arial, sans-serif;
+    }
+    .brand img { width: min(48%, 142px); margin-bottom: 6px; }
+    .title { font-size: 17px; }
+    .meta { font-size: 13px; }
+    .thead, .tr {
+      grid-template-columns: minmax(0, 1fr) 24px minmax(54px, 25%) minmax(54px, 26%);
+      column-gap: 6px;
+      align-items: start;
+    }
+    .thead, .tr, .extra { font-size: 13px; }
+    .c-qty, .c-price, .c-total {
+      font-size: 13px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .total { font-size: 17px; }
+    .totals .row { gap: 12px; }
+    .totals .row > div { min-width: 0; overflow-wrap: anywhere; }
+    .thanks { font-size: 13px; margin-bottom: 16px; }
+    .logos { max-width: 310px; margin: 0 auto; }
+  }
+  @media screen and (max-width: 310px) {
+    .receipt { padding: 10px; font-size: 13px; }
+    .thead, .tr { grid-template-columns: minmax(0, 1fr) 20px minmax(48px, 25%) minmax(48px, 26%); column-gap: 4px; }
+    .thead, .tr, .extra, .c-qty, .c-price, .c-total, .meta { font-size: 12px; }
+  }`
+      : ''
+  }
 </style>
 </head>
 <body>

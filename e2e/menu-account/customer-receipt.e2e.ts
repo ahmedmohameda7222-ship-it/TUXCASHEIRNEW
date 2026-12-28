@@ -55,6 +55,9 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   let signupUsesContactDetails = false;
   let signedOut = false;
   let receiptReads = 0;
+  let holdReceipt = false;
+  let releaseReceipt: (() => void) | undefined;
+  let delayedReceiptSettled = false;
   let paid = false;
   let stallAuth: 'initial' | 'reverify' | null = null;
   let stallAfterReceiptReads = 0;
@@ -153,9 +156,16 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
     if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
       receiptReads++;
+      const delayed = holdReceipt;
+      if (delayed) {
+        holdReceipt = false;
+        await new Promise<void>((resolve) => {
+          releaseReceipt = resolve;
+        });
+      }
       const number = request.postDataJSON().p_order_number;
       expect(['ON-4', 'ON-5']).toContain(number);
-      return respond(route, {
+      const result = respond(route, {
         schemaVersion: 1,
         orderNumber: number,
         status: paid ? 'DONE' : 'ACTIVE',
@@ -200,6 +210,10 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
             : [],
         },
       });
+      if (!delayed) return result;
+      await result.catch(() => undefined);
+      delayedReceiptSettled = true;
+      return;
     }
     if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
@@ -331,12 +345,42 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await expect(thermal.getByAltText('TUX logo')).toBeVisible();
   await expect(thermal.getByAltText('Menu QR')).toBeVisible();
   await expect(thermal.getByText('Double Smash Burger', { exact: true })).toBeVisible();
-  await page.screenshot({ path: info.outputPath('account-receipt-80mm.png') });
-  await receiptDialog.getByLabel('Paper width').selectOption('58');
-  expect(
-    await thermal.locator('.receipt').evaluate((e) => e.getBoundingClientRect().width),
-  ).toBeCloseTo(219.2, 0);
-  await page.screenshot({ path: info.outputPath('account-receipt-58mm.png') });
+  // The customer only sees a responsive digital document, never a printer
+  // dialog, paper width chooser or print action.
+  await expect(receiptDialog.getByLabel('Paper width')).toHaveCount(0);
+  await expect(receiptDialog.getByRole('combobox')).toHaveCount(0);
+  await expect(receiptDialog.getByRole('button', { name: /print|download/i })).toHaveCount(0);
+  for (const [width, height] of [
+    [320, 740],
+    [390, 844],
+    [1440, 960],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        thermal.locator('.receipt').evaluate((el) => ({
+          viewport: el.ownerDocument.documentElement.clientWidth,
+          content: el.ownerDocument.documentElement.scrollWidth,
+          receipt: Math.round(el.getBoundingClientRect().width),
+        })),
+      )
+      .toMatchObject({ receipt: expect.any(Number) });
+    const metrics = await thermal.locator('.receipt').evaluate((el) => ({
+      viewport: el.ownerDocument.documentElement.clientWidth,
+      content: el.ownerDocument.documentElement.scrollWidth,
+      receipt: Math.round(el.getBoundingClientRect().width),
+    }));
+    expect(metrics.content).toBeLessThanOrEqual(metrics.viewport + 1);
+    expect(metrics.receipt).toBeLessThanOrEqual(metrics.viewport);
+    expect(metrics.receipt).toBeGreaterThanOrEqual(Math.min(metrics.viewport - 20, 400));
+    await expect(thermal.getByAltText('Menu QR')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('digital-receipt-' + width + '.png') });
+    // Footer and QR remain reachable inside the scrollable receipt.
+    await thermal.getByAltText('Menu QR').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('digital-receipt-footer-' + width + '.png') });
+    await thermal.getByAltText('TUX logo').scrollIntoViewIfNeeded();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await receiptDialog.getByRole('button', { name: 'Close receipt' }).click();
   await expect(receiptDialog).not.toBeVisible();
   await expect(page.locator('iframe[title="TUX thermal receipt"]')).toHaveCount(0);
@@ -395,6 +439,11 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await receiptDialog.getByRole('button', { name: 'Close receipt' }).click();
 
   await page.getByRole('link', { name: 'My account', exact: true }).click();
+  holdReceipt = true;
+  await account.getByRole('button', { name: 'Receipt', exact: true }).click();
+  await expect.poll(() => Boolean(releaseReceipt)).toBe(true);
+  await expect(receiptDialog.getByRole('status')).toHaveText('Loading receipt…');
+  await receiptDialog.getByRole('button', { name: 'Close receipt' }).click();
   await account.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(account.getByText('ON-4')).toHaveCount(0);
@@ -408,12 +457,18 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(account.getByText('Second customer')).toBeVisible();
+  releaseReceipt?.();
+  await expect.poll(() => delayedReceiptSettled).toBe(true);
+  await expect(page.locator('iframe[title="TUX thermal receipt"]')).toHaveCount(0);
+  await expect(account.getByText('ON-4')).toHaveCount(0);
+  await expect(account.getByText('Test Customer', { exact: true })).toHaveCount(0);
+
   await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Track order', exact: true }).click();
   await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
   await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
-  expect(receiptReads).toBe(4);
+  expect(receiptReads).toBe(5);
   expect(unexpected).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
