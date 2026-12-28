@@ -12,6 +12,9 @@ describe('checkout completion durability', () => {
   it('durably empties the persisted cart before clearing the checkout idempotency key', () => {
     const clearCartBody = cartSource.match(/const clearCart = \(\) => \{[\s\S]*?\n\s{2}\};/)?.[0];
     expect(clearCartBody).toBeDefined();
+    expect(cartSource).toMatch(
+      /mayClear && expectedSnapshot !== null && persisted === expectedSnapshot/,
+    );
     expect(clearCartBody).toContain("localStorage.setItem('tux-cart', JSON.stringify([]))");
     expect(
       clearCartBody!.indexOf("localStorage.setItem('tux-cart', JSON.stringify([]))"),
@@ -23,11 +26,11 @@ describe('checkout completion durability', () => {
       /clearPersistedCart\(\);[\s\S]*?return retirePendingCheckoutAttempt\(\);/,
     );
     const checkoutSuccess = drawerSource.match(
-      /setPendingRequestId\(response\.requestId\);[\s\S]*?finishDurableCheckout\(clearCart\);[\s\S]*?setPendingAttempt\(null\);/,
+      /setPendingRequestId\(response\.requestId\);[\s\S]*?finishDurableCheckout\([\s\S]*?settleSubmittedCart\([\s\S]*?setPendingAttempt\(null\);/,
     )?.[0];
     expect(checkoutSuccess).toBeDefined();
     expect(checkoutSuccess).toMatch(
-      /receiptDurable = rememberTrackedOrder[\s\S]*?if \(!receiptDurable\) throw[\s\S]*?finishDurableCheckout\(clearCart\)/,
+      /receiptDurable = rememberTrackedOrder[\s\S]*?if \(!receiptDurable\) throw[\s\S]*?finishDurableCheckout\([\s\S]*?settleSubmittedCart/,
     );
     expect(drawerSource).toMatch(
       /setCompletionBlocked\(true\);[\s\S]*?setPendingAttempt\(attempt\);/,

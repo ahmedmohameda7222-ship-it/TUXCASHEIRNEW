@@ -5,6 +5,7 @@ export interface PendingCheckoutAttempt {
   readonly idempotencyKey: string;
   readonly customerAuthUserId: string | null;
   readonly identityBindingInvalid?: true;
+  readonly cartSnapshot?: string;
 }
 
 const STORAGE_KEY = 'tux:menu:pending-online-order-attempt:v1';
@@ -37,7 +38,13 @@ export function loadPendingCheckoutAttempt(): PendingCheckoutAttempt | null {
     // Pre-account checkout attempts were always guest requests. Missing identity is therefore
     // explicitly guest, not the current signed-in user. Malformed binding must fail closed.
     const binding = source.customerAuthUserId;
-    const base = { fingerprint: source.fingerprint, idempotencyKey: source.idempotencyKey };
+    const base = {
+      fingerprint: source.fingerprint,
+      idempotencyKey: source.idempotencyKey,
+      ...(typeof source.cartSnapshot === 'string' && source.cartSnapshot.length <= 1000000
+        ? { cartSnapshot: source.cartSnapshot }
+        : {}),
+    };
     if (binding === undefined || binding === null) return { ...base, customerAuthUserId: null };
     if (typeof binding === 'string' && UUID_PATTERN.test(binding)) {
       return { ...base, customerAuthUserId: binding };
@@ -62,6 +69,7 @@ export function persistPendingCheckoutAttempt(attempt: PendingCheckoutAttempt): 
       fingerprint: attempt.fingerprint,
       idempotencyKey: attempt.idempotencyKey,
       customerAuthUserId: attempt.customerAuthUserId,
+      ...(attempt.cartSnapshot !== undefined ? { cartSnapshot: attempt.cartSnapshot } : {}),
     }),
   );
 }
@@ -108,9 +116,9 @@ export function retirePendingCheckoutAttempt(): string {
   return generation;
 }
 
-/** Retire an accepted/reset checkout only after the cart is durably empty.
- * If either local write fails, preserve the original retry intent. The caller
- * must hold the checkout lock and keep any authoritative receipt visible. */
+/** Retire an accepted/reset checkout only after its original cart is cleared or
+ * a newer cart is explicitly preserved. If either local write fails, keep the
+ * original retry intent. The caller must hold the checkout lock. */
 export function finishDurableCheckout(clearPersistedCart: () => void): string {
   clearPersistedCart();
   return retirePendingCheckoutAttempt();
