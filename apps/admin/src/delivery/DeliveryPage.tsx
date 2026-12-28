@@ -265,6 +265,7 @@ export function DeliveryPage() {
                 <ZoneEditor
                   key={selectedId ?? 'new'}
                   zone={selectedZone}
+                  zones={workspace.zones}
                   pending={pending}
                   error={error}
                   onDirty={setDirty}

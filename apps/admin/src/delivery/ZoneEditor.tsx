@@ -12,6 +12,7 @@ import {
 
 export function ZoneEditor({
   zone,
+  zones,
   pending,
   error,
   onSave,
@@ -20,6 +21,7 @@ export function ZoneEditor({
   onDirty,
 }: {
   zone: AdminDeliveryZone | null;
+  zones?: readonly AdminDeliveryZone[];
   pending: boolean;
   error: string | null;
   onSave(input: DeliveryZoneDraft): void;
@@ -106,6 +108,9 @@ export function ZoneEditor({
         </label>
         <DeliveryBoundaryEditor
           value={boundary}
+          zones={zones}
+          selectedZoneId={original?.id}
+          active={active}
           disabled={pending}
           onChange={(next) => {
             setBoundary(next);
