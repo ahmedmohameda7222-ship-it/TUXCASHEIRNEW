@@ -452,3 +452,23 @@ test('pickup Mixed Payment preserves requested allocation and omits delivery ide
   ]);
   assertNoBrowserAuthority(payload);
 });
+
+test('public account gates off: unsolicited Google or email callback cannot authenticate and guest browsing remains available', async ({
+  page,
+}) => {
+  await installCatalogFixture(page);
+  const authRequests: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.includes('/auth/v1/')) authRequests.push(request.url());
+  });
+  await page.goto('/account/google?code=fixture-never-exchange');
+  await expect(page.getByText('Accounts are currently unavailable')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).search).toBe('');
+  await page.goto('/account/email-action#type=signup&token_hash=' + 'a'.repeat(56));
+  await expect(page.getByText('Customer accounts are currently unavailable.')).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('');
+  await page.goto('/menu');
+  await expect(page.getByText('Canonical Tux Burger', { exact: true }).first()).toBeVisible();
+  expect(authRequests).toEqual([]);
+});

@@ -15,6 +15,7 @@ import OrderNow from '@/pages/OrderNow';
 import TrackOrder from '@/pages/TrackOrder';
 import { CustomerAccountProvider } from '@/account/CustomerAccount';
 import { CustomerAccountPanel } from '@/account/CustomerAccountPanel';
+import { EmailActionPanel } from '@/account/EmailActionPanel';
 import { resolveCanonicalCategoryRoute } from '@/lib/product-routes';
 
 const queryClient = new QueryClient();
@@ -50,6 +51,8 @@ function Router() {
           <Route path="/account" component={CustomerAccountPanel} />
           <Route path="/account/confirm" component={CustomerAccountPanel} />
           <Route path="/account/reset" component={CustomerAccountPanel} />
+          <Route path="/account/google" component={CustomerAccountPanel} />
+          <Route path="/account/email-action" component={EmailActionPanel} />
           <Route path="/tux-burger">{() => <CanonicalCategoryRoute slug="tux-burger" />}</Route>
           <Route path="/tuxify">{() => <CanonicalCategoryRoute slug="tuxify" />}</Route>
           <Route path="/hawawshi">{() => <CanonicalCategoryRoute slug="hawawshi" />}</Route>

@@ -1,0 +1,7 @@
+PASS native official GoTrue v2.200.0, PostgreSQL 17.12, local SMTP
+PASS local GoTrue MIME signup actual rendered one-time link only
+PASS signup PKCE-origin token cross-device, wrong-type, replay and normal credential sign-in
+PASS local GoTrue MIME recovery actual rendered one-time link only
+PASS recovery purpose-specific token, replay, exact bearer password update and new credential sign-in
+PASS local GoTrue MIME signup actual rendered one-time link only
+PASS actual one-time token expiry rejects unconsumed expired signup link

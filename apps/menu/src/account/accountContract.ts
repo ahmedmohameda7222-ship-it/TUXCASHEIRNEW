@@ -72,6 +72,28 @@ export function accountConfiguration(env: {
   }
 }
 
+// Google is independently gated and can only redirect to the explicitly configured Menu origin.
+export function googleRedirect(
+  options: { enabled?: string; origin?: string },
+  currentOrigin: string,
+): string | null {
+  if (options.enabled !== 'true' || !options.origin) return null;
+  try {
+    const origin = new URL(options.origin);
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
+    if (
+      origin.origin !== options.origin ||
+      origin.origin !== currentOrigin ||
+      origin.hostname.includes('*') ||
+      (origin.protocol !== 'https:' && !(loopback && origin.protocol === 'http:'))
+    )
+      return null;
+    return new URL('/account/google', origin.origin).toString();
+  } catch {
+    return null;
+  }
+}
+
 export function validatedProfile(name: string, phone: string): AccountProfile {
   const cleanName = name.trim();
   const normalized = normalizeEgyptianPhone(phone);

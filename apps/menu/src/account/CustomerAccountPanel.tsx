@@ -118,7 +118,7 @@ export function CustomerAccountPanel() {
       } else if (mode === 'reset') {
         await account.requestPasswordReset(email);
         setMessage(
-          'If the email belongs to an account, you will receive a reset link. Open it in this browser.',
+          'If the email belongs to an account, you will receive a reset link. Follow the secure link in your email.',
         );
       } else {
         await account.signIn(email, password);
@@ -128,6 +128,19 @@ export function CustomerAccountPanel() {
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const googleSignIn = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await account.signInWithGoogle();
+    } catch (cause) {
+      setError(errorMessage(cause));
       setBusy(false);
     }
   };
@@ -234,9 +247,9 @@ export function CustomerAccountPanel() {
               </div>
             </div>
           )}
-          {error && (
+          {(error || account.googleError) && (
             <p className="tux-account-alert" role="alert">
-              {error}
+              {error || account.googleError}
             </p>
           )}
           {message && (
@@ -246,7 +259,7 @@ export function CustomerAccountPanel() {
           )}
           {account.emailConfirmationPending && !message && (
             <p className="tux-account-notice" role="status">
-              Check your email and open the confirmation link in this browser.
+              Check your email and open the confirmation link.
             </p>
           )}
           {!account.recovery &&
@@ -373,6 +386,26 @@ export function CustomerAccountPanel() {
                           ? 'Send reset link'
                           : 'Sign in'}
               </button>
+              {account.googleEnabled &&
+                !account.recovery &&
+                !profileForm &&
+                !account.verified &&
+                mode !== 'reset' && (
+                  <>
+                    <div className="tux-google-separator">
+                      <span>or</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="tux-google-signin"
+                      disabled={busy}
+                      onClick={() => void googleSignIn()}
+                    >
+                      <img alt="" aria-hidden="true" src="/google-signin-g.svg" />
+                      Continue with Google
+                    </button>
+                  </>
+                )}
               {profileForm ? (
                 <div className="tux-account-actions">
                   {account.profile && (
