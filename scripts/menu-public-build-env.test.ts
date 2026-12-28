@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertPublicMenuBuildEnv } from './publicBuildEnv';
+import { assertPublicMenuBuildEnv } from '../apps/menu/publicBuildEnv';
 const jwt = (role: string) =>
   `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.fixtureSignature`;
 

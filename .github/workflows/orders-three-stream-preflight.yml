@@ -1,9 +1,8 @@
 name: Orders serial three-stream disposable integration
 
+# Historical exact-head rehearsal. The permanent full, Orders and Inventory
+# acceptance workflows cover current PRs; retain this pinned rehearsal on demand.
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/orders-three-stream-preflight.yml'
   workflow_dispatch:
 
 permissions:

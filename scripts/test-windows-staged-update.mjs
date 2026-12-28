@@ -155,7 +155,24 @@ function fixtureVersion(version, env) {
 async function build(version, env) {
   const { value, destination } = fixtureVersion(version, env);
   await writeFile(packagePath, JSON.stringify(value, null, 2) + '\n');
-  run(process.execPath, [npmCli, 'run', 'build'], env);
+  // Renderer Catalog/CSP deliberately rejects ephemeral ports. The synthetic
+  // image origin is a reserved, non-resolving HTTPS host; this fixture's
+  // products have no image keys and Electron uses its native IPC clients.
+  // Build the real renderer and native process separately so the native
+  // updater and device transport retain the actual trusted loopback TLS
+  // origin. Never relax the shipped renderer's production origin validator.
+  const rendererImageOrigin = 'https://catalog-image.fixture.invalid';
+  run(process.execPath, [npmCli, 'run', 'build:domain'], env);
+  run(
+    process.execPath,
+    [npmCli, 'run', 'build', '-w', '@tux/operations'],
+    { ...env, TUX_SUPABASE_URL: rendererImageOrigin },
+  );
+  const rendererHtml = await readFile('apps/operations/dist/index.html', 'utf8');
+  assert.ok(rendererHtml.includes(rendererImageOrigin), 'Fixture renderer Catalog CSP missing');
+  assert.ok(rendererHtml.includes('wss://catalog-image.fixture.invalid'), 'Fixture renderer realtime CSP missing');
+  assert.ok(!rendererHtml.includes(origin), 'Loopback transport origin leaked into renderer CSP');
+  run(process.execPath, [npmCli, 'run', 'build', '-w', '@tux/operations-desktop'], env);
   // Generated only in this CI workflow after Vite empties dist. No runtime
   // override or activation path is added to the shipped Operations source.
   await writeFile(fixtureMain, fixtureSource, { flag: 'wx' });

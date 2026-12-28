@@ -95,6 +95,9 @@ tasks.matching { it.name=="assembleUpdateqa" || it.name=="packageUpdateqa" }.con
         require(updateQa&&origin=="https://10.0.2.2"&&manifestUrl=="https://10.0.2.2/stable.manifest"&&updateHosts=="10.0.2.2") {"QA must use isolated HTTPS fixture only"}
     }
 }
+// Resolve precisely the reviewed, independently reproduced native dependency graph.
+dependencyLocking { lockAllConfigurations() }
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
