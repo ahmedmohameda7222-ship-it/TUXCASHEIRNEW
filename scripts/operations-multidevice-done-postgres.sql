@@ -10,7 +10,7 @@ declare
  second_order uuid:=gen_random_uuid(); second_line uuid:=gen_random_uuid(); second_pay1 uuid:=gen_random_uuid(); second_pay2 uuid:=gen_random_uuid();
  owner uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); tracking jsonb; ready_env jsonb; ready_plan jsonb; done_at timestamptz; intent jsonb; original jsonb; variant text; item_id uuid; pay_id uuid;
  stamp timestamptz:=now()-interval '10 minutes'; item_json jsonb; order_json jsonb; row_data jsonb;
- env jsonb; plan jsonb; snap jsonb; n bigint; bad_env jsonb; bad_plan jsonb; bad_order jsonb; phone_auth uuid:=gen_random_uuid(); phone uuid:=gen_random_uuid(); presence uuid:=gen_random_uuid(); cmd uuid:=gen_random_uuid(); epoch bigint; ack jsonb; seal uuid:=gen_random_uuid(); fence uuid:=gen_random_uuid(); v_draft_id uuid:=gen_random_uuid(); digest text; preview jsonb; counts jsonb; close_id uuid:=gen_random_uuid(); closed jsonb; next_day uuid:=gen_random_uuid(); renewed uuid:=gen_random_uuid(); original_session uuid; unrelated_worker uuid:=gen_random_uuid();
+ env jsonb; plan jsonb; snap jsonb; n bigint; bad_env jsonb; bad_plan jsonb; bad_order jsonb; phone_auth uuid:=gen_random_uuid(); phone uuid:=gen_random_uuid(); presence uuid:=gen_random_uuid(); cmd uuid:=gen_random_uuid(); epoch bigint; ack jsonb; seal uuid:=gen_random_uuid(); fence uuid:=gen_random_uuid(); v_draft_id uuid:=gen_random_uuid(); digest text; preview jsonb; counts jsonb; close_id uuid:=gen_random_uuid(); closed jsonb; next_day uuid:=gen_random_uuid(); renewed uuid:=gen_random_uuid(); original_session uuid; unrelated_worker uuid:=gen_random_uuid(); pos_draft uuid:=gen_random_uuid(); pos_command uuid:=gen_random_uuid(); pos_presence uuid:=gen_random_uuid(); pos_projection jsonb; pos_input jsonb; next_epoch bigint;
 begin
  insert into public.businesses(id,name) values(b,'Receipt counter QA');
  insert into public.shops(id,name) values(s,'Receipt counter QA');
@@ -165,10 +165,40 @@ begin
  values(gen_random_uuid(),s,'forged-after-revoke','ORDER_READY_FOR_PICKUP',1,repeat('b',64),ready_env);raise exception 'Revocation reopened legacy receipt bypass';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_LEGACY_RECEIPT_FENCED' then raise;end if;end;
  insert into public.business_days(id,shop_id,status,started_at,started_by_worker_id,last_allocated_display_order_no) values(next_day,s,'OPEN',clock_timestamp(),w,0);
- if (private.tux_ops_protocol_claim_writer_v1(a,d,next_day,gen_random_uuid())->>'epoch')::bigint<=epoch then raise exception 'New day did not receive new epoch';end if;
+ next_epoch:=(private.tux_ops_protocol_claim_writer_v1(a,d,next_day,gen_random_uuid())->>'epoch')::bigint;
+ if next_epoch<=epoch then raise exception 'New day did not receive new epoch';end if;
  if not exists(select 1 from private.operations_multidevice_writer_epochs where business_day_id=bd and retired_at is not null) then raise exception 'Old exact epoch not retained';end if;
  begin perform public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}');raise exception 'New day inherited prior capability';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
+ -- New day has no gateway capability. Private isolated fixture only: POS typed
+ -- draft/admission/claimed materialization must match immutable server projection.
+ perform private.tux_ops_presence_login_v1(phone_auth,phone,next_day,w,encode(sha256(convert_to('new-fixture-pin','UTF8')),'hex'),pos_presence,repeat('f',64));
+ if private.tux_ops_register_pos_draft_v1(phone_auth,phone,next_day,pos_presence,repeat('f',64),pos_draft)<>'OPEN' then raise exception 'POS draft registration failed';end if;
+ stamp:=clock_timestamp();o:=gen_random_uuid();line:=gen_random_uuid();pay:=gen_random_uuid();pay2:=gen_random_uuid();ev:=gen_random_uuid();
+ item_json:=jsonb_build_object('id',line,'productId',product,'productName','Counter Burger','unitPriceMinor',94000,'quantity',1,'modifiers','[]'::jsonb,'comboBeverages','[]'::jsonb,'itemNote',null);
+ order_json:=jsonb_build_object('id',o,'shopId',s,'businessDayId',next_day,'displayOrderNo',1,'posOrderNumber',1,'displayOrderLabel','POS-1','idempotencyKey',pos_draft::text,'source','POS','status','ACTIVE','operatorWorkerId',w,'operatorName','QA Worker','createdAt',stamp,
+ 'fulfillment',jsonb_build_object('orderTypeId',ot,'orderTypeLabel','Take Away','behavior','TAKE_AWAY','delivery',null),'items',jsonb_build_array(item_json),'orderNote',null,'itemsSubtotalMinor',94000,'discountMinor',0,'deliveryFeeMinor',0,'totalMinor',94000,
+ 'checkoutSnapshot',jsonb_build_object('configurationVersion',1),'payments',jsonb_build_array(jsonb_build_object('id',pay,'method',jsonb_build_object('id',method,'label','Cash','logicType','CASH'),'allocatedMinor',40001,'receivedMinor',50000,'changeMinor',9999),jsonb_build_object('id',pay2,'method',jsonb_build_object('id',digital,'label','InstaPay','logicType','DIGITAL'),'allocatedMinor',53999,'receivedMinor',null,'changeMinor',null)),
+ 'lifecycle',jsonb_build_object('revision',0,'doneAt',null,'cancellation',null,'returned',null));
+ pos_projection:=order_json-array['id','shopId','businessDayId','displayOrderNo','posOrderNumber','displayOrderLabel','operatorWorkerId','operatorName','createdAt','lifecycle'];
+ pos_projection:=jsonb_set(jsonb_set(pos_projection,'{items,0}',item_json-'id'),'{payments}',(select jsonb_agg(x-'id' order by ord) from jsonb_array_elements(order_json->'payments') with ordinality q(x,ord)));
+ pos_input:=jsonb_build_object('shopId',s,'businessDayId',next_day,'checkoutIntentKey',pos_draft);
+ if private.tux_ops_enqueue_pos_v1(phone_auth,phone,next_day,pos_presence,repeat('f',64),pos_command,1,pos_input,pos_projection)->>'state'<>'QUEUED' then raise exception 'Typed POS enqueue failed';end if;
+ if private.tux_ops_protocol_claim_next_v1(a,d,next_day,next_epoch)->>'commandId' is distinct from pos_command::text then raise exception 'Typed POS fixture claim failed';end if;
+ row_data:=jsonb_build_object('id',o,'shop_id',s,'business_day_id',next_day,'display_order_no',1,'idempotency_key',pos_draft::text,'source','POS','status','ACTIVE','operator_worker_id',w,'operator_name_snapshot','QA Worker','order_type_id',ot,'order_type_label_snapshot','Take Away','order_type_behavior_snapshot','TAKE_AWAY','items_subtotal_minor',94000,'discount_minor',0,'total_minor',94000,'created_at',stamp,'updated_at',stamp,'configuration_version',1,'operational_revision',0,'snapshot_json',order_json);
+ env:=jsonb_build_object('eventId',ev,'shopId',s,'businessDayId',next_day,'idempotencyKey','managed-pos-place','eventType','ORDER_PLACED','payloadVersion',1,'aggregateType','ORDER','aggregateId',o,'createdAt',stamp,'payload',jsonb_build_object('eventType','ORDER_PLACED','configurationVersion',1,'order',order_json,'inventoryMovements','[]'::jsonb),'writerProtocolVersion',1,'writerEpoch',next_epoch,'writerSequence',1,'writerDeviceId',d,'secondaryCommandId',pos_command);
+ plan:=jsonb_build_object('eventId',ev,'shopId',s,'eventType','ORDER_PLACED','idempotencyKey','managed-pos-place','mutations',jsonb_build_array(
+ jsonb_build_object('table','orders','mode','UPSERT','conflictColumns','["id"]'::jsonb,'row',row_data,'guard',jsonb_build_object('kind','MONOTONIC_REVISION','column','operational_revision','incomingRevision',0)),
+ jsonb_build_object('table','order_items','mode','UPSERT','conflictColumns','["id"]'::jsonb,'row',jsonb_build_object('id',line,'shop_id',s,'order_id',o,'product_id',product,'product_name_snapshot','Counter Burger','unit_price_minor',94000,'quantity',1,'line_position',0,'snapshot_json',item_json)),
+ jsonb_build_object('table','payments','mode','UPSERT','conflictColumns','["id"]'::jsonb,'row',jsonb_build_object('id',pay,'shop_id',s,'order_id',o,'part_index',1,'payment_method_id',method,'payment_method_label_snapshot','Cash','logic_type_snapshot','CASH','allocated_minor',40001,'received_minor',50000,'change_minor',9999,'created_at',stamp)),
+ jsonb_build_object('table','payments','mode','UPSERT','conflictColumns','["id"]'::jsonb,'row',jsonb_build_object('id',pay2,'shop_id',s,'order_id',o,'part_index',2,'payment_method_id',digital,'payment_method_label_snapshot','InstaPay','logic_type_snapshot','DIGITAL','allocated_minor',53999,'received_minor',null,'change_minor',null,'created_at',stamp))));
+ begin perform private.tux_ops_materialize_pos_v1(a,d,next_day,next_epoch,jsonb_set(env,'{payload,order,payments,0,allocatedMinor}','40000'),repeat('d',64),plan);raise exception 'Forged POS tender accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_POS_PROJECTION_MISMATCH' then raise;end if;end;
+ begin perform private.tux_ops_materialize_pos_v1(a,d,next_day,next_epoch,jsonb_set(env,'{payload,order,posOrderNumber}','2'),repeat('d',64),plan);raise exception 'Forged POS sequence accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_POS_SEQUENCE_MISMATCH' then raise;end if;end;
+ if exists(select 1 from public.orders where id=o) then raise exception 'Rejected POS leaked';end if;
+ if private.tux_ops_materialize_pos_v1(a,d,next_day,next_epoch,env,repeat('d',64),plan)<>'ACKNOWLEDGED' or private.tux_ops_materialize_pos_v1(a,d,next_day,next_epoch,env,repeat('d',64),plan)<>'ACKNOWLEDGED' then raise exception 'Typed POS materialization/replay failed';end if;
+ if (select count(*) from public.orders where id=o)<>1 or (select count(*) from public.payments where order_id=o)<>2 or (select last_allocated_display_order_no from public.business_days where id=next_day)<>1 or (select state from private.operations_multidevice_secondary_drafts where shop_id=s and business_day_id=next_day and draft_id=pos_draft)<>'RESOLVED' then raise exception 'POS journal or draft resolution not atomic';end if;
 end $test$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';
 rollback;
