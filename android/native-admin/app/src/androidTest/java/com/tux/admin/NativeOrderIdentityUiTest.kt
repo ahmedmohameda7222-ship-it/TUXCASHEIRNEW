@@ -6,6 +6,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import android.os.ParcelFileDescriptor
+import java.util.concurrent.atomic.AtomicInteger
 import java.io.File
 import com.tux.admin.data.*
 import com.tux.admin.ui.TuxTheme
@@ -17,6 +22,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativeOrderIdentityUiTest {
     @get:Rule val compose=createComposeRule()
+    private val loginRequests=AtomicInteger(0)
     private val session="""{"principal":{"employeeId":"qa-owner","businessId":"qa-business","displayName":"QA Owner","role":"OWNER","permissions":["orders.view","finance.view","customers.view"],"shopIds":["qa-shop"]},"csrfToken":"qa"}"""
     private fun api():NativeAdminClient{
         val storage=object:TokenStorage{
@@ -26,6 +32,7 @@ class NativeOrderIdentityUiTest {
             override fun clear(){value=null}
         }
         return NativeAdminClient(AdminOrigin("https://native-order-fixture.invalid"),storage,NativeTransport{uri,_,_,_->
+            if(uri.path=="/api/admin/login")loginRequests.incrementAndGet()
             val result=when(uri.path){
                 "/api/admin/login","/api/admin/session"->session
                 "/api/admin/reports"->"""{"ok":true,"shopId":"qa-shop","netSalesMinor":7000,"paidOrderCount":1,"activeOrderCount":1,"pendingOnlineCount":0,"staff":[],"paymentMethods":[],"day":{"status":"OPEN"}}"""
@@ -65,12 +72,62 @@ class NativeOrderIdentityUiTest {
         File(dir,name+".png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
     }
 
-    @Test fun canonicalOrderAndRejectionAndNetAcrossNativeScreens(){
+    /** Wait for real OS keyboard geometry before tapping, not the pre-IME Compose layout. */
+    private fun submitPinWithVisibleKeyboard(){
+        val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+        val info=requireNotNull(automation.serviceInfo)
+        info.flags=info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo=info
+        fun imeBounds():Rect?=automation.windows.firstOrNull{
+            it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD
+        }?.let{window->Rect().also(window::getBoundsInScreen)}?.takeIf{!it.isEmpty&&it.height()>40}
+        compose.waitUntil(12000){imeBounds()!=null}
+        automation.waitForIdle(400,8000)
+        val button=compose.onNode(hasText("Sign in") and hasClickAction())
+        button.performScrollTo()
+        automation.waitForIdle(400,8000)
+        compose.waitForIdle()
+        val ime=requireNotNull(imeBounds())
+        val node=button.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
+        val bounds=compose.runOnIdle{
+            val p=node.positionOnScreen
+            check(p.x.isFinite()&&p.y.isFinite()){"Missing actual Sign in screen coordinates"}
+            Rect(kotlin.math.floor(p.x).toInt(),kotlin.math.floor(p.y).toInt(),
+                kotlin.math.ceil(p.x+node.size.width).toInt(),kotlin.math.ceil(p.y+node.size.height).toInt())
+        }
+        check(!bounds.isEmpty&&bounds.top>=0&&bounds.left>=0&&bounds.right<=ime.right&&bounds.bottom<=ime.top){
+            "Sign in screen bounds $bounds overlap software keyboard $ime"
+        }
+        android.util.Log.i("TUX_NATIVE_QA","real Sign in above IME: $bounds vs $ime")
+        val output=ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input tap ${bounds.centerX()} ${bounds.centerY()}"))
+            .bufferedReader().use{it.readText()}
+        check(output.isBlank()){"Actual screen tap error: $output"}
+        compose.waitUntil(10000){loginRequests.get()==1}
+        android.util.Log.i("TUX_NATIVE_QA","exact fixture login request observed")
+    }
+
+    private fun withDiagnostics(block:()->Unit){
+        try{block()}catch(failure:Throwable){
+            val instrumentation=InstrumentationRegistry.getInstrumentation()
+            val dir=File(instrumentation.targetContext.filesDir,"native-qa").apply{mkdirs()}
+            runCatching{
+                val semantics=compose.onRoot().printToString()
+                File(dir,"failure-extended.txt").writeText(failure.stackTraceToString()+"\nfixture login request count="+loginRequests.get()+"\n"+semantics)
+            }
+            runCatching{
+                val bitmap=requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                File(dir,"failure-extended.png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
+            }
+            throw failure
+        }
+    }
+
+    @Test fun canonicalOrderAndRejectionAndNetAcrossNativeScreens()=withDiagnostics{
         val client=api()
         compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
         compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
         compose.onNode(hasSetTextAction()).performTextInput("1234")
-        compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
+        submitPinWithVisibleKeyboard()
         compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Orders").performClick()
         scrollWorkspace(Destination.ORDERS,"ON-7")
