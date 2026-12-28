@@ -1,5 +1,7 @@
 name: Windows staged update acceptance (isolated fixture)
 on:
+  push:
+    branches: [qa/windows-fixture-origin-20261228]
   workflow_dispatch:
   pull_request:
     branches: [main]
