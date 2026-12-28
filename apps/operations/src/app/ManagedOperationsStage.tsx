@@ -16,8 +16,15 @@ type Day = {
 type Board = Awaited<ReturnType<SecondaryReadyHttpGateway['readManagedPickups']>>;
 type Preview = Awaited<ReturnType<SecondaryReadyHttpGateway['previewClose']>>;
 type Order = Board['orders'][number];
-export function managedStageAllowed(mode: string, hostname: string): boolean {
-  return mode === 'e2e-multidevice-stage' && (hostname === '127.0.0.1' || hostname === 'localhost');
+export function managedStageAllowed(
+  mode: string,
+  hostname: string,
+  explicitStagingFlag?: string,
+): boolean {
+  return (
+    (mode === 'e2e-multidevice-stage' && (hostname === '127.0.0.1' || hostname === 'localhost')) ||
+    (mode === 'staging' && explicitStagingFlag === '1')
+  );
 }
 function obj(v: unknown) {
   if (v === null || typeof v !== 'object' || Array.isArray(v))

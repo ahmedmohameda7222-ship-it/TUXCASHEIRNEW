@@ -29,7 +29,11 @@ if (rootElement === null) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    {managedStageAllowed(import.meta.env.MODE, window.location.hostname) ? (
+    {managedStageAllowed(
+      import.meta.env.MODE,
+      window.location.hostname,
+      import.meta.env.VITE_TUX_MANAGED_OPERATIONS_STAGE,
+    ) ? (
       <ManagedOperationsStage />
     ) : (
       <BrowserBootstrapGate />

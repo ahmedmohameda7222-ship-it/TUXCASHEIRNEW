@@ -85,18 +85,24 @@ function commandFromClaim(
 }
 
 export class PrimaryReadyHttpGateway {
-  readonly #origin: string;
+  readonly #endpoint: string;
   readonly #sessionManager: SessionManager;
   readonly #fetcher: typeof fetch;
   constructor(input: {
     readonly projectUrl: string;
+    readonly managedGatewayOrigin?: string;
     readonly sessionManager: SessionManager;
     readonly fetcher?: typeof fetch;
   }) {
     const url = new URL(input.projectUrl);
     if (url.protocol !== 'https:' || url.username !== '' || url.password !== '')
       throw new Error('Primary Ready gateway requires a secure project origin.');
-    this.#origin = url.origin;
+    if (input.managedGatewayOrigin !== undefined) {
+      const gateway = new URL(input.managedGatewayOrigin);
+      if (gateway.protocol !== 'https:' || gateway.username || gateway.password)
+        throw Error('Managed primary gateway requires HTTPS.');
+      this.#endpoint = gateway.origin + '/api/operations-multidevice-primary';
+    } else this.#endpoint = url.origin + '/functions/v1/operations-multidevice';
     this.#sessionManager = input.sessionManager;
     this.#fetcher = input.fetcher ?? globalThis.fetch.bind(globalThis);
   }
@@ -110,7 +116,7 @@ export class PrimaryReadyHttpGateway {
     )
       throw new Error('Primary Ready device/session scope mismatch.');
     // Never send worker identity, access token or arbitrary RPC names in the body.
-    const response = await this.#fetcher(`${this.#origin}/functions/v1/operations-multidevice`, {
+    const response = await this.#fetcher(this.#endpoint, {
       method: 'POST',
       headers: {
         ...this.#sessionManager.authorizationHeadersFor(session),

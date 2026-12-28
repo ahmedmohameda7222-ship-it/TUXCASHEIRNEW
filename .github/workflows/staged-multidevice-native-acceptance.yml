@@ -58,6 +58,8 @@ jobs:
       - run: npm run build:domain
       - run: npm run typecheck -w @tux/persistence
       - run: npm run typecheck -w @tux/operations-desktop
+      - run: npx tsc --noEmit -p tsconfig.api.json
+      - run: npm run test:admin-deployment
       - run: npx vitest run packages/persistence/src/sqlite/primaryWriterJournal.test.ts
       - run: npm test
 

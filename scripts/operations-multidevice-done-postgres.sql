@@ -26,6 +26,15 @@ begin
  insert into public.shop_memberships(id,shop_id,auth_user_id,role,active) values(gen_random_uuid(),s,phone_auth,'OPERATIONS_DEVICE',true);
  insert into public.devices(id,shop_id,label,auth_user_id,active) values(phone,s,'Phone',phone_auth,true);
  epoch:=(private.tux_ops_protocol_claim_writer_v1(a,d,bd,gen_random_uuid())->>'epoch')::bigint;
+ if has_function_privilege('authenticated','public.tux_ops_managed_secondary_gateway_v1(uuid,uuid,text,jsonb)','execute') or has_function_privilege('anon','public.tux_ops_managed_primary_gateway_v1(uuid,uuid,text,jsonb)','execute') or not has_function_privilege('service_role','public.tux_ops_managed_secondary_gateway_v1(uuid,uuid,text,jsonb)','execute') then raise exception 'Managed gateway ACL incorrect';end if;
+ begin perform public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}');raise exception 'Default disabled capability exposed';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
+ insert into private.operations_multidevice_gateway_capabilities(shop_id,business_day_id,epoch) values(s,bd,epoch); -- rolled-back fixture ONLY
+ if public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}')->>'writerRole'<>'SECONDARY' then raise exception 'Scoped gateway discovery failed';end if;
+ begin perform public.tux_ops_managed_primary_gateway_v1(a,d,'CLAIM_SETTLEMENT',jsonb_build_object('dayId',bd,'epoch',epoch+1));raise exception 'Wrong epoch gateway accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
+ begin perform public.tux_ops_managed_secondary_gateway_v1(a,phone,'DISCOVER','{}');raise exception 'Forged device accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_DEVICE_NOT_AUTHORIZED' then raise;end if;end;
  if private.tux_ops_managed_discover_v1(phone_auth,phone)->>'writerRole'<>'SECONDARY' or private.tux_ops_managed_discover_v1(a,d)->>'writerRole'<>'PRIMARY' then raise exception 'Managed day discovery scope incorrect';end if;
  perform private.tux_ops_presence_login_v1(phone_auth,phone,bd,w,encode(sha256(convert_to('fake','UTF8')),'hex'),presence,repeat('b',64));
  insert into public.order_types(id,shop_id,name,behavior,sort_order) values(ot,s,'Take Away','TAKE_AWAY',0);
@@ -142,7 +151,7 @@ begin
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_PREVIEW_STALE' then raise;end if;end;
  begin perform private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('e',64),seal,close_id,preview->>'fingerprint',counts-1);raise exception 'Missing count accepted';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_COUNTS_INVALID' then raise;end if;end;
- closed:=private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('e',64),seal,close_id,preview->>'fingerprint',counts);
+ closed:=public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'CLOSE_FINALIZE',jsonb_build_object('dayId',bd,'presenceId',presence,'proofDigest',repeat('e',64),'sealId',seal,'commandId',close_id,'fingerprint',preview->>'fingerprint','counts',counts));
  if closed->>'state'<>'CLOSED' or private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('e',64),seal,close_id,preview->>'fingerprint',counts) is distinct from closed then raise exception 'Exact close replay failed';end if;
  if (select status from public.business_days where id=bd)<>'CLOSED' or (select count(*) from public.reconciliations where business_day_id=bd)<>1 or (select count(*) from public.reconciliation_lines where shop_id=s)<>2 or exists(select 1 from public.worker_sessions where business_day_id=bd and ended_at is null) then raise exception 'Close not atomic';end if;
  begin perform private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('e',64),seal,close_id,preview->>'fingerprint',jsonb_set(counts,'{0,actualMinor}','0'));raise exception 'Changed close replay accepted';
@@ -150,6 +159,8 @@ begin
  insert into public.business_days(id,shop_id,status,started_at,started_by_worker_id,last_allocated_display_order_no) values(next_day,s,'OPEN',clock_timestamp(),w,0);
  if (private.tux_ops_protocol_claim_writer_v1(a,d,next_day,gen_random_uuid())->>'epoch')::bigint<=epoch then raise exception 'New day did not receive new epoch';end if;
  if not exists(select 1 from private.operations_multidevice_writer_epochs where business_day_id=bd and retired_at is not null) then raise exception 'Old exact epoch not retained';end if;
+ begin perform public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}');raise exception 'New day inherited prior capability';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
 end $test$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';
 rollback;

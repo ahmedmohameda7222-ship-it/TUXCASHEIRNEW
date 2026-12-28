@@ -1,0 +1,258 @@
+// Real same-origin managed Operations stage transport. Production stays
+// hard-disabled, and database capability independently defaults to empty.
+import {
+  createPrimaryReadyBrokerHandler,
+  createSecondaryReadyBrokerHandler,
+  verifyReadyWorkerPin,
+} from '../packages/sync/src/primaryReadyBrokerHandler.js';
+import {
+  readJsonBody,
+  requireDeviceSession,
+  requireSameOrigin,
+  requireServerConfig,
+  sendJson,
+  type GatewayRequest,
+  type GatewayResponse,
+  type SupabaseServerConfig,
+} from './supabaseGateway.js';
+
+export function managedOperationsStageEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (
+    env['TUX_MANAGED_OPERATIONS_STAGE'] === '1' &&
+    (env['VERCEL_ENV'] === 'preview' ||
+      env['VERCEL_ENV'] === 'development' ||
+      (env['VERCEL_ENV'] === undefined && env['NODE_ENV'] !== 'production'))
+  );
+}
+function key(): string | null {
+  return (
+    process.env['TUX_SUPABASE_SERVICE_ROLE_KEY']?.trim() ||
+    process.env['SUPABASE_SERVICE_ROLE_KEY']?.trim() ||
+    null
+  );
+}
+interface Scope {
+  authUserId: string;
+  deviceId: string;
+}
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function object(v: unknown): Record<string, unknown> {
+  if (v === null || typeof v !== 'object' || Array.isArray(v))
+    throw Error('Invalid gateway object');
+  return v as Record<string, unknown>;
+}
+class ManagedRpc {
+  constructor(
+    readonly config: SupabaseServerConfig,
+    readonly serviceKey: string,
+    readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis),
+  ) {}
+  async authenticate(token: string): Promise<string | null> {
+    const r = await this.fetcher(this.config.projectUrl + '/auth/v1/user', {
+      headers: { authorization: 'Bearer ' + token, apikey: this.config.publishableKey },
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (r.status === 401 || r.status === 403) return null;
+    if (!r.ok) throw Error('Auth unavailable.');
+    const user = object(await r.json()),
+      id = user['id'];
+    return typeof id === 'string' && uuidPattern.test(id) ? id : null;
+  }
+  async call(
+    lane: 'primary' | 'secondary',
+    action: string,
+    input: Scope & object,
+  ): Promise<unknown> {
+    const { authUserId, deviceId, ...payload } = input;
+    const path =
+      lane === 'primary'
+        ? 'tux_ops_managed_primary_gateway_v1'
+        : 'tux_ops_managed_secondary_gateway_v1';
+    const r = await this.fetcher(this.config.projectUrl + '/rest/v1/rpc/' + path, {
+      method: 'POST',
+      headers: {
+        apikey: this.serviceKey,
+        authorization: 'Bearer ' + this.serviceKey,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        p_auth: authUserId,
+        p_device: deviceId,
+        p_action: action,
+        p_input: payload,
+      }),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!r.ok) throw Error('Managed operation not authorized or unavailable.');
+    return r.json();
+  }
+}
+export function createManagedStageHandlers(
+  config: SupabaseServerConfig,
+  serviceKey: string,
+  fetcher?: typeof fetch,
+) {
+  const rpc = new ManagedRpc(config, serviceKey, fetcher);
+  const secondary = (action: string, input: Scope & object) => rpc.call('secondary', action, input);
+  const primary = (action: string, input: Scope & object) => rpc.call('primary', action, input);
+  const authenticate = (token: string) => rpc.authenticate(token);
+  const secondaryHandler = createSecondaryReadyBrokerHandler({
+    authenticate,
+    authenticatePin: async (scope, pin) => {
+      const raw = await secondary('PIN_CANDIDATES', scope);
+      if (!Array.isArray(raw) || raw.length > 100) throw Error('Invalid worker candidates.');
+      const candidates = raw.map((x) => {
+        const c = object(x);
+        if (typeof c['workerId'] !== 'string' || typeof c['pinHash'] !== 'string')
+          throw Error('Invalid worker candidate.');
+        return { workerId: c['workerId'], pinHash: c['pinHash'] };
+      });
+      return verifyReadyWorkerPin(pin, candidates);
+    },
+    login: (x) => secondary('LOGIN', x),
+    submit: (x) => secondary('SUBMIT_READY', x),
+    submitDone: (x) => secondary('SUBMIT_DONE', x),
+    read: (x) => secondary('READ_READY', x),
+    readCollection: (x) => secondary('READ_COLLECTION', x),
+    readManagedPickups: (x) => secondary('PICKUPS', x),
+    status: (x) => secondary('COMMAND_STATUS', x),
+    disconnect: (x) => secondary('DISCONNECT', x),
+    close: {
+      prepare: (x) => secondary('CLOSE_PREPARE', x),
+      status: (x) => secondary('CLOSE_STATUS', x),
+      preview: (x) => secondary('CLOSE_PREVIEW', x),
+      finalize: (x) => secondary('CLOSE_FINALIZE', x),
+    },
+  });
+  const apply = async (
+    action: string,
+    x: Parameters<
+      NonNullable<Parameters<typeof createPrimaryReadyBrokerHandler>[0]['materializeDone']>
+    >[0],
+  ) => {
+    const result = await primary(action, x);
+    if (result !== 'ACKNOWLEDGED') throw Error('Atomic acknowledgment absent.');
+    return result;
+  };
+  const primaryHandler = createPrimaryReadyBrokerHandler({
+    authenticate,
+    claim: (x) => primary('CLAIM_READY', x),
+    claimSettlement: (x) => primary('CLAIM_SETTLEMENT', x),
+    materialize: (x) => apply('MATERIALIZE_READY', x),
+    materializeDone: (x) => apply('MATERIALIZE_DONE', x),
+    close: {
+      status: (x) => primary('CLOSE_STATUS', x),
+      freeze: (x) => primary('CLOSE_FREEZE', x),
+      verify: (x) => primary('CLOSE_VERIFY', x),
+    },
+  });
+  return {
+    secondaryHandler,
+    primaryHandler,
+    discover: async (token: string, deviceId: string) => {
+      const user = await authenticate(token);
+      if (!user) return null;
+      return secondary('DISCOVER', { authUserId: user, deviceId });
+    },
+  };
+}
+async function forwardResult(response: GatewayResponse, upstream: Response) {
+  response.statusCode = upstream.status;
+  response.setHeader('content-type', 'application/json; charset=utf-8');
+  response.setHeader('cache-control', 'no-store');
+  response.setHeader('x-content-type-options', 'nosniff');
+  response.end(await upstream.text());
+}
+export async function managedOperationsGateway(
+  request: GatewayRequest,
+  response: GatewayResponse,
+  lane: 'secondary' | 'primary',
+) {
+  if (!managedOperationsStageEnabled()) {
+    sendJson(response, 404, { error: 'managed_operations_disabled' });
+    return;
+  }
+  if (request.method !== 'POST') {
+    sendJson(response, 405, { error: 'method_not_allowed' });
+    return;
+  }
+  const config = requireServerConfig(response),
+    serviceKey = key();
+  if (!config) return;
+  if (!serviceKey) {
+    sendJson(response, 503, { error: 'managed_operations_unavailable' });
+    return;
+  }
+  const handlers = createManagedStageHandlers(config, serviceKey);
+  let token: string, deviceId: string;
+  if (lane === 'secondary') {
+    // Browser authority always derives from existing HttpOnly device cookies.
+    if (!request.headers.origin) {
+      sendJson(response, 403, { error: 'origin_not_allowed' });
+      return;
+    }
+    if (!requireSameOrigin(request, response)) return;
+    const session = await requireDeviceSession(request, response, config);
+    if (!session) return;
+    token = session.accessToken;
+    deviceId = session.deviceId;
+  } else {
+    // Native primary explicitly presents its enrolled device session.
+    const header = request.headers.authorization;
+    const rawDevice = request.headers['x-tux-device-id'];
+    if (
+      typeof header !== 'string' ||
+      !header.toLowerCase().startsWith('bearer ') ||
+      typeof rawDevice !== 'string' ||
+      !uuidPattern.test(rawDevice)
+    ) {
+      sendJson(response, 401, { error: 'device_authentication_required' });
+      return;
+    }
+    token = header.slice(7).trim();
+    deviceId = rawDevice;
+  }
+  let body: Record<string, unknown>;
+  try {
+    body = object(await readJsonBody(request));
+    if (JSON.stringify(body).length > 256 * 1024) throw Error('too large');
+  } catch {
+    sendJson(response, 400, { error: 'invalid_managed_request' });
+    return;
+  }
+  try {
+    if (lane === 'secondary' && body['action'] === 'DISCOVER_MANAGED_DAY') {
+      if (Object.keys(body).length !== 1) {
+        sendJson(response, 400, { error: 'invalid_managed_request' });
+        return;
+      }
+      const found = await handlers.discover(token, deviceId);
+      if (found === null) {
+        sendJson(response, 404, { error: 'managed_day_not_available' });
+        return;
+      }
+      await forwardResult(response, Response.json(found));
+      return;
+    }
+    const req = new Request('https://managed-operations.invalid', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + token,
+        'x-tux-device-id': deviceId,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    await forwardResult(
+      response,
+      await (lane === 'secondary' ? handlers.secondaryHandler(req) : handlers.primaryHandler(req)),
+    );
+  } catch {
+    sendJson(response, 503, { error: 'managed_operations_unavailable' });
+  }
+}
