@@ -20,6 +20,7 @@ import {
   PRIMARY_ATTENDANCE_TRANSITION_SCHEMA,
   prepareAttendanceTransition,
   readAttendanceTransition,
+  readCurrentAttendanceBinding,
   acknowledgeAttendanceTransition,
   type AttendanceTransitionChoice,
   type AttendanceTransitionOutcome,
@@ -495,4 +496,63 @@ it('pending transition rejects economic scope, purchase intent and online-reject
       r.close();
     }
     expect((await d.db.readAttendanceTransition(d.scope))?.request).toEqual(pending.request);
+  }));
+
+it('ACK actor projection survives reboot and denies old local actor while their phone remains live; secondary source unaffected', () =>
+  fixture(async (d) => {
+    const pending = await d.db.prepareAttendanceTransition(d.scope, d.choice, {
+      commandId: randomUUID(),
+      localFenceId: randomUUID(),
+    });
+    const outcome = d.outcome(pending.request, 'PRESERVE');
+    await d.db.acknowledgeAttendanceTransition(d.scope, outcome);
+    const raw = new DatabaseSync(d.file);
+    try {
+      raw.exec('BEGIN IMMEDIATE');
+      expect(readCurrentAttendanceBinding(raw, d.scope)).toMatchObject({
+        state: 'CURRENT_ACTOR',
+        workerId: d.target,
+        presenceId: d.choice.nextPresenceId,
+      });
+      raw.exec('COMMIT');
+      const cmd = raw.prepare(
+        "INSERT INTO operations_writer_command_scope(singleton,shop_id,business_day_id,epoch,command_id,source,requester_device_id,worker_id,command_kind,input_digest) VALUES(1,?,?,?,?,?,?,?,'PLACE_ORDER',?)",
+      );
+      const oldArgs = [
+        d.scope.shopId,
+        d.scope.businessDayId,
+        d.scope.writerEpoch,
+        randomUUID(),
+        'LOCAL',
+        d.scope.writerDeviceId,
+        d.workerId,
+        'a'.repeat(64),
+      ] as const;
+      expect(() => cmd.run(...oldArgs)).toThrow('Current local attendance actor required');
+      cmd.run(
+        d.scope.shopId,
+        d.scope.businessDayId,
+        d.scope.writerEpoch,
+        randomUUID(),
+        'SECONDARY',
+        d.scope.writerDeviceId,
+        d.workerId,
+        'a'.repeat(64),
+      );
+      raw.exec('DELETE FROM operations_writer_command_scope');
+      cmd.run(
+        d.scope.shopId,
+        d.scope.businessDayId,
+        d.scope.writerEpoch,
+        randomUUID(),
+        'LOCAL',
+        d.scope.writerDeviceId,
+        d.target,
+        'a'.repeat(64),
+      );
+      raw.exec('DELETE FROM operations_writer_command_scope');
+    } finally {
+      if (raw.isTransaction) raw.exec('ROLLBACK');
+      raw.close();
+    }
   }));

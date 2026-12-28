@@ -91,6 +91,12 @@ CREATE TRIGGER primary_attendance_blocks_command BEFORE INSERT ON operations_wri
 CREATE TRIGGER primary_attendance_blocks_purchase BEFORE INSERT ON operations_writer_purchase_intents WHEN ${pending('NEW')} BEGIN SELECT RAISE(ABORT,'Resolve pending attendance transition first.');END;
 CREATE TRIGGER primary_attendance_blocks_purchase_update BEFORE UPDATE ON operations_writer_purchase_intents WHEN ${pending('OLD')} BEGIN SELECT RAISE(ABORT,'Resolve pending attendance transition first.');END;
 CREATE TRIGGER primary_attendance_blocks_online_rejection BEFORE INSERT ON operations_writer_online_rejections WHEN ${pending('NEW')} BEGIN SELECT RAISE(ABORT,'Resolve pending attendance transition first.');END;
+-- After a worker transition, a crash cannot re-authorize the previous local
+-- worker merely because their same-day phone wage remains open. Secondary
+-- typed commands retain their independent canonical actor.
+CREATE TRIGGER primary_attendance_current_local_actor BEFORE INSERT ON operations_writer_command_scope WHEN NEW.source='LOCAL' AND EXISTS(SELECT 1 FROM operations_writer_attendance_transitions a WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.epoch=NEW.epoch AND a.state='APPLIED') AND NEW.worker_id IS NOT (SELECT json_extract(a.outcome_json,'$.nextSession.workerId') FROM operations_writer_attendance_transitions a WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.epoch=NEW.epoch AND a.state='APPLIED' ORDER BY a.rowid DESC LIMIT 1) BEGIN SELECT RAISE(ABORT,'Current local attendance actor required.');END;
+CREATE TRIGGER primary_attendance_current_purchase_actor BEFORE INSERT ON operations_writer_purchase_intents WHEN EXISTS(SELECT 1 FROM operations_writer_attendance_transitions a WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.epoch=NEW.epoch AND a.state='APPLIED') AND json_extract(NEW.draft_json,'$.workerId') IS NOT (SELECT json_extract(a.outcome_json,'$.nextSession.workerId') FROM operations_writer_attendance_transitions a WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.epoch=NEW.epoch AND a.state='APPLIED' ORDER BY a.rowid DESC LIMIT 1) BEGIN SELECT RAISE(ABORT,'Current local attendance actor required.');END;
+CREATE TRIGGER primary_attendance_current_rejection_actor BEFORE INSERT ON operations_writer_online_rejections WHEN EXISTS(SELECT 1 FROM operations_writer_attendance_transitions a WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.epoch=NEW.epoch AND a.state='APPLIED') AND NEW.worker_id IS NOT (SELECT json_extract(a.outcome_json,'$.nextSession.workerId') FROM operations_writer_attendance_transitions a WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.epoch=NEW.epoch AND a.state='APPLIED' ORDER BY a.rowid DESC LIMIT 1) BEGIN SELECT RAISE(ABORT,'Current local attendance actor required.');END;
 CREATE TRIGGER primary_attendance_blocks_writer BEFORE UPDATE ON operations_writer_state WHEN ${pending('OLD')} BEGIN SELECT RAISE(ABORT,'Resolve pending attendance transition before activity or close.');END;
 CREATE TABLE operations_writer_attendance_import_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1),shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,command_id TEXT NOT NULL,insert_payload TEXT,end_payload TEXT,outcome_json TEXT NOT NULL);
 DROP TRIGGER guard_primary_writer_worker_sessions_insert;
@@ -577,4 +583,42 @@ export function acknowledgeAttendanceTransition(
   if (changed.changes !== 1) throw Error('Attendance ACK conflict.');
   db.prepare('DELETE FROM operations_writer_attendance_import_scope WHERE singleton=1').run();
   return outcome;
+}
+
+/** Durable main-process actor projection, not permission to log in. A new boot
+ * must authenticate and recover exact secure device presence before use. */
+export function readCurrentAttendanceBinding(db: DatabaseSync, scope: VerifiedWriterEpoch) {
+  tx(db);
+  validateScope(db, scope);
+  if (readAttendanceTransition(db, scope)) return { state: 'TRANSITION_PENDING' as const };
+  const row = db
+    .prepare(
+      "SELECT command_id FROM operations_writer_attendance_transitions WHERE shop_id=? AND business_day_id=? AND epoch=? AND state='APPLIED' ORDER BY rowid DESC LIMIT 1",
+    )
+    .get(scope.shopId, scope.businessDayId, scope.writerEpoch);
+  if (!row) return { state: 'INITIAL_ACTIVATION' as const };
+  const record = readAttendanceTransition(db, scope, String(row.command_id));
+  const outcome = record?.outcome;
+  if (!record || outcome?.state !== 'ATTENDANCE_APPLIED')
+    throw Error('Canonical attendance binding missing.');
+  if (outcome.nextSession === null)
+    return { state: 'SIGNED_OUT' as const, commandId: record.request.commandId };
+  const local = currentSession(db, scope, outcome.nextSession.workerId);
+  if (
+    !local ||
+    local.id !== outcome.nextSession.id ||
+    local.endedAt !== null ||
+    local.startedAt !== instant(outcome.nextSession.startedAt) ||
+    !outcome.nextPresenceId ||
+    !outcome.nextPresenceExpiresAt
+  )
+    throw Error('Canonical attendance binding conflict.');
+  return {
+    state: 'CURRENT_ACTOR' as const,
+    commandId: record.request.commandId,
+    workerId: local.workerId,
+    workerSessionId: local.id,
+    presenceId: outcome.nextPresenceId,
+    presenceExpiresAt: outcome.nextPresenceExpiresAt,
+  };
 }
