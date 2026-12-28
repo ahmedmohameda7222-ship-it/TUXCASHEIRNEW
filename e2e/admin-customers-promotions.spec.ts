@@ -419,8 +419,12 @@ for (const width of [390, 768, 1440])
     });
     if (width < 1101) {
       await expect(panel).toBeHidden();
+      const backToMore = page.getByRole('link', { name: 'Back to More', exact: true });
+      // Compact details use the same dedicated mobile header as ordinary customers.
+      if (width < 768) await expect(backToMore).toBeHidden();
       await detail.getByRole('link', { name: /Back to online accounts/ }).click();
       await expect(panel).toBeVisible();
+      if (width < 768) await expect(backToMore).toBeVisible();
       await expect(search).toHaveValue('Online');
       await expect
         .poll(async () => Math.abs((await page.evaluate(() => scrollY)) - scrollBefore))

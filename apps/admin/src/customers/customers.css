@@ -360,7 +360,10 @@
 }
 @media (max-width: 767px) {
   .admin-page:has(
-      .admin-customers-master-detail[data-panel-mode='compact'][data-detail-active='true']
+      :is(
+          .admin-customers-master-detail,
+          .admin-online-accounts
+        )[data-panel-mode='compact'][data-detail-active='true']
     )
     > .admin-page__header {
     display: none;
