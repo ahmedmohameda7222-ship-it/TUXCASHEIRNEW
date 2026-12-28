@@ -2564,7 +2564,8 @@ export function OrdersWorkspace({
           </div>
         </div>
       )}
-      {globalError === null ? null : (
+      {/* The item editor provides its own inline validation; an underlying toast must not cover its Save action. */}
+      {globalError === null || customizer !== null ? null : (
         <div className="global-error orders-error" role="alert">
           <span>{globalError}</span>
           <button type="button" onClick={() => setGlobalError(null)}>

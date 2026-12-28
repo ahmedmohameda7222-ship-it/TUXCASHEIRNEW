@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -26,6 +27,17 @@ import {
 } from './savedAddressContract';
 
 type Identity = { token: string; user: User; verified: boolean; profile: AccountProfile | null };
+// Recovery authority is ephemeral and scoped to the precise authenticated session.
+// A different login for the same subject is not a continuation of recovery.
+type RecoveryAuthority = { userId: string; accessToken: string; refreshToken: string };
+function matchesRecovery(authority: RecoveryAuthority, session: Session | null | undefined) {
+  return Boolean(
+    session &&
+    session.user.id === authority.userId &&
+    session.access_token === authority.accessToken &&
+    session.refresh_token === authority.refreshToken,
+  );
+}
 type AccountState = {
   configured: boolean;
   loading: boolean;
@@ -147,7 +159,13 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [checking, setChecking] = useState(Boolean(trustedConfig));
   const [error, setError] = useState<string | null>(null);
-  const [recovery, setRecovery] = useState(false);
+  const [recoveryAuthority, setRecoveryAuthority] = useState<RecoveryAuthority | null>(null);
+  const recoveryRef = useRef<RecoveryAuthority | null>(null);
+  const clearRecovery = useCallback(() => {
+    recoveryRef.current = null;
+    setRecoveryAuthority(null);
+  }, []);
+  const recovery = Boolean(recoveryAuthority && matchesRecovery(recoveryAuthority, session));
   const [emailConfirmationPending, setEmailConfirmationPending] = useState(false);
   const [revision, setRevision] = useState(0);
 
@@ -177,12 +195,24 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     const { data } = client.auth.onAuthStateChange((event, next) => {
       if (!active) return;
       observed = true;
-      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+      if (event === 'PASSWORD_RECOVERY' && next) {
+        if (!recoveryRef.current || !matchesRecovery(recoveryRef.current, next)) {
+          const authority = {
+            userId: next.user.id,
+            accessToken: next.access_token,
+            refreshToken: next.refresh_token,
+          };
+          recoveryRef.current = authority;
+          setRecoveryAuthority(authority);
+        }
+      } else if (recoveryRef.current && !matchesRecovery(recoveryRef.current, next)) {
+        clearRecovery();
+      }
       if (!next) {
         setIdentity(null);
         setError(null);
         setChecking(false);
-        setRecovery(false);
+        clearRecovery();
       }
       setSession(next);
     });
@@ -204,7 +234,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       active = false;
       data.subscription.unsubscribe();
     };
-  }, [client]);
+  }, [client, clearRecovery]);
 
   useEffect(() => {
     if (!client || !session) return;
@@ -295,11 +325,11 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         // Do not distinguish a non-existent account from a rejected credential.
         throw new Error('Could not sign in. Check your email, password and email confirmation.');
       }
-      setRecovery(false);
+      clearRecovery();
       setEmailConfirmationPending(false);
       setSession(result.data.session);
     },
-    [requireClient],
+    [requireClient, clearRecovery],
   );
 
   const signUp = useCallback(
@@ -326,15 +356,16 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     if (result.error) throw new Error('Could not sign out. Please try again.');
     setSession(null);
     setIdentity(null);
-    setRecovery(false);
+    clearRecovery();
     setError(null);
     setEmailConfirmationPending(false);
-  }, [requireClient]);
+  }, [requireClient, clearRecovery]);
 
   const verifiedSession = useCallback(
     async (expectedUserId: string) => {
       const localClient = requireClient();
-      if (recovery) throw new Error('Finish password recovery before using your account.');
+      if (recoveryRef.current)
+        throw new Error('Finish password recovery before using your account.');
       const { data, error } = await localClient.auth.getSession();
       const expected = data.session;
       if (error || !expected || expected.user.id !== expectedUserId)
@@ -343,7 +374,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (!isVerified(user)) throw new Error('Confirm your email before using your account.');
       return { localClient, expected, user };
     },
-    [requireClient, recovery],
+    [requireClient],
   );
 
   const saveProfile = useCallback(
@@ -556,16 +587,45 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
 
   const updatePassword = useCallback(
     async (password: string) => {
-      if (!recovery) throw new Error('Open the password reset link from your email first.');
+      const grant = recoveryAuthority;
+      if (!grant || recoveryRef.current !== grant)
+        throw new Error('Open the password reset link from your email first.');
       requirePassword(password);
       const localClient = requireClient();
-      const result = await localClient.auth.updateUser({ password });
-      if (result.error)
+      const assertRecovery = async () => {
+        const { data, error } = await localClient.auth.getSession();
+        if (
+          error ||
+          recoveryRef.current !== grant ||
+          !matchesRecovery(grant, data.session) ||
+          !data.session
+        )
+          throw new Error('The recovery session changed. Request a new reset link.');
+        return data.session;
+      };
+      const expected = await assertRecovery();
+      const user = await verifiedUser(localClient, expected);
+      if (!isVerified(user)) throw new Error('Confirm your email before resetting your password.');
+      await assertRecovery();
+      if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
+      // Never use mutable SDK storage to choose the target of an in-flight recovery.
+      const response = await fetch(trustedConfig.url + '/auth/v1/user', {
+        method: 'PUT',
+        headers: {
+          apikey: trustedConfig.key,
+          Authorization: 'Bearer ' + grant.accessToken,
+          'Content-Type': 'application/json',
+        },
+        cache: 'no-store',
+        body: JSON.stringify({ password }),
+      });
+      if (!response.ok)
         throw new Error('Could not update your password. Request a new reset link.');
-      setRecovery(false);
+      if (recoveryRef.current !== grant) throw new Error('The selected account changed.');
+      clearRecovery();
       setRevision((value) => value + 1);
     },
-    [recovery, requireClient],
+    [recoveryAuthority, requireClient, clearRecovery],
   );
 
   const retry = useCallback(() => setRevision((value) => value + 1), []);

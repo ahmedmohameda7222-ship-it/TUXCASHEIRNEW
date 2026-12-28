@@ -311,6 +311,18 @@ test('owner can save geographic boundary and retain it across reload while manua
   await page.getByRole('button', { name: /GPS Area/ }).click();
   await expect(page.getByLabel('Geographic delivery area')).toBeChecked();
   await expect(page.getByText('Valid boundary')).toBeVisible();
+  await page.getByLabel('Manual fee zone (POS only)').check();
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  await expect(page.getByRole('button', { name: /GPS Area/ })).toContainText('Manual · POS only');
+  expect(commands[1]).toMatchObject({
+    type: 'delivery.zone.upsert',
+    zoneId: 'new-zone',
+    expectedVersion: 1,
+    boundary: null,
+    feeMinor: 3000,
+  });
+  await page.getByRole('button', { name: /GPS Area/ }).click();
+  await expect(page.getByLabel('Manual fee zone (POS only)')).toBeChecked();
 });
 
 test('unavailable map imagery cannot create a geographic point', async ({ page }) => {

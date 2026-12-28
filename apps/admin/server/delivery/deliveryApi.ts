@@ -4,7 +4,7 @@ import type {
   AdminDeliveryConfigMutationResult,
 } from '@tux/admin-contracts';
 import { z } from 'zod';
-import { validDeliveryPolygon } from '@tux/admin-contracts';
+import { validDeliveryPolygon } from '../../shared/deliveryGeometry.js';
 import { AdminAuthError, loadAdminSession, requireSessionCsrf } from '../adminAuthService.js';
 import { AdminAuthorizationError, requirePermission } from '../authorization.js';
 import { getAdminServerEnv } from '../env.js';
@@ -113,7 +113,7 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
     },
     mutate(employeeId: string, command: ZoneCommand): Promise<AdminDeliveryConfigMutationResult> {
       const upsert = command.type === 'delivery.zone.upsert';
-      return client.rpc('manage_admin_delivery_zone_v3', {
+      const args = {
         p_employee_id: employeeId,
         p_shop_id: command.shopId,
         p_zone_id: command.zoneId,
@@ -122,7 +122,15 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
         p_fee_minor: upsert ? command.feeMinor : null,
         p_active: upsert ? command.active : null,
         p_delete: !upsert,
-        p_boundary: upsert ? (command.boundary ?? null) : null,
+      };
+      // Old native clients omit boundary entirely. The version-checked v2
+      // wrapper preserves the existing polygon; explicit null is the only
+      // request to remove coverage and must use v3.
+      if (upsert && command.boundary === undefined)
+        return client.rpc('manage_admin_delivery_zone_v2', args);
+      return client.rpc('manage_admin_delivery_zone_v3', {
+        ...args,
+        p_boundary: upsert ? command.boundary : null,
       });
     },
   };

@@ -88,6 +88,40 @@ export function validateOrderDraft(
       continue;
     }
 
+    // POS drafts can survive a catalog revision, but an uncommitted local selection
+    // must not acquire the new revision while carrying a forbidden extra. ONLINE
+    // already-accepted orders instead retain their authoritative tender/catalog snapshot.
+    if (channel === 'POS') {
+      const selectedModifiers = new Set<string>();
+      for (const selection of line.modifiers) {
+        const link = configuration.productModifierLinks.find(
+          (candidate) =>
+            candidate.productId === line.productId && candidate.modifierId === selection.modifierId,
+        );
+        const modifier = configuration.modifiers.find(
+          (candidate) => candidate.id === selection.modifierId && candidate.active,
+        );
+        const invalidQuantity =
+          !Number.isSafeInteger(selection.quantity) ||
+          selection.quantity <= 0 ||
+          selectedModifiers.has(selection.modifierId);
+        selectedModifiers.add(selection.modifierId);
+        if (!link || !modifier || invalidQuantity) {
+          issues.push({
+            path: `line:${line.id}`,
+            code: 'MODIFIER_UNAVAILABLE',
+            message: `${line.productName}: ${selection.label} is no longer available. Edit the item to review its extras.`,
+          });
+        } else if (link.maxQuantity !== null && selection.quantity > link.maxQuantity) {
+          issues.push({
+            path: `line:${line.id}`,
+            code: 'MODIFIER_LIMIT_CHANGED',
+            message: `${line.productName}: ${selection.label} is limited to ${link.maxQuantity} per item. Edit the item to review its extras.`,
+          });
+        }
+      }
+    }
+
     if (product.isCombo && line.comboBeverages.length !== line.quantity) {
       issues.push({
         path: `line:${line.id}`,

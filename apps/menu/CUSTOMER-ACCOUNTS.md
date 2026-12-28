@@ -22,6 +22,7 @@ orders are imported or matched by contact number, email, or name.
   Supabase SMTP does not send arbitrary customer email reliably; configure and
   verify an approved custom SMTP sender or email hook separately. Never silently
   activate a paid provider or modify production Auth settings.
+- Require current password on the Auth server (`auth.email.require_current_password = true` locally; hosted equivalent before activation). The provider must reject direct password updates without the current password except a valid recovery session. Never rely on the client form alone.
 - Verify that the deployment keeps customer-menu Auth isolated from existing Admin
   and Operations device sessions. The browser only stores the customer SDK
   session under its own storage key. No credentials, account history or checkout
@@ -44,6 +45,32 @@ redirects before starting the local Auth instance. Use the actual current CLI
 documentation for local setup, and `supabase status` for the local API and
 Mailpit addresses. Do not copy production keys into the test.
 
+For Supabase CLI v3, add the following only to a **disposable local copy** of
+`supabase/config.toml` (do not run config push or link it to hosted Supabase):
+
+```toml
+[auth]
+site_url = "http://127.0.0.1:5173"
+additional_redirect_urls = ["http://127.0.0.1:5173/account/confirm", "http://127.0.0.1:5173/account/reset"]
+enable_signup = true
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+require_current_password = true
+max_frequency = "1s"
+[auth.rate_limit]
+email_sent = 30
+[local_smtp]
+enabled = true
+port = 54324
+```
+
+Run `supabase start` on a Docker-capable host, followed by `supabase db reset --local`
+and `supabase status`. Mailpit intercepts the synthetic emails; no public SMTP
+sender or network email provider is required. Keep any local configuration out
+of deployment paths. See https://supabase.com/docs/guides/local-development/cli/config
+and https://supabase.com/docs/guides/auth/testing-auth-flows.
+
 1. Run isolated native PostgreSQL full migration fixtures including
    `scripts/menu-customer-accounts-postgres.sql`. This checks verified self-owned
    profiles, same-number isolation, immutable ownership, guest-only v1 receipt,
@@ -60,8 +87,9 @@ Mailpit addresses. Do not copy production keys into the test.
    ```
    It performs real local sign-up, verifies email using captured Mailpit links and
    PKCE exchange, creates two profiles sharing a contact number, denies anonymous
-   history and outsider RPCs, resets a password, checks the old password is
-   rejected, signs in with the new one and signs out. This creates only synthetic
+   history and outsider RPCs, tests server rejection of absent/wrong current
+   password, correct change, and valid recovery without current password, then
+   checks that old passwords fail and new ones sign in. This creates only synthetic
    local identities; no order is submitted by this script.
 3. Build and render the actual Menu with the feature disabled: guest ordering
    and tracking work; account route shows an unavailable state, no fake
