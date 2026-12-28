@@ -689,8 +689,8 @@ async function placeDeliveryInstapayOrder(page: Page, testInfo: TestInfo): Promi
   await openCartIfMobile(page, testInfo);
   const cart = currentOrderCart(page, testInfo);
   await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
-  await cart.getByLabel('Phone').fill('01012345678');
-  await cart.getByLabel('Phone').blur();
+  await cart.getByLabel('Contact number', { exact: true }).fill('01012345678');
+  await cart.getByLabel('Contact number', { exact: true }).blur();
   await cart.getByLabel('Customer name').fill('Mona Adel');
   await cart.getByLabel('Customer name').blur();
   await cart.getByLabel('Zone').selectOption({ value: uuid('90000000', 1) });
@@ -2590,7 +2590,7 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
 
   cart = currentOrderCart(page, testInfo);
   await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
-  await cart.getByLabel('Phone').fill('01000000000');
+  await cart.getByLabel('Contact number', { exact: true }).fill('01000000000');
   await cart.getByLabel('Customer name').fill('Evidence Customer');
   await cart.getByLabel('Zone').selectOption({ index: 1 });
   await cart.getByLabel('Full address').fill('Evidence address');

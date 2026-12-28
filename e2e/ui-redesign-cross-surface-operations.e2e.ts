@@ -215,9 +215,9 @@ async function deliveryOrder(page: Page, name: string, expectedNo: number) {
   const cart = await openCart(page);
   await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
   await cart
-    .getByLabel('Phone')
+    .getByLabel('Contact number', { exact: true })
     .fill(name.startsWith('Successful') ? '01012345678' : '01012345679');
-  await cart.getByLabel('Phone').blur();
+  await cart.getByLabel('Contact number', { exact: true }).blur();
   await cart.getByLabel('Customer name').fill(name);
   await cart.getByLabel('Customer name').blur();
   await cart.getByLabel('Zone').selectOption({ value: ZONE });
