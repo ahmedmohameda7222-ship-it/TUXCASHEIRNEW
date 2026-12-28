@@ -30,7 +30,8 @@ async function mockDelivery(
 ) {
   const commands: Record<string, unknown>[] = [];
   const mapRequests: URL[] = [];
-  await page.route('https://maps.geoapify.com/**', (route) => {
+  await page.route('https://maps.geoapify.com/**', async (route) => {
+    expect((await route.request().allHeaders()).referer).toBe(new URL(page.url()).origin + '/');
     mapRequests.push(new URL(route.request().url()));
     return route.fulfill({ contentType: 'image/png', body: mapRasterFixture });
   });
@@ -367,6 +368,13 @@ test('pointer-drawn geographic boundary persists exact Web Mercator coordinates 
   expect(mapRequests[0]?.searchParams.get('width')).toBe('640');
   expect(mapRequests[0]?.searchParams.get('height')).toBe('360');
   expect(mapRequests[0]?.searchParams.get('zoom')).toBe('13');
+  expect(mapRequests[0]?.searchParams.get('attribution')).toBe('default');
+  await expect(page.getByRole('link', { name: 'Geoapify' })).toHaveAttribute(
+    'href',
+    'https://www.geoapify.com/',
+  );
+  await expect(page.getByRole('link', { name: '© OpenStreetMap contributors' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '© OpenMapTiles' })).toBeVisible();
   // Capture the browser-delivered integer client coordinates independently of
   // the implementation. This avoids brittle rounding assumptions under CDP.
   await overlay.evaluate((node) => {
