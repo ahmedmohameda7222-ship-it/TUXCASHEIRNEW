@@ -69,13 +69,25 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
         'access-control-allow-methods': 'GET, POST, PUT, PATCH, OPTIONS',
       },
     });
-  await page.route('https://tiles.test/**', (route) =>
-    route.fulfill({
+  let failingTile: string | null = null;
+  let failTiles = true;
+  let slowTiles = false;
+  await page.route('https://tiles.test/**', async (route) => {
+    failingTile ??= route.request().url();
+    if (failTiles && route.request().url() === failingTile)
+      return route.fulfill({
+        status: 404,
+        headers: { 'cache-control': 'no-store' },
+        body: 'not found',
+      });
+    if (slowTiles) await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.fulfill({
       status: 200,
       contentType: 'image/svg+xml',
+      headers: { 'cache-control': 'no-store' },
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e7e6da"/></svg>',
-    }),
-  );
+    });
+  });
   await page.route('https://customer-auth.test/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -291,9 +303,30 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByRole('button', { name: 'Create new address' }).click();
   await account.getByLabel('Address', { exact: true }).fill('Test Street');
   await account.getByLabel('Building number').fill('12');
+  await account.getByRole('button', { name: 'Choose location on map' }).click();
+  await expect(account.getByText('Map unavailable.', { exact: false })).toBeVisible();
+  await expect(account.getByRole('button', { name: 'Use map centre' })).toBeDisabled();
+  await account.getByRole('group', { name: 'Delivery location map' }).click({ force: true });
+  await account.getByRole('button', { name: 'Save address' }).click();
+  await expect(
+    account.getByText('Detect your location or place the delivery pin first.'),
+  ).toBeVisible();
+  expect(saved).toHaveLength(0);
   await account.getByRole('button', { name: 'Detect my location' }).click();
   await expect(account.getByText('Delivery location detected.', { exact: false })).toBeVisible();
+  failTiles = false;
+  slowTiles = true;
+  await account.getByRole('button', { name: 'Retry map' }).click();
+  await expect(account.getByText('Loading map…')).toBeVisible();
+  await expect(account.getByRole('button', { name: 'Use map centre' })).toBeDisabled();
+  await expect(account.getByRole('button', { name: 'Use map centre' })).toBeEnabled();
+  slowTiles = false;
+  const mapNorth = await account.getByRole('button', { name: 'Move map north' }).boundingBox();
+  expect(mapNorth?.width).toBeGreaterThanOrEqual(44);
+  expect(mapNorth?.height).toBeGreaterThanOrEqual(44);
+  await account.getByRole('button', { name: 'Hide map' }).click();
   await account.getByRole('button', { name: 'Choose location on map' }).click();
+  await expect(account.getByRole('button', { name: 'Use map centre' })).toBeEnabled();
   await account.getByRole('button', { name: 'Use map centre' }).click();
   await page.screenshot({ path: info.outputPath('account-address-editor.png'), fullPage: true });
   await expect(account.getByText('Delivery location selected.', { exact: false })).toBeVisible();

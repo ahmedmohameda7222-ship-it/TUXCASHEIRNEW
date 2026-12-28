@@ -254,3 +254,12 @@
   font-size: 10px;
   pointer-events: none;
 }
+
+.tux-address-map[aria-disabled='true'] {
+  cursor: default;
+}
+.tux-address-map-controls button {
+  min-width: 44px;
+  min-height: 44px;
+  text-align: center;
+}
