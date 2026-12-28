@@ -32,3 +32,13 @@ export type { DurablePrimaryClockAnchor } from './primaryClockAnchor';
 export type { CanonicalManagedClose } from './primaryManagedClose';
 
 export { PrimaryPurchaseIntentStore } from './primaryPurchaseIntentStore';
+
+export type {
+  ManagedOnlineRejectionIntent,
+  ManagedOnlineRejectionResolution,
+  DurableOnlineRejection,
+} from './primaryOnlineRejection';
+export type {
+  PreparedEmptyServerPreview,
+  PreparedEmptyLocalFence,
+} from './primaryPreparedRecovery';

@@ -45,15 +45,55 @@ command identity registry must register these LOCAL identities.
 ## Explicitly unresolved release gates
 
 The private rejection function `private.tux_ops_reject_managed_online_v1`
-uses the modern V2 reason-aware canonical rejection, returns an immutable
-exact outcome in `private.operations_multidevice_online_rejection_outcomes`
-and creates no fake order/journal/tender. It MUST NOT be routed yet: primary
-must first persist a durable rejection-intent fence, preventing a concurrent
-or later stale cached acceptance after an ambiguous reject ACK or restart.
-Secondary must not reject directly in the cloud while the primary can hold
-an offline accepted order. This is a separate authoritative no-order command
-and not an outbox event. Attach its identity to the shared command registry.
-Keep new admissions unavailable until these integration requirements hold.
+uses V2 reason-aware canonical rejection, returns an immutable exact outcome
+and creates no fake order/journal/tender. The SQLite v33 standalone
+`primaryOnlineRejection.ts` schema persists the primary's intent before send.
+PENDING and ACKNOWLEDGED tombstones fence every local ONLINE insert/update by
+request or reserved-order identity, and unresolved PENDING blocks both
+CLOSE_PREPARING and FENCED. The same command survives restart without
+reconstructing a claim. Only exact authenticated proof changes PENDING;
+HTTP failure is never proof. Explicit recovery via
+`private.tux_ops_reconcile_managed_online_rejection_v1` serializes under the
+same database lock and persists NOT_APPLIED only if the authoritative request
+is still PENDING/PROCESSING, with its exact writer-owned reservation and no
+accepted order or queued/claimed acceptance. A delayed original submission
+then returns the immutable NOT_APPLIED outcome instead of changing status.
+A new user action may proceed after this proof, while the old command is never
+resubmitted. A permanently confirmed rejection cannot be accepted later.
+
+Integrate SQLite migration v33 and three narrow internal database wrappers
+(the shared core owner controls these files):
+
+```ts
+import {
+  PRIMARY_ONLINE_REJECTION_SCHEMA,
+  prepareManagedOnlineRejection,
+  resolveManagedOnlineRejection,
+  readPendingManagedOnlineRejections,
+} from './primaryOnlineRejection';
+// migrations.ts, append version 33 after 31/32:
+// { version: 33, name: 'durable_online_rejection_intents', sql: PRIMARY_ONLINE_REJECTION_SCHEMA }
+// Inside SqliteOperationsDatabase (methods are internal):
+// prepareManagedOnlineRejection(intent, canonicalClaim, now) {
+//   return this.transaction(async () => prepareManagedOnlineRejection(this.#database, intent, canonicalClaim, now));
+// }
+// resolveManagedOnlineRejection(intent, authenticatedProof) {
+//   return this.transaction(async () => resolveManagedOnlineRejection(this.#database, intent, authenticatedProof));
+// }
+// readPendingManagedOnlineRejections(scope) {
+//   return this.transaction(async () => readPendingManagedOnlineRejections(this.#database, scope));
+// }
+```
+
+The existing V2 rejection RPC preserves ordinary unmanaged behavior, but
+during any managed capability on an open day it checks a private, exact
+transaction xid8 authority (including command and worker) rather than a
+caller-controlled GUC. Even a revoked managed capability does not restore
+legacy direct reject. No secondary direct rejection or new route is enabled:
+the primary executor must use the durable helpers, route only the verified
+server result, and explicitly reconcile unresolved PENDING, not discard it.
+The shared server command identity registry must register rejection outcome
+identities; the transient xid8 scope is never a durable command receipt.
 
 The staged materializer currently checks exact live configuration version
 before first ingestion. A stale local offline event must remain preserved for
@@ -78,3 +118,14 @@ quote, tampered address denial, dispatch, exact split, partial/forbidden
 collection rollback, actual finance recognition, returned compensation,
 tracking, historical payments, rejection reason and replay. Native SQL
 fixture is not a public provider or client release test.
+
+Follow-up rejection proof: actual native SQLite restart/late-order tests
+prove pending and confirmed tombstones, wrong/cross proof denial, exact
+resolution replay, definitive NOT_APPLIED release, no synthetic receipt, and
+End Day blocker. An actual managed service attempts stale V3 acceptance on
+the same prepared and confirmed request; both roll back order/stock/outbox.
+Native PostgreSQL validates private xid8 scope (forged GUC rejected), direct
+legacy modern rejection blocked in managed mode, exact NOT_APPLIED recovery,
+late original rejection retry does not mutate, changed/cross/accepted request
+recovery denied and new explicit reject after verified no-change works. The
+original 080 compatibility SQL fixture remains passing for unmanaged mode.

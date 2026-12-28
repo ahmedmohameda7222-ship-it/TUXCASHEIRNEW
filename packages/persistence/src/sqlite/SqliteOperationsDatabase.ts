@@ -34,6 +34,13 @@ import {
 import { applySqliteMigrations } from './migrations';
 import { importCanonicalManagedClose, type CanonicalManagedClose } from './primaryManagedClose';
 import {
+  prepareManagedOnlineRejection,
+  resolveManagedOnlineRejection,
+  readPendingManagedOnlineRejections,
+  type ManagedOnlineRejectionIntent,
+} from './primaryOnlineRejection';
+import { fencePreparedEmptyDay, type PreparedEmptyServerPreview } from './primaryPreparedRecovery';
+import {
   assertLegacyOutboxReadable,
   beginPrimaryCommand,
   finishPrimaryCommand,
@@ -1262,6 +1269,37 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async prepareManagedOnlineRejection(
+    intent: ManagedOnlineRejectionIntent,
+    canonicalClaim: unknown,
+    now: string,
+  ) {
+    return this.transaction(async () =>
+      prepareManagedOnlineRejection(this.#database, intent, canonicalClaim, now),
+    );
+  }
+  async resolveManagedOnlineRejection(
+    intent: ManagedOnlineRejectionIntent,
+    authenticatedProof: unknown,
+  ) {
+    return this.transaction(async () =>
+      resolveManagedOnlineRejection(this.#database, intent, authenticatedProof),
+    );
+  }
+  async readPendingManagedOnlineRejections(scope: VerifiedWriterEpoch) {
+    return this.transaction(async () => readPendingManagedOnlineRejections(this.#database, scope));
+  }
+  async fencePreparedEmptyDay(
+    scope: VerifiedWriterEpoch,
+    intent: LocalOpeningIntent,
+    sealId: string,
+    localFenceId: string,
+    preview: PreparedEmptyServerPreview,
+  ) {
+    return this.transaction(async () =>
+      fencePreparedEmptyDay(this.#database, scope, intent, sealId, localFenceId, preview),
+    );
+  }
   async readPendingCanonicalCloseScope(): Promise<VerifiedWriterEpoch | null> {
     return this.transaction(async () => {
       const rows = this.#database

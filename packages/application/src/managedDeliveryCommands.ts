@@ -65,7 +65,9 @@ export function parseManagedDeliveryInput(
     r.note !== null &&
     (typeof r.note !== 'string' ||
       r.note.length > 240 ||
-      /[\x00-\x1f\x7f<>]/.test(r.note) ||
+      Array.from(r.note).some(
+        (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 || c === '<' || c === '>',
+      ) ||
       r.note.trim() !== r.note)
   )
     throw Error('Invalid delivery note.');

@@ -12,6 +12,7 @@ import {
 } from './primaryWriterJournalSchema';
 
 import { PRIMARY_PURCHASE_INTENT_SCHEMA } from './primaryPurchaseIntentSchema';
+import { PRIMARY_ONLINE_REJECTION_SCHEMA } from './primaryOnlineRejection';
 
 export interface SqliteMigration {
   readonly version: number;
@@ -699,6 +700,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
   { version: 30, name: 'prepared_clock_anchors', sql: PRIMARY_CLOCK_ANCHOR_SCHEMA },
   { version: 31, name: 'managed_close_history', sql: PRIMARY_MANAGED_CLOSE_HISTORY_SCHEMA },
   { version: 32, name: 'managed_purchase_intents', sql: PRIMARY_PURCHASE_INTENT_SCHEMA },
+  { version: 33, name: 'durable_online_rejection_intents', sql: PRIMARY_ONLINE_REJECTION_SCHEMA },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {
