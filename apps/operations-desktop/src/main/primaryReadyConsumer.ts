@@ -407,7 +407,7 @@ export class PrimaryReadyHttpGateway {
   }
   async verifyManagedPrimaryPin(pin:string):Promise<WorkerId>{
     if(!/^\d{4,12}$/.test(pin))throw Error('Enter worker PIN.');
-    const session=await this.#sessionManager.requiredSession(),result=record(await this.#openingRequest({shopId:session.shopId,deviceId:session.deviceId},{action:'VERIFY_MANAGED_PRIMARY_PIN',pin}));
+    const session=await this.#sessionManager.requiredSession(),result=record(await this.#openingRequest({shopId:session.shopId,deviceId:parseEntityId<DeviceId>(uuid(session.deviceId))},{action:'VERIFY_MANAGED_PRIMARY_PIN',pin}));
     return parseEntityId<WorkerId>(uuid(result['workerId']));
   }
   async preflightPrimaryActivation(intent:LocalActivationIntent,pin:string):Promise<PreparedActivationProof|{state:'SYNC_REQUIRED'|'RECOVERY_REQUIRED';businessDayId:BusinessDayId;attemptId:string}>{
