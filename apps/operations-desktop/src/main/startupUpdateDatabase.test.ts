@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteOperationsDatabase } from '@tux/persistence/sqlite';
-import { backupBeforeUpdate, canUpdateBeforeStartup } from './startupUpdateDatabase';
+import {
+  backupBeforeUpdate,
+  canUpdateBeforeStartup,
+  startupUpdateReadiness,
+} from './startupUpdateDatabase';
 const dirs: string[] = [];
 afterEach(async () => {
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
@@ -25,6 +29,7 @@ describe('update defers on real SQLite work state', () => {
     const { dir, file } = await dbFixture();
     expect(await canUpdateBeforeStartup(join(dir, 'new.sqlite'))).toBe(true);
     expect(await canUpdateBeforeStartup(file)).toBe(true);
+    expect(await startupUpdateReadiness(file)).toEqual({ ready: true });
     const target = join(dir, 'backups');
     await backupBeforeUpdate(file, target);
     const [name] = await readdir(target);
@@ -59,21 +64,22 @@ describe('update defers on real SQLite work state', () => {
     }
   });
   it.each([
-    "INSERT INTO business_days VALUES('OPEN')",
-    'INSERT INTO worker_sessions VALUES(NULL)',
-    'INSERT INTO outbox_events VALUES(NULL)',
-    "INSERT INTO order_drafts VALUES('draft')",
-    "INSERT INTO parked_order_drafts VALUES('PARKED')",
-    "INSERT INTO worker_ui_preferences VALUES('DIRTY')",
-    "INSERT INTO worker_menu_layouts VALUES('DIRTY')",
-    "INSERT INTO whatsapp_drafts VALUES('message')",
-    'DROP TABLE outbox_events',
-  ])('defers for %s', async (sql) => {
+    ["INSERT INTO business_days VALUES('OPEN')", 'DEFERRED_OPEN_DAY'],
+    ['INSERT INTO worker_sessions VALUES(NULL)', 'DEFERRED_WORKER_SESSION'],
+    ['INSERT INTO outbox_events VALUES(NULL)', 'DEFERRED_PENDING_SYNC'],
+    ["INSERT INTO order_drafts VALUES('draft')", 'DEFERRED_ORDER_DRAFT'],
+    ["INSERT INTO parked_order_drafts VALUES('PARKED')", 'DEFERRED_PARKED_DRAFT'],
+    ["INSERT INTO worker_ui_preferences VALUES('DIRTY')", 'DEFERRED_LOCAL_SETTINGS'],
+    ["INSERT INTO worker_menu_layouts VALUES('DIRTY')", 'DEFERRED_LOCAL_SETTINGS'],
+    ["INSERT INTO whatsapp_drafts VALUES('message')", 'DEFERRED_WHATSAPP_DRAFT'],
+    ['DROP TABLE outbox_events', 'DEFERRED_UNKNOWN'],
+  ])('defers for %s', async (sql, reason) => {
     const { file } = await dbFixture();
     const db = new DatabaseSync(file);
     db.exec(sql);
     db.close();
     expect(await canUpdateBeforeStartup(file)).toBe(false);
+    expect(await startupUpdateReadiness(file)).toEqual({ ready: false, reason });
   });
 });
 
