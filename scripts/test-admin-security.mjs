@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 const clientRoot = 'apps/admin/src';
 const migrationsRoot = 'supabase/migrations';
@@ -73,16 +74,55 @@ if (
     'Admin Vercel Git deployments must be enabled for main only and disabled for all other branches',
   );
 }
-if (!Array.isArray(vercelConfig.routes) || vercelConfig.routes.length < 2) {
+if (!Array.isArray(vercelConfig.routes) || vercelConfig.routes.length < 4) {
   throw new Error('Admin Vercel routing must preserve filesystem routes before the SPA fallback');
 }
-if (vercelConfig.routes[0]?.handle !== 'filesystem') {
+// Admin uses legacy Vercel routes, so response headers must be a non-terminal
+// first rule. Reject a redirect/rewrite/status or missing continue flag as
+// that would intercept API or static files instead of only attaching headers.
+const expectedHeaderRoute = {
+  src: '/(.*)',
+  headers: {
+    'Content-Security-Policy':
+      "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'",
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  },
+  continue: true,
+};
+if (
+  vercelConfig.headers !== undefined ||
+  !isDeepStrictEqual(vercelConfig.routes[0], expectedHeaderRoute)
+) {
+  throw new Error(
+    'Admin Vercel routing must begin with the exact non-terminal security header route',
+  );
+}
+if (!isDeepStrictEqual(vercelConfig.routes[1], { handle: 'filesystem' })) {
   throw new Error(
     'Admin Vercel routing must resolve API/static filesystem resources before SPA fallback',
   );
 }
+const apiRoutes = vercelConfig.routes.slice(2, -2);
+if (
+  apiRoutes.length === 0 ||
+  apiRoutes.some(
+    (route) =>
+      typeof route.src !== 'string' ||
+      !/^\/api\/admin\/[a-z][a-z-]*$/.test(route.src) ||
+      typeof route.dest !== 'string' ||
+      !route.dest.startsWith('/api/admin/'),
+  ) ||
+  !isDeepStrictEqual(vercelConfig.routes.at(-2), { src: '/api/admin/(.*)', status: 404 })
+) {
+  throw new Error(
+    'Admin Vercel routing must resolve Admin APIs and reject unknown API paths before the SPA fallback',
+  );
+}
 const lastAdminRoute = vercelConfig.routes.at(-1);
-if (lastAdminRoute?.src !== '/(.*)' || lastAdminRoute?.dest !== '/index.html') {
+if (!isDeepStrictEqual(lastAdminRoute, { src: '/(.*)', dest: '/index.html' })) {
   throw new Error('Admin Vercel routing must end with the Vite SPA deep-link fallback');
 }
 
