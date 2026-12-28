@@ -7,6 +7,10 @@ on:
       - 'scripts/operations-sync-conflicts-postgres.sql'
       - 'scripts/offline-conflict-owner-review-postgres.sql'
       - 'scripts/test-operations-business-day-sync-postgres.mjs'
+      - 'scripts/test-admin-pin-audience-postgres.mjs'
+      - 'scripts/test-worker-pin-public-audience-postgres.mjs'
+      - 'scripts/test-menu-public-work-budget-postgres.mjs'
+      - 'scripts/catalog-admin-receipt-role-hardening-postgres.sql'
       - '.github/workflows/business-day-sync-postgres.yml'
   workflow_dispatch:
 permissions:
@@ -38,6 +42,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
       - name: Real RPC regression
         run: node scripts/test-operations-business-day-sync-postgres.mjs
+      - name: Independent security RPC regression (disposable databases)
+        run: |
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE tux_admin_pin_rate_qa TEMPLATE postgres;'
+          psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE tux_menu_work_budget_qa TEMPLATE postgres;'
+          TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/tux_admin_pin_rate_qa node scripts/test-admin-pin-audience-postgres.mjs
+          TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/tux_admin_pin_rate_qa node scripts/test-worker-pin-public-audience-postgres.mjs
+          TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/tux_menu_work_budget_qa node scripts/test-menu-public-work-budget-postgres.mjs
       - name: Inventory independent PostgreSQL acceptance (PR 159 only)
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 159 }}
         run: |

@@ -23,7 +23,15 @@ function parallelClaim(kind) {
     child.stdout.on('data', (d) => (result += d));
     child.stderr.on('data', (d) => (error += d));
     child.on('error', reject);
-    child.on('exit', (code) => (code === 0 ? resolve(result.trim()) : reject(Error(error))));
+    // The exit event can precede stdout/stderr EOF. Count only complete responses.
+    child.on('close', (code) => {
+      if (code !== 0) return reject(new Error(error || `psql exited ${code}`));
+      const response = result.trim();
+      if (!/^(true:0|false:[1-9][0-9]*)$/.test(response)) {
+        return reject(new Error('Incomplete or invalid psql response'));
+      }
+      resolve(response);
+    });
   });
 }
 assert.equal(
@@ -37,6 +45,7 @@ run(
   `set role service_role;do $$ declare granted boolean;begin for i in 1..230 loop select allowed into strict granted from public.claim_tux_menu_public_work_budget_v1('INTAKE');if not granted then raise exception 'early synthetic throttle';end if;end loop;end $$;`,
 );
 const intake = await Promise.all(Array.from({ length: 20 }, () => parallelClaim('INTAKE')));
+assert.equal(intake.length, 20, 'Every synthetic intake claim must return a complete response');
 assert.equal(intake.filter((x) => x === 'true:0').length, 10);
 assert.equal(intake.filter((x) => /^false:[1-9][0-9]*$/.test(x)).length, 10);
 assert.equal(claim('QUOTE'), 'true:0', 'INTAKE saturation must not block quote budget');
@@ -44,6 +53,7 @@ run(
   `set role service_role;do $$ declare granted boolean;begin for i in 1..109 loop select allowed into strict granted from public.claim_tux_menu_public_work_budget_v1('QUOTE');if not granted then raise exception 'early quote throttle';end if;end loop;end $$;`,
 );
 const quotes = await Promise.all(Array.from({ length: 20 }, () => parallelClaim('QUOTE')));
+assert.equal(quotes.length, 20, 'Every synthetic quote claim must return a complete response');
 assert.equal(quotes.filter((x) => x === 'true:0').length, 10);
 assert.equal(quotes.filter((x) => /^false:[1-9][0-9]*$/.test(x)).length, 10);
 const stamp = run(
@@ -57,6 +67,10 @@ assert.equal(
 assert.equal(
   run("select attempt_count from private.menu_public_work_budget where kind='INTAKE'"),
   '240',
+);
+assert.equal(
+  run("select attempt_count from private.menu_public_work_budget where kind='QUOTE'"),
+  '120',
 );
 run(
   "update private.menu_public_work_budget set window_started_at=clock_timestamp()-interval '61 seconds' where kind='INTAKE'",

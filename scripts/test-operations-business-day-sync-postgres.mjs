@@ -111,3 +111,5 @@ console.log(sql(readFileSync(resolve('scripts/operations-previous-delivery-conta
 
 console.log(sql(readFileSync(resolve('scripts/operations-modifier-historical-replay-postgres.sql'),'utf8'),'Historical POS modifier authority acceptance'));
 console.log(sql(readFileSync(resolve('supabase/tests/admin_catalog_direct_publish.sql'),'utf8'),'Admin catalog direct publication and Menu/Operations projection'));
+
+console.log(sql(readFileSync(resolve('scripts/catalog-admin-receipt-role-hardening-postgres.sql'),'utf8'),'Catalog receipt role grant hardening acceptance'));

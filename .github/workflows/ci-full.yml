@@ -84,6 +84,8 @@ jobs:
         run: npm run typecheck
       - name: Production builds
         run: npm run build
+      - name: Menu client build security fixture
+        run: node scripts/test-menu-public-build-security.mjs
       - name: Development provisioning safety smoke
         shell: bash
         run: |
@@ -105,20 +107,13 @@ jobs:
           deno-version: v1.46.3
       - name: Supabase function auth deployment contract
         run: deno test --allow-read scripts/supabaseFunctionAuthConfig.deno.ts
-      - name: Edge Function typecheck
+      - name: Edge Function typecheck with immutable locks
         run: |
-          deno check --config supabase/functions/device-enroll/deno.json supabase/functions/device-enroll/index.ts
-          deno check --config supabase/functions/device-bootstrap/deno.json supabase/functions/device-bootstrap/index.ts
-          deno check --config supabase/functions/operations-config/deno.json supabase/functions/operations-config/index.ts
-          deno check --config supabase/functions/operations-inventory/deno.json supabase/functions/operations-inventory/index.ts
-          deno check --config supabase/functions/operations-purchases/deno.json supabase/functions/operations-purchases/index.ts
-          deno check --config supabase/functions/operations-customer-contact/deno.json supabase/functions/operations-customer-contact/index.ts
-          deno check --config supabase/functions/operations-sync/deno.json supabase/functions/operations-sync/index.ts
-          deno check --config supabase/functions/worker-auth/deno.json supabase/functions/worker-auth/index.ts
-          deno check --config supabase/functions/catalog-public/deno.json supabase/functions/catalog-public/index.ts
-          deno check --config supabase/functions/catalog-admin/deno.json supabase/functions/catalog-admin/index.ts
-          deno check --config supabase/functions/order-intake/deno.json supabase/functions/order-intake/index.ts
-          deno check --config supabase/functions/online-order-operations/deno.json supabase/functions/online-order-operations/index.ts
+          for config in supabase/functions/*/deno.json; do
+            fn="$(dirname "$config")"
+            deno check --config "$config" --lock "$fn/deno.lock" "$fn/index.ts"
+          done
+          git diff --exit-code -- supabase/functions
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
       - name: Rendered browser E2E
