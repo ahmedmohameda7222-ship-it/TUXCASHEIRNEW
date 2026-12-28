@@ -78,6 +78,13 @@ function authority(shopId = SHOP_ID): OnlineOrderPublishedCheckoutAuthority {
 }
 
 class MemoryStore implements OnlineOrderIntakeStore {
+  authenticateCustomer = vi.fn(async () => ({ userId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' }));
+  loadOwnedDeliveryAddress = vi.fn(async () => ({
+    revision: 1,
+    address: 'Saved address',
+    latitude: 29.9602,
+    longitude: 31.2569,
+  }));
   readonly inserted: OnlineOrderPendingInsert[] = [];
   readonly rows = new Map<string, OnlineOrderStoredRequest>();
   readonly resolveDeliveryRoute = vi.fn();
@@ -141,12 +148,16 @@ class MemoryStore implements OnlineOrderIntakeStore {
 function request(includeLocation: boolean): Request {
   return new Request('https://example.test/functions/v1/order-intake', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', authorization: 'Bearer test-token' },
     body: JSON.stringify({
       schemaVersion: 1,
       shopId: SHOP_ID,
       idempotencyKey: IDEMPOTENCY_KEY,
-      customer: { name: 'Delivery Customer', phone: '01012345678', address: 'Maadi, Cairo' },
+      customer: {
+        name: 'Delivery Customer',
+        phone: '01012345678',
+        address: includeLocation ? null : 'Maadi, Cairo',
+      },
       fulfillmentPreference: 'DELIVERY',
       paymentPreference: 'CASH',
       items: [
@@ -160,7 +171,15 @@ function request(includeLocation: boolean): Request {
         },
       ],
       orderNote: null,
-      ...(includeLocation ? { deliveryLocation: { latitude: 29.9602, longitude: 31.2569 } } : {}),
+      ...(includeLocation
+        ? {
+            deliveryAddressId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+            deliveryAddressRevision: 1,
+            deliveryQuote: { zoneId: '66666666-6666-4666-8666-666666666191', feeMinor: 3000 },
+            quotedTotalMinor: 22000,
+            paymentAllocations: [{ method: 'CASH', amountMinor: 22000 }],
+          }
+        : {}),
     }),
   });
 }
@@ -175,7 +194,7 @@ describe('order-intake trusted delivery routing authority', () => {
     const store = new MemoryStore();
     const response = await handleOrderIntakeRequest(request(false), store);
     expect(response.status).toBe(409);
-    await expect(errorCode(response)).resolves.toBe('delivery_location_required');
+    await expect(errorCode(response)).resolves.toBe('saved_delivery_address_required');
     expect(store.resolveDeliveryRoute).not.toHaveBeenCalled();
     expect(store.inserted).toHaveLength(0);
   });
@@ -247,120 +266,92 @@ describe('order-intake trusted delivery routing authority', () => {
     store.resolveDeliveryRoute.mockResolvedValue({
       ok: true,
       shopId: SHOP_ID,
-      zoneId: '66666666-6666-4666-8666-666666666192',
+      zoneId: deniedZoneId,
       zoneName: 'Cash permitted',
       feeMinor: 3_000,
       minimumOrderMinor: 15_000,
       fallbackUsed: false,
     });
+    store.paymentMethodZoneRules = [];
     const allowed = await handleOrderIntakeRequest(request(true), store);
     expect(allowed.status).toBe(202);
     expect(store.inserted).toHaveLength(1);
   });
 
-  it('applies target-shop payment restrictions after trusted delivery fallback', async () => {
+  it('rejects fallback to another shop', async () => {
     const store = new MemoryStore();
-    const fallbackZoneId = '66666666-6666-4666-8666-666666666193';
-    store.paymentMethodZoneRules = [
-      { paymentMethodId: CASH_METHOD_ID, deliveryZoneId: fallbackZoneId, allowed: false },
-    ];
     store.resolveDeliveryRoute.mockResolvedValue({
       ok: true,
       shopId: FALLBACK_SHOP_ID,
-      zoneId: fallbackZoneId,
-      zoneName: 'Fallback restricted',
-      feeMinor: 3_500,
-      minimumOrderMinor: 15_000,
+      zoneId: '66666666-6666-4666-8666-666666666191',
+      zoneName: 'Other',
+      feeMinor: 3000,
+      minimumOrderMinor: 0,
       fallbackUsed: true,
     });
-
-    const response = await handleOrderIntakeRequest(request(true), store);
-
-    expect(response.status).toBe(409);
-    await expect(errorCode(response)).resolves.toBe('payment_method_unavailable');
+    const result = await handleOrderIntakeRequest(request(true), store);
+    expect(result.status).toBe(409);
     expect(store.inserted).toHaveLength(0);
-    expect(store.translateRequestToShop).toHaveBeenCalledOnce();
   });
-
-  it('routes an explicitly configured delivery fallback before rejecting a closed primary shop', async () => {
+  it('rejects a stale saved address and forged fee without inserting', async () => {
     const store = new MemoryStore();
-    store.primaryTemporarilyClosed = true;
+    store.loadOwnedDeliveryAddress.mockResolvedValueOnce({
+      revision: 2,
+      address: 'Changed',
+      latitude: 29.9602,
+      longitude: 31.2569,
+    });
+    expect(await errorCode(await handleOrderIntakeRequest(request(true), store))).toBe(
+      'delivery_address_changed',
+    );
     store.resolveDeliveryRoute.mockResolvedValue({
       ok: true,
-      shopId: FALLBACK_SHOP_ID,
-      zoneId: '66666666-6666-4666-8666-666666666193',
-      zoneName: 'Closed-primary fallback',
-      feeMinor: 3_500,
-      minimumOrderMinor: 15_000,
-      fallbackUsed: true,
+      shopId: SHOP_ID,
+      zoneId: '66666666-6666-4666-8666-666666666191',
+      zoneName: 'Zone',
+      feeMinor: 4000,
+      minimumOrderMinor: 0,
+      fallbackUsed: false,
     });
-
-    const response = await handleOrderIntakeRequest(request(true), store);
-
-    expect(response.status).toBe(202);
-    expect(store.inserted).toHaveLength(1);
-    expect(store.inserted[0]).toMatchObject({
-      requestedShopId: SHOP_ID,
-      shopId: FALLBACK_SHOP_ID,
-      deliveryFallbackUsed: true,
-    });
+    expect(await errorCode(await handleOrderIntakeRequest(request(true), store))).toBe(
+      'quote_changed',
+    );
+    expect(store.inserted).toHaveLength(0);
   });
-
-  it('routes an explicitly configured fallback before rejecting an inactive primary catalog shop', async () => {
-    const store = new MemoryStore();
-    store.primaryCatalogActive = false;
-    store.resolveDeliveryRoute.mockResolvedValue({
-      ok: true,
-      shopId: FALLBACK_SHOP_ID,
-      zoneId: '66666666-6666-4666-8666-666666666194',
-      zoneName: 'Inactive-primary fallback',
-      feeMinor: 3_500,
-      minimumOrderMinor: 15_000,
-      fallbackUsed: true,
-    });
-
-    const response = await handleOrderIntakeRequest(request(true), store);
-
-    expect(response.status).toBe(202);
-    expect(store.inserted).toHaveLength(1);
-    expect(store.inserted[0]).toMatchObject({
-      requestedShopId: SHOP_ID,
-      shopId: FALLBACK_SHOP_ID,
-      deliveryFallbackUsed: true,
-      trustedItems: [expect.objectContaining({ productId: FALLBACK_PRODUCT_ID })],
-    });
-  });
-
-  it('accepts an explicit trusted fallback only after revalidating the resolved shop', async () => {
+  it('quotes authoritative subtotal and fee only for owned address', async () => {
     const store = new MemoryStore();
     store.resolveDeliveryRoute.mockResolvedValue({
       ok: true,
-      shopId: FALLBACK_SHOP_ID,
-      zoneId: '66666666-6666-4666-8666-666666666192',
-      zoneName: 'Fallback Core',
-      feeMinor: 3_500,
-      minimumOrderMinor: 15_000,
-      fallbackUsed: true,
+      shopId: SHOP_ID,
+      zoneId: '66666666-6666-4666-8666-666666666191',
+      zoneName: 'Zone',
+      feeMinor: 3000,
+      minimumOrderMinor: 0,
+      fallbackUsed: false,
     });
-
-    const response = await handleOrderIntakeRequest(request(true), store);
-
-    expect(response.status).toBe(202);
-    expect(store.inserted).toHaveLength(1);
-    expect(store.inserted[0]).toMatchObject({
-      requestedShopId: SHOP_ID,
-      shopId: FALLBACK_SHOP_ID,
-      deliveryZoneId: '66666666-6666-4666-8666-666666666192',
-      deliveryFeeMinor: 3_500,
-      deliveryFallbackUsed: true,
-      trustedItems: [expect.objectContaining({ productId: FALLBACK_PRODUCT_ID })],
+    const body = await request(true).json();
+    const res = await handleOrderIntakeRequest(
+      new Request('https://example.test', {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token' },
+        body: JSON.stringify({
+          action: 'QUOTE_DELIVERY',
+          schemaVersion: 1,
+          shopId: SHOP_ID,
+          deliveryAddressId: body.deliveryAddressId,
+          deliveryAddressRevision: 1,
+          items: body.items,
+        }),
+      }),
+      store,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      totalMinor: 22000,
+      feeMinor: 3000,
+      allowedPaymentPreferences: ['CASH'],
     });
-    expect(store.translateRequestToShop).toHaveBeenCalledWith({
-      requestedShopId: SHOP_ID,
-      targetShopId: FALLBACK_SHOP_ID,
-      request: expect.objectContaining({ shopId: SHOP_ID }),
-    });
-    expect(store.resolveDeliveryRoute).toHaveBeenCalledTimes(2);
+    expect(store.inserted).toHaveLength(0);
   });
 });
 

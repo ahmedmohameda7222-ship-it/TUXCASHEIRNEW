@@ -3480,3 +3480,73 @@ test('confirmed catalog direct extra appears only on linked POS product and reta
   await expect(line).toContainText('135.00');
   await page.screenshot({ path: testInfo.outputPath('confirmed-direct-extra-pos.png') });
 });
+
+test('previous delivery contact lookup is exact, staff-confirmed and preserves manual entry', async ({
+  page,
+}, testInfo) => {
+  await enterActiveOrdersForCategoryTests(page);
+  const calls: unknown[] = [];
+  await page.route('**/api/operations-inventory?route=customer-contact', async (route) => {
+    const request = route.request();
+    const body = request.postDataJSON();
+    calls.push(body);
+    expect(request.method()).toBe('POST');
+    expect(body.shopId).toBe(SHOP);
+    expect(body.workerId).toBe(WORKER);
+    expect(body.workerSessionId).toBeTruthy();
+    expect(body.businessDayId).toBeTruthy();
+    return route.fulfill({
+      json:
+        body.phone === '01012345678'
+          ? {
+              status: 'MATCH',
+              contact: {
+                id: uuid('90000000', 10),
+                shopId: SHOP,
+                normalizedPhone: body.phone,
+                displayPhone: body.phone,
+                name: 'Previous customer',
+                latestAddress: 'Previous address',
+                latestZoneId: null,
+                lastOrderAt: '2026-12-28T15:00:00Z',
+              },
+            }
+          : { status: 'NO_MATCH' },
+    });
+  });
+  await page.getByRole('button', { name: 'Add one Double Smashed Patty' }).click();
+  await openCartIfMobile(page, testInfo);
+  const cart = currentOrderCart(page, testInfo);
+  await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await cart.getByLabel('Contact number').fill('01012345678');
+  await cart.getByLabel('Contact number').blur();
+  const use = cart.getByRole('button', { name: 'Use saved contact' });
+  await expect(use).toBeVisible();
+  await expect(cart.getByLabel('Customer name')).toHaveValue('');
+  await cart.getByLabel('Full address').fill('Manual address');
+  await cart.getByLabel('Full address').blur();
+  await use.click();
+  await expect(cart.getByLabel('Customer name')).toHaveValue('Previous customer');
+  await expect(cart.getByLabel('Full address')).toHaveValue('Manual address');
+  await expect(cart.getByLabel('Zone')).toHaveValue('');
+  await cart.getByLabel('Contact number').fill('01011111111');
+  await cart.getByLabel('Contact number').blur();
+  await expect(use).toHaveCount(0);
+  await expect(cart.getByLabel('Customer name')).toHaveValue('');
+  await expect(cart.getByLabel('Full address')).toHaveValue('Manual address');
+  await expect.poll(() => calls.length).toBe(2);
+  await page.reload();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
+  await waitForActiveShell(page);
+  await openCartIfMobile(page, testInfo);
+  const resumedCart = currentOrderCart(page, testInfo);
+  await resumedCart.getByLabel('Contact number').fill('01012345678');
+  await resumedCart.getByLabel('Contact number').blur();
+  await expect(resumedCart.getByRole('button', { name: 'Use saved contact' })).toBeVisible();
+  await expect(resumedCart.getByLabel('Full address')).toHaveValue('Manual address');
+  await expect.poll(() => calls.length).toBe(3);
+  await page.screenshot({
+    path: testInfo.outputPath('verified-contact-suggestion.png'),
+    animations: 'disabled',
+  });
+});

@@ -5,7 +5,11 @@ const source = readFileSync(new URL('./CartDrawer.tsx', import.meta.url), 'utf8'
 
 describe('CartDrawer canonical combo intent', () => {
   it('requires and submits the selected canonical combo beverage id', () => {
-    expect(source).toContain('comboBeverageProductId: comboBeverageSelections[item.id] ?? null');
+    expect(source).toContain('const beverage = comboBeverageSelections[item.id] ?? null');
+    expect(source).toContain(
+      'comboBeveragesByProduct[productId]?.some((option) => option.id === beverage)',
+    );
+    expect(source).toContain('comboBeverageProductId: beverage');
     expect(source).toContain('Please select a beverage for every combo.');
   });
 });

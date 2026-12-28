@@ -327,15 +327,21 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       if (result.error) throw result.error;
       return (result.data ?? []).map(mapDeliveryHours);
     };
+    const zoneVersions = new Map<string, number>();
     const loadZones = async (shopId: string): Promise<DeliveryRoutingZone[]> => {
       const result = await this.client
         .from('delivery_zones')
         .select(
-          'id,name,fee_minor,minimum_order_minor,priority,active,boundary_json,fallback_shop_id,fallback_enabled,sort_order',
+          'id,name,fee_minor,minimum_order_minor,priority,active,boundary_json,fallback_shop_id,fallback_enabled,sort_order,admin_version',
         )
-        .eq('shop_id', shopId);
+        .eq('shop_id', shopId)
+        .is('deleted_at', null);
       if (result.error) throw result.error;
-      return (result.data ?? []).map(mapDeliveryZone);
+      return (result.data ?? []).map((row) => {
+        const zone = mapDeliveryZone(row);
+        zoneVersions.set(zone.id, integerField(row.admin_version, 'zone version'));
+        return zone;
+      });
     };
 
     const [requestedShopAvailable, requestedShopHours, zones] = await Promise.all([
@@ -383,15 +389,16 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
           }),
       );
     }
-    return resolveDeliveryRouting(
+    const result = resolveDeliveryRouting(
       {
         requestedShopAvailable,
         requestedShopHours,
-        zones,
+        zones: zones.filter((zone) => zone.boundary?.kind === 'POLYGON'),
         fallbackShops,
       },
       input,
     );
+    return result.ok ? { ...result, zoneVersion: zoneVersions.get(result.zoneId) } : result;
   }
 
   async translateRequestToShop(input: {
@@ -598,6 +605,42 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
         row.customer_auth_user_id === null
           ? null
           : stringField(row.customer_auth_user_id, 'customer_auth_user_id'),
+    };
+  }
+
+  async loadOwnedDeliveryAddress(userId: string, addressId: string) {
+    const { data, error } = await this.client
+      .from('menu_customer_saved_addresses')
+      .select('revision,address,building_number,apartment_number,landmark,latitude,longitude')
+      .eq('auth_user_id', userId)
+      .eq('id', addressId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data || data.latitude === null || data.longitude === null) return null;
+    const latitude = Number(data.latitude),
+      longitude = Number(data.longitude),
+      revision = Number(data.revision);
+    if (
+      !Number.isFinite(latitude) ||
+      Math.abs(latitude) > 90 ||
+      !Number.isFinite(longitude) ||
+      Math.abs(longitude) > 180 ||
+      !Number.isSafeInteger(revision) ||
+      revision < 1
+    )
+      return null;
+    return {
+      revision,
+      address: [
+        data.address,
+        data.building_number && `Building ${data.building_number}`,
+        data.apartment_number && `Apartment ${data.apartment_number}`,
+        data.landmark,
+      ]
+        .filter(Boolean)
+        .join(', '),
+      latitude,
+      longitude,
     };
   }
 

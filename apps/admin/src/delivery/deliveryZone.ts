@@ -1,3 +1,5 @@
+import { validDeliveryPolygon, type DeliveryZonePolygon } from '@tux/admin-contracts';
+export { validDeliveryPolygon } from '@tux/admin-contracts';
 import { detailPath } from '../components/layout/detailRoute';
 
 export type DeliveryZoneDraft = {
@@ -6,6 +8,7 @@ export type DeliveryZoneDraft = {
   name: string;
   feeMinor: number;
   active: boolean;
+  boundary?: DeliveryZonePolygon | null;
 };
 
 export function formatZoneFee(minor: number): string {
@@ -24,15 +27,18 @@ export function zonePayload(
   name: string,
   fee: string,
   active: boolean,
+  boundary?: DeliveryZonePolygon | null,
 ): DeliveryZoneDraft | null {
   const feeMinor = parseZoneFee(fee);
-  if (!name.trim() || feeMinor === null) return null;
+  if (!name.trim() || feeMinor === null || (boundary && !validDeliveryPolygon(boundary)))
+    return null;
   return {
     zoneId: zone?.id ?? null,
     expectedVersion: zone?.version ?? null,
     name: name.trim(),
     feeMinor,
     active,
+    ...(boundary === undefined ? {} : { boundary }),
   };
 }
 

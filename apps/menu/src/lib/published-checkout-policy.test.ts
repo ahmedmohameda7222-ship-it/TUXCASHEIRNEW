@@ -53,6 +53,23 @@ describe('published Menu checkout policy', () => {
     expect(checkoutBlockReason(policy, 100)).toBe('unavailable');
   });
 
+  it('requires both explicit delivery release capability and published order type', () => {
+    expect(projectPublishedCheckoutPolicy(ordering(), true).orderTypes).toEqual([
+      'Pick up',
+      'Delivery',
+    ]);
+    expect(
+      projectPublishedCheckoutPolicy(ordering({ fulfillmentPreferences: ['PICKUP'] }), true)
+        .orderTypes,
+    ).toEqual(['Pick up']);
+    expect(
+      projectPublishedCheckoutPolicy(ordering({ fulfillmentPreferences: ['DELIVERY'] }), true),
+    ).toMatchObject({ available: true, orderTypes: ['Delivery'] });
+    expect(projectPublishedCheckoutPolicy(ordering({ available: false }), true).available).toBe(
+      false,
+    );
+  });
+
   it('fails closed when the published shop ordering policy is unavailable', () => {
     const policy = projectPublishedCheckoutPolicy(ordering({ available: false }));
 

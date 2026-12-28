@@ -16,6 +16,8 @@ import {
   WorkerUiPreferencesRetryController,
   WorkerUiPreferencesService,
   err,
+  ok,
+  readPreviousDeliveryContact,
   workerMenuLayoutUpdateFromFlatProductOrder,
   assertSafeOfflineDay,
   CanonicalTransportUnavailableError,
@@ -135,6 +137,7 @@ interface BrowserRuntime {
   readonly workerMenuLayout: TuxWorkerMenuLayoutApi;
   readonly workerUiPreferences: TuxWorkerUiPreferencesApi;
   readonly orders: OperationsOrdersService;
+  findPreviousDeliveryContact: OperationsOrdersClient['findCustomerByPhone'];
   readonly ordersBoard: OperationsOrdersBoardService;
   readonly expenses: OperationsExpensesService;
   readonly bulkStock: OperationsBulkStockService;
@@ -973,6 +976,38 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           new BrowserOrderPrinter(),
           rewardAuthority,
         ),
+        findPreviousDeliveryContact: async (shopId, phone) => {
+          const state = await session.getState();
+          if (
+            !state.ok ||
+            state.value.status !== 'ACTIVE' ||
+            state.value.shopId !== shopId ||
+            state.value.recoveryOnly
+          )
+            return ok(null);
+          const workerSession = await readModel.getOpenWorkerSession(state.value.businessDayId);
+          if (!workerSession || workerSession.workerId !== state.value.operator.id) return ok(null);
+          try {
+            // No phone number in a URL/log. The BFF and trusted SQL resolve the enrolled device and current worker independently.
+            const response = await fetch('/api/operations-inventory?route=customer-contact', {
+              method: 'POST',
+              credentials: 'same-origin',
+              cache: 'no-store',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify({
+                shopId,
+                workerSessionId: workerSession.id,
+                workerId: workerSession.workerId,
+                businessDayId: state.value.businessDayId,
+                phone,
+              }),
+              signal: AbortSignal.timeout(5000),
+            });
+            return ok(await readPreviousDeliveryContact(response, shopId, phone));
+          } catch {
+            return ok(null);
+          }
+        },
         ordersBoard: new OperationsOrdersBoardService(database, readModel, runtime, coordinator),
         expenses: new OperationsExpensesService(
           database,
@@ -1125,7 +1160,7 @@ export function createOperationsOrdersClient(): OperationsOrdersClient {
     discardParkedDraft: async (input) => (await browserRuntime()).orders.discardParkedDraft(input),
     saveDraft: async (draft) => (await browserRuntime()).orders.saveDraft(draft),
     findCustomerByPhone: async (shopId, normalizedPhone) =>
-      (await browserRuntime()).orders.findCustomerByPhone(shopId, normalizedPhone),
+      (await browserRuntime()).findPreviousDeliveryContact(shopId, normalizedPhone),
     placeOrder: async (draft, placement) => {
       if (
         placement !== undefined &&

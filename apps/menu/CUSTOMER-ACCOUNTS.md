@@ -78,3 +78,25 @@ Mailpit addresses. Do not copy production keys into the test.
    native SQL or browser fixture tests as proof of real hosted email delivery.
 
 No production data or Auth configuration is changed by this migration alone.
+
+## Saved delivery addresses and profile security
+
+Customer signup collects a name and a valid contact number; only after the email
+is verified may the account create its profile. Existing customers can update
+contact details or change their password by providing their current password.
+The saved-address API is owner-scoped by authenticated subject, never telephone;
+its write RPCs use revision checks and an explicit idempotent UUID. A retry of a
+removed UUID cannot resurrect an address. A maximum of 20 addresses is allowed.
+Existing order snapshots do not change when an address is edited or removed.
+
+Address form: address, building number, optional apartment and landmark, plus
+location detection or manual map selection. Coordinates are not displayed.
+Optional configuration: `VITE_MENU_REVERSE_GEOCODE_URL` (HTTPS reverse-geocoder
+adapter accepting `lat` and `lon`, returning `features[0].properties.formatted`),
+`VITE_TUX_MAP_TILE_URL` (HTTPS XYZ tile template), and `VITE_TUX_MAP_ATTRIBUTION`.
+No external geocoder or tile traffic occurs before the user's location/map action.
+No production provider or email activation is performed. Verify provider privacy,
+quota, attribution, and actual local/released Auth integration before enabling.
+Run `scripts/menu-customer-saved-addresses-postgres.sql` on an isolated database
+with the complete migration chain; Playwright account fixtures cover GPS, manual
+map selection, save/edit/remove, reset request and current-password verification.

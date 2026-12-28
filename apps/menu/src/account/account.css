@@ -219,3 +219,47 @@
     align-items: start;
   }
 }
+.tux-saved-address-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.tux-saved-address-form input {
+  box-sizing: border-box;
+}
+.tux-address-map {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #d5d3d0;
+  border-radius: 12px;
+  background: #ece9e4;
+  cursor: crosshair;
+}
+.tux-address-map-pin {
+  position: absolute;
+  color: #b92228;
+  font-size: 25px;
+  line-height: 1;
+  text-shadow: 0 1px 5px white;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.tux-address-map-credit {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  background: #fff;
+  color: #222;
+  padding: 2px 4px;
+  font-size: 10px;
+  pointer-events: none;
+}
+
+.tux-address-map[aria-disabled='true'] {
+  cursor: default;
+}
+.tux-address-map-controls button {
+  min-width: 44px;
+  min-height: 44px;
+  text-align: center;
+}

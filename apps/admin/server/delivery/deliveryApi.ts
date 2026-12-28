@@ -4,6 +4,7 @@ import type {
   AdminDeliveryConfigMutationResult,
 } from '@tux/admin-contracts';
 import { z } from 'zod';
+import { validDeliveryPolygon } from '@tux/admin-contracts';
 import { AdminAuthError, loadAdminSession, requireSessionCsrf } from '../adminAuthService.js';
 import { AdminAuthorizationError, requirePermission } from '../authorization.js';
 import { getAdminServerEnv } from '../env.js';
@@ -30,6 +31,25 @@ export const zoneCommandSchema = z.discriminatedUnion('type', [
       name: z.string().trim().min(1).max(160),
       feeMinor: z.number().int().safe().nonnegative(),
       active: z.boolean(),
+      boundary: z
+        .object({
+          kind: z.literal('POLYGON'),
+          points: z
+            .array(
+              z
+                .object({
+                  latitude: z.number().min(-85).max(85),
+                  longitude: z.number().min(-180).max(180),
+                })
+                .strict(),
+            )
+            .min(3)
+            .max(100),
+        })
+        .strict()
+        .refine(validDeliveryPolygon)
+        .nullable()
+        .optional(),
     })
     .strict(),
   z
@@ -50,6 +70,7 @@ type ZoneRow = {
   active: boolean;
   sort_order: number | string;
   admin_version: number | string;
+  boundary_json?: AdminDeliveryZone['boundary'];
 };
 const safeInteger = (value: number | string): number => {
   const number = Number(value);
@@ -65,7 +86,7 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
         const rows = await client.select<ZoneRow[]>(
           'delivery_zones',
           new URLSearchParams({
-            select: 'id,shop_id,name,fee_minor,active,sort_order,admin_version',
+            select: 'id,shop_id,name,fee_minor,active,sort_order,admin_version,boundary_json',
             shop_id: `eq.${shopId}`,
             deleted_at: 'is.null',
             order: 'sort_order.asc,id.asc',
@@ -82,6 +103,7 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
             active: row.active,
             sortOrder: safeInteger(row.sort_order),
             version: safeInteger(row.admin_version),
+            ...(row.boundary_json === undefined ? {} : { boundary: row.boundary_json }),
           })),
         );
         if (rows.length < 500) break;
@@ -91,7 +113,7 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
     },
     mutate(employeeId: string, command: ZoneCommand): Promise<AdminDeliveryConfigMutationResult> {
       const upsert = command.type === 'delivery.zone.upsert';
-      return client.rpc('manage_admin_delivery_zone_v2', {
+      return client.rpc('manage_admin_delivery_zone_v3', {
         p_employee_id: employeeId,
         p_shop_id: command.shopId,
         p_zone_id: command.zoneId,
@@ -100,6 +122,7 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
         p_fee_minor: upsert ? command.feeMinor : null,
         p_active: upsert ? command.active : null,
         p_delete: !upsert,
+        p_boundary: upsert ? (command.boundary ?? null) : null,
       });
     },
   };

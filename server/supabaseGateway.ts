@@ -450,6 +450,7 @@ async function callSupabaseFunction(
     | 'operations-sync'
     | 'operations-inventory'
     | 'operations-purchases'
+    | 'operations-customer-contact'
     | 'operations-order-lifecycle'
     | 'operations-order-rewards'
     | 'operations-session-exit',
@@ -470,6 +471,7 @@ async function callSupabaseFunction(
 
   return fetch(target, {
     method:
+      functionName === 'operations-customer-contact' ||
       functionName === 'operations-order-rewards' ||
       functionName === 'operations-session-exit' ||
       ((functionName === 'operations-sync' || functionName === 'operations-purchases') &&
@@ -495,11 +497,13 @@ export async function proxyAuthenticatedFunction(
     | 'operations-sync'
     | 'operations-inventory'
     | 'operations-purchases'
+    | 'operations-customer-contact'
     | 'operations-order-lifecycle'
     | 'operations-order-rewards'
     | 'operations-session-exit',
 ): Promise<void> {
   const expectedMethod =
+    functionName === 'operations-customer-contact' ||
     functionName === 'operations-order-rewards' ||
     functionName === 'operations-session-exit' ||
     ((functionName === 'operations-sync' || functionName === 'operations-purchases') &&

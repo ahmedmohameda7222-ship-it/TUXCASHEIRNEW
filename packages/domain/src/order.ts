@@ -157,16 +157,30 @@ export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
     const parsed = parseRequestedOnlinePaymentIntent(intent);
     if (
       order.source !== 'ONLINE' ||
-      order.fulfillment.behavior !== 'TAKE_AWAY' ||
+      (order.fulfillment.behavior !== 'TAKE_AWAY' && order.fulfillment.behavior !== 'DELIVERY') ||
       parsed.requestedTotalMinor !== order.totalMinor ||
       !order.onlineCustomer ||
       !order.onlineCustomer.name.trim() ||
       !/^01[0-9]{9}$/.test(order.onlineCustomer.normalizedPhone)
     )
-      throw new DomainInvariantError('Invalid pending online pickup payment intent.');
+      throw new DomainInvariantError('Invalid pending online payment intent.');
+    if (
+      order.fulfillment.behavior === 'DELIVERY' &&
+      (!order.fulfillment.delivery ||
+        order.fulfillment.delivery.customerName !== order.onlineCustomer.name ||
+        order.fulfillment.delivery.normalizedPhone !== order.onlineCustomer.normalizedPhone)
+    )
+      throw new DomainInvariantError('Online delivery contact must match the immutable request.');
+    const failedBeforeCollection =
+      order.fulfillment.behavior === 'DELIVERY' &&
+      order.lifecycle?.dispatchedAt != null &&
+      order.lifecycle?.returned != null &&
+      order.lifecycle?.doneAt == null;
     if (
       settlement === undefined &&
-      (order.payments.length !== 0 || order.status === 'DONE' || order.status === 'RETURNED')
+      (order.payments.length !== 0 ||
+        order.status === 'DONE' ||
+        (order.status === 'RETURNED' && !failedBeforeCollection))
     )
       throw new DomainInvariantError('Online payment must be settled exactly at first collection.');
     if (

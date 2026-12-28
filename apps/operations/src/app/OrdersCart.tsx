@@ -11,6 +11,7 @@ import {
   resolveEffectiveCheckoutPolicy,
   subtractMoney,
   suggestCashTenders,
+  type CustomerContact,
   type DraftLineId,
   type MoneyMinor,
   type OperationsConfigurationSnapshot,
@@ -196,6 +197,8 @@ export function OrdersCart({
   onIncrementLine,
   onClear,
   onDeliveryPhoneCommit,
+  contactSuggestion,
+  onConfirmDeliveryContact,
   onPlace,
   onClose,
 }: {
@@ -211,6 +214,8 @@ export function OrdersCart({
   readonly onDecrementLine: (lineId: DraftLineId) => void;
   readonly onIncrementLine: (lineId: DraftLineId) => void;
   readonly onClear: () => void;
+  readonly contactSuggestion?: CustomerContact | null;
+  readonly onConfirmDeliveryContact?: () => void;
   readonly onDeliveryPhoneCommit: (displayPhone: string) => void;
   readonly onPlace: () => Promise<void>;
   readonly onClose?: () => void;
@@ -653,7 +658,7 @@ export function OrdersCart({
             <h2 id={controlId('delivery-title')}>{delivery ? 'Delivery' : 'Customer'}</h2>
             <DraftTextField
               id={controlId('delivery-phone')}
-              label="Phone"
+              label="Contact number"
               value={draft.delivery.displayPhone}
               placeholder="01xxxxxxxxx"
               disabled={busy}
@@ -661,6 +666,22 @@ export function OrdersCart({
             />
             {delivery ? (
               <>
+                {contactSuggestion ? (
+                  <div className="field-stack delivery-contact-suggestion">
+                    <strong>Previous delivery contact</strong>
+                    <span dir="auto">{contactSuggestion.name}</span>
+                    <span dir="auto">{contactSuggestion.latestAddress}</span>
+                    <span>Confirm these details with the customer before using this contact.</span>
+                    <button
+                      type="button"
+                      className="secondary-action"
+                      disabled={busy}
+                      onClick={onConfirmDeliveryContact}
+                    >
+                      Use saved contact
+                    </button>
+                  </div>
+                ) : null}
                 <DraftTextField
                   id={controlId('delivery-name')}
                   label="Customer name"

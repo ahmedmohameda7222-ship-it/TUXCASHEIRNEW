@@ -5,6 +5,10 @@ import { STORE_HOURS, storeContact } from '@/lib/menu-presentation';
 export function RestaurantInfo() {
   const { shop, checkoutPolicy } = useMenu();
   const contact = storeContact(shop);
+  const delivery =
+    checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Delivery');
+  const pickup =
+    checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Pick up');
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -48,16 +52,24 @@ export function RestaurantInfo() {
           </div>
           <div className="menu-modal-body">
             <div className={`status-label${checkoutPolicy?.available ? '' : ' closed'}`}>
-              {checkoutPolicy?.available
-                ? 'Accepting pickup orders'
-                : 'Pickup currently unavailable'}
+              {pickup
+                ? delivery
+                  ? 'Accepting pickup and delivery orders'
+                  : 'Accepting pickup orders'
+                : delivery
+                  ? 'Accepting delivery orders'
+                  : 'Pickup currently unavailable'}
             </div>
             <h3>Location</h3>
             <p>{contact.address}</p>
             <h3>Opening hours</h3>
             <p>{STORE_HOURS}</p>
             <h3>Pickup & delivery</h3>
-            <p>Pickup · Delivery currently unavailable</p>
+            <p>
+              {delivery
+                ? 'Delivery for account customers'
+                : 'Pickup · Delivery currently unavailable'}
+            </p>
             <div className="store-links">
               <a
                 className="outline"

@@ -54,3 +54,30 @@ describe('delivery zone settings', () => {
     expect(legacyDeliveryDestination('/delivery', '', true)).toBeNull();
   });
 });
+
+describe('geographic delivery polygon', () => {
+  it('accepts a triangle, rejects duplicates, crossed boundaries and wrapped coordinates', () => {
+    const points = [
+      { latitude: 30, longitude: 31 },
+      { latitude: 30.02, longitude: 31 },
+      { latitude: 30, longitude: 31.02 },
+    ];
+    expect(zonePayload(null, 'Zone', '1', true, { kind: 'POLYGON', points })).not.toBeNull();
+    for (const invalid of [
+      [points[0]!, points[0]!, points[2]!],
+      [
+        { latitude: 0, longitude: 0 },
+        { latitude: 1, longitude: 1 },
+        { latitude: 0, longitude: 1 },
+        { latitude: 1, longitude: 0 },
+      ],
+      [
+        { latitude: 30, longitude: 179 },
+        { latitude: 31, longitude: -179 },
+        { latitude: 30, longitude: 180 },
+      ],
+    ]) {
+      expect(zonePayload(null, 'Zone', '1', true, { kind: 'POLYGON', points: invalid })).toBeNull();
+    }
+  });
+});

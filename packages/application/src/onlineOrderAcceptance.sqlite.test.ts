@@ -32,6 +32,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ApplicationCommandCoordinator } from './commandCoordinator';
 import { OperationsOnlineOrderAcceptanceService } from './onlineOrderAcceptance';
 import { OperationsOrdersService } from './orders';
+import { OperationsOrdersBoardService } from './ordersBoard';
 
 const SHOP_ID = parseEntityId<ShopId>('11111111-1111-4111-8111-111111111111');
 const WORKER_ID = parseEntityId<WorkerId>('22222222-2222-4222-8222-222222222222');
@@ -280,8 +281,9 @@ async function fixture(options: { failingAudit?: boolean; openWorker?: boolean }
     { print: async () => ({ ok: true as const }) },
   );
   const acceptance = new OperationsOnlineOrderAcceptanceService(orders, runtime);
+  const board = new OperationsOrdersBoardService(effectiveDatabase, readModel, runtime);
 
-  return { path, database, readModel, draftStore, acceptance };
+  return { path, database, readModel, draftStore, acceptance, board };
 }
 
 async function closeFixture(test: Awaited<ReturnType<typeof fixture>>): Promise<void> {
@@ -369,6 +371,72 @@ describe('OperationsOnlineOrderAcceptanceService durable conversion', () => {
 
     await closeFixture(test);
   });
+
+  it.each([false, true])(
+    'modern delivery settles only after dispatch (failed=%s)',
+    async (failed) => {
+      const test = await fixture();
+      try {
+        const result = await test.acceptance.accept(
+          {
+            ...onlineRequest('DELIVERY'),
+            requestedTotalMinor: moneyMinor(22_000),
+            paymentAllocations: [{ method: 'CASH', amountMinor: moneyMinor(22_000) }],
+            onlineOrderNumber: 'ON-9',
+          },
+          { ...deliveryConfirmation(), payment: { mode: 'NONE' } },
+        );
+        expect(result).toMatchObject({
+          ok: true,
+          value: {
+            order: {
+              status: 'ACTIVE',
+              payments: [],
+              displayOrderLabel: 'ON-9',
+              fulfillment: { behavior: 'DELIVERY' },
+            },
+          },
+        });
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+        const id = result.value.order.id;
+        expect((await test.board.markDone(id)).ok).toBe(false);
+        expect((await test.board.readyForPickup(id)).ok).toBe(false);
+        expect((await test.board.dispatchDelivery(id)).ok).toBe(true);
+        const dispatched = await test.database.transaction((tx) => tx.orders.getById(id));
+        expect(dispatched).toMatchObject({
+          status: 'ACTIVE',
+          payments: [],
+          lifecycle: { dispatchedAt: AT },
+        });
+        if (failed) {
+          expect(
+            await test.board.returnDelivery({ orderId: id, reason: 'Rejected at door' }),
+          ).toMatchObject({
+            ok: true,
+            value: { status: 'RETURNED', payments: [] },
+          });
+        } else {
+          expect(await test.board.markDone(id)).toMatchObject({
+            ok: true,
+            value: {
+              status: 'DONE',
+              payments: [{ allocatedMinor: 22_000 }],
+              onlinePaymentSettlement: { workerId: WORKER_ID },
+            },
+          });
+        }
+        const movements = await test.database.transaction((tx) =>
+          tx.inventory.listMovementsForOrder(id),
+        );
+        expect(movements.map((m) => m.movementType)).toEqual([
+          'ORDER_RESERVATION',
+          'ORDER_CONSUMPTION',
+        ]);
+      } finally {
+        await closeFixture(test);
+      }
+    },
+  );
 
   it('rejects first conversion when no current worker exists and persists nothing', async () => {
     const test = await fixture({ openWorker: false });

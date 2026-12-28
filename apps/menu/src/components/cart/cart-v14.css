@@ -545,3 +545,47 @@
     gap: 10px;
   }
 }
+.v14-delivery-address-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.v14-delivery-address-card {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  border: 1px solid var(--line, #dedede);
+  border-radius: 12px;
+  background: #fff;
+  padding: 12px;
+  text-align: left;
+  min-width: 0;
+  color: inherit;
+}
+.v14-delivery-address-card > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.v14-delivery-address-card > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.v14-delivery-address-card small {
+  color: #626262;
+  font-size: 0.875rem;
+}
+.v14-delivery-address-card[aria-pressed='true'] {
+  border-color: #b51a2a;
+  background: #fff4f5;
+}
+.v14-delivery-create-address {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+}

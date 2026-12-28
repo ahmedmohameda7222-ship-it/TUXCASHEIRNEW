@@ -1,5 +1,6 @@
 import type { AdminDeliveryZone } from '@tux/admin-contracts';
 import { useState, type FormEvent } from 'react';
+import { DeliveryBoundaryEditor } from './DeliveryBoundaryEditor';
 import { InlineError } from '../components/feedback/AdminStates';
 import {
   formatZoneFee,
@@ -32,13 +33,15 @@ export function ZoneEditor({
   const [name, setName] = useState(original?.name ?? '');
   const [fee, setFee] = useState(original ? formatZoneFee(original.feeMinor) : '');
   const [active, setActive] = useState(original?.active ?? true);
+  const [boundary, setBoundary] = useState(original?.boundary ?? null);
   const [validation, setValidation] = useState(false);
-  const draft = zonePayload(original, name, fee, active);
+  const draft = zonePayload(original, name, fee, active, boundary);
   function updateDirty(nextName: string, nextFee: string, nextActive: boolean) {
     onDirty(
       nextName !== (original?.name ?? '') ||
         nextFee !== (original ? formatZoneFee(original.feeMinor) : '') ||
-        nextActive !== (original?.active ?? true),
+        nextActive !== (original?.active ?? true) ||
+        JSON.stringify(boundary) !== JSON.stringify(original?.boundary ?? null),
     );
   }
   function submit(event: FormEvent) {
@@ -98,9 +101,23 @@ export function ZoneEditor({
             }}
           />
         </label>
+        <DeliveryBoundaryEditor
+          value={boundary}
+          disabled={pending}
+          onChange={(next) => {
+            setBoundary(next);
+            onDirty(
+              name !== (original?.name ?? '') ||
+                fee !== (original ? formatZoneFee(original.feeMinor) : '') ||
+                active !== (original?.active ?? true) ||
+                JSON.stringify(next) !== JSON.stringify(original?.boundary ?? null),
+            );
+          }}
+        />
         {validation && !draft ? (
           <InlineError>
-            Enter a zone name and a valid non-negative fee (up to two decimal places).
+            Enter a zone name, a valid non-negative fee, and a valid geographic boundary if
+            applicable.
           </InlineError>
         ) : null}
         {error ? <InlineError>{error}</InlineError> : null}

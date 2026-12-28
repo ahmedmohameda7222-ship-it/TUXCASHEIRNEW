@@ -12,7 +12,7 @@ sql([
 'drop schema if exists public cascade;','drop schema if exists private cascade;',
 'drop schema if exists auth cascade;','drop schema if exists storage cascade;','drop schema if exists realtime cascade;',
 'create schema public; create schema private; create schema auth; create schema storage;',
-'create table auth.users(id uuid primary key);',
+'create table auth.users(id uuid primary key, email text, email_confirmed_at timestamptz);',
 'create table storage.buckets(id text primary key,name text not null unique,public boolean not null default false);',
 "do $body$ begin if not exists(select 1 from pg_roles where rolname='anon') then create role anon noinherit; end if; if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated noinherit; end if; if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role noinherit; end if; end $body$;",
 'grant usage on schema public to anon,authenticated,service_role;',
@@ -92,3 +92,17 @@ console.log(sql(readFileSync(resolve('scripts/tux-admin-realtime-hints-postgres.
 console.log(sql(readFileSync(resolve("scripts/tux-operations-realtime-hints-postgres.sql"),"utf8"),"private Operations Realtime lease acceptance"));
 
 console.log(sql(readFileSync(resolve('scripts/operations-reconciliation-opening-configuration-postgres.sql'),'utf8'),'opening reconciliation configuration authority acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/menu-customer-saved-addresses-postgres.sql'),'utf8'),'Owned saved address acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/menu-owned-delivery-quote-postgres.sql'),'utf8'),'Owned polygon quote and manual zone acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-modern-online-delivery-postgres.sql'),'utf8'),'Modern owned delivery lifecycle and reconciliation acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/menu-customer-directory-postgres.sql'),'utf8'),'Owner-scoped account directory acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/menu-customer-thermal-receipt-postgres.sql'),'utf8'),'Owned thermal receipt acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/menu-customer-owned-tracking-postgres.sql'),'utf8'),'Owned cross-device tracking acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-previous-delivery-contact-postgres.sql'),'utf8'),'Authenticated prior POS delivery contact acceptance'));

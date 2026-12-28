@@ -1,7 +1,7 @@
 import { capturePremiumScreenshot, premiumVisualViewports } from './premiumVisualEvidence';
 import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_CORE_VIEWPORTS } from './adminViewports';
-import { ADMIN_PERMISSIONS } from '@tux/admin-contracts';
+import { ADMIN_PERMISSIONS, type DeliveryZonePolygon } from '@tux/admin-contracts';
 
 const shopId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const zoneId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -23,7 +23,15 @@ async function mockDelivery(
   permissions: readonly string[] = session.principal.permissions,
 ) {
   const commands: Record<string, unknown>[] = [];
-  let zones = [
+  let zones: Array<{
+    id: string;
+    shopId: string;
+    name: string;
+    feeMinor: number;
+    active: boolean;
+    version: number;
+    boundary?: DeliveryZonePolygon | null;
+  }> = [
     { id: zoneId, shopId, name: 'Maadi Core', feeMinor: 2500, active: true, version: 3 },
     { id: secondId, shopId, name: 'Kornish', feeMinor: 4000, active: false, version: 1 },
   ];
@@ -45,6 +53,7 @@ async function mockDelivery(
         feeMinor: Number(c.feeMinor),
         active: Boolean(c.active),
         version: Number(c.expectedVersion ?? 0) + 1,
+        boundary: c.boundary as DeliveryZonePolygon | null,
       };
       zones = zones.filter((z) => z.id !== zone.id).concat(zone);
     }
@@ -96,6 +105,7 @@ test('owner adds and edits a zone using exact minimal API and availability field
     name: 'Zahraa El Maadi',
     feeMinor: 3050,
     active: true,
+    boundary: null,
   });
   await page.getByRole('button', { name: /Maadi Core/ }).click();
   await page.getByLabel('Delivery fee (EGP)').fill('35.00');
@@ -110,6 +120,7 @@ test('owner adds and edits a zone using exact minimal API and availability field
     name: 'Maadi Core',
     feeMinor: 3500,
     active: false,
+    boundary: null,
   });
 });
 test('new zone fee stays empty on mobile and an explicitly typed zero persists', async ({
@@ -252,4 +263,62 @@ test('revision changes do not replace actively edited delivery form; refresh cat
   page.on('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByText('Updated elsewhere')).toBeVisible({ timeout: 7000 });
+});
+
+test('owner can save geographic boundary and retain it across reload while manual zone remains selectable', async ({
+  page,
+}) => {
+  const { commands } = await mockDelivery(page);
+  await page.goto('/delivery');
+  await page.getByRole('button', { name: 'Add zone' }).click();
+  await page.getByLabel('Zone name').fill('GPS Area');
+  await page.getByLabel('Delivery fee (EGP)').fill('30');
+  await page.getByLabel('Geographic delivery area').check();
+  for (const [lat, lng] of [
+    ['30', '31'],
+    ['30.02', '31'],
+    ['30', '31.02'],
+  ]) {
+    await page.getByLabel('Latitude', { exact: true }).fill(lat!);
+    await page.getByLabel('Longitude', { exact: true }).fill(lng!);
+    await page.getByRole('button', { name: 'Add point' }).click();
+  }
+  await expect(page.getByText('Valid boundary')).toBeVisible();
+  await capturePremiumScreenshot(page, 'delivery-geographic-boundary');
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  await expect(page.getByRole('button', { name: /GPS Area/ })).toBeVisible();
+  expect(commands[0]?.boundary).toEqual({
+    kind: 'POLYGON',
+    points: [
+      { latitude: 30, longitude: 31 },
+      { latitude: 30.02, longitude: 31 },
+      { latitude: 30, longitude: 31.02 },
+    ],
+  });
+  await page.getByRole('button', { name: /GPS Area/ }).click();
+  await expect(page.getByLabel('Geographic delivery area')).toBeChecked();
+  await expect(page.getByText('Valid boundary')).toBeVisible();
+});
+
+test('unavailable map imagery cannot create a geographic point', async ({ page }) => {
+  test.skip(!process.env.VITE_GEOAPIFY_API_KEY, 'Requires fixture map key at Vite build time');
+  await page.route('https://maps.geoapify.com/**', (route) => route.abort('failed'));
+  const { commands } = await mockDelivery(page);
+  await page.goto('/delivery');
+  await page.getByRole('button', { name: 'Add zone' }).click();
+  await page.getByLabel('Zone name').fill('Unavailable map');
+  await page.getByLabel('Delivery fee (EGP)').fill('30');
+  await page.getByLabel('Geographic delivery area').check();
+  await expect(page.getByRole('alert')).toContainText(
+    'Street map unavailable. Drawing is disabled.',
+  );
+  await expect(page.getByLabel('Click to add boundary point')).toHaveCount(0);
+  await page.getByRole('group', { name: 'Delivery area map' }).click();
+  await expect(page.getByText('0 points — boundary must not cross itself')).toBeVisible();
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  expect(commands).toHaveLength(0);
+  await page.getByLabel('Latitude', { exact: true }).fill('30');
+  await page.getByLabel('Longitude', { exact: true }).fill('31');
+  await page.getByRole('button', { name: 'Add point' }).click();
+  await expect(page.getByText('1 points — boundary must not cross itself')).toBeVisible();
 });

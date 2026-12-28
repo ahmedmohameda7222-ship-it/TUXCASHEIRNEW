@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   moneyMinor,
   requestedOnlinePaymentMethods,
+  paymentMethodAllowedForDeliveryZone,
   type OrderSnapshot,
   type PaymentDraft,
   type PaymentMethod,
@@ -50,7 +51,16 @@ export function OnlinePaymentCollection({
       .loadWorkspace('online-collection:' + order.id)
       .then((result) => {
         if (!alive) return;
-        if (result.ok) setMethods(result.value.configuration.paymentMethods);
+        if (result.ok)
+          setMethods(
+            result.value.configuration.paymentMethods.filter((method) =>
+              paymentMethodAllowedForDeliveryZone(
+                method,
+                order.fulfillment.delivery?.zoneId,
+                result.value.configuration.settings?.paymentMethodZoneRules,
+              ),
+            ),
+          );
         else setFailure(result.error.message);
       })
       .catch(() => {
@@ -59,7 +69,7 @@ export function OnlinePaymentCollection({
     return () => {
       alive = false;
     };
-  }, [ordersClient, order.id, retry]);
+  }, [ordersClient, order.id, order.fulfillment.delivery?.zoneId, retry]);
   let legs: ReturnType<typeof requestedOnlinePaymentMethods> = [];
   let mappingError: string | null = null;
   if (current && methods)

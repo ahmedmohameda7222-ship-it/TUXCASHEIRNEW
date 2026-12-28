@@ -304,12 +304,21 @@ export class OperationsOrdersBoardService {
         const config = await transaction.configuration.getForShop(context.shopId);
         if (config === null) throw new DomainInvariantError('Payment configuration unavailable.');
         const methods = config.paymentMethods.filter(isOnlineCashOrInstaPay);
+        const paymentContext = {
+          channel: 'ONLINE' as const,
+          deliveryZoneId:
+            order.fulfillment.behavior === 'DELIVERY' ? order.fulfillment.delivery!.zoneId : null,
+          paymentMethodZoneRules: config.settings?.paymentMethodZoneRules,
+        };
         const chosen =
           finalPayment ??
-          defaultOnlinePaymentSettlement(order.onlinePaymentIntent!, methods, order.totalMinor);
-        const prepared = preparePaymentParts(chosen, methods, order.totalMinor, {
-          channel: 'ONLINE',
-        });
+          defaultOnlinePaymentSettlement(
+            order.onlinePaymentIntent!,
+            methods,
+            order.totalMinor,
+            paymentContext,
+          );
+        const prepared = preparePaymentParts(chosen, methods, order.totalMinor, paymentContext);
         if (
           prepared.some((part) => part.allocatedMinor <= 0) ||
           new Set(prepared.map((part) => part.method.logicType)).size !== prepared.length

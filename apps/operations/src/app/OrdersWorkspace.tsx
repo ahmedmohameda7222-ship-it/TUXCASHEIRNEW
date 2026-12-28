@@ -1,3 +1,8 @@
+import {
+  applyDeliveryContactSuggestion,
+  matchesDeliverySuggestion,
+  type DeliveryContactSuggestion,
+} from './deliveryContactSuggestion';
 import { canAdoptCatalogRevision } from './catalogRefreshGuard';
 import {
   DndContext,
@@ -368,6 +373,16 @@ export function OrdersWorkspace({
   const [workspace, setWorkspace] = useState<OrdersWorkspaceData | null>(null);
   const [menuRefreshGeneration, setMenuRefreshGeneration] = useState(0);
   const [draft, setDraft] = useState<OrderDraft | null>(null);
+  const [contactSuggestion, setContactSuggestion] = useState<DeliveryContactSuggestion | null>(
+    null,
+  );
+  const contactRequest = useRef(0);
+  const appliedContact = useRef<{
+    intent: string;
+    phone: string;
+    name: string | null;
+    address: string | null;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -1603,60 +1618,79 @@ export function OrdersWorkspace({
   }
 
   function commitDeliveryPhone(displayPhone: string): void {
-    if (configuration === null || workspace === null) return;
+    if (configuration === null || workspace === null || draftRef.current === null) return;
+    const request = ++contactRequest.current;
+    const intent = draftRef.current.checkoutIntentKey;
     const normalized = normalizeEgyptianPhone(displayPhone);
-    enqueueMutation((current) => ({
-      ...current,
-      delivery: {
-        ...current.delivery,
-        displayPhone,
-        normalizedPhone: normalized.normalizedPhone,
-      },
-    }));
-    if (!normalized.valid) return;
-
+    setContactSuggestion(null);
+    enqueueMutation((current) => {
+      const previous = appliedContact.current;
+      const changed = current.delivery.normalizedPhone !== normalized.normalizedPhone;
+      const owns =
+        changed &&
+        previous?.intent === current.checkoutIntentKey &&
+        previous.phone === current.delivery.normalizedPhone;
+      const name =
+        owns && previous.name !== null && previous.name === current.delivery.customerName
+          ? ''
+          : current.delivery.customerName;
+      const address =
+        owns && previous.address !== null && previous.address === current.delivery.address
+          ? ''
+          : current.delivery.address;
+      if (changed) appliedContact.current = null;
+      return {
+        ...current,
+        delivery: {
+          ...current.delivery,
+          displayPhone,
+          normalizedPhone: normalized.normalizedPhone,
+          customerName: name,
+          address,
+        },
+      };
+    });
+    if (
+      !normalized.valid ||
+      configuration.orderTypes.find((t) => t.id === draftRef.current?.orderTypeId)?.behavior !==
+        'DELIVERY'
+    )
+      return;
     const normalizedPhone = normalized.normalizedPhone;
-    void saveQueueRef.current.then(async () => {
-      const result = await client.findCustomerByPhone(workspace.shopId, normalizedPhone);
-      if (!result.ok) {
-        setGlobalError(result.error.message);
-        return;
-      }
-      const contact = result.value;
-      if (contact === null) return;
-      enqueueMutation((current) => {
-        if (current.delivery.normalizedPhone !== normalizedPhone) return current;
-        const zone =
-          contact.latestZoneId === null
-            ? null
-            : (configuration.deliveryZones.find(
-                (candidate) => candidate.id === contact.latestZoneId && candidate.active,
-              ) ?? null);
-        const withContact: OrderDraft = {
-          ...current,
-          delivery: {
-            ...current.delivery,
-            customerName: current.delivery.customerName.trim()
-              ? current.delivery.customerName
-              : contact.name,
-            address: current.delivery.address.trim()
-              ? current.delivery.address
-              : (contact.latestAddress ?? current.delivery.address),
-          },
-        };
-        return zone === null || current.delivery.zoneId !== null
-          ? withContact
-          : {
-              ...withContact,
-              delivery: {
-                ...withContact.delivery,
-                zoneId: zone.id,
-                zoneLabel: zone.name,
-                configuredFeeMinor: zone.feeMinor,
-                finalFeeMinor: zone.feeMinor,
-              },
-            };
+    void saveQueueRef.current
+      .then(async () => {
+        const result = await client.findCustomerByPhone(workspace.shopId, normalizedPhone);
+        if (request !== contactRequest.current || !result.ok || !result.value) return;
+        const contact = result.value;
+        const suggestion = { intent, phone: normalizedPhone, contact };
+        const current = draftRef.current;
+        if (current && matchesDeliverySuggestion(current, suggestion))
+          setContactSuggestion(suggestion);
+      })
+      .catch(() => {
+        /* The cashier may always enter delivery details manually. */
       });
+  }
+
+  function confirmDeliveryContact(): void {
+    if (!contactSuggestion || !configuration) return;
+    const suggestion = contactSuggestion;
+    ++contactRequest.current;
+    setContactSuggestion(null);
+    enqueueMutation((current) => {
+      const updated = applyDeliveryContactSuggestion(current, suggestion, configuration);
+      if (updated !== current)
+        appliedContact.current = {
+          intent: current.checkoutIntentKey,
+          phone: current.delivery.normalizedPhone,
+          name:
+            updated.delivery.customerName !== current.delivery.customerName
+              ? updated.delivery.customerName
+              : null,
+          address:
+            updated.delivery.address !== current.delivery.address ? updated.delivery.address : null,
+        };
+      return updated;
     });
   }
 
@@ -2343,6 +2377,12 @@ export function OrdersWorkspace({
             onIncrementLine={incrementLine}
             onClear={() => setClearConfirmOpen(true)}
             onDeliveryPhoneCommit={commitDeliveryPhone}
+            contactSuggestion={
+              contactSuggestion && matchesDeliverySuggestion(draft, contactSuggestion)
+                ? contactSuggestion.contact
+                : null
+            }
+            onConfirmDeliveryContact={confirmDeliveryContact}
             onPlace={placeOrder}
           />
         )}
@@ -2390,6 +2430,12 @@ export function OrdersWorkspace({
             onIncrementLine={incrementLine}
             onClear={() => setClearConfirmOpen(true)}
             onDeliveryPhoneCommit={commitDeliveryPhone}
+            contactSuggestion={
+              contactSuggestion && matchesDeliverySuggestion(draft, contactSuggestion)
+                ? contactSuggestion.contact
+                : null
+            }
+            onConfirmDeliveryContact={confirmDeliveryContact}
             onPlace={placeOrder}
             onClose={() => setMobileCartOpen(false)}
           />
