@@ -29,6 +29,11 @@ enum class Destination(val label: String, val permission: String?, val glyph: St
     MORE("More", null, "⋯"),
 }
 
+const val ONLINE_ACCOUNTS_TAB = "Online Accounts"
+const val ONLINE_ACCOUNT_PREFIX = "online-account:"
+private val accountIdPattern = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+fun onlineAccountDetailId(id:String):String { require(accountIdPattern.matches(id));return ONLINE_ACCOUNT_PREFIX+id }
+
 data class Workspace(val summary: JsonObject, val rows: List<JsonObject>, val nextCursor: String? = null, val nextOffset: Long? = null)
 class AdminRepository(val api: NativeAdminClient) {
     private fun scope(extra: Map<String, String> = emptyMap()): Map<String, String> =
@@ -60,9 +65,18 @@ class AdminRepository(val api: NativeAdminClient) {
                 rows=if(tab=="Contacts") data.rows("suppliers") else data.rows("purchases")
             }
             Destination.CUSTOMERS -> {
-                data=call("customers",mapOf("view" to "directory","sort" to if(tab=="Top spend") "spend" else "name",
-                    "offset" to (offset?:0).toString(),"limit" to "50")+search)
-                rows=data.rows("customers")
+                if(tab==ONLINE_ACCOUNTS_TAB){
+                    require(api.session?.isOwner==true){"permission_denied"}
+                    data=call("customers",mapOf("view" to "online-accounts","offset" to (offset?:0).toString(),"limit" to "50")+search)
+                    val total=requireNotNull(data.long("total"));val matching=requireNotNull(data.long("matching"))
+                    require(total>=matching&&matching>=0&&data["accounts"] is JsonArray)
+                    rows=data.rows("accounts")
+                    require(rows.size<=50&&rows.all{accountIdPattern.matches(it.string("id")?:"")&&it.string("name")!=null&&it.string("contactNumber")?.matches(Regex("^01[0125][0-9]{8}$"))==true}) {"Online account directory unavailable"}
+                }else {
+                    data=call("customers",mapOf("view" to "directory","sort" to if(tab=="Top spend") "spend" else "name",
+                        "offset" to (offset?:0).toString(),"limit" to "50")+search)
+                    rows=data.rows("customers")
+                }
             }
             Destination.STAFF -> {
                 data=call("staff", if(tab=="Owners") mapOf("view" to "owners") else emptyMap())
@@ -79,7 +93,7 @@ class AdminRepository(val api: NativeAdminClient) {
             }
             Destination.MORE -> { data=JsonObject(emptyMap()); rows=emptyList() }
         }
-        return Workspace(data, rows, data.string("nextCursor") ?: data.obj("employees")?.string("nextCursor"), data.long("nextOffset") ?: if(destination==Destination.CUSTOMERS && (offset?:0)+rows.size<(data.long("matchingCustomers")?:0)) (offset?:0)+rows.size else null)
+        return Workspace(data, rows, data.string("nextCursor") ?: data.obj("employees")?.string("nextCursor"), data.long("nextOffset") ?: if(destination==Destination.CUSTOMERS && (offset?:0)+rows.size<(data.long(if(tab==ONLINE_ACCOUNTS_TAB)"matching" else "matchingCustomers")?:0)) (offset?:0)+rows.size else null)
     }
     suspend fun inventoryDefinition(type:String,item:JsonObject?,payload:JsonObject)=api.command("/api/admin/inventory",type,buildJsonObject {
         put("entityId",item?.string("id")?.let(::JsonPrimitive)?:JsonNull)
@@ -139,7 +153,7 @@ class AdminRepository(val api: NativeAdminClient) {
             val purchases=call("purchasing",mapOf("view" to "direct","inventoryItemId" to id))
             buildJsonObject{put("item",item);put("purchases",JsonArray(purchases.rows("purchases")))}
         }
-        Destination.CUSTOMERS -> call("customers",mapOf("view" to "profile", "customerId" to id))
+        Destination.CUSTOMERS -> if(id.startsWith(ONLINE_ACCOUNT_PREFIX))onlineAccountDetail(id.removePrefix(ONLINE_ACCOUNT_PREFIX),0) else call("customers",mapOf("view" to "profile", "customerId" to id))
         Destination.PURCHASING -> call("purchasing",mapOf("view" to "direct","purchaseId" to id))
         Destination.STAFF -> call("staff",mapOf("employeeId" to id))
         Destination.WHATSAPP -> call("whatsapp",mapOf("view" to "conversation","id" to id,"limit" to "40"))
@@ -150,19 +164,36 @@ class AdminRepository(val api: NativeAdminClient) {
         }else call("finance",mapOf("view" to "account-history","accountId" to id))
         else -> throw IllegalArgumentException("No independent detail route")
     }
+    suspend fun onlineAccountDetail(id:String,offset:Long):JsonObject{
+        require(api.session?.isOwner==true&&api.session?.permits("customers.view")==true){"permission_denied"}
+        require(accountIdPattern.matches(id)&&offset in 0..Int.MAX_VALUE.toLong())
+        val result=call("customers",mapOf("view" to "online-account","accountId" to id,"offset" to offset.toString(),"limit" to "50"))
+        require(result.string("id")==id&&result.string("name")!=null&&result.string("contactNumber")?.matches(Regex("^01[0125][0-9]{8}$"))==true){"Online account scope mismatch"}
+        require(result["addresses"] is JsonArray&&result.rows("addresses").size<=20&&result["orders"] is JsonArray&&result.rows("orders").size<=50){"Online account detail unavailable"}
+        require(result.long("orderCount")?.let{it>=0}?:true)
+        require(api.session?.permits("orders.view")==true || (result.long("orderCount")==null && result.rows("orders").isEmpty())) {"Order history unavailable"}
+        return result
+    }
     suspend fun financeView(view:String)=call("finance",mapOf("view" to view))
     suspend fun dailyCloseOrders(day:String,method:String?,offset:Int)=call("finance",mapOf("view" to "daily-close-orders","businessDayId" to day,"offset" to offset.toString())+
         if(method!=null)mapOf("paymentMethodId" to method)else emptyMap())
     suspend fun settings(): JsonObject = call("settings",mapOf("view" to "restaurant"))
     suspend fun saveZone(zone:JsonObject?,name:String,fee:Long,active:Boolean): JsonObject {
+        require(api.session?.isOwner==true&&api.session?.permits("delivery.manage")==true){"permission_denied"}
         require(name.isNotBlank()&&name.length<=160&&fee>=0)
         return api.versionedCommand("/api/admin/delivery","delivery.zone.upsert",buildJsonObject {
             put("zoneId",zone?.string("id")?.let(::JsonPrimitive)?:JsonNull)
             put("expectedVersion",zone?.long("version")?.let(::JsonPrimitive)?:JsonNull)
             put("name",name.trim());put("feeMinor",fee);put("active",active)
+            // Legacy/manual zone edits may not erase geometry on the modern BFF.
+            // Preserve the exact version-fenced boundary from the GET snapshot.
+            zone?.get("boundary")?.let { put("boundary",it) }
         })
     }
-    suspend fun deleteZone(zone:JsonObject)=api.versionedCommand("/api/admin/delivery","delivery.zone.delete",buildJsonObject {
-        put("zoneId",requireNotNull(zone.string("id")));put("expectedVersion",requireNotNull(zone.long("version")))
-    })
+    suspend fun deleteZone(zone:JsonObject):JsonObject{
+        require(api.session?.isOwner==true&&api.session?.permits("delivery.manage")==true){"permission_denied"}
+        return api.versionedCommand("/api/admin/delivery","delivery.zone.delete",buildJsonObject {
+            put("zoneId",requireNotNull(zone.string("id")));put("expectedVersion",requireNotNull(zone.long("version")))
+        })
+    }
 }

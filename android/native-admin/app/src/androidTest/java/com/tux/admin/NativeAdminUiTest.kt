@@ -45,7 +45,9 @@ class NativeAdminUiTest {
                 "/api/admin/orders"->if(uri.query.contains("kpis"))"""{"orderCount":4,"activeOrderCount":2,"netSalesMinor":125000}"""else """{"rows":[{"id":"order","displayOrderLabel":"#12","customerName":"QA Customer","totalMinor":12500,"status":"ACTIVE"}]}"""
                 "/api/admin/inventory"->"""{"items":[{"id":"item","name":"QA Beef","unitLabel":"kg","trackingMode":"RECIPE_TRACKED","availableMicros":1250000,"lowStockThresholdMicros":1000000,"definitionVersion":1}]}"""
                 "/api/admin/catalog"->"""{"currentPublishVersion":1,"categories":[{"id":"cat","name":"Burgers"}],"products":[{"id":"product","name":"QA Smash","categoryId":"cat","priceMinor":9500,"active":true,"soldOut":false}]}"""
-                "/api/admin/customers"->"""{"customers":[{"id":"customer","displayName":"QA Customer","normalizedPhone":"01000000000","orderCount":1,"lifetimeSpendMinor":12500}],"matchingCustomers":1}"""
+                "/api/admin/customers"->if(uri.query.contains("view=online-accounts"))"""{"total":2,"matching":2,"accounts":[{"id":"10000000-0000-4000-8000-000000000001","name":"Online Mona","contactNumber":"01012345678"},{"id":"10000000-0000-4000-8000-000000000002","name":"Online Nour","contactNumber":"01012345678"}]}"""
+                    else if(uri.query.contains("view=online-account"))"""{"id":"10000000-0000-4000-8000-000000000001","name":"Online Mona","contactNumber":"01012345678","addresses":[{"id":"address1","address":"First street","buildingNumber":"12","apartmentNumber":"5"},{"id":"address2","address":"Second street","buildingNumber":"14","landmark":"Near hospital"}],"orderCount":1,"orders":[{"id":"request","orderId":"order","orderNumber":"ON-14","status":"COLLECTED","totalMinor":4200,"createdAt":"2026-12-28T15:00:00Z"}]}"""
+                    else """{"customers":[{"id":"customer","displayName":"QA Customer","normalizedPhone":"01000000000","orderCount":1,"lifetimeSpendMinor":12500}],"matchingCustomers":1}"""
                 "/api/admin/purchasing"->"""{"purchases":[{"id":"purchase","supplierName":"QA Supplier","totalMinor":25000,"status":"RECORDED"}],"suppliers":[],"inventoryItems":[]}"""
                 "/api/admin/finance"->"""{"accounts":[{"id":"cash","name":"Cash","balanceMinor":125000}],"moneyPosition":{"totalTrackedMoneyMinor":125000}}"""
                 "/api/admin/staff"->"""{"employees":{"rows":[{"id":"employee","displayName":"QA Worker","role":"STAFF","active":true}]}}"""
@@ -304,6 +306,20 @@ class NativeAdminUiTest {
         compose.onNodeWithText("1 order").assertIsDisplayed()
         compose.onAllNodesWithText("1 orders").assertCountEquals(0)
         capturePopulatedWorkspace("08-customers")
+        compose.onNodeWithTag("workspace-ready-CUSTOMERS").performScrollToNode(hasText(ONLINE_ACCOUNTS_TAB))
+        compose.onNodeWithText(ONLINE_ACCOUNTS_TAB).performClick()
+        scrollToLoadedWorkspace(Destination.CUSTOMERS,"Online Mona")
+        scrollToLoadedWorkspace(Destination.CUSTOMERS,"Online Nour")
+        scrollToLoadedWorkspace(Destination.CUSTOMERS,"Online Mona")
+        capturePopulatedWorkspace("08-online-accounts")
+        compose.onNodeWithText("Online Mona").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Saved addresses").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("First street").assertExists()
+        compose.onNodeWithText("Second street").assertExists()
+        compose.onNodeWithText("ON-14").assertExists()
+        compose.onNodeWithText("ON-14").performScrollTo().assertIsDisplayed()
+        compose.waitForIdle();capture("08-online-account-detail")
+        compose.onNodeWithContentDescription("Back").performClick()
         openMoreWorkspace(Destination.STAFF)
         scrollToLoadedWorkspace(Destination.STAFF,"QA Worker")
         compose.onNodeWithText("QA Worker").assertIsDisplayed()

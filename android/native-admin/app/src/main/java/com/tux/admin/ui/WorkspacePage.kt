@@ -86,7 +86,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
     val tabs=when(destination){
         Destination.ORDERS->listOf("Order history","Online orders")
         Destination.PURCHASING->listOf("Purchases","Contacts")
-        Destination.CUSTOMERS->listOf("A–Z","Top spend")
+        Destination.CUSTOMERS->listOf("A–Z","Top spend")+(if(session.isOwner)listOf(ONLINE_ACCOUNTS_TAB)else emptyList())
         Destination.STAFF->if(session.isOwner)listOf("Employees","Owners")else listOf("Employees")
         Destination.FINANCE->listOf("Overview","Expenses","Daily Close","Distributions")
         else->emptyList()
@@ -113,7 +113,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
 
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                    if(destination==Destination.DELIVERY&&session.permits("delivery.manage"))
+                    if(destination==Destination.DELIVERY&&session.isOwner&&session.permits("delivery.manage"))
                     Button(onClick={newZone=true}){Text("Add zone")}
                 if(destination==Destination.FINANCE&&data!=null&&((tab in listOf("Expenses","Distributions")&&session.permits("finance.adjust")&&(tab!="Distributions"||session.isOwner))||((tab==null||tab=="Overview")&&session.permits("finance.manage_accounts"))))Button(onClick={financeEditor=true}){Text(when(tab){"Expenses"->"Add expense";"Distributions"->"Distribute";else->"Add account"})}
                 if(destination==Destination.STAFF&&session.permits("staff.manage")&&(tab!="Owners"||session.isOwner))Button(onClick={newStaff=true}){Text(if(tab=="Owners")"Add owner" else "Add employee")}
@@ -168,7 +168,10 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
             MetricTile("Total money",money(data!!.summary.obj("moneyPosition")?.long("totalTrackedMoneyMinor")))
         }
         if(destination==Destination.WHATSAPP)item{WhatsAppStatus(repo)}
-        if(destination==Destination.CUSTOMERS&&data?.summary?.obj("topCustomer")!=null)item{
+        if(destination==Destination.CUSTOMERS&&tab==ONLINE_ACCOUNTS_TAB&&data!=null&&!loading&&error==null)item{
+            MetricTile("Registered accounts",data!!.summary.long("total")?.toString()?:"—")
+        }
+        if(destination==Destination.CUSTOMERS&&tab!=ONLINE_ACCOUNTS_TAB&&data?.summary?.obj("topCustomer")!=null)item{
             val top=data!!.summary.obj("topCustomer")!!
             TuxCard{Text("Top customer",style=MaterialTheme.typography.titleMedium);ListRow(top.string("displayName")?:top.string("normalizedPhone")?:"Customer",amount=money(top.long("lifetimeSpendMinor")),onClick={top.string("id")?.let(onDetail)})}
         }
@@ -212,7 +215,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         }
         if(loading && data==null)item{LoadingCards()}
         if(error!=null)item{EmptyState("Could not load "+destination.label.lowercase(),error!!){reload++}}
-        if(data!=null) {
+        if(data!=null && (!loading || destination!=Destination.CUSTOMERS) && (error==null || destination!=Destination.CUSTOMERS)) {
             when(destination) {
                 Destination.HOME -> item { HomeContent(data!!.summary,onNavigate,if(session.permits("settings.manage")){{restaurantEditor=true}}else null) }
                 Destination.REPORTS -> item { ReportsContent(repo,data!!.summary) }
@@ -220,9 +223,9 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                     if(rows.isEmpty()&&!loading&&destination!=Destination.WHATSAPP)item{EmptyState("No results",if(query.isNotBlank())"Try a different search." else "No records to display.")}
                     items(rows,key={it.string("id")?:it.string("employeeId")?:it.string("businessDayId")?:it.string("batchId")?:it.toString()}){row->
                         when(destination){
-                            Destination.DELIVERY->ListRow(row.string("name")?:"Zone",amount=money(row.long("feeMinor")),
+                            Destination.DELIVERY->ListRow(row.string("name")?:"Zone",if(row.obj("boundary")!=null)"Geographic boundary · edit on web" else "Manual zone",amount=money(row.long("feeMinor")),
                                 status=if(row.bool("active")==true)"Available" else "Unavailable",positive=row.bool("active"),
-                                onClick=if(session.permits("delivery.manage")){{zoneEditor=row}}else null)
+                                onClick=if(session.isOwner&&session.permits("delivery.manage")){{zoneEditor=row}}else null)
                             Destination.CATALOG->if(chosenCategory==null)
                                 ListRow(row.string("name")?:"Category",
                                     "${data!!.summary.rows("products").count{it.string("categoryId")==row.string("id")}} products",onClick={chosenCategory=row.string("id")})
@@ -238,7 +241,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                             Destination.PURCHASING->if(tab=="Contacts")ListRow(row.string("name")?:"Contact",row.string("phone"),onClick=if(session.permits("purchasing.manage")){{supplierEditor=row}}else null) else
                                 ListRow(row.string("supplierName")?:"Purchase",row.string("createdAt"),money(row.long("totalMinor")),
                                     row.string("status")?.let(::humanize),onClick={row.string("id")?.let(onDetail)})
-                            Destination.CUSTOMERS->ListRow(row.string("displayName")?:row.string("normalizedPhone")?:"Customer",row.string("normalizedPhone"),
+                            Destination.CUSTOMERS->if(tab==ONLINE_ACCOUNTS_TAB)ListRow(row.string("name")?:"Online account",row.string("contactNumber"),onClick={row.string("id")?.let{onDetail(onlineAccountDetailId(it))}}) else ListRow(row.string("displayName")?:row.string("normalizedPhone")?:"Customer",row.string("normalizedPhone"),
                                 money(row.long("lifetimeSpendMinor")),"${row.long("orderCount")?:0} ${if(row.long("orderCount")==1L) "order" else "orders"}",onClick={row.string("id")?.let(onDetail)})
                             Destination.STAFF->if(tab=="Owners")TuxCard{
                                 Text(row.string("displayName")?:"Owner",style=MaterialTheme.typography.titleMedium)
@@ -343,6 +346,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
     else AlertDialog(onDismissRequest={if(!busy)onClose()}, title={Text(if(zone==null)"New delivery zone" else "Edit delivery zone")},text={
         Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
             OutlinedTextField(name,{name=it},label={Text("Zone name")},singleLine=true,enabled=!busy)
+            if(zone?.obj("boundary")!=null) Text("Geographic boundary is preserved. Edit the map boundary in web Admin.",style=MaterialTheme.typography.bodySmall)
             OutlinedTextField(fee,{fee=it},label={Text("Delivery fee")},placeholder={Text("Amount (EGP)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,enabled=!busy)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Available");Switch(active,{active=it},enabled=!busy)}
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
@@ -381,10 +385,12 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
                     root.rows("payments").forEach{ListRow(it.string("methodLabel")?:"Payment",amount=money(it.long("allocatedMinor")))}
                 }
                 Destination.CUSTOMERS->{
+                    if(id.startsWith(ONLINE_ACCOUNT_PREFIX)) OnlineAccountDetail(repo,id.removePrefix(ONLINE_ACCOUNT_PREFIX),root,onOrder) else {
                     val customer=root.obj("customer")?:root
                     TuxCard{Text(customer.string("displayName")?:customer.string("normalizedPhone")?:"Customer",style=MaterialTheme.typography.headlineSmall);Text(customer.string("normalizedPhone")?:"");Text("Lifetime spend  "+money(customer.long("lifetimeSpendMinor")))}
                     customer.rows("addresses").forEach{ListRow(it.string("address")?:"Address")}
                     customer.rows("orders").forEach{ListRow(historyOrderReference(it),it.string("createdAt"),money(it.long("totalMinor")),humanize(it.string("status")))}
+                    }
                 }
                 Destination.INVENTORY->{
                     val item=root.obj("item")?:root
