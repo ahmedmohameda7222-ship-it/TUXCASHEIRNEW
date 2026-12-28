@@ -18,6 +18,10 @@ import {
   type InventoryItemId,
   type InventoryMovementId,
   type DeliveryZoneId,
+  type JsonValue,
+  type OrderId,
+  type WorkerSessionId,
+  type OutboxEventId,
 } from '@tux/domain';
 import { OperationsOrdersService } from './orders';
 import { ApplicationCommandCoordinator } from './commandCoordinator';
@@ -273,7 +277,7 @@ it('managed primary real SQLite accepts immutable online Delivery, settles exact
     };
     const command = (
       kind: 'DISPATCH_DELIVERY' | 'MARK_DONE' | 'CANCEL_ORDER' | 'RETURN_DELIVERY',
-      input: import('@tux/domain').JsonValue,
+      input: JsonValue,
       expectedOrderRevision: number,
     ) => ({
       ...scope,
@@ -288,7 +292,7 @@ it('managed primary real SQLite accepts immutable online Delivery, settles exact
       expectedConfigurationVersion: 1,
     });
     const lookup = (id: string) =>
-      db.transaction((tx) => tx.orders.getById(parseEntityId<import('@tux/domain').OrderId>(id)));
+      db.transaction((tx) => tx.orders.getById(parseEntityId<OrderId>(id)));
     const a = make(91, 'MIXED');
     await expect(
       orders.executeVerifiedPrimaryOnlineAcceptance(
@@ -399,6 +403,97 @@ it('managed primary real SQLite accepts immutable online Delivery, settles exact
     expect(await db.transaction((tx) => tx.expenses.listByBusinessDay(businessDayId))).toHaveLength(
       2,
     );
+    // Genuine managed order service cannot accept after rejection preparation,
+    // even though the primary still possesses a previously valid cached claim.
+    const session = {
+      id: parseEntityId<WorkerSessionId>(randomUUID()),
+      shopId,
+      businessDayId,
+      workerId,
+      startedAt: at,
+      endedAt: null,
+    };
+    await db.executePrimaryCommand(
+      {
+        ...scope,
+        commandId: randomUUID(),
+        kind: 'SIGN_IN',
+        source: 'LOCAL',
+        requesterDeviceId: writerDeviceId,
+        workerId,
+        input: { workerId },
+        serverInputDigest: null,
+        expectedOrderRevision: null,
+        expectedConfigurationVersion: null,
+      },
+      async (tx) => {
+        await tx.workerSessions.put(session);
+        await tx.outbox.append({
+          id: parseEntityId<OutboxEventId>(randomUUID()),
+          shopId,
+          businessDayId,
+          aggregateType: 'WORKER_SESSION',
+          aggregateId: session.id,
+          aggregateRevision: 0,
+          eventType: 'WORKER_SIGNED_IN',
+          idempotencyKey: 'fixture-sign-in:' + session.id,
+          payloadVersion: 1,
+          payload: { eventType: 'WORKER_SIGNED_IN', version: 1, session, previousSession: null },
+          createdAt: at,
+          attemptCount: 0,
+          nextAttemptAt: null,
+          lastError: null,
+          deliveredAt: null,
+        });
+        return { sessionId: session.id };
+      },
+    );
+    const future = make(94, 'CASH');
+    const rejectIntent = {
+      ...scope,
+      commandId: randomUUID(),
+      requestId: future.request.requestId,
+      processingOrderId: future.request.processingOrderId,
+      workerId,
+      reason: 'Unavailable',
+    };
+    const pendingCount = (await db.transaction((tx) => tx.outbox.getDeliveryStatus(shopId)))
+      .pendingCount;
+    await expect(
+      db.prepareManagedOnlineRejection(rejectIntent, future.request, at),
+    ).resolves.toMatchObject({ state: 'PENDING' });
+    await expect(
+      orders.executeVerifiedPrimaryOnlineAcceptance(future.cmd, future.request),
+    ).rejects.toThrow(/rejection pending/i);
+    expect(await lookup(future.request.processingOrderId)).toBeNull();
+    expect((await db.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).pendingCount).toBe(
+      pendingCount,
+    );
+    expect(await db.transaction((tx) => tx.inventory.getBalance(itemId))).toMatchObject({
+      availableMicros: 1000000,
+      reservedMicros: 0,
+    });
+    await expect(db.preparePrimaryClose(scope, randomUUID())).rejects.toThrow(/rejection/i);
+    await db.resolveManagedOnlineRejection(rejectIntent, {
+      schemaVersion: 1,
+      ...rejectIntent,
+      status: 'REJECTED',
+      canonicalStatus: 'REJECTED',
+    });
+    await expect(
+      orders.executeVerifiedPrimaryOnlineAcceptance(future.cmd, future.request),
+    ).rejects.toThrow(/rejection pending/i);
+    expect(await lookup(future.request.processingOrderId)).toBeNull();
+    expect((await db.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).pendingCount).toBe(
+      pendingCount,
+    );
+    await expect(
+      db.prepareManagedOnlineRejection(
+        { ...rejectIntent, commandId: randomUUID() },
+        future.request,
+        at,
+      ),
+    ).rejects.toThrow(/rejection/i);
   } finally {
     await store.close();
     await db.close();

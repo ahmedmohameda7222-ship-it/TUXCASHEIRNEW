@@ -3,6 +3,7 @@ begin;
 do $test$
 declare
  reason_id uuid:=gen_random_uuid();return_cmd uuid:=gen_random_uuid();expense_id uuid:=gen_random_uuid();returned_at timestamptz;reason_snapshot jsonb;expense_json jsonb;
+ recovery_req uuid:=gen_random_uuid();recovery_command uuid:=gen_random_uuid();final_rejection_command uuid:=gen_random_uuid();recovery_claim jsonb;proof jsonb;
  epoch bigint; place_cmd uuid:=gen_random_uuid(); disp_cmd uuid:=gen_random_uuid(); done_cmd uuid:=gen_random_uuid(); rejection_cmd uuid:=gen_random_uuid(); reject_req uuid:=gen_random_uuid(); reject_claim jsonb;
  b uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); a uuid:=gen_random_uuid();
  d uuid:=gen_random_uuid(); w uuid:=gen_random_uuid(); bd uuid:=gen_random_uuid();
@@ -118,10 +119,29 @@ begin
  -- Explicit modern reject must use V2 authority, exact same outcome replay, no ledger or stock.
  insert into public.online_order_requests(id,shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,trusted_items,items_subtotal_minor,requested_total_minor,payment_allocations) values(reject_req,s,gen_random_uuid(),repeat('c',64),repeat('b',64),'PICKUP','CASH','QA Reject','01012345678','[{}]',100,100,'[{"method":"CASH","amountMinor":100}]');
  reject_claim:=public.claim_tux_online_order_request_v3(a,d,reject_req);
+ perform set_config('tux.managed_online_rejection_context',jsonb_build_object('shopId',s,'dayId',bd,'epoch',epoch,'deviceId',d,'requestId',reject_req,'processingOrderId',reject_claim->>'processingOrderId','reason','Unavailable')::text,true);
+ begin perform public.reject_tux_online_order_request_v2(a,d,reject_req,(reject_claim->>'processingOrderId')::uuid,'Unavailable');raise exception 'Legacy direct modern reject bypassed managed authority';exception when raise_exception then if sqlerrm<>'TUX_MANAGED_ONLINE_REJECTION_FENCED' then raise;end if;end;
+
  if private.tux_ops_reject_managed_online_v1(a,d,bd,epoch,rejection_cmd,reject_req,(reject_claim->>'processingOrderId')::uuid,w,'Unavailable') ->>'status'<>'REJECTED' then raise exception 'Reject failed';end if;
  if private.tux_ops_reject_managed_online_v1(a,d,bd,epoch,rejection_cmd,reject_req,(reject_claim->>'processingOrderId')::uuid,w,'Unavailable') ->>'status'<>'REJECTED' then raise exception 'Reject replay failed';end if;
  if exists(select 1 from public.orders where id=(reject_claim->>'processingOrderId')::uuid) or (select customer_rejection_reason from public.online_order_requests where id=reject_req)<>'Unavailable' then raise exception 'Reject created order or dropped reason';end if;
+ if exists(select 1 from private.operations_multidevice_online_rejection_scope) then raise exception 'Leaked transaction authority';end if;
+ -- Server recovery proof serializes with delayed original request. A late
+ -- original attempt must return NOT_APPLIED and cannot mutate the request.
+ insert into public.online_order_requests(id,shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,trusted_items,items_subtotal_minor,requested_total_minor,payment_allocations) values(recovery_req,s,gen_random_uuid(),repeat('d',64),repeat('b',64),'PICKUP','CASH','QA Recover','01012345678','[{}]',100,100,'[{"method":"CASH","amountMinor":100}]');
+ recovery_claim:=public.claim_tux_online_order_request_v3(a,d,recovery_req);
+ proof:=private.tux_ops_reconcile_managed_online_rejection_v1(a,d,bd,epoch,recovery_command,recovery_req,(recovery_claim->>'processingOrderId')::uuid,w,'Unavailable');
+ if proof->>'status'<>'NOT_APPLIED' or proof->>'canonicalStatus'<>'PROCESSING' or proof->>'shopId'<>s::text or proof->>'businessDayId'<>bd::text or proof->>'writerDeviceId'<>d::text or proof->>'writerEpoch'<>epoch::text or proof->>'workerId'<>w::text or proof->>'commandId'<>recovery_command::text then raise exception 'Unbound recovery proof';end if;
+ if proof is distinct from private.tux_ops_reconcile_managed_online_rejection_v1(a,d,bd,epoch,recovery_command,recovery_req,(recovery_claim->>'processingOrderId')::uuid,w,'Unavailable') then raise exception 'Recovery replay changed';end if;
+ if proof is distinct from private.tux_ops_reject_managed_online_v1(a,d,bd,epoch,recovery_command,recovery_req,(recovery_claim->>'processingOrderId')::uuid,w,'Unavailable') or (select status from public.online_order_requests where id=recovery_req)<>'PROCESSING' then raise exception 'Delayed original rejection overrode definitive no-change';end if;
+ begin perform private.tux_ops_reconcile_managed_online_rejection_v1(a,d,bd,epoch,recovery_command,recovery_req,(recovery_claim->>'processingOrderId')::uuid,w,'Different');raise exception 'Changed recovery reason passed';exception when raise_exception then if sqlerrm<>'TUX_MANAGED_ONLINE_REJECTION_CONFLICT' then raise;end if;end;
+ begin perform private.tux_ops_reconcile_managed_online_rejection_v1(a,d,bd,epoch,gen_random_uuid(),gen_random_uuid(),(recovery_claim->>'processingOrderId')::uuid,w,'Unavailable');raise exception 'Cross-request recovery passed';exception when raise_exception then if sqlerrm<>'TUX_MANAGED_ONLINE_REJECTION_RECOVERY_UNPROVEN' then raise;end if;end;
+ begin perform private.tux_ops_reconcile_managed_online_rejection_v1(a,d,bd,epoch,gen_random_uuid(),req,o,w,'Unavailable');raise exception 'Accepted order recovery passed';exception when raise_exception then if sqlerrm<>'TUX_MANAGED_ONLINE_REJECTION_FENCED' then raise;end if;end;
+ if private.tux_ops_reject_managed_online_v1(a,d,bd,epoch,final_rejection_command,recovery_req,(recovery_claim->>'processingOrderId')::uuid,w,'Customer changed mind')->>'status'<>'REJECTED' then raise exception 'New rejection after no-change proof not admitted';end if;
+ if private.tux_ops_reject_managed_online_v1(a,d,bd,epoch,recovery_command,recovery_req,(recovery_claim->>'processingOrderId')::uuid,w,'Unavailable') is distinct from proof then raise exception 'Old superseded command changed terminal proof';end if;
  if (select count(*) from private.operations_multidevice_local_delivery_receipts where shop_id=s and business_day_id=bd)<>4 or (select count(*) from private.operations_multidevice_journal_receipts where shop_id=s and business_day_id=bd)<>4 then raise exception 'Duplicate or fake receipt';end if;
+ update private.operations_multidevice_gateway_capabilities set revoked_at=clock_timestamp() where shop_id=s and business_day_id=bd;
+ begin perform public.reject_tux_online_order_request_v2(a,d,recovery_req,(recovery_claim->>'processingOrderId')::uuid,'Customer changed mind');raise exception 'Revoked capability restored direct reject';exception when raise_exception then if sqlerrm<>'TUX_MANAGED_ONLINE_REJECTION_FENCED' then raise;end if;end;
  raise notice 'PASS managed modern local delivery acceptance, dispatch, exact tender, partial/forbidden rollback, replay, canonical rejection and no duplicate receipt';
 end $test$;
 rollback;
