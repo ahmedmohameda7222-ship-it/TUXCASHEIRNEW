@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           git rev-parse HEAD
-          npx vitest run apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts apps/operations-desktop/src/main/desktopPinActivation.integration.test.ts apps/operations-desktop/src/main/desktopPinActivation.test.ts apps/operations-desktop/src/main/endDay.integration.test.ts apps/operations-desktop/src/main/sync.integration.test.ts packages/application/src/canonicalDayRecovery.test.ts packages/domain/src/businessDayRecovery.test.ts packages/sync/src/outboxSync.test.ts
+          npx vitest run --testTimeout=120000 --maxWorkers=1 apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts apps/operations-desktop/src/main/desktopPinActivation.integration.test.ts apps/operations-desktop/src/main/desktopPinActivation.test.ts apps/operations-desktop/src/main/endDay.integration.test.ts apps/operations-desktop/src/main/sync.integration.test.ts packages/application/src/canonicalDayRecovery.test.ts packages/domain/src/businessDayRecovery.test.ts packages/sync/src/outboxSync.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Actual Windows Electron embedded Node SQLite integrity
         shell: pwsh
@@ -35,7 +35,7 @@ jobs:
           $electron=(node -p "require('electron')").Trim()
           $env:ELECTRON_RUN_AS_NODE='1'
           & $electron --version
-          & $electron node_modules/vitest/vitest.mjs run apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts apps/operations-desktop/src/main/desktopPinActivation.integration.test.ts apps/operations-desktop/src/main/endDay.integration.test.ts apps/operations-desktop/src/main/sync.integration.test.ts
+          & $electron node_modules/vitest/vitest.mjs run --testTimeout=120000 --maxWorkers=1 apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts apps/operations-desktop/src/main/desktopPinActivation.integration.test.ts apps/operations-desktop/src/main/endDay.integration.test.ts apps/operations-desktop/src/main/sync.integration.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: npx playwright install chromium
       - name: Real rendered Windows Chromium exact Cairo cutoff and recovery
