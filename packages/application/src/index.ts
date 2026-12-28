@@ -93,6 +93,8 @@ export type {
   OrdersBoardRuntime,
   OrdersBoardSnapshot,
   ReturnDeliveryInput,
+  VerifiedPrimaryReadyCommand,
+  PrimaryReadyCommandOutcome,
 } from './ordersBoard';
 export type {
   OrderPlacement,

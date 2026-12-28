@@ -632,6 +632,53 @@ export function readPrimaryEnvelope(
     throw new Error('Primary writer journal envelope missing. Preserve local evidence.');
   return null;
 }
+/** Resume from immutable local evidence before asking the broker for another claim.
+ * An ACK may have succeeded remotely while its HTTP reply was lost.
+ * No bypass of pending earlier events or review/quarantine evidence. */
+export function readPendingSecondaryReady(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+): (JournalReceipt & { readonly commandId: string }) | null {
+  assertTransaction(db);
+  assertNoScope(db);
+  const w = requireWriter(db, scope);
+  assertTracked(db, w);
+  const row = db
+    .prepare(
+      JOURNAL_SELECT +
+        ` WHERE j.shop_id=? AND j.business_day_id=? AND j.epoch=?
+    AND (o.delivered_at IS NULL OR o.quarantined_at IS NOT NULL OR o.permanent_failure_reason IS NOT NULL OR o.blocked_by_event_id IS NOT NULL)
+    ORDER BY j.writer_sequence LIMIT 1`,
+    )
+    .get(w.shop_id, w.business_day_id, w.epoch) as OutboxJournalRow | undefined;
+  if (!row) return null;
+  const delivery = db
+    .prepare(
+      'SELECT delivered_at,quarantined_at,permanent_failure_reason,blocked_by_event_id FROM outbox_events WHERE id=?',
+    )
+    .get(row.event_id);
+  if (
+    !delivery ||
+    delivery.quarantined_at !== null ||
+    delivery.permanent_failure_reason !== null ||
+    delivery.blocked_by_event_id !== null
+  )
+    throw new Error('Primary Ready journal has unresolved review evidence.');
+  const envelope = verifyEnvelope(db, row);
+  if (
+    envelope.eventType !== 'ORDER_READY_FOR_PICKUP' ||
+    envelope.secondaryCommandId !== row.command_id
+  )
+    throw new Error(
+      'Primary Ready predecessor requires versioned transport. Preserve local events.',
+    );
+  return {
+    eventId: row.event_id,
+    writerSequence: row.writer_sequence,
+    payloadDigest: row.payload_digest,
+    commandId: row.command_id,
+  };
+}
 export function prepareWriterClose(
   db: DatabaseSync,
   scope: VerifiedWriterEpoch,

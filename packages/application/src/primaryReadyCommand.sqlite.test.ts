@@ -119,7 +119,7 @@ it('commits verified phone Ready through real order service and SQLite journal w
         },
       ],
     };
-    await db.executePrimaryCommand(
+    const placement = await db.executePrimaryCommand(
       {
         ...scope,
         kind: 'PLACE_ORDER',
@@ -217,6 +217,18 @@ it('commits verified phone Ready through real order service and SQLite journal w
       writerSequence: 2,
       payload: { transition: { workerId: phoneWorker, workerName: 'Phone Operator', revision: 1 } },
     });
+    await expect(db.readPendingSecondaryReady(scope)).rejects.toThrow(/predecessor/i);
+    await db.transaction((tx) =>
+      tx.outbox.markDelivered(parseEntityId<OutboxEventId>(placement.receipts[0]!.eventId), at),
+    );
+    expect(await db.readPendingSecondaryReady(scope)).toEqual({
+      commandId: command.commandId,
+      ...first.receipts[0],
+    });
+    await db.transaction((tx) =>
+      tx.outbox.markDelivered(parseEntityId<OutboxEventId>(first.receipts[0]!.eventId), at),
+    );
+    expect(await db.readPendingSecondaryReady(scope)).toBeNull();
     expect(await db.transaction((tx) => tx.orders.getById(order.id))).toMatchObject({
       status: 'ACTIVE',
       payments: order.payments,
