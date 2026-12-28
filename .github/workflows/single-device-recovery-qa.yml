@@ -1,0 +1,77 @@
+name: Single restaurant laptop isolated acceptance
+
+on:
+  push:
+    branches: [qa/single-device-recovery-35acd-20261228]
+permissions:
+  contents: read
+concurrency:
+  group: tux-single-laptop-recovery-qa
+  cancel-in-progress: true
+jobs:
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:domain
+      - run: npm run typecheck -w @tux/operations-desktop
+      - name: Real Windows local SQLite and seven-day recovery
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          npx vitest run apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts apps/operations-desktop/src/main/desktopPinActivation.integration.test.ts apps/operations-desktop/src/main/desktopPinActivation.test.ts apps/operations-desktop/src/main/endDay.integration.test.ts apps/operations-desktop/src/main/sync.integration.test.ts packages/application/src/canonicalDayRecovery.test.ts packages/domain/src/businessDayRecovery.test.ts packages/sync/src/outboxSync.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual Windows Electron embedded Node SQLite integrity
+        shell: pwsh
+        run: |
+          $electron=(node -p "require('electron')").Trim()
+          $env:ELECTRON_RUN_AS_NODE='1'
+          & $electron --version
+          & $electron node_modules/vitest/vitest.mjs run apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts apps/operations-desktop/src/main/desktopPinActivation.integration.test.ts apps/operations-desktop/src/main/endDay.integration.test.ts apps/operations-desktop/src/main/sync.integration.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: npx playwright install chromium
+      - name: Real rendered Windows Chromium exact Cairo cutoff and recovery
+        run: npx playwright test e2e/operations.e2e.ts e2e/operations-recovery-prompt.e2e.ts --project=desktop-browser-fallback --grep "an overnight opened day|recovered same-day history" --reporter=line
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: single-laptop-cutoff-evidence
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
+  canonical-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+      - run: node scripts/test-operations-business-day-sync-postgres.mjs
