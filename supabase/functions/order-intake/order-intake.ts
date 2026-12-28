@@ -1028,6 +1028,19 @@ export async function handleOrderIntakeRequest(
       options.requireRequestedPaymentAllocation === true
     ) {
       if (normalizedPhone === null) return errorResponse(400, 'customer_phone_required');
+      if (parsed.quotedTotalMinor === undefined && parsed.paymentAllocations === undefined) {
+        // Pre-intent Menu releases only understand the definite invalid_request
+        // rejection. Do not leave their first failed checkout uncertain, and
+        // never infer customer approval from a server price or split amount.
+        // Existing exact idempotent retries are resolved above this guard.
+        return jsonResponse(409, {
+          schemaVersion: 1,
+          error: {
+            code: 'invalid_request',
+            message: 'Reload the menu to review your order total and payment before submitting.',
+          },
+        });
+      }
       if (parsed.quotedTotalMinor === undefined || parsed.paymentAllocations === undefined)
         return errorResponse(409, 'checkout_details_required');
     }

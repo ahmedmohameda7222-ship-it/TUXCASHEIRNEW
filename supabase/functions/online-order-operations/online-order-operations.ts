@@ -7,7 +7,13 @@ const REVISION_PATTERN = /^[0-9a-f]{64}$/i;
 const MAX_BODY_BYTES = 16 * 1024;
 
 export type OnlineOrderOperationsStoreErrorCode =
-  'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'RESERVATION_OWNED' | 'INVALID' | 'UNAVAILABLE';
+  | 'FORBIDDEN'
+  | 'NOT_FOUND'
+  | 'CONFLICT'
+  | 'RESERVATION_OWNED'
+  | 'INVALID'
+  | 'UNAVAILABLE'
+  | 'UPGRADE_REQUIRED';
 
 export class OnlineOrderOperationsStoreError extends Error {
   constructor(readonly code: OnlineOrderOperationsStoreErrorCode) {
@@ -25,6 +31,9 @@ export function classifyOnlineOrderOperationsStoreError(
   }
   if (message.includes('TUX_ONLINE_ORDER_NOT_FOUND')) {
     return new OnlineOrderOperationsStoreError('NOT_FOUND');
+  }
+  if (message.includes('TUX_ONLINE_ORDER_CLIENT_UPGRADE_REQUIRED')) {
+    return new OnlineOrderOperationsStoreError('UPGRADE_REQUIRED');
   }
   if (message.includes('TUX_ONLINE_ORDER_RESERVATION_OWNED')) {
     return new OnlineOrderOperationsStoreError('RESERVATION_OWNED');
@@ -372,6 +381,8 @@ function mapStoreError(error: unknown): Response {
       return jsonResponse(403, { error: 'device_not_authorized' });
     case 'NOT_FOUND':
       return jsonResponse(404, { error: 'online_order_not_found' });
+    case 'UPGRADE_REQUIRED':
+      return jsonResponse(409, { error: 'online_order_client_upgrade_required' });
     case 'CONFLICT':
       return jsonResponse(409, { error: 'online_order_conflict' });
     case 'RESERVATION_OWNED':

@@ -21,7 +21,7 @@ begin
  insert into public.online_order_requests(id,shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,trusted_items,items_subtotal_minor,requested_total_minor,payment_allocations) values(req,s,k,repeat('a',64),repeat('b',64),'PICKUP','MIXED','QA Customer','01012345678','[{}]',94000,94000,alloc);
  receipt:=public.read_tux_online_order_receipt_v1(req,s,k,repeat('a',64));
  result:=public.list_tux_online_order_requests_v3(a,d,100);
- if result#>'{0,paymentAllocations}' is distinct from alloc or public.list_tux_online_order_requests_v2(a,d,100)#>'{0,paymentAllocations}' is not null then raise exception 'Modern/legacy projection wrong';end if;
+ if result#>'{0,paymentAllocations}' is distinct from alloc or public.list_tux_online_order_requests_v2(a,d,100)<>'[]'::jsonb then raise exception 'Modern/legacy projection wrong';end if;
  claim:=public.claim_tux_online_order_request_v3(a,d,req);o:=(claim->>'processingOrderId')::uuid;
  begin update public.online_order_requests set payment_allocations='[{"method":"CASH","amountMinor":94000}]' where id=req;raise exception 'Immutable split rewritten';exception when raise_exception then if sqlerrm<>'TUX_ONLINE_PAYMENT_INTENT_IMMUTABLE' then raise;end if;end;
  begin perform public.reject_tux_online_order_request_v2(a,d,req,o,'<not plain>');raise exception 'Unsafe reason accepted';exception when raise_exception then if sqlerrm<>'TUX_ONLINE_ORDER_REJECTION_REASON_INVALID' then raise;end if;end;

@@ -87,6 +87,7 @@ console.log(sql(readFileSync(resolve('scripts/operations-duplicate-payment-postg
 console.log(sql(readFileSync(resolve('scripts/operations-online-payment-on-collection-postgres.sql'),'utf8'),'online payment collection acceptance'));
 
 console.log(sql(readFileSync(resolve('scripts/operations-online-history-and-legacy-delivery-postgres.sql'),'utf8'),'online intent, rejected history and legacy delivery acceptance'));
+console.log(sql(readFileSync(resolve('scripts/operations-legacy-online-intent-fence-postgres.sql'),'utf8'),'legacy Operations protocol fence acceptance'));
 
 console.log(sql(readFileSync(resolve('scripts/tux-admin-realtime-hints-postgres.sql'),'utf8'),'private Admin Realtime lease acceptance'));
 

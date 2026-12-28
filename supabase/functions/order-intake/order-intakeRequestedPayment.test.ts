@@ -137,13 +137,35 @@ describe('fresh customer quote and requested payment allocation', () => {
     await expect(missingPhone.json()).resolves.toMatchObject({
       error: { code: 'customer_phone_required' },
     });
-    const old = await handleOrderIntakeRequest(
-      request({ quotedTotalMinor: undefined, paymentAllocations: undefined }),
+    expect(inserted).toHaveLength(0);
+  });
+  it.each(['CASH', 'INSTAPAY', 'MIXED'])(
+    'returns a definite old-client rejection for fresh unquoted %s without inventing allocation',
+    async (paymentPreference) => {
+      const { store, inserted } = fixture();
+      const old = await handleOrderIntakeRequest(
+        request({ paymentPreference, quotedTotalMinor: undefined, paymentAllocations: undefined }),
+        store,
+        strict,
+      );
+      expect(old.status).toBe(409);
+      await expect(old.json()).resolves.toMatchObject({
+        error: { code: 'invalid_request', message: expect.stringContaining('Reload the menu') },
+      });
+      expect(inserted).toHaveLength(0);
+      expect(store.loadCatalog).not.toHaveBeenCalled();
+    },
+  );
+  it('rejects an incomplete modern quote at the strict request parser', async () => {
+    const { store, inserted } = fixture();
+    const partial = await handleOrderIntakeRequest(
+      request({ paymentAllocations: undefined }),
       store,
       strict,
     );
-    await expect(old.json()).resolves.toMatchObject({
-      error: { code: 'checkout_details_required' },
+    expect(partial.status).toBe(400);
+    await expect(partial.json()).resolves.toMatchObject({
+      error: { code: 'invalid_request' },
     });
     expect(inserted).toHaveLength(0);
   });

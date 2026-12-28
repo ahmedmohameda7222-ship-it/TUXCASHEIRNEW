@@ -65,12 +65,17 @@ Deno.serve(async (request) => {
         },
       ),
     release: ({ authUserId, deviceId, requestId, processingOrderId }) =>
-      rpc('release_tux_online_order_request_claim_v1', {
-        p_auth_user_id: authUserId,
-        p_device_id: deviceId,
-        p_request_id: requestId,
-        p_processing_order_id: processingOrderId,
-      }),
+      rpc(
+        intent
+          ? 'release_tux_online_order_request_claim_v2'
+          : 'release_tux_online_order_request_claim_v1',
+        {
+          p_auth_user_id: authUserId,
+          p_device_id: deviceId,
+          p_request_id: requestId,
+          p_processing_order_id: processingOrderId,
+        },
+      ),
     reject: ({ authUserId, deviceId, requestId, processingOrderId, reason }) =>
       rpc(intent ? 'reject_tux_online_order_request_v2' : 'reject_tux_online_order_request_v1', {
         p_auth_user_id: authUserId,
