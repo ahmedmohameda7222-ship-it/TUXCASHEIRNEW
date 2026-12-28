@@ -105,7 +105,12 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
         setComboBeveragesByProduct(projection.comboBeveragesByProduct);
         if (snapshot.schemaVersion === 2) {
           setShop(snapshot.shop);
-          setCheckoutPolicy(projectPublishedCheckoutPolicy(snapshot.ordering));
+          setCheckoutPolicy(
+            projectPublishedCheckoutPolicy(
+              snapshot.ordering,
+              import.meta.env.VITE_MENU_PUBLIC_DELIVERY_ENABLED === 'true',
+            ),
+          );
         } else {
           // V1 is browse-only. Do not invent checkout permissions.
           setShop(null);
