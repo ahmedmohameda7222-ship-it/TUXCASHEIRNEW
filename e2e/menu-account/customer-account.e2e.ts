@@ -332,8 +332,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByText('Delivery location selected.', { exact: false })).toBeVisible();
   await account.getByRole('button', { name: 'Save address' }).click();
   await expect(account.getByText('Test Street')).toBeVisible();
-  expect(saved[0].latitude).toBeCloseTo(29.95, 5);
-  expect(saved[0].longitude).toBeCloseTo(31.25, 5);
+  const savedAddress = saved[0];
+  if (!savedAddress) throw new Error('Expected a saved address after confirmation.');
+  expect(savedAddress.latitude).toBeCloseTo(29.95, 5);
+  expect(savedAddress.longitude).toBeCloseTo(31.25, 5);
   await account.getByRole('button', { name: 'Edit address' }).click();
   await account.getByLabel('Apartment number (optional)').fill('3');
   await account.getByRole('button', { name: 'Save address' }).click();

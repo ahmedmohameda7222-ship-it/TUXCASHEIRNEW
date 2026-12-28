@@ -849,3 +849,80 @@ test('new direct extra and newly added burger publish exact selected link, then 
   expect(f.productModifierLinks).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+for (const width of [1440, 390]) {
+  test('existing sandwich extra selection roundtrip at ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => {
+      pageErrors.push(error.message);
+      console.log('BROWSER ERROR:', error.message);
+    });
+    const f = await mockCatalog(page);
+    const panel = await openBurger(page);
+    const extra = panel.getByRole('checkbox', { name: 'Extra cheese' });
+    await extra.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('before.png') });
+    await extra.click();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: info.outputPath('after-click.png') });
+    expect(pageErrors).toEqual([]);
+    await expect(extra).toBeChecked();
+    const max = panel.getByLabel('Max quantity (optional)');
+    await max.fill('3');
+    await expect(max).toHaveValue('3');
+    await page.screenshot({ path: info.outputPath('quantity.png') });
+    await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(panel).toBeHidden();
+    expect(f.commands).toHaveLength(1);
+    expect(f.commands[0]?.patch).toMatchObject({
+      kind: 'product',
+      product: { id: productId },
+      advanced: {
+        modifierLinks: [
+          { productId, modifierId: '44444444-4444-4444-8444-444444444444', maxQuantity: 3 },
+        ],
+      },
+    });
+    await page.getByRole('button', { name: /Classic Smash/ }).click();
+    await expect(extra).toBeChecked();
+    await expect(max).toHaveValue('3');
+    await extra.uncheck();
+    await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(panel).toBeHidden();
+    expect(f.commands).toHaveLength(2);
+    expect(f.commands[1]?.patch).toMatchObject({
+      kind: 'product',
+      advanced: { modifierLinks: [] },
+    });
+    await page.getByRole('button', { name: /Classic Smash/ }).click();
+    await expect(extra).not.toBeChecked();
+    await page.screenshot({ path: info.outputPath('roundtrip.png') });
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+for (const width of [1440, 390]) {
+  test('existing sandwich checkbox twice at ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => {
+      pageErrors.push(error.message);
+      console.log('BROWSER ERROR:', error.message);
+    });
+    await mockCatalog(page);
+    const panel = await openBurger(page);
+    const extra = panel.getByRole('checkbox', { name: 'Extra cheese' });
+    await extra.scrollIntoViewIfNeeded();
+    await extra.check();
+    await expect(extra).toBeChecked();
+    await page.screenshot({ path: info.outputPath('before-second-click.png') });
+    await extra.click();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: info.outputPath('after-second-click.png') });
+    expect(pageErrors).toEqual([]);
+    await expect(extra).not.toBeChecked();
+    await expect(panel).toBeVisible();
+  });
+}

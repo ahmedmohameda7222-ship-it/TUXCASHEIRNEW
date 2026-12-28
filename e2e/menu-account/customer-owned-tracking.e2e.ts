@@ -162,6 +162,7 @@ test('owned order tracking survives a fresh device and does not expose a differe
     expect(await page.evaluate(() => localStorage.getItem('tux-tracked-orders-v1'))).toBeNull();
     return page;
   };
+  if (!baseURL) throw new Error('The isolated Menu browser baseURL is required.');
   const first = await browser.newContext({ viewport: { width: 390, height: 844 }, baseURL });
   const other = await browser.newContext({ viewport: { width: 360, height: 800 }, baseURL });
   const outsider = await browser.newContext({ viewport: { width: 390, height: 844 }, baseURL });

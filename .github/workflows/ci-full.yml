@@ -166,6 +166,8 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
       - name: Admin auth, shop isolation, and responsive shell E2E
+        env:
+          VITE_GEOAPIFY_API_KEY: fixture-geoapify
         run: npm run test:e2e:admin
       - name: Upload Admin rendered QA evidence
         if: always()
