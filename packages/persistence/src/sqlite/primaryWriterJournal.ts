@@ -594,6 +594,18 @@ export function finishPrimaryCommand(
     c.serverInputDigest,
     boundedJson(outcome),
   );
+  if (c.source === 'LOCAL')
+    db.prepare(
+      'INSERT INTO operations_writer_local_intents(shop_id,business_day_id,epoch,command_id,input_json,expected_order_revision,expected_configuration_version) VALUES(?,?,?,?,?,?,?)',
+    ).run(
+      c.shopId,
+      c.businessDayId,
+      c.writerEpoch,
+      c.commandId,
+      boundedJson(c.input),
+      c.expectedOrderRevision,
+      c.expectedConfigurationVersion,
+    );
   db.prepare('DELETE FROM operations_writer_command_scope WHERE singleton=1').run();
   return { status: 'COMMITTED_LOCALLY', outcome, receipts: committed };
 }
@@ -657,6 +669,98 @@ export function readPrimaryEnvelope(
 /** Resume from immutable local evidence before asking the broker for another claim.
  * An ACK may have succeeded remotely while its HTTP reply was lost.
  * No bypass of pending earlier events or review/quarantine evidence. */
+export interface PendingLocalPosWork extends JournalReceipt {
+  readonly commandId: string;
+  readonly configurationVersion: number;
+  readonly input: JsonValue;
+}
+/** Only first unresolved journal event can be transported. Never skip an older
+ * secondary, unsupported local, or quarantined event. */
+export function readPendingLocalPosWork(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+): PendingLocalPosWork | null {
+  assertTransaction(db);
+  assertNoScope(db);
+  const w = requireWriter(db, scope);
+  assertTracked(db, w);
+  const row = db
+    .prepare(
+      JOURNAL_SELECT +
+        ` WHERE j.shop_id=? AND j.business_day_id=? AND j.epoch=? AND (o.delivered_at IS NULL OR o.quarantined_at IS NOT NULL OR o.permanent_failure_reason IS NOT NULL OR o.blocked_by_event_id IS NOT NULL) ORDER BY j.writer_sequence LIMIT 1`,
+    )
+    .get(w.shop_id, w.business_day_id, w.epoch) as OutboxJournalRow | undefined;
+  if (!row) return null;
+  const receipt = db
+    .prepare(
+      'SELECT * FROM operations_command_receipts WHERE shop_id=? AND business_day_id=? AND epoch=? AND command_id=?',
+    )
+    .get(w.shop_id, w.business_day_id, w.epoch, row.command_id) as StoredCommand | undefined;
+  if (!receipt) throw Error('Local writer command evidence missing.');
+  if (receipt.source === 'SECONDARY') return null;
+  if (receipt.source !== 'LOCAL' || receipt.command_kind !== 'PLACE_ORDER')
+    throw Error('Unsupported local predecessor requires typed transport. Preserve local evidence.');
+  const delivery = db
+    .prepare(
+      'SELECT quarantined_at,permanent_failure_reason,blocked_by_event_id FROM outbox_events WHERE id=?',
+    )
+    .get(row.event_id);
+  if (
+    !delivery ||
+    delivery.quarantined_at !== null ||
+    delivery.permanent_failure_reason !== null ||
+    delivery.blocked_by_event_id !== null
+  )
+    throw Error('Local predecessor needs review. Preserve local evidence.');
+  const intent = db
+    .prepare(
+      'SELECT * FROM operations_writer_local_intents WHERE shop_id=? AND business_day_id=? AND epoch=? AND command_id=?',
+    )
+    .get(w.shop_id, w.business_day_id, w.epoch, row.command_id);
+  if (
+    !intent ||
+    typeof intent.input_json !== 'string' ||
+    typeof intent.expected_configuration_version !== 'number' ||
+    intent.expected_order_revision !== null
+  )
+    throw Error('Original local POS intent missing. Preserve local evidence.');
+  const input = JSON.parse(intent.input_json) as JsonValue;
+  const command: VerifiedPrimaryCommand = {
+    ...scope,
+    commandId: row.command_id,
+    kind: 'PLACE_ORDER',
+    source: 'LOCAL',
+    requesterDeviceId: scope.writerDeviceId,
+    workerId: receipt.worker_id as WorkerId,
+    input,
+    expectedOrderRevision: null,
+    expectedConfigurationVersion: intent.expected_configuration_version,
+    serverInputDigest: null,
+  };
+  if (
+    validateCommand(command) !== receipt.input_digest ||
+    receipt.requester_device_id !== scope.writerDeviceId ||
+    receipt.server_input_digest !== null
+  )
+    throw Error('Local POS intent identity mismatch.');
+  const env = verifyEnvelope(db, row);
+  if (
+    env.eventType !== 'ORDER_PLACED' ||
+    env.secondaryCommandId !== undefined ||
+    env.payload.eventType !== 'ORDER_PLACED' ||
+    env.payload.configurationVersion !== intent.expected_configuration_version ||
+    env.payload.order.operatorWorkerId !== receipt.worker_id
+  )
+    throw Error('Local POS immutable journal mismatch.');
+  return {
+    eventId: row.event_id,
+    writerSequence: row.writer_sequence,
+    payloadDigest: row.payload_digest,
+    commandId: row.command_id,
+    configurationVersion: intent.expected_configuration_version,
+    input,
+  };
+}
 export function readPendingSecondaryManagedWork(
   db: DatabaseSync,
   scope: VerifiedWriterEpoch,

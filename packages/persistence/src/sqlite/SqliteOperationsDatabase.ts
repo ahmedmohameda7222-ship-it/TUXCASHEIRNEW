@@ -46,6 +46,7 @@ import {
   readPendingSecondaryReady,
   readPendingSecondarySettlement,
   readPendingSecondaryManagedWork,
+  readPendingLocalPosWork,
   recordPrimaryPosRejection,
   readPendingPrimaryRejection,
   acknowledgePrimaryRejection,
@@ -1289,6 +1290,9 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
     scope: VerifiedWriterEpoch,
   ): Promise<ReturnType<typeof readPendingSecondaryManagedWork>> {
     return this.transaction(async () => readPendingSecondaryManagedWork(this.#database, scope));
+  }
+  async readPendingLocalPosWork(scope: VerifiedWriterEpoch) {
+    return this.transaction(async () => readPendingLocalPosWork(this.#database, scope));
   }
   async readPrimaryJournalEnvelope(eventId: string): Promise<PrimaryJournalEnvelope | null> {
     return this.transaction(async () => readPrimaryEnvelope(this.#database, eventId));

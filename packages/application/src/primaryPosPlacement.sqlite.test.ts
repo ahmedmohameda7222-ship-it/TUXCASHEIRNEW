@@ -18,6 +18,8 @@ import {
   type InventoryItemId,
   type InventoryMovementId,
   type DraftLineId,
+  type WorkerSessionId,
+  type OutboxEventId,
   type JsonValue,
   type OrderDraft,
 } from '@tux/domain';
@@ -69,6 +71,14 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
           startedByWorkerId: workerId,
         }),
       );
+      await tx.workerSessions.put({
+        id: parseEntityId<WorkerSessionId>(randomUUID()),
+        shopId,
+        businessDayId,
+        workerId,
+        startedAt: at,
+        endedAt: null,
+      });
       await tx.configuration.put({
         shopId,
         version: 1,
@@ -146,7 +156,7 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
         businessDayId: null,
         itemId,
         movementType: 'ADMIN_ADJUSTMENT',
-        quantityDeltaMicros: stockQuantityMicros(2000000),
+        quantityDeltaMicros: stockQuantityMicros(3000000),
         idempotencyKey: 'opening-stock',
         workerId: workerId,
         orderId: null,
@@ -244,6 +254,33 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
     expect(second).toMatchObject({
       outcome: { posOrderNumber: 2, displayOrderNo: 2, status: 'ACTIVE' },
     });
+    const local = {
+      ...make(),
+      source: 'LOCAL' as const,
+      requesterDeviceId: writerDeviceId,
+      workerId,
+      serverInputDigest: null,
+    };
+    const localResult = await service.executeVerifiedPrimaryPosPlacement(local);
+    expect(localResult.outcome).toMatchObject({ posOrderNumber: 3 });
+    // Older secondary receipts cannot be bypassed to send a later local order.
+    expect(await db.readPendingLocalPosWork(scope)).toBeNull();
+    for (const receipt of [...first.receipts, ...second.receipts])
+      await db.transaction((tx) =>
+        tx.outbox.markDelivered(parseEntityId<OutboxEventId>(receipt.eventId), at),
+      );
+    expect(await db.readPendingLocalPosWork(scope)).toEqual({
+      ...localResult.receipts[0],
+      commandId: local.commandId,
+      configurationVersion: 1,
+      input: local.input,
+    });
+    expect((await service.executeVerifiedPrimaryPosPlacement(local)).status).toBe(
+      'REPLAYED_LOCALLY',
+    );
+    await expect(
+      service.executeVerifiedPrimaryPosPlacement({ ...local, expectedConfigurationVersion: 2 }),
+    ).rejects.toThrow(/identity/i);
     const balance = await db.transaction((tx) => tx.inventory.getBalance(itemId));
     expect(balance.availableMicros).toBe(0);
     const rejected = make();
@@ -261,11 +298,11 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
     );
     expect((await db.transaction((tx) => tx.inventory.getBalance(itemId))).availableMicros).toBe(0);
     const orders = await db.transaction((tx) => tx.orders.listByBusinessDay(businessDayId));
-    expect(orders).toHaveLength(2);
+    expect(orders).toHaveLength(3);
     expect(
       orders.every(
         (o) =>
-          o.operatorWorkerId === phoneWorker &&
+          (o.operatorWorkerId === phoneWorker || o.operatorWorkerId === workerId) &&
           o.payments[0]?.allocatedMinor === 10000 &&
           o.payments[0]?.changeMinor === 5000,
       ),

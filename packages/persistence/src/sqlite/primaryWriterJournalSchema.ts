@@ -168,3 +168,14 @@ CREATE TRIGGER primary_negative_receipt_only_ack BEFORE UPDATE ON operations_wri
 WHEN OLD.acknowledged<>0 OR NEW.acknowledged<>1 OR NEW.shop_id<>OLD.shop_id OR NEW.business_day_id<>OLD.business_day_id OR NEW.epoch<>OLD.epoch OR NEW.command_id<>OLD.command_id OR NEW.rejection_id<>OLD.rejection_id OR NEW.worker_id<>OLD.worker_id OR NEW.requester_device_id<>OLD.requester_device_id OR NEW.command_kind<>OLD.command_kind OR NEW.input_digest<>OLD.input_digest OR NEW.server_input_digest<>OLD.server_input_digest OR NEW.reason<>OLD.reason
 BEGIN SELECT RAISE(ABORT,'Primary negative receipt identity is immutable.'); END;
 `;
+
+/** A local offline POS draft is never reconstructed from the result. */
+export const PRIMARY_LOCAL_INTENT_SCHEMA = `
+CREATE TABLE operations_writer_local_intents (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,command_id TEXT NOT NULL,
+ input_json TEXT NOT NULL CHECK(json_valid(input_json)),expected_order_revision INTEGER,expected_configuration_version INTEGER,
+ PRIMARY KEY(shop_id,business_day_id,epoch,command_id),
+ FOREIGN KEY(shop_id,business_day_id,epoch,command_id) REFERENCES operations_command_receipts(shop_id,business_day_id,epoch,command_id)
+);
+${immutable('operations_writer_local_intents')}
+`;
