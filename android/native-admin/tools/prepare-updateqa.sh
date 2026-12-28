@@ -5,7 +5,11 @@ umask 077
 : "${RUNNER_TEMP:?}"
 tmp="$RUNNER_TEMP/tux-android-updateqa"
 mkdir -p "$tmp/www" "$tmp/keys" app/src/updateqa/res/raw
-trap 'rm -rf "$tmp/keys" app/src/updateqa/res/raw/tux_updateqa_ca.pem' EXIT
+prior="${TUX_UPDATE_QA_PRIOR_DIR:-.}"
+if [[ -n "${TUX_UPDATE_QA_PRIOR_DIR:-}" ]]; then
+  [[ "$(git -C "$prior" rev-parse HEAD)" == f37bf3b891ba9f0d17204d87a951bf478d260b23 ]] || exit 1
+fi
+trap 'rm -rf "$tmp/keys" app/src/updateqa/res/raw/tux_updateqa_ca.pem "$prior/app/src/updateqa/res/raw/tux_updateqa_ca.pem"' EXIT
 export TUX_ANDROID_QA_KEYSTORE="$tmp/keys/qa-signer.p12"
 export TUX_ANDROID_QA_PASSWORD="$(openssl rand -hex 24)"
 keytool -genkeypair -storetype PKCS12 -keystore "$TUX_ANDROID_QA_KEYSTORE" -alias updateqa -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=TUX disposable upgrade QA' -storepass:env TUX_ANDROID_QA_PASSWORD -keypass:env TUX_ANDROID_QA_PASSWORD >/dev/null 2>&1
@@ -17,8 +21,12 @@ printf 'subjectAltName=IP:10.0.2.2\nextendedKeyUsage=serverAuth\nbasicConstraint
 openssl x509 -req -in "$tmp/keys/server.csr" -CA "$tmp/keys/ca.pem" -CAkey "$tmp/keys/ca.key" -set_serial 1 -days 2 -extfile "$tmp/keys/server.ext" -out "$tmp/keys/server.pem" 2>/dev/null
 cp "$tmp/keys/ca.pem" app/src/updateqa/res/raw/tux_updateqa_ca.pem
 common=(-PTUX_UPDATE_QA=true -PTUX_ADMIN_ORIGIN=https://10.0.2.2 -PTUX_UPDATE_MANIFEST_URL=https://10.0.2.2/stable.manifest "-PTUX_UPDATE_PUBLIC_KEY=$pub" -PTUX_UPDATE_HOSTS=10.0.2.2)
-./gradlew --no-daemon --no-build-cache :app:assembleUpdateqa "${common[@]}" -PTUX_VERSION_CODE=112 -PTUX_VERSION_NAME=0.1.12-updateqa
-cp app/build/outputs/apk/updateqa/app-updateqa.apk "$tmp/old.apk"
+mkdir -p "$prior/app/src/updateqa/res/raw"
+if [[ "$prior" != "." ]]; then
+  cp "$tmp/keys/ca.pem" "$prior/app/src/updateqa/res/raw/tux_updateqa_ca.pem"
+fi
+(cd "$prior" && ./gradlew --no-daemon --no-build-cache :app:assembleUpdateqa "${common[@]}" -PTUX_VERSION_CODE=112 -PTUX_VERSION_NAME=0.1.12-updateqa)
+cp "$prior/app/build/outputs/apk/updateqa/app-updateqa.apk" "$tmp/old.apk"
 ./gradlew --no-daemon --no-build-cache :app:testUpdateqaUnitTest :app:assembleUpdateqa :app:assembleUpdateqaAndroidTest "${common[@]}" -PTUX_VERSION_CODE=113 -PTUX_VERSION_NAME=0.1.13-updateqa
 cp app/build/outputs/apk/updateqa/app-updateqa.apk "$tmp/www/new.apk"
 cp app/build/outputs/apk/androidTest/updateqa/app-updateqa-androidTest.apk "$tmp/test.apk"
