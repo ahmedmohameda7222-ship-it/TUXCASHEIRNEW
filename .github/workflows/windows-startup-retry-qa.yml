@@ -1,0 +1,34 @@
+name: TUX Windows cold startup update QA (isolated)
+on:
+  push:
+    branches: ['qa/windows-startup-retry-20261229']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:domain
+      - run: npm run typecheck -w @tux/operations-desktop
+      - run: npx --no-install eslint apps/operations-desktop/src/main/index.ts apps/operations-desktop/src/main/startupUpdate*.ts --max-warnings 0
+      - run: npx --no-install vitest run apps/operations-desktop/src/main/startupUpdater.test.ts apps/operations-desktop/src/main/startupUpdateDatabase.test.ts apps/operations-desktop/src/main/startupUpdateStatus.test.ts
+      - name: Real isolated NSIS update, delayed HTTPS, retry and diagnostic acceptance
+        run: node scripts/test-windows-staged-update.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: tux-windows-cold-startup-retry-evidence
+          path: test-results/windows-staged-update/
+          retention-days: 7
+          if-no-files-found: warn

@@ -62,7 +62,7 @@ import {
   SupabaseWorkerAuthenticator,
   type OutboxSyncSummary,
 } from '@tux/sync';
-import { app, BrowserWindow, dialog, ipcMain, Notification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, Notification } from 'electron';
 import {
   createDesktopSupabaseDeviceSessionManager,
   desktopDeviceSessionStore,
@@ -76,8 +76,13 @@ import { DesktopPinActivation } from './desktopPinActivation';
 import { bootstrapDesktopDevice } from './desktopBootstrap';
 import { desktopPublicConfig } from './desktopPublicConfig';
 import { desktopDeviceId } from './desktopDeviceId';
-import { consumeConfirmedUpdate, tryStartupUpdate } from './startupUpdater';
-import { backupBeforeUpdate, canUpdateBeforeStartup } from './startupUpdateDatabase';
+import {
+  consumeConfirmedUpdate,
+  tryStartupUpdate,
+  type StartupUpdateStatus,
+} from './startupUpdater';
+import { startupUpdateNotice, writeStartupUpdateDiagnostic } from './startupUpdateStatus';
+import { backupBeforeUpdate, startupUpdateReadiness } from './startupUpdateDatabase';
 import { BulkStockIpcRuntime } from './bulkStockIpc';
 import { DesktopWhatsAppRemote, parseTuxOperationsApiOrigin } from './desktopWhatsAppRemote';
 import { EndDayIpcRuntime } from './endDayIpc';
@@ -1288,44 +1293,60 @@ async function updateBeforeOpeningOperations(): Promise<boolean> {
   const database = path.join(root, 'tux-operations-v2.sqlite3');
   let updateWindow: BrowserWindow | null = null;
   let latestProgress = 0;
+  let checking = true;
+  let latestStatus: StartupUpdateStatus = 'DISABLED';
   const displayProgress = () => {
     if (updateWindow && !updateWindow.isDestroyed() && !updateWindow.webContents.isLoading()) {
-      // Numeric progress only. No manifest text or URLs are rendered/executed.
+      // Only static strings and a clamped integer. No manifest text or URLs.
       void updateWindow.webContents
         .executeJavaScript(
-          `document.querySelector('progress').value=${latestProgress}; document.querySelector('#percent').textContent='${latestProgress}%';`,
+          checking
+            ? `document.querySelector('h1').textContent='Checking for updates';document.querySelector('#arabic').textContent='جارٍ التحقق من التحديثات';document.querySelector('progress').removeAttribute('value');document.querySelector('#percent').textContent='';`
+            : `document.querySelector('h1').textContent='Please wait, the system is updating';document.querySelector('#arabic').textContent='برجاء الانتظار، جارٍ تحديث النظام';document.querySelector('progress').value=${latestProgress};document.querySelector('#percent').textContent='${latestProgress}%';`,
         )
         .catch(() => undefined);
     }
+  };
+  const showUpdateWindow = () => {
+    if (updateWindow) return;
+    updateWindow = new BrowserWindow({
+      width: 400,
+      height: 285,
+      resizable: false,
+      closable: false,
+      minimizable: false,
+      backgroundColor: '#ffffff',
+      autoHideMenuBar: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    updateWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    updateWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+    updateWindow.webContents.once('did-finish-load', displayProgress);
+    const html =
+      '<!doctype html><meta charset="utf-8"><title>TUX Operations update</title><style>body{font:15px system-ui;margin:32px;color:#171717}h1{font-size:21px;margin:0 0 12px}p{color:#555}progress{width:100%;height:13px;accent-color:#252525}#percent{font-weight:600;margin-top:8px}</style><h1>Checking for updates</h1><p id="arabic" lang="ar" dir="rtl">جارٍ التحقق من التحديثات</p><progress max="100"></progress><p id="percent"></p>';
+    void updateWindow
+      .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+      .catch(() => undefined);
   };
   const result = await tryStartupUpdate({
     currentVersion: app.getVersion(),
     feed,
     directory: path.join(root, 'updates'),
-    isQuiet: () => canUpdateBeforeStartup(database),
+    isQuiet: () => startupUpdateReadiness(database),
+    online: () => net.isOnline(),
     backup: () => backupBeforeUpdate(database, path.join(root, 'update-backups')),
-    progress: (percent) => {
-      latestProgress = Math.max(0, Math.min(100, Math.floor(percent)));
-      if (!updateWindow) {
-        updateWindow = new BrowserWindow({
-          width: 400,
-          height: 285,
-          resizable: false,
-          closable: false,
-          minimizable: false,
-          backgroundColor: '#ffffff',
-          autoHideMenuBar: true,
-          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-        });
-        updateWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-        updateWindow.webContents.on('will-navigate', (event) => event.preventDefault());
-        updateWindow.webContents.once('did-finish-load', displayProgress);
-        const html =
-          '<!doctype html><meta charset="utf-8"><title>TUX Operations update</title><style>body{font:15px system-ui;margin:32px;color:#171717}h1{font-size:21px;margin:0 0 12px}p{color:#555}progress{width:100%;height:13px;accent-color:#252525}#percent{font-weight:600;margin-top:8px}</style><h1>Please wait, the system is updating</h1><p lang="ar" dir="rtl">برجاء الانتظار، جارٍ تحديث النظام</p><progress max="100" value="0"></progress><p id="percent">0%</p>';
-        void updateWindow
-          .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
-          .catch(() => undefined);
+    status: (status) => {
+      latestStatus = status;
+      if (status === 'CHECKING') {
+        checking = true;
+        showUpdateWindow();
+        displayProgress();
       }
+    },
+    progress: (percent) => {
+      checking = false;
+      latestProgress = Math.max(0, Math.min(100, Math.floor(percent)));
+      showUpdateWindow();
       displayProgress();
     },
     launch: async (installer) => {
@@ -1345,6 +1366,17 @@ async function updateBeforeOpeningOperations(): Promise<boolean> {
   });
   const window = updateWindow as BrowserWindow | null;
   if (window && !window.isDestroyed()) window.destroy();
+  await writeStartupUpdateDiagnostic(path.join(root, 'updates'), app.getVersion(), latestStatus);
+  // A non-blocking local notification does not trap the worker or trigger an
+  // unsafe update from a live session. Reopening on a quiet startup is the retry.
+  const notice = startupUpdateNotice(latestStatus);
+  if (result === 'CONTINUE' && notice && Notification.isSupported()) {
+    try {
+      new Notification({ ...notice, silent: true }).show();
+    } catch {
+      /* OS notifications are optional */
+    }
+  }
   return result === 'INSTALLING';
 }
 

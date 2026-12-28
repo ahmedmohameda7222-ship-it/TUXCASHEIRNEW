@@ -2,6 +2,7 @@ import { access, mkdir, open, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
+import type { StartupUpdateDeferral, StartupUpdateReadiness } from './startupUpdater';
 
 async function exists(file: string): Promise<boolean> {
   try {
@@ -14,14 +15,15 @@ async function exists(file: string): Promise<boolean> {
 }
 /** Runs before any normal services or renderer start, under the single-instance lock.
  * Unknown or unreadable local state must defer updates, never discard work. */
-export async function canUpdateBeforeStartup(file: string): Promise<boolean> {
+export async function startupUpdateReadiness(file: string): Promise<StartupUpdateReadiness> {
+  const unknown = { ready: false, reason: 'DEFERRED_UNKNOWN' } as const;
   let db: DatabaseSync | undefined;
   try {
     if (!(await exists(file))) {
       // A missing main file with sidecars is recovery evidence, not a fresh install.
       for (const suffix of ['-journal', '-wal', '-shm'])
-        if (await exists(file + suffix)) return false;
-      return true;
+        if (await exists(file + suffix)) return unknown;
+      return { ready: true };
     }
     db = new DatabaseSync(file, { readOnly: true, timeout: 1000 });
     const tables = new Set(
@@ -36,29 +38,32 @@ export async function canUpdateBeforeStartup(file: string): Promise<boolean> {
       'order_drafts',
       'parked_order_drafts',
     ])
-      if (!tables.has(required)) return false;
-    const checks: Record<string, string> = {
-      business_days: "status='OPEN'",
-      worker_sessions: 'ended_at IS NULL',
-      outbox_events: 'delivered_at IS NULL',
-      order_drafts: '1=1',
-      parked_order_drafts: "state='PARKED'",
-      worker_ui_preferences: "sync_state='DIRTY'",
-      worker_menu_layouts: "sync_state='DIRTY'",
-      whatsapp_drafts: 'length(trim(text))>0',
-    };
-    for (const [table, predicate] of Object.entries(checks))
+      if (!tables.has(required)) return unknown;
+    const checks: [string, string, StartupUpdateDeferral][] = [
+      ['business_days', "status='OPEN'", 'DEFERRED_OPEN_DAY'],
+      ['worker_sessions', 'ended_at IS NULL', 'DEFERRED_WORKER_SESSION'],
+      ['outbox_events', 'delivered_at IS NULL', 'DEFERRED_PENDING_SYNC'],
+      ['order_drafts', '1=1', 'DEFERRED_ORDER_DRAFT'],
+      ['parked_order_drafts', "state='PARKED'", 'DEFERRED_PARKED_DRAFT'],
+      ['worker_ui_preferences', "sync_state='DIRTY'", 'DEFERRED_LOCAL_SETTINGS'],
+      ['worker_menu_layouts', "sync_state='DIRTY'", 'DEFERRED_LOCAL_SETTINGS'],
+      ['whatsapp_drafts', 'length(trim(text))>0', 'DEFERRED_WHATSAPP_DRAFT'],
+    ];
+    for (const [table, predicate, reason] of checks)
       if (
         tables.has(table) &&
         db.prepare(`SELECT 1 FROM ${table} WHERE ${predicate} LIMIT 1`).get()
       )
-        return false;
-    return true;
+        return { ready: false, reason };
+    return { ready: true };
   } catch {
-    return false;
+    return unknown;
   } finally {
     db?.close();
   }
+}
+export async function canUpdateBeforeStartup(file: string): Promise<boolean> {
+  return (await startupUpdateReadiness(file)).ready;
 }
 export async function backupBeforeUpdate(file: string, directory: string): Promise<void> {
   if (!(await exists(file))) return;
