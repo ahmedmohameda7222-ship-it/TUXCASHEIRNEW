@@ -51,5 +51,14 @@ class OnlineAccountsParityTest {
         assertEquals(zone["boundary"],calls.single()["boundary"]);assertEquals(4L,calls.single().long("expectedVersion"));assertEquals(2500L,calls.single().long("feeMinor"))
         repo.saveZone(null,"Manual",3500,true)
         assertFalse(calls.last().containsKey("boundary"))
+        val points=listOf(requireNotNull(DeliveryZonePoint.parse("29.9","31.2")),requireNotNull(DeliveryZonePoint.parse("29.91","31.2")),requireNotNull(DeliveryZonePoint.parse("29.9","31.22")))
+        val edited=deliveryPolygonJson(points)
+        repo.saveZone(zone,"North new",2500,true,edited)
+        assertEquals(edited,calls.last()["boundary"]);assertEquals(4L,calls.last().long("expectedVersion"))
+        repo.saveZone(zone,"Manual North",2500,true,JsonNull)
+        assertEquals(JsonNull,calls.last()["boundary"])
+        val count=calls.size
+        assertTrue(runCatching{repo.saveZone(zone,"Invalid",2500,true,deliveryPolygonJson(points.take(2)))}.isFailure)
+        assertEquals(count,calls.size)
     }
 }

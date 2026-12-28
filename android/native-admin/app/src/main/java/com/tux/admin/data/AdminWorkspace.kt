@@ -178,16 +178,17 @@ class AdminRepository(val api: NativeAdminClient) {
     suspend fun dailyCloseOrders(day:String,method:String?,offset:Int)=call("finance",mapOf("view" to "daily-close-orders","businessDayId" to day,"offset" to offset.toString())+
         if(method!=null)mapOf("paymentMethodId" to method)else emptyMap())
     suspend fun settings(): JsonObject = call("settings",mapOf("view" to "restaurant"))
-    suspend fun saveZone(zone:JsonObject?,name:String,fee:Long,active:Boolean): JsonObject {
+    suspend fun saveZone(zone:JsonObject?,name:String,fee:Long,active:Boolean,boundary:JsonElement?=zone?.get("boundary")): JsonObject {
         require(api.session?.isOwner==true&&api.session?.permits("delivery.manage")==true){"permission_denied"}
-        require(name.isNotBlank()&&name.length<=160&&fee>=0)
+        require(name.isNotBlank()&&name.length<=160&&fee in 0..9007199254740991L)
+        require(boundary==null||boundary==JsonNull||deliveryPolygonPoints(boundary)!=null){"Invalid delivery boundary"}
         return api.versionedCommand("/api/admin/delivery","delivery.zone.upsert",buildJsonObject {
             put("zoneId",zone?.string("id")?.let(::JsonPrimitive)?:JsonNull)
             put("expectedVersion",zone?.long("version")?.let(::JsonPrimitive)?:JsonNull)
             put("name",name.trim());put("feeMinor",fee);put("active",active)
             // Legacy/manual zone edits may not erase geometry on the modern BFF.
             // Preserve the exact version-fenced boundary from the GET snapshot.
-            zone?.get("boundary")?.let { put("boundary",it) }
+            boundary?.let { put("boundary",it) }
         })
     }
     suspend fun deleteZone(zone:JsonObject):JsonObject{

@@ -190,6 +190,7 @@ jobs:
           run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower || result=1
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 08-online-accounts 08-online-account-detail 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
+          run_case nativeGeographicZoneEditor 18-geographic-preview 19-geographic-valid 20-geographic-manual || result=1
           qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           # Real modern handset dimensions (~411 dp) with larger text, not a rescaled screenshot.
           timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm size 1080x2400
@@ -202,6 +203,7 @@ jobs:
           run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower || result=1
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 08-online-accounts 08-online-account-detail 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
+          run_case nativeGeographicZoneEditor 18-geographic-preview 19-geographic-valid 20-geographic-manual || result=1
           qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           cat native-evidence/*-instrumentation.txt > native-evidence/instrumentation.txt
           test "$result" = 0

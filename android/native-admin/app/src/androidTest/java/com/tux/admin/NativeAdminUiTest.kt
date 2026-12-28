@@ -22,15 +22,15 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativeAdminUiTest {
     @get:Rule val compose=createComposeRule()
-    private val session="""{"principal":{"employeeId":"qa-owner","businessId":"qa-business","displayName":"QA Owner","role":"OWNER","permissions":["orders.view","catalog.view","inventory.view","purchasing.view","purchasing.manage","staff.view","finance.view","reports.view","customers.view","delivery.view","whatsapp.view"],"shopIds":["qa-shop"]},"csrfToken":"qa"}"""
-    private fun api(homeSalesMinor:Long=125000L):NativeAdminClient{
+    private val session="""{"principal":{"employeeId":"qa-owner","businessId":"qa-business","displayName":"QA Owner","role":"OWNER","permissions":["orders.view","catalog.view","inventory.view","purchasing.view","purchasing.manage","staff.view","finance.view","reports.view","customers.view","delivery.view","delivery.manage","whatsapp.view"],"shopIds":["qa-shop"]},"csrfToken":"qa"}"""
+    private fun api(homeSalesMinor:Long=125000L,onZoneSave:((JsonObject)->Unit)?=null):NativeAdminClient{
         val storage=object:TokenStorage{
             private var value:String?=null
             override fun read()=value
             override fun write(token:String){value=token}
             override fun clear(){value=null}
         }
-        return NativeAdminClient(AdminOrigin("https://native-fixture.invalid"),storage,NativeTransport{uri,_,_,_->
+        return NativeAdminClient(AdminOrigin("https://native-fixture.invalid"),storage,NativeTransport{uri,method,_,body->
             android.util.Log.i("TUX_NATIVE_QA","fixture request: ${uri.path}")
             val result=when(uri.path){
                 "/api/admin/login","/api/admin/session"->session
@@ -51,7 +51,10 @@ class NativeAdminUiTest {
                 "/api/admin/purchasing"->"""{"purchases":[{"id":"purchase","supplierName":"QA Supplier","totalMinor":25000,"status":"RECORDED"}],"suppliers":[],"inventoryItems":[]}"""
                 "/api/admin/finance"->"""{"accounts":[{"id":"cash","name":"Cash","balanceMinor":125000}],"moneyPosition":{"totalTrackedMoneyMinor":125000}}"""
                 "/api/admin/staff"->"""{"employees":{"rows":[{"id":"employee","displayName":"QA Worker","role":"STAFF","active":true}]}}"""
-                "/api/admin/delivery"->"""{"zones":[{"id":"zone","name":"QA Zone","feeMinor":2500,"active":true}]}"""
+                "/api/admin/delivery"->if(method=="POST"){
+                    onZoneSave?.invoke(Json.parseToJsonElement(requireNotNull(body).decodeToString()).jsonObject)
+                    """{"ok":true,"zoneId":"zone","version":5,"configurationVersion":10}"""
+                }else """{"zones":[{"id":"zone","name":"QA Zone","feeMinor":2500,"active":true,"version":4,"boundary":{"kind":"POLYGON","points":[{"latitude":29.9,"longitude":31.2},{"latitude":29.91,"longitude":31.2},{"latitude":29.9,"longitude":31.21}]}}]}"""
                 "/api/admin/whatsapp"->"""{"view":"overview","shopId":"qa-shop","configured":false,"health":"UNKNOWN","rows":[]}"""
                 else->"""{"ok":true}"""
             }
@@ -285,6 +288,44 @@ class NativeAdminUiTest {
         compose.onNodeWithText("More").performClick()
         compose.onNodeWithText(destination.label).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(destination.label).performClick()
+    }
+    @Test fun nativeGeographicZoneEditor()=withDiagnostics("geographic"){
+        val saved=java.util.concurrent.atomic.AtomicReference<JsonObject?>(null)
+        val client=api(onZoneSave={saved.set(it)})
+        compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNode(hasSetTextAction()).performTextInput("1234")
+        compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
+        openMoreWorkspace(Destination.DELIVERY)
+        scrollToLoadedWorkspace(Destination.DELIVERY,"QA Zone")
+        compose.onNodeWithText("QA Zone").performClick()
+        compose.onNodeWithTag("zone-mode-geographic").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Boundary preview").performScrollTo().assertIsDisplayed()
+        capture("18-geographic-preview")
+        compose.onNodeWithTag("zone-remove-point-2").performScrollTo().performClick()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithTag("zone-latitude").performScrollTo().performTextReplacement("29.9")
+        compose.onNodeWithTag("zone-longitude").performScrollTo().performTextReplacement("31.22")
+        compose.onNodeWithTag("zone-add-point").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Valid boundary").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsEnabled()
+        capture("19-geographic-valid")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitUntil(10000){saved.get()!=null}
+        val body=requireNotNull(saved.get())
+        check(body.long("expectedVersion")==4L&&body.string("zoneId")=="zone")
+        check(deliveryPolygonPoints(body["boundary"])?.lastOrNull()?.longitude?.toPlainString()=="31.22")
+        compose.waitUntil(10000){compose.onAllNodesWithText("Edit delivery zone").fetchSemanticsNodes().isEmpty()}
+        saved.set(null)
+        scrollToLoadedWorkspace(Destination.DELIVERY,"QA Zone")
+        compose.onNodeWithText("QA Zone").performClick()
+        compose.onNodeWithTag("zone-mode-manual").performScrollTo().performClick()
+        compose.onNodeWithText("Saving removes geographic coverage. The zone remains available for manual POS selection.").performScrollTo().assertIsDisplayed()
+        capture("20-geographic-manual")
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        compose.waitUntil(10000){saved.get()!=null}
+        check(saved.get()?.get("boundary")==JsonNull)
     }
     @Test fun remainingNativeWorkspaces()=withDiagnostics("extended"){
         val client=api()

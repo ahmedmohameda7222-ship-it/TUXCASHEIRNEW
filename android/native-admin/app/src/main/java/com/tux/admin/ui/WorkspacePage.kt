@@ -223,7 +223,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                     if(rows.isEmpty()&&!loading&&destination!=Destination.WHATSAPP)item{EmptyState("No results",if(query.isNotBlank())"Try a different search." else "No records to display.")}
                     items(rows,key={it.string("id")?:it.string("employeeId")?:it.string("businessDayId")?:it.string("batchId")?:it.toString()}){row->
                         when(destination){
-                            Destination.DELIVERY->ListRow(row.string("name")?:"Zone",if(row.obj("boundary")!=null)"Geographic boundary · edit on web" else "Manual zone",amount=money(row.long("feeMinor")),
+                            Destination.DELIVERY->ListRow(row.string("name")?:"Zone",if(row.obj("boundary")!=null)"Geographic area" else "Manual zone",amount=money(row.long("feeMinor")),
                                 status=if(row.bool("active")==true)"Available" else "Unavailable",positive=row.bool("active"),
                                 onClick=if(session.isOwner&&session.permits("delivery.manage")){{zoneEditor=row}}else null)
                             Destination.CATALOG->if(chosenCategory==null)
@@ -336,6 +336,11 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
     var name by remember{mutableStateOf(zone?.string("name")?:"")}
     var fee by remember{mutableStateOf(zone?.long("feeMinor")?.let{java.math.BigDecimal.valueOf(it,2).toPlainString()}?:"")}
     var active by remember{mutableStateOf(zone?.bool("active")?:true)}
+    var geographic by remember(zone){mutableStateOf(zone?.get("boundary")?.let{it!=JsonNull}?:false)}
+    var changedCoverage by remember(zone){mutableStateOf(false)}
+    var points by remember(zone){mutableStateOf(deliveryPolygonPoints(zone?.get("boundary")).orEmpty())}
+    val boundary=if(geographic)deliveryPolygonJson(points) else if(changedCoverage||zone?.containsKey("boundary")==true)JsonNull else null
+    val boundaryValid=!geographic||validDeliveryPolygon(points)
     var error by remember{mutableStateOf<String?>(null)}
     var busy by remember{mutableStateOf(false)}
     var deleting by remember{mutableStateOf(false)}
@@ -344,16 +349,17 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
         confirmButton={TextButton(enabled=!busy,onClick={busy=true;scope.launch{try{repo.deleteZone(zone);onSaved()}catch(e:Exception){error=readableError(e);deleting=false}finally{busy=false}}}){Text("Delete",color=MaterialTheme.colorScheme.error)}},
         dismissButton={TextButton(onClick={deleting=false},enabled=!busy){Text("Cancel")}})
     else AlertDialog(onDismissRequest={if(!busy)onClose()}, title={Text(if(zone==null)"New delivery zone" else "Edit delivery zone")},text={
-        Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
             OutlinedTextField(name,{name=it},label={Text("Zone name")},singleLine=true,enabled=!busy)
-            if(zone?.obj("boundary")!=null) Text("Geographic boundary is preserved. Edit the map boundary in web Admin.",style=MaterialTheme.typography.bodySmall)
             OutlinedTextField(fee,{fee=it},label={Text("Delivery fee")},placeholder={Text("Amount (EGP)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,enabled=!busy)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Available");Switch(active,{active=it},enabled=!busy)}
+            DeliveryBoundaryEditor(geographic,points,!busy,{geographic=it;changedCoverage=true},{points=it;changedCoverage=true})
+            if(zone?.obj("boundary")!=null&&!geographic)Text("Saving removes geographic coverage. The zone remains available for manual POS selection.",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             if(zone!=null) TextButton(onClick={deleting=true},enabled=!busy){Text("Delete zone",color=MaterialTheme.colorScheme.error)}
         }
-    },confirmButton={TextButton(enabled=!busy&&name.isNotBlank()&&minorFromText(fee)!=null,onClick={busy=true;scope.launch{
-        try{repo.saveZone(zone,name,requireNotNull(minorFromText(fee)),active);onSaved()}catch(e:Exception){error=readableError(e)}finally{busy=false}
+    },confirmButton={TextButton(enabled=!busy&&name.isNotBlank()&&minorFromText(fee)!=null&&boundaryValid,onClick={busy=true;scope.launch{
+        try{repo.saveZone(zone,name,requireNotNull(minorFromText(fee)),active,boundary);onSaved()}catch(e:Exception){error=readableError(e)}finally{busy=false}
     }}){Text(if(busy)"Saving…" else "Save")}},dismissButton={TextButton(onClick=onClose,enabled=!busy){Text("Cancel")}})
 }
 
