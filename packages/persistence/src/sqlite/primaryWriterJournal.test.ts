@@ -991,6 +991,7 @@ it('atomic prepared opening persists original request, survives crash/rollback a
       const canonical = {
         ...attendanceRequest,
         state: 'ATTENDANCE_PREPARED' as const,
+        reservationOnly:false,
         shopId,
         businessDayId,
         workerId,
@@ -1088,10 +1089,10 @@ it('atomic prepared opening persists original request, survives crash/rollback a
                   label: 'Cash',
                   logicType: 'CASH' as const,
                 },
-                expectedMinor: moneyMinor(0),
+                expectedMinor: moneyMinor(dayIndex===2?-2500:0),
                 actualMinor: moneyMinor(0),
-                differenceMinor: moneyMinor(0),
-                varianceReason: null,
+                differenceMinor: moneyMinor(dayIndex===2?2500:0),
+                varianceReason: dayIndex===2?'Fixture reported cash difference':null,
               },
             ],
           },
@@ -1154,9 +1155,10 @@ it('atomic prepared opening persists original request, survives crash/rollback a
         await recovered.hydratePreparedPrimaryOpen(currentScope);
         const stockProof = await recovered.readPreparedLocalStockBaseline(currentIntent);
         const req = await recovered.prepareInitialAttendanceRequest(currentIntent, stockProof);
-        await recovered.hydratePreparedInitialAttendance(currentIntent, {
+        const reservation=await recovered.hydratePreparedInitialAttendance(currentIntent, {
           ...req,
           state: 'ATTENDANCE_PREPARED',
+          reservationOnly:true,
           shopId,
           businessDayId: currentScope.businessDayId,
           workerId,
@@ -1168,7 +1170,21 @@ it('atomic prepared opening persists original request, survives crash/rollback a
           await recovered.transaction((tx) =>
             tx.workerSessions.listByBusinessDay(currentScope.businessDayId),
           ),
-        ).toHaveLength(1);
+        ).toHaveLength(0);
+        if(dayIndex===1){
+          const preflight={...currentScope,state:'PREFLIGHT_VERIFIED_NOT_ACTIVE' as const,attemptId:randomUUID(),workerId,workerSessionId:reservation.workerSessionId,hydrationId:currentIntent.hydrationId,genesisDigest:primaryJournalGenesis(currentScope),stockProofId:stockProof.proofId,configurationVersion:req.configurationVersion,attendanceDigest:reservation.digest,proofDigest:'f'.repeat(64)};
+          await recovered.persistPreparedActivationProof(currentScope,preflight);
+          expect(await recovered.persistPreparedActivationProof(currentScope,preflight)).toEqual(preflight);
+          await expect(recovered.persistPreparedActivationProof(currentScope,{...preflight,proofDigest:'a'.repeat(64)})).rejects.toThrow(/identity conflict/);
+          const activation={...currentScope,state:'SERVER_ACTIVATED' as const,attemptId:preflight.attemptId,proofDigest:preflight.proofDigest,workerId,workerSessionId:reservation.workerSessionId,startedAt:instant(new Date(Date.parse(startedAt)+30000)),configurationVersion:req.configurationVersion,stockProofId:stockProof.proofId};
+          const fault=new DatabaseSync(file);fault.exec("CREATE TRIGGER fixture_fail_activation BEFORE INSERT ON operations_writer_activation_acks BEGIN SELECT RAISE(ABORT,'simulated activation ACK crash'); END;");
+          await expect(recovered.importCanonicalPrimaryActivation(currentScope,activation)).rejects.toThrow(/simulated activation ACK crash/);
+          expect(await recovered.transaction(tx=>tx.workerSessions.listByBusinessDay(currentScope.businessDayId))).toHaveLength(0);fault.exec('DROP TRIGGER fixture_fail_activation');fault.close();
+          const restarted=new SqliteOperationsDatabase(file);await restarted.initialize();try{expect(await restarted.importCanonicalPrimaryActivation(currentScope,activation)).toEqual(activation);expect(await restarted.importCanonicalPrimaryActivation(currentScope,activation)).toEqual(activation);expect(await restarted.transaction(tx=>tx.workerSessions.listByBusinessDay(currentScope.businessDayId))).toMatchObject([{id:reservation.workerSessionId,startedAt:activation.startedAt,endedAt:null}]);}finally{await restarted.close()}
+          const f=expenseFixture(),expense={...f.expense,businessDayId:currentScope.businessDayId,createdAt:activation.startedAt},event={...f.event,businessDayId:currentScope.businessDayId,createdAt:activation.startedAt,payload:{eventType:'EXPENSE_CREATED',version:1,expense} as unknown as JsonValue};
+          await recovered.executePrimaryCommand({...f.command,...currentScope},async tx=>{await tx.expenses.put(expense);await tx.outbox.append(event);return {expenseId:expense.id}});
+          await recovered.transaction(tx=>tx.outbox.markDelivered(event.id,activation.startedAt));
+        }
       }
       const history = new DatabaseSync(file);
       for (const table of [
@@ -1178,9 +1194,10 @@ it('atomic prepared opening persists original request, survives crash/rollback a
         'operations_writer_canonical_close_acks',
         'operations_writer_state',
         'reconciliations',
-        'worker_sessions',
       ])
         expect(history.prepare('SELECT count(*) AS n FROM ' + table).get()?.n).toBe(3);
+      expect(history.prepare('SELECT count(*) AS n FROM worker_sessions').get()?.n).toBe(2);
+      expect(history.prepare('SELECT count(*) AS n FROM operations_writer_activation_acks').get()?.n).toBe(1);
       history.close();
     } finally {
       await recovered.close();
