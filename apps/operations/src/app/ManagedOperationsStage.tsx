@@ -16,6 +16,22 @@ type Day = {
 type Board = Awaited<ReturnType<SecondaryReadyHttpGateway['readManagedPickups']>>;
 type Preview = Awaited<ReturnType<SecondaryReadyHttpGateway['previewClose']>>;
 type Order = Board['orders'][number];
+function managedRejectionMessage(reason: string | null): string {
+  switch (reason) {
+    case 'STOCK_UNAVAILABLE':
+      return 'Not enough stock. Review the cart and submit a new order.';
+    case 'STALE_CONFIGURATION':
+      return 'The menu changed. Refresh and review the order.';
+    case 'BUSINESS_DAY_RECOVERY_REQUIRED':
+      return 'Finish the previous Business Day before submitting another order.';
+    case 'WORKER_NOT_AUTHORIZED':
+      return 'Your sign-in is no longer active. Sign in again.';
+    case 'STALE_ORDER_REVISION':
+      return 'This order changed. Review its latest status.';
+    default:
+      return 'This order action could not be completed. Review it and try again.';
+  }
+}
 export function managedStageAllowed(
   mode: string,
   hostname: string,
@@ -166,7 +182,7 @@ export function ManagedOperationsStage() {
               setNotice(
                 result.state === 'ACKNOWLEDGED'
                   ? 'Order updated'
-                  : 'Order action rejected. Try again.',
+                  : managedRejectionMessage(result.reason),
               );
               setError(null);
             }
@@ -283,7 +299,7 @@ export function ManagedOperationsStage() {
       setNotice(
         result.state === 'ACKNOWLEDGED'
           ? 'Confirmed by primary laptop'
-          : 'Order action rejected. Refresh and retry.',
+          : managedRejectionMessage(result.reason),
       );
       await loadBoard();
     } else setNotice('Waiting for primary laptop.');

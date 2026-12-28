@@ -83,10 +83,18 @@ export async function createVerifiedManagedPrimaryRuntime(input: {
 // The legacy offline primary POS transport and financial commands are not
 // yet versioned. No staging authority is created by this factory.
 export async function createVerifiedManagedPosRuntime(input: {
-  database: LocalDb & Pick<SqliteOperationsDatabase, 'readPendingSecondaryManagedWork'>;
+  database: LocalDb &
+    Pick<
+      SqliteOperationsDatabase,
+      | 'readPendingSecondaryManagedWork'
+      | 'readPendingPrimaryRejection'
+      | 'recordPrimaryPosRejection'
+      | 'acknowledgePrimaryRejection'
+    >;
   board: Board;
   orders: Pick<OperationsOrdersService, 'executeVerifiedPrimaryPosPlacement'>;
-  gateway: Gateway & Pick<PrimaryReadyHttpGateway, 'claimManaged' | 'materializeManaged'>;
+  gateway: Gateway &
+    Pick<PrimaryReadyHttpGateway, 'claimManaged' | 'materializeManaged' | 'rejectManagedPos'>;
 }) {
   const scope = await input.gateway.discoverPrimary();
   if (scope === null) return null;
@@ -102,6 +110,12 @@ export async function createVerifiedManagedPosRuntime(input: {
           : input.board.executeVerifiedPrimaryReady(c),
     readEnvelope: (id) => input.database.readPrimaryJournalEnvelope(id),
     readPending: () => input.database.readPendingSecondaryManagedWork(scope),
+    rejection: {
+      readPending: () => input.database.readPendingPrimaryRejection(scope),
+      record: (cmd, id, reason) => input.database.recordPrimaryPosRejection(cmd, id, reason),
+      send: (proof) => input.gateway.rejectManagedPos(scope, proof),
+      acknowledge: (proof) => input.database.acknowledgePrimaryRejection(scope, proof),
+    },
     markDelivered: (id) =>
       input.database.transaction((tx) =>
         tx.outbox.markDelivered(parseEntityId<OutboxEventId>(id), instant(new Date())),
@@ -109,7 +123,7 @@ export async function createVerifiedManagedPosRuntime(input: {
   });
   const close = new PrimaryRemoteCloseConsumer(scope, input.gateway, input.database);
   let inFlight: Promise<{
-    settlement: 'IDLE' | 'ACKNOWLEDGED';
+    settlement: 'IDLE' | 'ACKNOWLEDGED' | 'REJECTED';
     close: 'IDLE' | 'WAITING_FOR_WORK' | 'JOURNAL_VERIFIED';
   }> | null = null;
   return {

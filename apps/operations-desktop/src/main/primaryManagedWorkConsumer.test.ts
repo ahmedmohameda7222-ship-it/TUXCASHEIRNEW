@@ -75,3 +75,72 @@ it('managed POS retries exact pending receipt after lost ACK rather than claimin
   expect(materializeManaged).toHaveBeenCalledTimes(2);
   expect(input.markDelivered).toHaveBeenCalledWith(receipt.eventId);
 });
+
+it('only durable typed validation rejection survives lost ACK without re-execution; generic I/O remains pending', async () => {
+  const { VerifiedPrimaryPosRejectedError } = await import('@tux/application');
+  const scope = {
+    shopId: parseEntityId<ShopId>(randomUUID()),
+    writerDeviceId: parseEntityId<DeviceId>(randomUUID()),
+    businessDayId: parseEntityId<BusinessDayId>(randomUUID()),
+    writerEpoch: 1,
+    activationId: randomUUID(),
+  };
+  const command: VerifiedPrimaryPosPlacement = {
+    ...scope,
+    kind: 'PLACE_ORDER',
+    source: 'SECONDARY',
+    requesterDeviceId: parseEntityId<DeviceId>(randomUUID()),
+    workerId: parseEntityId<WorkerId>(randomUUID()),
+    commandId: randomUUID(),
+    input: { draft: {} },
+    serverInputDigest: 'a'.repeat(64),
+    expectedConfigurationVersion: 1,
+    expectedOrderRevision: null,
+  };
+  const proof = {
+    commandId: command.commandId,
+    rejectionId: randomUUID(),
+    serverInputDigest: command.serverInputDigest!,
+    reason: 'STOCK_UNAVAILABLE' as const,
+  };
+  let pending: typeof proof | null = null;
+  const record = vi.fn(async () => {
+    pending = proof;
+    return proof;
+  });
+  const send = vi.fn(async () => ({ state: 'REJECTED', ...proof }));
+  send.mockRejectedValueOnce(Error('lost negative ACK'));
+  const acknowledge = vi.fn(async () => {
+    pending = null;
+  });
+  const execute = vi.fn(async () => {
+    throw new VerifiedPrimaryPosRejectedError('STOCK_UNAVAILABLE', 'Insufficient stock');
+  });
+  const input = {
+    scope,
+    gateway: { claimManaged: vi.fn(async () => command), materializeManaged: vi.fn() },
+    execute,
+    readPending: async () => null,
+    readEnvelope: vi.fn(),
+    markDelivered: vi.fn(),
+    rejection: { readPending: async () => pending, record, send, acknowledge },
+  };
+  await expect(new PrimaryManagedWorkConsumer(input).runOnce()).rejects.toThrow(
+    'lost negative ACK',
+  );
+  expect(pending).toEqual(proof);
+  expect(acknowledge).not.toHaveBeenCalled();
+  await expect(new PrimaryManagedWorkConsumer(input).runOnce()).resolves.toBe('REJECTED');
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(input.gateway.claimManaged).toHaveBeenCalledTimes(1);
+  expect(record).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenNthCalledWith(1, proof);
+  expect(send).toHaveBeenNthCalledWith(2, proof);
+  expect(acknowledge).toHaveBeenCalledWith(proof);
+  expect(input.gateway.materializeManaged).not.toHaveBeenCalled();
+  execute.mockRejectedValueOnce(Error('SQLite I/O uncertain'));
+  await expect(new PrimaryManagedWorkConsumer(input).runOnce()).rejects.toThrow(
+    'SQLite I/O uncertain',
+  );
+  expect(record).toHaveBeenCalledTimes(1);
+});

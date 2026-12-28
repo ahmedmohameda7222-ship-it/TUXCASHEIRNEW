@@ -88,6 +88,8 @@ export {
   createEmptyOrderDraft,
   OperationsOrdersService,
   type VerifiedPrimaryPosPlacement,
+  VerifiedPrimaryPosRejectedError,
+  type ManagedPosRejectionReason,
   type VerifiedPrimaryPosOutcome,
 } from './orders';
 export { OperationsOrdersBoardService } from './ordersBoard';

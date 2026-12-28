@@ -17,7 +17,9 @@ import {
   type WorkerId,
   type OrderId,
 } from '@tux/domain';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { VerifiedPrimaryPosRejectedError } from '@tux/application';
+import type { PrimaryNegativeReceipt, PrimaryPosRejectionReason } from '@tux/persistence/sqlite';
 import type { SupabaseDeviceSessionRecord } from '@tux/sync';
 import { closeStatus, closeDigest, closeInteger, type CloseStatus } from '@tux/sync';
 
@@ -254,6 +256,12 @@ export class PrimaryReadyHttpGateway {
       expectedConfigurationVersion: config,
       serverInputDigest: digest,
     };
+  }
+  async rejectManagedPos(scope: WriterScope, proof: PrimaryNegativeReceipt): Promise<unknown> {
+    uuid(proof.commandId);
+    uuid(proof.rejectionId);
+    if (!SHA.test(proof.serverInputDigest)) throw Error('Invalid durable negative receipt.');
+    return this.#request(scope, { action: 'REJECT_POS', ...proof });
   }
   async materializeManaged(scope: WriterScope, envelope: unknown, kind: ManagedCommand['kind']) {
     return this.#request(scope, {
@@ -499,7 +507,7 @@ export class PrimaryRemoteCloseConsumer {
 /** Unified ordered stage consumer. Prior versions retain their narrower
  * Ready/Done behavior; no unsupported predecessor is silently skipped. */
 export class PrimaryManagedWorkConsumer {
-  #running: Promise<'IDLE' | 'ACKNOWLEDGED'> | null = null;
+  #running: Promise<'IDLE' | 'ACKNOWLEDGED' | 'REJECTED'> | null = null;
   constructor(
     readonly input: {
       scope: WriterScope;
@@ -508,6 +516,16 @@ export class PrimaryManagedWorkConsumer {
       readEnvelope: (eventId: string) => Promise<unknown>;
       readPending: () => Promise<(PendingReady & { kind: ManagedCommand['kind'] }) | null>;
       markDelivered: (eventId: string) => Promise<void>;
+      rejection?: {
+        readPending: () => Promise<PrimaryNegativeReceipt | null>;
+        record: (
+          command: VerifiedPrimaryPosPlacement,
+          rejectionId: string,
+          reason: PrimaryPosRejectionReason,
+        ) => Promise<PrimaryNegativeReceipt>;
+        send: (proof: PrimaryNegativeReceipt) => Promise<unknown>;
+        acknowledge: (proof: PrimaryNegativeReceipt) => Promise<void>;
+      };
     },
   ) {}
   runOnce() {
@@ -517,14 +535,46 @@ export class PrimaryManagedWorkConsumer {
     });
     return this.#running;
   }
-  private async run(): Promise<'IDLE' | 'ACKNOWLEDGED'> {
+  private async reject(proof: PrimaryNegativeReceipt): Promise<'REJECTED'> {
+    const adapter = this.input.rejection;
+    if (!adapter) throw Error('Managed rejection adapter unavailable.');
+    const ack = record(await adapter.send(proof));
+    if (
+      ack['state'] !== 'REJECTED' ||
+      ack['commandId'] !== proof.commandId ||
+      ack['rejectionId'] !== proof.rejectionId ||
+      ack['serverInputDigest'] !== proof.serverInputDigest ||
+      ack['reason'] !== proof.reason
+    )
+      throw Error('Negative acknowledgment mismatch. Preserve local evidence.');
+    await adapter.acknowledge(proof);
+    return 'REJECTED';
+  }
+  private async run(): Promise<'IDLE' | 'ACKNOWLEDGED' | 'REJECTED'> {
     const { scope, gateway, execute, readPending, readEnvelope, markDelivered } = this.input;
+    const negative = await this.input.rejection?.readPending();
+    if (negative) return this.reject(negative);
     let receipt = await readPending();
     if (receipt === null) {
       const cmd = await gateway.claimManaged(scope);
       if (!cmd) return 'IDLE';
-      const local = await execute(cmd),
-        first = local.receipts[0];
+      let local: PrimaryReadyCommandOutcome;
+      try {
+        local = await execute(cmd);
+      } catch (error) {
+        // Only explicit pre-write validation with a successful transaction rollback
+        // is negative. Never classify network/SQLite/unknown errors by message.
+        if (
+          cmd.kind === 'PLACE_ORDER' &&
+          this.input.rejection &&
+          error instanceof VerifiedPrimaryPosRejectedError
+        ) {
+          const proof = await this.input.rejection.record(cmd, randomUUID(), error.reason);
+          return this.reject(proof);
+        }
+        throw error;
+      }
+      const first = local.receipts[0];
       if (local.receipts.length !== 1 || !first) throw Error('Managed command receipt incomplete.');
       receipt = { ...first, commandId: cmd.commandId, kind: cmd.kind };
     }

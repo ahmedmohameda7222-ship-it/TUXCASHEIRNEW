@@ -129,6 +129,22 @@ type PlacementAuthority =
       readonly onlineCustomer?: NonNullable<OrderSnapshot['onlineCustomer']>;
     };
 
+export type ManagedPosRejectionReason =
+  | 'VALIDATION_FAILED'
+  | 'STALE_CONFIGURATION'
+  | 'STOCK_UNAVAILABLE'
+  | 'BUSINESS_DAY_RECOVERY_REQUIRED'
+  | 'WORKER_NOT_AUTHORIZED';
+/** Only raised from explicit pre-write validations inside the rollback-guaranteed command transaction. */
+export class VerifiedPrimaryPosRejectedError extends Error {
+  constructor(
+    readonly reason: ManagedPosRejectionReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'VerifiedPrimaryPosRejectedError';
+  }
+}
 export interface VerifiedPrimaryPosPlacement {
   readonly shopId: ShopId;
   readonly businessDayId: BusinessDayId;
@@ -1197,11 +1213,15 @@ export class OperationsOrdersService {
           throw Error('Verified POS placement authority stale.');
         const committedAt = this.#runtime.now();
         const blocked = businessDayActivityBlockMessage(day.startedAt, committedAt);
-        if (blocked) throw Error(blocked);
+        if (blocked)
+          throw new VerifiedPrimaryPosRejectedError('BUSINESS_DAY_RECOVERY_REQUIRED', blocked);
         const context: ResolvedContext = { shopId: c.shopId, day, configuration, operator };
         const validation = validateOrderDraft(draft, configuration, 'POS');
         if (!validation.valid)
-          throw Error(validation.issues[0]?.message ?? 'Invalid managed order draft.');
+          throw new VerifiedPrimaryPosRejectedError(
+            'VALIDATION_FAILED',
+            validation.issues[0]?.message ?? 'Review the order and try again.',
+          );
         if (validation.value.orderType.behavior === 'DELIVERY')
           throw Error('Managed delivery placement unavailable.');
         const preparedPayments = preparePaymentParts(
@@ -1215,6 +1235,18 @@ export class OperationsOrdersService {
           },
         );
         const inventoryUsage = calculateInventoryConsumption(draft, configuration);
+        // Classify only a conclusively failed pre-write stock check. Do not
+        // translate persistence/COMMIT/transport errors into negative receipts.
+        for (const [itemId, requiredMicros] of inventoryUsage) {
+          if (
+            requiredMicros > 0 &&
+            (await transaction.inventory.getBalance(itemId)).availableMicros < requiredMicros
+          )
+            throw new VerifiedPrimaryPosRejectedError(
+              'STOCK_UNAVAILABLE',
+              'Insufficient available stock. Review the cart and try again.',
+            );
+        }
         const placed = await this.#commitPreparedOrder({
           transaction,
           draft,

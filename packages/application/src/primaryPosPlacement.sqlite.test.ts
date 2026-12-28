@@ -245,9 +245,20 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
     });
     const balance = await db.transaction((tx) => tx.inventory.getBalance(itemId));
     expect(balance.availableMicros).toBe(0);
-    await expect(service.executeVerifiedPrimaryPosPlacement(make())).rejects.toThrow(
-      /Insufficient available stock/,
+    const rejected = make();
+    await expect(service.executeVerifiedPrimaryPosPlacement(rejected)).rejects.toMatchObject({
+      name: 'VerifiedPrimaryPosRejectedError',
+      reason: 'STOCK_UNAVAILABLE',
+    });
+    const proof = await db.recordPrimaryPosRejection(rejected, randomUUID(), 'STOCK_UNAVAILABLE');
+    expect(await db.readPendingPrimaryRejection(scope)).toEqual(proof);
+    await expect(
+      db.recordPrimaryPosRejection(one, randomUUID(), 'STOCK_UNAVAILABLE'),
+    ).rejects.toThrow(/economic command receipt/i);
+    await expect(service.executeVerifiedPrimaryPosPlacement(rejected)).rejects.toThrow(
+      /negative receipt/i,
     );
+    expect((await db.transaction((tx) => tx.inventory.getBalance(itemId))).availableMicros).toBe(0);
     const orders = await db.transaction((tx) => tx.orders.listByBusinessDay(businessDayId));
     expect(orders).toHaveLength(2);
     expect(

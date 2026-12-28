@@ -174,6 +174,7 @@ export function createManagedStageHandlers(
     materialize: (x) => apply('MATERIALIZE_READY', x),
     materializeDone: (x) => apply('MATERIALIZE_DONE', x),
     materializePos: (x) => apply('MATERIALIZE_POS', x),
+    rejectPos: (x) => primary('REJECT_POS', x),
     close: {
       status: (x) => primary('CLOSE_STATUS', x),
       freeze: (x) => primary('CLOSE_FREEZE', x),

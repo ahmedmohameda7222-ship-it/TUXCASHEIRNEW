@@ -35,6 +35,14 @@ interface ReadyBroker {
   ) => Promise<'ACKNOWLEDGED'>;
   readonly materializeDone?: ReadyBroker['materialize'];
   readonly materializePos?: ReadyBroker['materialize'];
+  readonly rejectPos?: (
+    input: Scope & {
+      commandId: string;
+      rejectionId: string;
+      serverInputDigest: string;
+      reason: string;
+    },
+  ) => Promise<unknown>;
   readonly close?: {
     readonly status: (scope: Scope) => Promise<unknown>;
     readonly freeze: (scope: Scope & { sealId: string }) => Promise<unknown>;
@@ -182,6 +190,50 @@ export function createPrimaryReadyBrokerHandler(
         return response(200, await claim(scope));
       } catch {
         return response(503, { error: 'primary_claim_unavailable' });
+      }
+    }
+    if (source['action'] === 'REJECT_POS') {
+      if (
+        !broker.rejectPos ||
+        !exactKeys(source, [
+          'action',
+          'dayId',
+          'epoch',
+          'commandId',
+          'rejectionId',
+          'serverInputDigest',
+          'reason',
+        ])
+      )
+        return response(400, { error: 'invalid_primary_request' });
+      const reason = source['reason'];
+      if (
+        typeof reason !== 'string' ||
+        ![
+          'VALIDATION_FAILED',
+          'STALE_CONFIGURATION',
+          'STOCK_UNAVAILABLE',
+          'BUSINESS_DAY_RECOVERY_REQUIRED',
+          'WORKER_NOT_AUTHORIZED',
+        ].includes(reason)
+      )
+        return response(400, { error: 'invalid_primary_request' });
+      let proof;
+      try {
+        proof = {
+          ...scope,
+          commandId: uuid(source['commandId']),
+          rejectionId: uuid(source['rejectionId']),
+          serverInputDigest: closeDigest(source['serverInputDigest']),
+          reason,
+        };
+      } catch {
+        return response(400, { error: 'invalid_primary_request' });
+      }
+      try {
+        return response(200, await broker.rejectPos(proof));
+      } catch {
+        return response(503, { error: 'primary_rejection_unavailable' });
       }
     }
     if (
