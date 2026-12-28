@@ -175,6 +175,10 @@ export interface OnlineOrderPublishedCheckoutAuthority {
 
 export interface OnlineOrderIntakeStore {
   loadCatalog(shopId: string): Promise<OnlineOrderCatalogAuthority | null>;
+  /** Production uses a service-only, installation-wide admission budget. */
+  claimPublicWorkBudget?(
+    kind: 'INTAKE' | 'QUOTE',
+  ): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
   loadPublishedCheckoutAuthority?(
     shopId: string,
   ): Promise<OnlineOrderPublishedCheckoutAuthority | null>;
@@ -229,6 +233,62 @@ function errorResponse(status: number, code: string, currentTotalMinor?: number)
     schemaVersion: 1,
     error: { code, ...(currentTotalMinor === undefined ? {} : { currentTotalMinor }) },
   });
+}
+
+// Accumulate at most the accepted byte limit rather than calling text() on
+// the unrestricted incoming stream. A transport-supplied oversized single
+// chunk is rejected without copying or decoding it.
+async function boundedRequestText(
+  request: Request,
+): Promise<{ text: string } | { error: 400 | 413 }> {
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return { error: 413 };
+  if (!request.body) return { text: '' };
+  const reader = request.body.getReader();
+  let count = 0;
+  const buffer = new Uint8Array(MAX_BODY_BYTES);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > MAX_BODY_BYTES - count) {
+        void reader.cancel().catch(() => undefined);
+        return { error: 413 };
+      }
+      buffer.set(value, count);
+      count += value.byteLength;
+    }
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, count)) };
+  } catch {
+    return { error: 400 };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function admitPublicWork(
+  store: OnlineOrderIntakeStore,
+  kind: 'INTAKE' | 'QUOTE',
+  required: boolean,
+): Promise<Response | null> {
+  if (!store.claimPublicWorkBudget)
+    return required ? errorResponse(503, 'intake_unavailable') : null;
+  try {
+    const result = await store.claimPublicWorkBudget(kind);
+    if (result.allowed === true && result.retryAfterSeconds === 0) return null;
+    if (
+      result.allowed !== false ||
+      !Number.isSafeInteger(result.retryAfterSeconds) ||
+      result.retryAfterSeconds < 1 ||
+      result.retryAfterSeconds > 60
+    )
+      return errorResponse(503, 'intake_unavailable');
+    const response = errorResponse(429, 'intake_rate_limited');
+    response.headers.set('retry-after', String(result.retryAfterSeconds));
+    return response;
+  } catch {
+    return errorResponse(503, 'intake_unavailable');
+  }
 }
 
 async function successResponse(
@@ -821,11 +881,14 @@ async function quoteDelivery(
   httpRequest: Request,
   store: OnlineOrderIntakeStore,
   enabled: boolean,
+  requireWorkBudget: boolean,
 ): Promise<Response> {
   if (!enabled) return errorResponse(409, 'public_delivery_temporarily_disabled');
   const request: OnlineDeliveryQuoteRequestV1 = parseOnlineDeliveryQuoteRequestV1(raw);
   const token = /^Bearer ([^\s]+)$/i.exec(httpRequest.headers.get('authorization') ?? '')?.[1];
   if (!token || !store.authenticateCustomer) return errorResponse(401, 'customer_auth_required');
+  const budget = await admitPublicWork(store, 'QUOTE', requireWorkBudget);
+  if (budget) return budget;
   const auth = await store.authenticateCustomer(token);
   if ('status' in auth) return errorResponse(auth.status, 'customer_auth_required');
   if (
@@ -911,6 +974,7 @@ export async function handleOrderIntakeRequest(
   options: {
     readonly publicDeliveryEnabled?: boolean;
     readonly requireRequestedPaymentAllocation?: boolean;
+    readonly requireWorkBudget?: boolean;
   } = {},
 ): Promise<Response> {
   if (httpRequest.method === 'OPTIONS') {
@@ -925,17 +989,14 @@ export async function handleOrderIntakeRequest(
   }
   if (httpRequest.method !== 'POST') return errorResponse(405, 'method_not_allowed');
 
-  const declaredLength = Number(httpRequest.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-    return errorResponse(413, 'payload_too_large');
-  }
-
   let parsed: OnlineOrderRequestV1;
   try {
-    const rawBody = await httpRequest.text();
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
-      return errorResponse(413, 'payload_too_large');
-    }
+    const body = await boundedRequestText(httpRequest);
+    if ('error' in body)
+      return body.error === 413
+        ? errorResponse(413, 'payload_too_large')
+        : errorResponse(400, 'invalid_request');
+    const rawBody = body.text;
     const raw: unknown = JSON.parse(rawBody);
     if (
       raw &&
@@ -950,7 +1011,13 @@ export async function handleOrderIntakeRequest(
       !Array.isArray(raw) &&
       (raw as Record<string, unknown>).action === 'QUOTE_DELIVERY'
     )
-      return await quoteDelivery(raw, httpRequest, store, options.publicDeliveryEnabled === true);
+      return await quoteDelivery(
+        raw,
+        httpRequest,
+        store,
+        options.publicDeliveryEnabled === true,
+        options.requireWorkBudget === true,
+      );
     parsed = parseOnlineOrderRequestV1(raw);
   } catch (error) {
     if (error instanceof OnlineOrderIntakeContractError || error instanceof SyntaxError) {
@@ -971,8 +1038,22 @@ export async function handleOrderIntakeRequest(
   }
 
   const requestSha256 = await sha256Hex(canonicalRequest(parsed, normalizedPhone));
-  const requestSourceFingerprint = await sourceFingerprint(httpRequest);
   try {
+    // The indexed lookup is intentionally before admission: a lost response
+    // must remain recoverable even while the new-work budget is exhausted.
+    let existing = await store.findByIdempotency(parsed.shopId, parsed.idempotencyKey);
+    if (!existing) {
+      const budget = await admitPublicWork(store, 'INTAKE', options.requireWorkBudget === true);
+      if (budget) {
+        // A concurrent already-committed submission can race the first lookup.
+        existing = await store.findByIdempotency(parsed.shopId, parsed.idempotencyKey);
+        if (!existing) return budget;
+      }
+    }
+    // Changed payloads are never replays and cannot justify Auth/catalog work.
+    // This generic conflict contains no order data or tracking capability.
+    if (existing && existing.requestSha256 !== requestSha256)
+      return errorResponse(409, 'idempotency_conflict');
     let customerAuthUserId: string | null = null;
     const authorization = httpRequest.headers.get('authorization');
     if (authorization !== null) {
@@ -983,7 +1064,6 @@ export async function handleOrderIntakeRequest(
       if ('status' in auth) return errorResponse(auth.status, 'customer_auth_required');
       customerAuthUserId = auth.userId;
     }
-    const existing = await store.findByIdempotency(parsed.shopId, parsed.idempotencyKey);
     if (existing) {
       if (
         existing.requestSha256 !== requestSha256 ||
@@ -1168,7 +1248,7 @@ export async function handleOrderIntakeRequest(
       idempotencyKey: parsed.idempotencyKey,
       requestSha256,
       customerAuthUserId,
-      sourceFingerprint: requestSourceFingerprint,
+      sourceFingerprint: await sourceFingerprint(httpRequest),
       catalogRevision,
       status: 'PENDING',
       fulfillmentPreference: parsed.fulfillmentPreference,
