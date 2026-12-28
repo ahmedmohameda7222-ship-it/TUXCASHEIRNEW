@@ -940,6 +940,29 @@ async function enterActiveOrdersForCategoryTests(page: Page): Promise<void> {
   await waitForActiveShell(page);
 }
 
+test('an overnight opened day has only End Previous Day after 06:00 Cairo', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-28T00:46:03Z'));
+  await enterActiveOrdersForCategoryTests(page);
+  await page.clock.setFixedTime(new Date('2026-12-28T03:59:59Z'));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Business Day is open' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue existing day' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create new day' })).toBeVisible();
+  await page.clock.setFixedTime(new Date('2026-12-28T04:00:00Z'));
+  await expect(page.getByRole('button', { name: 'Continue existing day' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Create new day' })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'End previous day & start new day' }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole('button', { name: 'End previous day & start new day' }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue existing day' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'End previous day & start new day' }).click();
+  await expect(page.getByRole('dialog', { name: /End Day/ })).toBeVisible();
+});
+
 test('category search is progressive and keyboard accessible', async ({ page }) => {
   await enterActiveOrdersForCategoryTests(page);
 

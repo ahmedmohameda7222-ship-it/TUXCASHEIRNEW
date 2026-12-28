@@ -69,9 +69,28 @@ describe('fresh browser bootstrap greeting handoff', () => {
     );
     for (const html of [resumed, authenticated]) {
       expect(html).toContain('Business Day is open');
-      expect(html).toContain('Create new day');
-      expect(html).toContain('Review existing day');
+      expect(html).toContain('End previous day &amp; start new day');
+      expect(html).not.toContain('Review existing day');
+      expect(html).not.toContain('Continue existing day');
       expect(html).not.toContain('greeting-shell');
+    }
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-28T03:59:59Z'));
+      const overnight = {
+        ...activeSession,
+        businessDayStartedAt: '2026-12-28T00:46:03Z',
+      } as typeof activeSession;
+      const before = renderToStaticMarkup(<App initialResumedSession={overnight} />);
+      expect(before).toContain('Continue existing day');
+      expect(before).toContain('Create new day');
+      vi.setSystemTime(new Date('2026-12-28T04:00:00Z'));
+      const after = renderToStaticMarkup(<App initialResumedSession={overnight} />);
+      expect(after).toContain('End previous day &amp; start new day');
+      expect(after).not.toContain('Continue existing day');
+      expect(after).not.toContain('Review existing day');
+    } finally {
+      vi.useRealTimers();
     }
     expect(appSource).toContain("setScreen({ kind: 'GREETING', session: active, copy });");
     expect(appSource).toContain('onSwitch={applyPin}');

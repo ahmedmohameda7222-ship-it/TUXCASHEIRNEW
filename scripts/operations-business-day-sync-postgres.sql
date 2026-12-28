@@ -423,7 +423,11 @@ begin
  if private.business_day_requires_recovery_v1('2026-12-20T10:00:00Z','2026-12-20T22:30:00Z')
    or not private.business_day_requires_recovery_v1('2026-12-20T10:00:00Z','2026-12-21T04:00:00Z')
    or private.business_day_requires_recovery_v1('2026-08-20T10:00:00Z','2026-08-21T02:59:59Z')
-   or not private.business_day_requires_recovery_v1('2026-08-20T10:00:00Z','2026-08-21T03:00:00Z') then
+   or not private.business_day_requires_recovery_v1('2026-08-20T10:00:00Z','2026-08-21T03:00:00Z')
+   or private.business_day_requires_recovery_v1('2026-12-28T00:46:03.354Z','2026-12-28T03:59:59.999Z')
+   or not private.business_day_requires_recovery_v1('2026-12-28T00:46:03.354Z','2026-12-28T04:00:00Z')
+   or private.business_day_requires_recovery_v1('2026-12-28T04:00:00Z','2026-12-28T10:00:00Z')
+   or not private.business_day_requires_recovery_v1('2026-12-27T13:00:00Z','2026-12-29T02:00:00Z') then
    raise exception 'Cairo service boundary differs from application policy';
  end if;
  row:=jsonb_build_object('id','58000000-0000-4000-8000-000000000098',

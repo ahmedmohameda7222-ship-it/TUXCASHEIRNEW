@@ -278,7 +278,7 @@ function ActiveShell({
         businessDayRequiresRecovery(session.businessDayStartedAt, new Date().toISOString()),
       );
     refresh();
-    const timer = window.setInterval(refresh, 30000);
+    const timer = window.setInterval(refresh, 1000);
     return () => window.clearInterval(timer);
   }, [session.businessDayStartedAt]);
   const [theme, setTheme] = useState<ThemePreference>(initialTheme);
@@ -1107,6 +1107,17 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
         ? { kind: 'DAY_CHOICE', session: initialResumedSession }
         : { kind: 'LOADING' }),
   );
+  const [, setDayChoiceClock] = useState(0);
+  useEffect(() => {
+    if (screen.kind !== 'DAY_CHOICE') return;
+    const refresh = () => setDayChoiceClock(Date.now());
+    const timer = window.setInterval(refresh, 1000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [screen.kind]);
   const [busy, setBusy] = useState(false);
   const sessionActionInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -1275,20 +1286,30 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
               record new orders.
             </p>
           ) : null}
-          <button
-            className="primary-action"
-            type="button"
-            disabled={active.recoveryOnly === true}
-            onClick={() => setScreen({ kind: 'SESSION', session: active })}
-          >
-            {overdue ? 'Review existing day' : 'Continue existing day'}
-          </button>
+          {!overdue && !active.recoveryOnly ? (
+            <button
+              className="primary-action"
+              type="button"
+              onClick={() =>
+                setScreen({
+                  kind: 'SESSION',
+                  session: active,
+                  openEndDay: businessDayRequiresRecovery(
+                    active.businessDayStartedAt,
+                    new Date().toISOString(),
+                  ),
+                })
+              }
+            >
+              Continue existing day
+            </button>
+          ) : null}
           <button
             className="primary-action"
             type="button"
             onClick={() => setScreen({ kind: 'SESSION', session: active, openEndDay: true })}
           >
-            Create new day
+            {overdue || active.recoveryOnly ? 'End previous day & start new day' : 'Create new day'}
           </button>
           <p>The existing day must be reconciled and closed before a new one can start.</p>
         </section>
