@@ -47,7 +47,7 @@ export function DeliveryBoundaryEditor({
     if (!disabled && points.length < 100) onChange({ kind: 'POLYGON', points: [...points, point] });
   };
   const mapUrl = key
-    ? `https://maps.geoapify.com/v1/staticmap?style=osm-bright&width=${width}&height=${height}&center=lonlat:${center.longitude},${center.latitude}&zoom=${zoom}&apiKey=${encodeURIComponent(key)}`
+    ? `https://maps.geoapify.com/v1/staticmap?style=osm-bright&width=${width}&height=${height}&center=lonlat:${center.longitude},${center.latitude}&zoom=${zoom}&attribution=default&apiKey=${encodeURIComponent(key)}`
     : null;
   const mapReady = mapUrl !== null && mapStatus?.url === mapUrl && mapStatus.ready;
   const mapFailed = mapUrl !== null && mapStatus?.url === mapUrl && !mapStatus.ready;
@@ -103,6 +103,7 @@ export function DeliveryBoundaryEditor({
                 src={mapUrl}
                 alt="Street map"
                 draggable={false}
+                referrerPolicy="origin"
                 onLoad={(event) =>
                   setMapStatus({
                     url: mapUrl,
@@ -150,6 +151,26 @@ export function DeliveryBoundaryEditor({
             </div>
           ) : (
             <p>Map not connected. Enter verified coordinates below or use a manual zone.</p>
+          )}
+          {mapUrl && (
+            <p>
+              Powered by{' '}
+              <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">
+                Geoapify
+              </a>
+              {' · '}
+              <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                © OpenStreetMap contributors
+              </a>
+              {' · '}
+              <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">
+                © OpenMapTiles
+              </a>
+            </p>
           )}
           <div className="delivery-coordinate-fields">
             <label className="admin-field">
