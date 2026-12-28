@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { PRIMARY_WRITER_JOURNAL_SCHEMA } from './primaryWriterJournalSchema';
 
 export interface SqliteMigration {
   readonly version: number;
@@ -671,6 +672,11 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
     version: 22,
     name: 'visible_pos_receipt_identity',
     sql: `CREATE UNIQUE INDEX idx_orders_pos_visible_identity ON orders(shop_id,business_day_id,coalesce(json_extract(payload_json,'$.posOrderNumber'),display_order_no)) WHERE source='POS';`,
+  },
+  {
+    version: 23,
+    name: 'dormant_primary_writer_journal',
+    sql: PRIMARY_WRITER_JOURNAL_SCHEMA,
   },
 ];
 

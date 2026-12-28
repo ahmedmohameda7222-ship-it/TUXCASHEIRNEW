@@ -12,6 +12,7 @@ import type {
   Expense,
   InventoryItem,
   InventoryMovement,
+  JsonValue,
   OperationsConfigurationSnapshot,
   OrderId,
   OrderSnapshot,
@@ -31,6 +32,21 @@ import {
   type OperationsTransaction,
 } from '../contracts';
 import { applySqliteMigrations } from './migrations';
+import {
+  assertLegacyOutboxReadable,
+  beginPrimaryCommand,
+  finishPrimaryCommand,
+  persistWriterEpoch,
+  prepareWriterClose,
+  fenceWriter,
+  readJournalProof,
+  readPrimaryEnvelope,
+  type VerifiedWriterEpoch,
+  type VerifiedPrimaryCommand,
+  type PrimaryCommandOutcome,
+  type LocalJournalFence,
+  type PrimaryJournalEnvelope,
+} from './primaryWriterJournal';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
 
 function sqliteFileExists(file: string): boolean {
@@ -747,6 +763,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         appendSqliteOutbox(database, event);
       },
       async getPendingByIdempotencyKey(shopId, key) {
+        assertLegacyOutboxReadable(database, shopId);
         return parseOutboxPayload(
           database
             .prepare(
@@ -756,6 +773,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         );
       },
       async listPending(now: Instant, limit: number, shopId?: ShopId) {
+        assertLegacyOutboxReadable(database, shopId);
         if (!Number.isSafeInteger(limit) || limit <= 0) {
           throw new RangeError('Outbox pending limit must be a positive safe integer.');
         }
@@ -1168,6 +1186,49 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
         throw error;
       }
     });
+  }
+
+  /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async persistVerifiedWriterEpoch(scope: VerifiedWriterEpoch): Promise<void> {
+    return this.transaction(async () => persistWriterEpoch(this.#database, scope));
+  }
+
+  async executePrimaryCommand(
+    command: VerifiedPrimaryCommand,
+    work: (transaction: OperationsTransaction) => Promise<JsonValue>,
+  ): Promise<PrimaryCommandOutcome> {
+    return this.transaction(async (transaction) => {
+      const replay = beginPrimaryCommand(this.#database, command);
+      if (replay) return replay;
+      const outcome = await work(transaction);
+      return finishPrimaryCommand(this.#database, command, outcome);
+    });
+  }
+
+  async preparePrimaryClose(scope: VerifiedWriterEpoch, sealId: string): Promise<void> {
+    return this.transaction(async () => prepareWriterClose(this.#database, scope, sealId));
+  }
+
+  async fencePrimaryWriter(
+    scope: VerifiedWriterEpoch,
+    sealId: string,
+    localFenceId: string,
+  ): Promise<LocalJournalFence> {
+    return this.transaction(async () => fenceWriter(this.#database, scope, sealId, localFenceId));
+  }
+
+  async readFencedJournalProof(
+    scope: VerifiedWriterEpoch,
+    sealId: string,
+    localFenceId: string,
+  ): Promise<LocalJournalFence> {
+    return this.transaction(async () =>
+      readJournalProof(this.#database, scope, sealId, localFenceId),
+    );
+  }
+
+  async readPrimaryJournalEnvelope(eventId: string): Promise<PrimaryJournalEnvelope | null> {
+    return this.transaction(async () => readPrimaryEnvelope(this.#database, eventId));
   }
 
   async close(): Promise<void> {

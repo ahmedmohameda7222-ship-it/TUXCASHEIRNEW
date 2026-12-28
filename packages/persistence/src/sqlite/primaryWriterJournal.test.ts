@@ -1,0 +1,652 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  createManualExpense,
+  createOpenBusinessDay,
+  instant,
+  moneyMinor,
+  parseEntityId,
+  toOperationsSyncEnvelopeV1,
+  type JsonValue,
+  markOrderDone,
+  type OrderSnapshot,
+  type OrderId,
+  type OrderItemId,
+  type OrderTypeId,
+  type ProductId,
+  type PaymentId,
+  type PaymentMethodId,
+  type BusinessDayId,
+  type DeviceId,
+  type ExpenseId,
+  type OutboxEvent,
+  type OutboxEventId,
+  type ShopId,
+  type WorkerId,
+} from '@tux/domain';
+import { SqliteOperationsDatabase } from './SafeSqliteOperationsDatabase';
+import { primaryJournalGenesis, advancePrimaryJournalDigest } from './primaryWriterJournal';
+
+const shopId = parseEntityId<ShopId>('11111111-1111-4111-8111-111111111111');
+const businessDayId = parseEntityId<BusinessDayId>('22222222-2222-4222-8222-222222222222');
+const writerDeviceId = parseEntityId<DeviceId>('33333333-3333-4333-8333-333333333333');
+const workerId = parseEntityId<WorkerId>('44444444-4444-4444-8444-444444444444');
+const secondWorkerId = parseEntityId<WorkerId>('44444444-4444-4444-8444-444444444445');
+const at = instant('2026-12-28T13:00:00.000Z');
+const authority = {
+  shopId,
+  businessDayId,
+  writerDeviceId,
+  writerEpoch: 17,
+  activationId: '55555555-5555-4555-8555-555555555555',
+};
+function expenseFixture() {
+  const expense = createManualExpense(
+    {
+      id: parseEntityId<ExpenseId>(randomUUID()),
+      shopId,
+      businessDayId,
+      createdByWorkerId: workerId,
+      createdAt: at,
+    },
+    { description: 'Oil', amountMinor: moneyMinor(2500), paidFrom: 'CASH', note: null },
+  );
+  const event: OutboxEvent = {
+    id: parseEntityId<OutboxEventId>(randomUUID()),
+    shopId,
+    businessDayId,
+    aggregateType: 'EXPENSE',
+    aggregateId: expense.id,
+    aggregateRevision: 0,
+    eventType: 'EXPENSE_CREATED',
+    idempotencyKey: expense.id + ':expense:0',
+    payloadVersion: 1,
+    payload: { eventType: 'EXPENSE_CREATED', version: 1, expense } as unknown as JsonValue,
+    createdAt: at,
+    attemptCount: 0,
+    nextAttemptAt: null,
+    lastError: null,
+    deliveredAt: null,
+  };
+  const command = {
+    ...authority,
+    commandId: randomUUID(),
+    kind: 'RECORD_EXPENSE' as const,
+    source: 'LOCAL' as const,
+    requesterDeviceId: writerDeviceId,
+    workerId,
+    input: { description: expense.description, amountMinor: expense.amountMinor },
+    serverInputDigest: null,
+    expectedOrderRevision: null,
+    expectedConfigurationVersion: null,
+  };
+  return { expense, event, command };
+}
+type Fixture = ReturnType<typeof expenseFixture>;
+async function seed(db: SqliteOperationsDatabase) {
+  await db.initialize();
+  await db.transaction(async (tx) => {
+    await tx.shops.put({ id: shopId, name: 'Isolated shop', active: true });
+    await tx.devices.put({ id: writerDeviceId, shopId, label: 'Windows', active: true });
+    await tx.workers.put({
+      id: workerId,
+      shopId,
+      displayName: 'Worker',
+      pinHash: 'test-only',
+      active: true,
+    });
+    await tx.workers.put({
+      id: secondWorkerId,
+      shopId,
+      displayName: 'Second worker',
+      pinHash: 'test-only-2',
+      active: true,
+    });
+    await tx.businessDays.put(
+      createOpenBusinessDay({
+        id: businessDayId,
+        shopId,
+        startedAt: at,
+        startedByWorkerId: workerId,
+      }),
+    );
+  });
+}
+async function withDb(
+  work: (db: SqliteOperationsDatabase, file: string) => Promise<void>,
+  activate = true,
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'tux-writer-journal-')),
+    file = join(dir, 'pos.sqlite');
+  const db = new SqliteOperationsDatabase(file);
+  try {
+    await seed(db);
+    if (activate) await db.persistVerifiedWriterEpoch(authority);
+    await work(db, file);
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+function commit(db: SqliteOperationsDatabase, f: Fixture) {
+  return db.executePrimaryCommand(f.command, async (tx) => {
+    await tx.expenses.put(f.expense);
+    await tx.outbox.append(f.event);
+    return { expenseId: f.expense.id };
+  });
+}
+function stable(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
+  const o = value as Record<string, unknown>;
+  return (
+    '{' +
+    Object.keys(o)
+      .sort()
+      .map((key) => JSON.stringify(key) + ':' + stable(o[key]))
+      .join(',') +
+    '}'
+  );
+}
+const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+function expectedDigest(event: OutboxEvent, sequence: number) {
+  return sha256(
+    stable({
+      ...toOperationsSyncEnvelopeV1(event),
+      writerProtocolVersion: 1,
+      writerEpoch: authority.writerEpoch,
+      writerSequence: sequence,
+      writerDeviceId,
+    }),
+  );
+}
+function expectedChain(events: readonly OutboxEvent[]) {
+  let digest = sha256(
+    'TUX_OPS_JOURNAL_V1:' + shopId + ':' + businessDayId + ':' + authority.writerEpoch,
+  );
+  events.forEach((event, index) => {
+    const sequence = index + 1;
+    digest = sha256(
+      Buffer.concat([
+        Buffer.from(digest, 'hex'),
+        Buffer.from(sequence + ':' + event.id + ':' + expectedDigest(event, sequence), 'utf8'),
+      ]),
+    );
+  });
+  return digest;
+}
+describe('dormant primary writer SQLite foundation', () => {
+  it('leaves legacy commits untouched and refuses retroactive empty journal activation', async () => {
+    await withDb(async (db) => {
+      const f = expenseFixture();
+      await db.transaction(async (tx) => {
+        await tx.expenses.put(f.expense);
+        await tx.outbox.append(f.event);
+      });
+      expect(await db.transaction((tx) => tx.outbox.listPending(at, 10, shopId))).toEqual([
+        f.event,
+      ]);
+      await expect(db.persistVerifiedWriterEpoch(authority)).rejects.toThrow(/history/i);
+    }, false);
+  });
+  it('commits expense + outbox + exact receipt once and replays after restart without rerunning callback', async () => {
+    await withDb(async (db, file) => {
+      const f = expenseFixture(),
+        first = await commit(db, f);
+      expect(first.status).toBe('COMMITTED_LOCALLY');
+      expect(first.receipts).toEqual([
+        { eventId: f.event.id, writerSequence: 1, payloadDigest: expectedDigest(f.event, 1) },
+      ]);
+      const opened = new SqliteOperationsDatabase(file);
+      await opened.initialize();
+      try {
+        expect(
+          await opened.executePrimaryCommand(f.command, async () => {
+            throw new Error('must not rerun');
+          }),
+        ).toEqual({ ...first, status: 'REPLAYED_LOCALLY' });
+        await expect(
+          opened.executePrimaryCommand(
+            { ...f.command, input: { amountMinor: 4000 } },
+            async () => null,
+          ),
+        ).rejects.toThrow(/command.*conflict/i);
+        expect(
+          await opened.transaction((tx) => tx.expenses.listByBusinessDay(businessDayId)),
+        ).toHaveLength(1);
+        expect(await opened.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).toMatchObject(
+          { pendingCount: 1 },
+        );
+        expect(sha256(stable(await opened.readPrimaryJournalEnvelope(f.event.id)))).toBe(
+          expectedDigest(f.event, 1),
+        );
+      } finally {
+        await opened.close();
+      }
+    });
+  });
+  it('rolls back domain and outbox work with no receipt or sequence gap after callback throws', async () => {
+    await withDb(async (db) => {
+      const f = expenseFixture();
+      await expect(
+        db.executePrimaryCommand(f.command, async (tx) => {
+          await tx.expenses.put(f.expense);
+          await tx.outbox.append(f.event);
+          throw new Error('simulated crash');
+        }),
+      ).rejects.toThrow('simulated crash');
+      expect(
+        await db.transaction((tx) => tx.expenses.listByBusinessDay(businessDayId)),
+      ).toHaveLength(0);
+      expect(await db.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).toMatchObject({
+        pendingCount: 0,
+      });
+      expect(await commit(db, f)).toMatchObject({
+        status: 'COMMITTED_LOCALLY',
+        receipts: [{ writerSequence: 1, eventId: f.event.id }],
+      });
+    });
+  });
+  it('blocks unjournaled managed-day mutation and refuses false successful outcome without an event', async () => {
+    await withDb(async (db) => {
+      const f = expenseFixture();
+      await expect(db.transaction((tx) => tx.expenses.put(f.expense))).rejects.toThrow(
+        /writer.*command/i,
+      );
+      await expect(db.transaction((tx) => tx.outbox.append(f.event))).rejects.toThrow(
+        /writer.*command/i,
+      );
+      await expect(
+        db.executePrimaryCommand(f.command, async (tx) => {
+          await tx.expenses.put(f.expense);
+          return { claimed: 'saved' };
+        }),
+      ).rejects.toThrow(/receipt|journal/i);
+      expect(
+        await db.transaction((tx) => tx.expenses.listByBusinessDay(businessDayId)),
+      ).toHaveLength(0);
+    });
+  });
+  it('fences durably, rejects stale epoch or seal identity, and proves only drained exact journal', async () => {
+    await withDb(async (db, file) => {
+      const f1 = expenseFixture(),
+        f2 = expenseFixture();
+      await Promise.all([commit(db, f1), commit(db, f2)]);
+      const sealId = randomUUID(),
+        localFenceId = randomUUID();
+      await db.preparePrimaryClose(authority, sealId);
+      await expect(commit(db, expenseFixture())).rejects.toThrow(/preparing|fenced/i);
+      const seal = await db.fencePrimaryWriter(authority, sealId, localFenceId);
+      expect(seal).toMatchObject({
+        writerEpoch: 17,
+        sealId,
+        localFenceId,
+        highwater: 2,
+        journalDigest: expectedChain([f1.event, f2.event]),
+      });
+      await expect(db.readFencedJournalProof(authority, sealId, localFenceId)).rejects.toThrow(
+        /pending|deliver/i,
+      );
+      const reopened = new SqliteOperationsDatabase(file);
+      await reopened.initialize();
+      try {
+        await expect(
+          reopened.persistVerifiedWriterEpoch({ ...authority, writerEpoch: 18 }),
+        ).rejects.toThrow(/epoch/i);
+        await expect(
+          reopened.fencePrimaryWriter(authority, randomUUID(), localFenceId),
+        ).rejects.toThrow(/seal/i);
+        await expect(
+          reopened.executePrimaryCommand(
+            { ...expenseFixture().command, writerEpoch: 16 },
+            async () => null,
+          ),
+        ).rejects.toThrow(/epoch/i);
+        await expect(
+          reopened.executePrimaryCommand(expenseFixture().command, async () => null),
+        ).rejects.toThrow(/fenced/i);
+        expect(await reopened.fencePrimaryWriter(authority, sealId, localFenceId)).toEqual(seal);
+        expect(
+          await reopened.executePrimaryCommand(f1.command, async () => {
+            throw new Error('must replay');
+          }),
+        ).toMatchObject({ status: 'REPLAYED_LOCALLY' });
+        await reopened.transaction(async (tx) => {
+          await tx.outbox.markDelivered(f1.event.id, at);
+          await tx.outbox.markDelivered(f2.event.id, at);
+        });
+        expect(await reopened.readFencedJournalProof(authority, sealId, localFenceId)).toEqual(
+          seal,
+        );
+        const raw = new DatabaseSync(file);
+        try {
+          raw
+            .prepare(
+              "UPDATE outbox_events SET payload_json=json_set(payload_json,'$.payload.expense.amountMinor',7500) WHERE id=?",
+            )
+            .run(f1.event.id);
+        } finally {
+          raw.close();
+        }
+        await expect(
+          reopened.readFencedJournalProof(authority, sealId, localFenceId),
+        ).rejects.toThrow(/digest|envelope|journal/i);
+      } finally {
+        await reopened.close();
+      }
+    });
+  });
+  it('retains the exact committed outcome when the actual helper process dies before and after commit', async () => {
+    await withDb(async (db, file) => {
+      const f = expenseFixture(),
+        entry = fileURLToPath(new URL('./SafeSqliteOperationsDatabase.ts', import.meta.url));
+      const child = `
+        const {registerHooks}=require('node:module');
+        registerHooks({resolve(s,c,n){try{return n(s,c);}catch(e){if(e.code==='ERR_MODULE_NOT_FOUND'&&s.startsWith('.')&&!s.endsWith('.ts'))return n(s.endsWith('.js')?s.slice(0,-3)+'.ts':s+'.ts',c);throw e;}}});
+        const [file,entry,after,fixtureJson]=process.argv.slice(1),f=JSON.parse(fixtureJson);
+        (async()=>{const {SqliteOperationsDatabase}=await import(require('node:url').pathToFileURL(entry).href);const db=new SqliteOperationsDatabase(file);await db.initialize();
+        const result=await db.executePrimaryCommand(f.command,async tx=>{await tx.expenses.put(f.expense);await tx.outbox.append(f.event);if(after==='false'){require('node:fs').writeSync(1,'killed-before-commit');process.kill(process.pid,'SIGKILL')}return {expenseId:f.expense.id}});
+        require('node:fs').writeSync(1,result.status+' killed-after-commit');process.kill(process.pid,'SIGKILL')})().catch(e=>{console.error(e);process.exit(1)});
+      `;
+      const run = (after: boolean) =>
+        spawnSync(
+          process.execPath,
+          [
+            '--conditions=tux-vitest-source',
+            '--experimental-strip-types',
+            '-e',
+            child,
+            file,
+            entry,
+            String(after),
+            JSON.stringify(f),
+          ],
+          { encoding: 'utf8', timeout: 15000 },
+        );
+      const before = run(false);
+      expect(before.stdout, before.stderr).toContain('killed-before-commit');
+      expect(
+        before.signal === 'SIGKILL' || (process.platform === 'win32' && before.status !== 0),
+      ).toBe(true);
+      expect(
+        await db.transaction((tx) => tx.expenses.listByBusinessDay(businessDayId)),
+      ).toHaveLength(0);
+      const after = run(true);
+      expect(after.stdout, after.stderr).toContain('COMMITTED_LOCALLY killed-after-commit');
+      expect(
+        after.signal === 'SIGKILL' || (process.platform === 'win32' && after.status !== 0),
+      ).toBe(true);
+      expect(
+        await db.executePrimaryCommand(f.command, async () => {
+          throw new Error('must replay after kill');
+        }),
+      ).toMatchObject({
+        status: 'REPLAYED_LOCALLY',
+        receipts: [{ writerSequence: 1, eventId: f.event.id }],
+      });
+      expect(
+        await db.transaction((tx) => tx.expenses.listByBusinessDay(businessDayId)),
+      ).toHaveLength(1);
+    });
+  }, 30000);
+});
+
+it('rejects command input mutation inside the domain handler before committing its receipt', async () => {
+  await withDb(async (db) => {
+    const f = expenseFixture();
+    await expect(
+      db.executePrimaryCommand(f.command, async (tx) => {
+        await tx.expenses.put(f.expense);
+        await tx.outbox.append(f.event);
+        f.command.input.amountMinor = 5000 as typeof f.command.input.amountMinor;
+        return { expenseId: f.expense.id };
+      }),
+    ).rejects.toThrow(/command.*identity|command.*conflict/i);
+    expect(await db.transaction((tx) => tx.expenses.listByBusinessDay(businessDayId))).toHaveLength(
+      0,
+    );
+  });
+});
+
+it('does not replay a receipt when its underlying outbox record is missing', async () => {
+  await withDb(async (db, file) => {
+    const f = expenseFixture();
+    await commit(db, f);
+    const raw = new DatabaseSync(file);
+    try {
+      raw.exec('PRAGMA foreign_keys=OFF');
+      raw.prepare('DELETE FROM outbox_events WHERE id=?').run(f.event.id);
+    } finally {
+      raw.close();
+    }
+    await expect(db.executePrimaryCommand(f.command, async () => null)).rejects.toThrow(
+      /journal.*missing|missing.*journal/i,
+    );
+  });
+});
+
+it('journals authenticated secondary order with the real actor and permits its settlement, but not a new sale, during close preparation', async () => {
+  await withDb(async (db) => {
+    const requesterDeviceId = parseEntityId<DeviceId>(randomUUID());
+    const order: OrderSnapshot = {
+      id: parseEntityId<OrderId>(randomUUID()),
+      shopId,
+      businessDayId,
+      displayOrderNo: 1,
+      posOrderNumber: 1,
+      displayOrderLabel: 'POS-1',
+      idempotencyKey: randomUUID(),
+      status: 'ACTIVE',
+      source: 'POS',
+      operatorWorkerId: secondWorkerId,
+      operatorName: 'Second worker',
+      createdAt: at,
+      lifecycle: { revision: 0, doneAt: null, cancellation: null, returned: null },
+      fulfillment: {
+        behavior: 'TAKE_AWAY',
+        orderTypeId: parseEntityId<OrderTypeId>(randomUUID()),
+        orderTypeLabel: 'Take Away',
+        delivery: null,
+      },
+      items: [
+        {
+          id: parseEntityId<OrderItemId>(randomUUID()),
+          productId: parseEntityId<ProductId>(randomUUID()),
+          productName: 'Burger',
+          unitPriceMinor: moneyMinor(10000),
+          quantity: 1,
+          modifiers: [],
+          comboBeverages: [],
+          itemNote: null,
+        },
+      ],
+      orderNote: 'بيتي',
+      itemsSubtotalMinor: moneyMinor(10000),
+      discountMinor: moneyMinor(0),
+      deliveryFeeMinor: moneyMinor(0),
+      totalMinor: moneyMinor(10000),
+      payments: [
+        {
+          id: parseEntityId<PaymentId>(randomUUID()),
+          method: {
+            id: parseEntityId<PaymentMethodId>(randomUUID()),
+            label: 'Cash',
+            logicType: 'CASH',
+          },
+          allocatedMinor: moneyMinor(10000),
+          receivedMinor: moneyMinor(10000),
+          changeMinor: moneyMinor(0),
+        },
+      ],
+    };
+    const placement: OutboxEvent = {
+      ...expenseFixture().event,
+      aggregateType: 'ORDER',
+      aggregateId: order.id,
+      aggregateRevision: 0,
+      eventType: 'ORDER_PLACED',
+      payload: {
+        eventType: 'ORDER_PLACED',
+        version: 1,
+        order,
+        customerContactUpsert: null,
+        inventoryMovements: [],
+        configurationVersion: 7,
+      } as unknown as JsonValue,
+    };
+    const command = {
+      ...authority,
+      commandId: randomUUID(),
+      kind: 'PLACE_ORDER' as const,
+      source: 'SECONDARY' as const,
+      requesterDeviceId,
+      workerId: secondWorkerId,
+      input: { product: order.items[0]?.productId ?? '' },
+      serverInputDigest: 'a'.repeat(64),
+      expectedOrderRevision: null,
+      expectedConfigurationVersion: 7,
+    };
+    const place = async (
+      tx: Parameters<Parameters<SqliteOperationsDatabase['executePrimaryCommand']>[1]>[0],
+    ) => {
+      const day = await tx.businessDays.getById(businessDayId);
+      if (day?.status !== 'OPEN') throw new Error('test day missing');
+      await tx.businessDays.put({ ...day, lastAllocatedDisplayOrderNo: 1 });
+      await tx.orders.insert(order);
+      await tx.outbox.append(placement);
+      return { orderId: order.id };
+    };
+    await expect(db.executePrimaryCommand({ ...command, workerId }, place)).rejects.toThrow(
+      /actor/i,
+    );
+    expect(await db.transaction((tx) => tx.orders.listByBusinessDay(businessDayId))).toHaveLength(
+      0,
+    );
+    expect(await db.transaction((tx) => tx.businessDays.getById(businessDayId))).toMatchObject({
+      lastAllocatedDisplayOrderNo: 0,
+    });
+    const result = await db.executePrimaryCommand(command, place);
+    const envelope = {
+      ...toOperationsSyncEnvelopeV1(placement),
+      writerProtocolVersion: 1,
+      writerEpoch: 17,
+      writerSequence: 1,
+      writerDeviceId,
+      secondaryCommandId: command.commandId,
+    };
+    expect(await db.readPrimaryJournalEnvelope(placement.id)).toEqual(envelope);
+    expect(result.receipts).toEqual([
+      { eventId: placement.id, writerSequence: 1, payloadDigest: sha256(stable(envelope)) },
+    ]);
+    const seal = randomUUID(),
+      fence = randomUUID();
+    await db.preparePrimaryClose(authority, seal);
+    await expect(
+      db.executePrimaryCommand({ ...command, commandId: randomUUID() }, place),
+    ).rejects.toThrow(/preparing|fenced/i);
+    await expect(db.fencePrimaryWriter(authority, seal, fence)).rejects.toThrow(/active orders/i);
+    const done = markOrderDone(order, at);
+    const transition: OutboxEvent = {
+      ...expenseFixture().event,
+      aggregateType: 'ORDER',
+      aggregateId: order.id,
+      aggregateRevision: 1,
+      eventType: 'ORDER_MARKED_DONE',
+      payload: {
+        eventType: 'ORDER_MARKED_DONE',
+        version: 1,
+        order: done,
+        transition: {
+          eventType: 'ORDER_MARKED_DONE',
+          revision: 1,
+          fromStatus: 'ACTIVE',
+          toStatus: 'DONE',
+          at,
+          workerId: secondWorkerId,
+          workerName: 'Second worker',
+          reason: null,
+          foodPrepared: null,
+          stockRestored: null,
+        },
+        inventoryMovements: [],
+        deliveryFailedExpense: null,
+      } as unknown as JsonValue,
+    };
+    const settlement = {
+      ...command,
+      commandId: randomUUID(),
+      kind: 'MARK_DONE' as const,
+      input: { orderId: order.id },
+      expectedOrderRevision: 0,
+      expectedConfigurationVersion: null,
+      serverInputDigest: 'b'.repeat(64),
+    };
+    const closed = await db.executePrimaryCommand(settlement, async (tx) => {
+      await tx.orders.updateOperationalState(done);
+      await tx.outbox.append(transition);
+      return { status: 'DONE' };
+    });
+    expect(closed.receipts[0]).toMatchObject({ writerSequence: 2, eventId: transition.id });
+    const actualFence = await db.fencePrimaryWriter(authority, seal, fence);
+    const chain0 = sha256('TUX_OPS_JOURNAL_V1:' + shopId + ':' + businessDayId + ':17');
+    const chain1 = sha256(
+      Buffer.concat([
+        Buffer.from(chain0, 'hex'),
+        Buffer.from('1:' + placement.id + ':' + result.receipts[0]!.payloadDigest, 'utf8'),
+      ]),
+    );
+    const chain2 = sha256(
+      Buffer.concat([
+        Buffer.from(chain1, 'hex'),
+        Buffer.from('2:' + transition.id + ':' + closed.receipts[0]!.payloadDigest, 'utf8'),
+      ]),
+    );
+    expect(actualFence).toMatchObject({ highwater: 2, journalDigest: chain2 });
+  });
+});
+
+it('never offers an unextended managed-day event to the legacy v1 outbox reader', async () => {
+  await withDb(async (db) => {
+    const f = expenseFixture();
+    await commit(db, f);
+    await expect(db.transaction((tx) => tx.outbox.listPending(at, 10, shopId))).rejects.toThrow(
+      /versioned transport|legacy outbox/i,
+    );
+    await expect(
+      db.transaction((tx) => tx.outbox.getPendingByIdempotencyKey(shopId, f.event.idempotencyKey)),
+    ).rejects.toThrow(/versioned transport|legacy outbox/i);
+    expect(await db.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).toMatchObject({
+      pendingCount: 1,
+    });
+    expect(await db.readPrimaryJournalEnvelope(f.event.id)).toMatchObject({
+      writerProtocolVersion: 1,
+      writerEpoch: 17,
+      writerSequence: 1,
+    });
+  });
+});
+
+it('matches the independent actual PostgreSQL journal digest vector', () => {
+  const genesis = primaryJournalGenesis({
+    ...authority,
+    shopId: parseEntityId<ShopId>('bc697c6b-b3c5-4d15-ba0f-7367d76d89a4'),
+    businessDayId: parseEntityId<BusinessDayId>('f513d12f-df88-44d9-9b78-66faf30c3bea'),
+    writerEpoch: 2,
+  });
+  expect(genesis).toBe('790ded7eb38caf307012e8189ccf772adbeabf7e9481c6eea27d71749f7f6e71');
+  const first = advancePrimaryJournalDigest(
+    genesis,
+    1,
+    'ccd9039a-79cc-4057-a718-56372adc4d92',
+    'a'.repeat(64),
+  );
+  expect(
+    advancePrimaryJournalDigest(first, 2, 'c5478612-fd2a-4dea-90ba-7d0b599c077b', 'b'.repeat(64)),
+  ).toBe('2d977402785ebc5403658167be7ef566e62eb8ad8ba02b4ef582122a590b73b7');
+});
