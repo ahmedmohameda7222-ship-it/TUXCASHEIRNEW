@@ -29,12 +29,6 @@ begin
  if has_function_privilege('authenticated','public.tux_ops_managed_secondary_gateway_v1(uuid,uuid,text,jsonb)','execute') or has_function_privilege('anon','public.tux_ops_managed_primary_gateway_v1(uuid,uuid,text,jsonb)','execute') or not has_function_privilege('service_role','public.tux_ops_managed_secondary_gateway_v1(uuid,uuid,text,jsonb)','execute') then raise exception 'Managed gateway ACL incorrect';end if;
  begin perform public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}');raise exception 'Default disabled capability exposed';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
- insert into private.operations_multidevice_gateway_capabilities(shop_id,business_day_id,epoch) values(s,bd,epoch); -- rolled-back fixture ONLY
- if public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}')->>'writerRole'<>'SECONDARY' then raise exception 'Scoped gateway discovery failed';end if;
- begin perform public.tux_ops_managed_primary_gateway_v1(a,d,'CLAIM_SETTLEMENT',jsonb_build_object('dayId',bd,'epoch',epoch+1));raise exception 'Wrong epoch gateway accepted';
- exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
- begin perform public.tux_ops_managed_secondary_gateway_v1(a,phone,'DISCOVER','{}');raise exception 'Forged device accepted';
- exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_DEVICE_NOT_AUTHORIZED' then raise;end if;end;
  if private.tux_ops_managed_discover_v1(phone_auth,phone)->>'writerRole'<>'SECONDARY' or private.tux_ops_managed_discover_v1(a,d)->>'writerRole'<>'PRIMARY' then raise exception 'Managed day discovery scope incorrect';end if;
  perform private.tux_ops_presence_login_v1(phone_auth,phone,bd,w,encode(sha256(convert_to('fake','UTF8')),'hex'),presence,repeat('b',64));
  insert into public.order_types(id,shop_id,name,behavior,sort_order) values(ot,s,'Take Away','TAKE_AWAY',0);
@@ -74,6 +68,15 @@ begin
  ready_env:=ready_env||jsonb_build_object('writerProtocolVersion',1,'writerEpoch',epoch,'writerSequence',2,'writerDeviceId',d);
  if public.ingest_tux_operations_materialization_v1(a,d,ready_env,repeat('b',64),ready_plan)<>'APPLIED' then raise exception 'Ready failed';end if;
  perform private.tux_ops_protocol_register_receipt_v1(a,d,bd,epoch,2,ev);
+ insert into private.operations_multidevice_gateway_capabilities(shop_id,business_day_id,epoch) values(s,bd,epoch); -- rolled-back fixture ONLY
+ if public.tux_ops_managed_secondary_gateway_v1(phone_auth,phone,'DISCOVER','{}')->>'writerRole'<>'SECONDARY' then raise exception 'Scoped gateway discovery failed';end if;
+ begin perform public.tux_ops_managed_primary_gateway_v1(a,d,'CLAIM_SETTLEMENT',jsonb_build_object('dayId',bd,'epoch',epoch+1));raise exception 'Wrong epoch gateway accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_GATEWAY_DISABLED' then raise;end if;end;
+ begin perform public.tux_ops_managed_secondary_gateway_v1(a,phone,'DISCOVER','{}');raise exception 'Forged device accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_DEVICE_NOT_AUTHORIZED' then raise;end if;end;
+ begin insert into public.operations_sync_event_receipts(event_id,shop_id,idempotency_key,event_type,payload_version,payload_sha256,envelope_json)
+ values(gen_random_uuid(),s,'forged-managed-v1','ORDER_READY_FOR_PICKUP',1,repeat('b',64),ready_env);raise exception 'Legacy receipt bypass accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_LEGACY_RECEIPT_FENCED' then raise;end if;end;
  if exists(select 1 from public.payments where order_id=o) then raise exception 'Ready posted money';end if;
  if private.tux_ops_presence_read_collection_v1(phone_auth,phone,bd,presence,repeat('b',64),o)->>'eligible'<>'true' then raise exception 'Ready unpaid order not eligible';end if;
  begin perform private.tux_ops_presence_enqueue_done_v1(phone_auth,phone,bd,presence,repeat('b',64),cmd,o,0,1);raise exception 'Stale collection revision admitted';
@@ -101,11 +104,11 @@ begin
  plan:=ready_plan||jsonb_build_object('eventId',ev,'eventType','ORDER_MARKED_DONE','idempotencyKey','pending-done');
  plan:=jsonb_set(jsonb_set(jsonb_set(plan,'{mutations,0,row}',(ready_plan#>'{mutations,0,row}')||jsonb_build_object('status','DONE','operational_revision',2,'done_at',done_at,'updated_at',done_at,'snapshot_json',order_json)),'{mutations,0,guard}',(ready_plan#>'{mutations,0,guard}')||jsonb_build_object('incomingRevision',2,'expectedRevision',1)),'{mutations,1,row}',(ready_plan#>'{mutations,1,row}')||jsonb_build_object('id',ev,'event_type','MARKED_DONE','operational_revision',2,'to_status','DONE','idempotency_key','pending-done','created_at',done_at));
  plan:=jsonb_set(plan,'{mutations}',(plan->'mutations')||jsonb_build_array(jsonb_build_object('table','payments','mode','UPSERT','conflictColumns','["id"]'::jsonb,'row',jsonb_build_object('id',pay,'shop_id',s,'order_id',o,'part_index',1,'payment_method_id',method,'payment_method_label_snapshot','Cash','logic_type_snapshot','CASH','allocated_minor',40001,'received_minor',40001,'change_minor',0,'created_at',done_at)),jsonb_build_object('table','payments','mode','UPSERT','conflictColumns','["id"]'::jsonb,'row',jsonb_build_object('id',pay2,'shop_id',s,'order_id',o,'part_index',2,'payment_method_id',digital,'payment_method_label_snapshot','InstaPay','logic_type_snapshot','DIGITAL','allocated_minor',53999,'received_minor',null,'change_minor',null,'created_at',done_at))));
- begin perform private.tux_ops_materialize_done_v1(a,d,bd,epoch,env,repeat('c',64),jsonb_set(plan,'{mutations}',(plan->'mutations')-3));raise exception 'Partial collection accepted';exception when raise_exception then if sqlerrm<>'TUX_SYNC_ONLINE_PAYMENT_SETTLEMENT_INVALID' then raise;end if;end;
+ begin perform public.tux_ops_managed_primary_gateway_v1(a,d,'MATERIALIZE_DONE',jsonb_build_object('dayId',bd,'epoch',epoch,'envelope',env,'payloadDigest',repeat('c',64),'plan',jsonb_set(plan,'{mutations}',(plan->'mutations')-3)));raise exception 'Partial collection accepted';exception when raise_exception then if sqlerrm<>'TUX_SYNC_ONLINE_PAYMENT_SETTLEMENT_INVALID' then raise;end if;end;
  if (select status from public.orders where id=o)<>'ACTIVE' or exists(select 1 from public.payments where order_id=o) or exists(select 1 from public.finance_movements where shop_id=s and source_kind='PAYMENT') then raise exception 'Partial collection leaked';end if;
- begin perform private.tux_ops_materialize_done_v1(a,d,bd,epoch,jsonb_set(env,'{payload,order,payments,0,allocatedMinor}','40000'),repeat('d',64),plan);raise exception 'Changed canonical tender accepted';
+ begin perform public.tux_ops_managed_primary_gateway_v1(a,d,'MATERIALIZE_DONE',jsonb_build_object('dayId',bd,'epoch',epoch,'envelope',jsonb_set(env,'{payload,order,payments,0,allocatedMinor}','40000'),'payloadDigest',repeat('d',64),'plan',plan));raise exception 'Changed canonical tender accepted';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_TENDER_MISMATCH' then raise;end if;end;
- if private.tux_ops_materialize_done_v1(a,d,bd,epoch,env,repeat('c',64),plan)<>'ACKNOWLEDGED' or private.tux_ops_materialize_done_v1(a,d,bd,epoch,env,repeat('c',64),plan)<>'ACKNOWLEDGED' then raise exception 'Collection apply/replay failed';end if;
+ if public.tux_ops_managed_primary_gateway_v1(a,d,'MATERIALIZE_DONE',jsonb_build_object('dayId',bd,'epoch',epoch,'envelope',env,'payloadDigest',repeat('c',64),'plan',plan)) is distinct from '"ACKNOWLEDGED"'::jsonb or public.tux_ops_managed_primary_gateway_v1(a,d,'MATERIALIZE_DONE',jsonb_build_object('dayId',bd,'epoch',epoch,'envelope',env,'payloadDigest',repeat('c',64),'plan',plan)) is distinct from '"ACKNOWLEDGED"'::jsonb then raise exception 'Collection apply/replay failed';end if;
  if private.tux_ops_presence_enqueue_done_v1(phone_auth,phone,bd,presence,repeat('b',64),cmd,o,1,1)->>'state'<>'ACKNOWLEDGED' then raise exception 'Lost collection submit replay not exact';end if;
  if private.tux_ops_presence_read_collection_v1(phone_auth,phone,bd,presence,repeat('b',64),o)->>'eligible'<>'false' then raise exception 'Collected order remains eligible';end if;
  if (select count(*) from private.operations_multidevice_journal_receipts where shop_id=s and business_day_id=bd)<>3 or (select count(*) from public.payments where order_id=o)<>2 or (select count(*) from public.order_status_events where order_id=o and event_type='MARKED_DONE')<>1 then raise exception 'Duplicate tender or canonical receipt';end if;
@@ -156,6 +159,10 @@ begin
  if (select status from public.business_days where id=bd)<>'CLOSED' or (select count(*) from public.reconciliations where business_day_id=bd)<>1 or (select count(*) from public.reconciliation_lines where shop_id=s)<>2 or exists(select 1 from public.worker_sessions where business_day_id=bd and ended_at is null) then raise exception 'Close not atomic';end if;
  begin perform private.tux_ops_close_finalize_v1(phone_auth,phone,bd,presence,repeat('e',64),seal,close_id,preview->>'fingerprint',jsonb_set(counts,'{0,actualMinor}','0'));raise exception 'Changed close replay accepted';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_REPLAY_CONFLICT' then raise;end if;end;
+ update private.operations_multidevice_gateway_capabilities set revoked_at=clock_timestamp() where shop_id=s and business_day_id=bd;
+ begin insert into public.operations_sync_event_receipts(event_id,shop_id,idempotency_key,event_type,payload_version,payload_sha256,envelope_json)
+ values(gen_random_uuid(),s,'forged-after-revoke','ORDER_READY_FOR_PICKUP',1,repeat('b',64),ready_env);raise exception 'Revocation reopened legacy receipt bypass';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_LEGACY_RECEIPT_FENCED' then raise;end if;end;
  insert into public.business_days(id,shop_id,status,started_at,started_by_worker_id,last_allocated_display_order_no) values(next_day,s,'OPEN',clock_timestamp(),w,0);
  if (private.tux_ops_protocol_claim_writer_v1(a,d,next_day,gen_random_uuid())->>'epoch')::bigint<=epoch then raise exception 'New day did not receive new epoch';end if;
  if not exists(select 1 from private.operations_multidevice_writer_epochs where business_day_id=bd and retired_at is not null) then raise exception 'Old exact epoch not retained';end if;
