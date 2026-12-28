@@ -144,3 +144,62 @@ it('only durable typed validation rejection survives lost ACK without re-executi
   );
   expect(record).toHaveBeenCalledTimes(1);
 });
+
+it('drains frozen local POS intent before claiming secondary and retries exact receipt on lost ACK', async () => {
+  const scope = {
+    shopId: parseEntityId<ShopId>(randomUUID()),
+    writerDeviceId: parseEntityId<DeviceId>(randomUUID()),
+    businessDayId: parseEntityId<BusinessDayId>(randomUUID()),
+    writerEpoch: 1,
+    activationId: randomUUID(),
+  };
+  const proof = {
+    eventId: randomUUID(),
+    writerSequence: 1,
+    payloadDigest: 'b'.repeat(64),
+    commandId: randomUUID(),
+    configurationVersion: 1,
+    input: { draft: { checkoutIntentKey: randomUUID() } },
+  };
+  let pending: typeof proof | null = proof;
+  const envelope = {
+    eventId: proof.eventId,
+    writerSequence: 1,
+    writerProtocolVersion: 1,
+    writerEpoch: 1,
+    writerDeviceId: scope.writerDeviceId,
+    shopId: scope.shopId,
+    businessDayId: scope.businessDayId,
+    eventType: 'ORDER_PLACED',
+  };
+  const send = vi.fn(async () => ({
+    status: 'ACKNOWLEDGED',
+    eventId: proof.eventId,
+    payloadDigest: proof.payloadDigest,
+  }));
+  send.mockRejectedValueOnce(Error('lost local ACK'));
+  const claimManaged = vi.fn(async () => null),
+    execute = vi.fn(),
+    markDelivered = vi.fn(async () => {
+      pending = null;
+    });
+  const input = {
+    scope,
+    gateway: { claimManaged, materializeManaged: vi.fn() },
+    execute,
+    readPending: async () => null,
+    readEnvelope: async () => envelope,
+    markDelivered,
+    localPos: { readPending: async () => pending, send },
+  };
+  await expect(new PrimaryManagedWorkConsumer(input).runOnce()).rejects.toThrow('lost local ACK');
+  expect(markDelivered).not.toHaveBeenCalled();
+  expect(claimManaged).not.toHaveBeenCalled();
+  await expect(new PrimaryManagedWorkConsumer(input).runOnce()).resolves.toBe('ACKNOWLEDGED');
+  expect(send).toHaveBeenNthCalledWith(1, proof, envelope);
+  expect(send).toHaveBeenNthCalledWith(2, proof, envelope);
+  expect(markDelivered).toHaveBeenCalledWith(proof.eventId);
+  expect(execute).not.toHaveBeenCalled();
+  await expect(new PrimaryManagedWorkConsumer(input).runOnce()).resolves.toBe('IDLE');
+  expect(claimManaged).toHaveBeenCalledTimes(1);
+});

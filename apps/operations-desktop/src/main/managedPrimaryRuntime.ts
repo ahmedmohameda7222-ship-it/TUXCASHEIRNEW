@@ -88,13 +88,17 @@ export async function createVerifiedManagedPosRuntime(input: {
       SqliteOperationsDatabase,
       | 'readPendingSecondaryManagedWork'
       | 'readPendingPrimaryRejection'
+      | 'readPendingLocalPosWork'
       | 'recordPrimaryPosRejection'
       | 'acknowledgePrimaryRejection'
     >;
   board: Board;
   orders: Pick<OperationsOrdersService, 'executeVerifiedPrimaryPosPlacement'>;
   gateway: Gateway &
-    Pick<PrimaryReadyHttpGateway, 'claimManaged' | 'materializeManaged' | 'rejectManagedPos'>;
+    Pick<
+      PrimaryReadyHttpGateway,
+      'claimManaged' | 'materializeManaged' | 'rejectManagedPos' | 'materializeLocalPos'
+    >;
 }) {
   const scope = await input.gateway.discoverPrimary();
   if (scope === null) return null;
@@ -110,6 +114,10 @@ export async function createVerifiedManagedPosRuntime(input: {
           : input.board.executeVerifiedPrimaryReady(c),
     readEnvelope: (id) => input.database.readPrimaryJournalEnvelope(id),
     readPending: () => input.database.readPendingSecondaryManagedWork(scope),
+    localPos: {
+      readPending: () => input.database.readPendingLocalPosWork(scope),
+      send: (proof, envelope) => input.gateway.materializeLocalPos(scope, proof, envelope),
+    },
     rejection: {
       readPending: () => input.database.readPendingPrimaryRejection(scope),
       record: (cmd, id, reason) => input.database.recordPrimaryPosRejection(cmd, id, reason),

@@ -35,6 +35,9 @@ interface ReadyBroker {
   ) => Promise<'ACKNOWLEDGED'>;
   readonly materializeDone?: ReadyBroker['materialize'];
   readonly materializePos?: ReadyBroker['materialize'];
+  readonly materializeLocalPos?: (
+    input: Parameters<ReadyBroker['materialize']>[0] & { commandId: string; draft: unknown },
+  ) => Promise<'ACKNOWLEDGED'>;
   readonly rejectPos?: (
     input: Scope & {
       commandId: string;
@@ -278,6 +281,61 @@ export function createPrimaryReadyBrokerHandler(
         return response(503, { error: 'primary_close_unavailable' });
       }
       return response(400, { error: 'invalid_primary_request' });
+    }
+    if (source['action'] === 'MATERIALIZE_LOCAL_POS') {
+      if (
+        !broker.materializeLocalPos ||
+        !exactKeys(source, ['action', 'dayId', 'epoch', 'commandId', 'draft', 'envelope'])
+      )
+        return response(400, { error: 'invalid_primary_request' });
+      let input: Parameters<NonNullable<ReadyBroker['materializeLocalPos']>>[0], eventId: string;
+      try {
+        const envelope = record(source['envelope']),
+          sequence = envelope['writerSequence'];
+        if (
+          !exactKeys(
+            envelope,
+            ENVELOPE_KEYS.filter((k) => k !== 'secondaryCommandId'),
+          ) ||
+          envelope['writerProtocolVersion'] !== 1 ||
+          envelope['writerEpoch'] !== scope.epoch ||
+          envelope['writerDeviceId'] !== scope.deviceId ||
+          envelope['businessDayId'] !== scope.dayId ||
+          typeof sequence !== 'number' ||
+          !Number.isSafeInteger(sequence) ||
+          sequence < 1 ||
+          sequence > 1000000
+        )
+          throw Error('Local journal scope mismatch.');
+        const validated = parseOperationsSyncEnvelopeV1(envelope),
+          draft = parseOrderDraft(source['draft']);
+        if (
+          validated.eventType !== 'ORDER_PLACED' ||
+          validated.payload.eventType !== 'ORDER_PLACED' ||
+          draft.shopId !== validated.shopId ||
+          draft.businessDayId !== scope.dayId ||
+          draft.checkoutIntentKey !== validated.payload.order.idempotencyKey
+        )
+          throw Error('Local checkout intent scope mismatch.');
+        eventId = validated.eventId;
+        input = {
+          ...scope,
+          commandId: uuid(source['commandId']),
+          draft,
+          envelope,
+          payloadDigest: await sha256Hex(stableJson(envelope)),
+          plan: buildRemoteMaterializationPlanV1(envelope),
+        };
+      } catch {
+        return response(400, { error: 'invalid_primary_local_pos' });
+      }
+      try {
+        const status = await broker.materializeLocalPos(input);
+        if (status !== 'ACKNOWLEDGED') throw Error('Local atomic acknowledgment absent.');
+        return response(200, { status, eventId, payloadDigest: input.payloadDigest });
+      } catch {
+        return response(503, { error: 'primary_materialization_unavailable' });
+      }
     }
     const materialize =
       source['action'] === 'MATERIALIZE_POS' && broker.claimManaged

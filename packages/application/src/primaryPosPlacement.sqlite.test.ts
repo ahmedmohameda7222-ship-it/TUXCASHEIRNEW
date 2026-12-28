@@ -71,14 +71,6 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
           startedByWorkerId: workerId,
         }),
       );
-      await tx.workerSessions.put({
-        id: parseEntityId<WorkerSessionId>(randomUUID()),
-        shopId,
-        businessDayId,
-        workerId,
-        startedAt: at,
-        endedAt: null,
-      });
       await tx.configuration.put({
         shopId,
         version: 1,
@@ -165,6 +157,55 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       });
     });
     await db.persistVerifiedWriterEpoch(scope);
+    // Existing verified writer cannot silently adopt historical attendance. Seed
+    // a staged sign-in journal event and simulate its already-verified ACK.
+    const session = {
+      id: parseEntityId<WorkerSessionId>(randomUUID()),
+      shopId,
+      businessDayId,
+      workerId,
+      startedAt: at,
+      endedAt: null,
+    };
+    const signIn = await db.executePrimaryCommand(
+      {
+        ...scope,
+        commandId: randomUUID(),
+        kind: 'SIGN_IN',
+        source: 'LOCAL',
+        requesterDeviceId: writerDeviceId,
+        workerId,
+        input: { workerId },
+        serverInputDigest: null,
+        expectedOrderRevision: null,
+        expectedConfigurationVersion: null,
+      },
+      async (tx) => {
+        await tx.workerSessions.put(session);
+        await tx.outbox.append({
+          id: parseEntityId<OutboxEventId>(randomUUID()),
+          shopId,
+          businessDayId,
+          aggregateType: 'WORKER_SESSION',
+          aggregateId: session.id,
+          aggregateRevision: 0,
+          eventType: 'WORKER_SIGNED_IN',
+          idempotencyKey: 'fixture-sign-in:' + session.id,
+          payloadVersion: 1,
+          payload: { eventType: 'WORKER_SIGNED_IN', version: 1, session, previousSession: null },
+          createdAt: at,
+          attemptCount: 0,
+          nextAttemptAt: null,
+          lastError: null,
+          deliveredAt: null,
+        });
+        return { sessionId: session.id };
+      },
+    );
+    await db.transaction((tx) =>
+      tx.outbox.markDelivered(parseEntityId<OutboxEventId>(signIn.receipts[0]!.eventId), at),
+    );
+
     const service = new OperationsOrdersService(
       db,
       {
@@ -308,12 +349,12 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       ),
     ).toBe(true);
     expect(await db.readPrimaryJournalEnvelope(first.receipts[0]!.eventId)).toMatchObject({
-      writerSequence: 1,
+      writerSequence: 2,
       secondaryCommandId: one.commandId,
       eventType: 'ORDER_PLACED',
     });
     expect(await db.readPrimaryJournalEnvelope(second.receipts[0]!.eventId)).toMatchObject({
-      writerSequence: 2,
+      writerSequence: 3,
       eventType: 'ORDER_PLACED',
     });
     await db.acknowledgePrimaryRejection(scope, proof);

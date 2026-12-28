@@ -19,7 +19,11 @@ import {
 } from '@tux/domain';
 import { createHash, randomUUID } from 'node:crypto';
 import { VerifiedPrimaryPosRejectedError } from '@tux/application';
-import type { PrimaryNegativeReceipt, PrimaryPosRejectionReason } from '@tux/persistence/sqlite';
+import type {
+  PrimaryNegativeReceipt,
+  PrimaryPosRejectionReason,
+  PendingLocalPosWork,
+} from '@tux/persistence/sqlite';
 import type { SupabaseDeviceSessionRecord } from '@tux/sync';
 import { closeStatus, closeDigest, closeInteger, type CloseStatus } from '@tux/sync';
 
@@ -256,6 +260,18 @@ export class PrimaryReadyHttpGateway {
       expectedConfigurationVersion: config,
       serverInputDigest: digest,
     };
+  }
+  async materializeLocalPos(scope: WriterScope, proof: PendingLocalPosWork, envelope: unknown) {
+    uuid(proof.commandId);
+    const input = record(proof.input);
+    if (Object.keys(input).length !== 1 || !Object.hasOwn(input, 'draft'))
+      throw Error('Original local draft missing.');
+    return this.#request(scope, {
+      action: 'MATERIALIZE_LOCAL_POS',
+      commandId: proof.commandId,
+      draft: parseOrderDraft(input['draft']),
+      envelope,
+    });
   }
   async rejectManagedPos(scope: WriterScope, proof: PrimaryNegativeReceipt): Promise<unknown> {
     uuid(proof.commandId);
@@ -516,6 +532,10 @@ export class PrimaryManagedWorkConsumer {
       readEnvelope: (eventId: string) => Promise<unknown>;
       readPending: () => Promise<(PendingReady & { kind: ManagedCommand['kind'] }) | null>;
       markDelivered: (eventId: string) => Promise<void>;
+      localPos?: {
+        readPending: () => Promise<PendingLocalPosWork | null>;
+        send: (proof: PendingLocalPosWork, envelope: unknown) => Promise<unknown>;
+      };
       rejection?: {
         readPending: () => Promise<PrimaryNegativeReceipt | null>;
         record: (
@@ -554,6 +574,32 @@ export class PrimaryManagedWorkConsumer {
     const { scope, gateway, execute, readPending, readEnvelope, markDelivered } = this.input;
     const negative = await this.input.rejection?.readPending();
     if (negative) return this.reject(negative);
+    const p = await this.input.localPos?.readPending();
+    if (p) {
+      const envelope = record(await readEnvelope(p.eventId));
+      if (
+        !SHA.test(p.payloadDigest) ||
+        envelope['eventId'] !== p.eventId ||
+        envelope['writerSequence'] !== p.writerSequence ||
+        envelope['shopId'] !== scope.shopId ||
+        envelope['businessDayId'] !== scope.businessDayId ||
+        envelope['writerEpoch'] !== scope.writerEpoch ||
+        envelope['writerDeviceId'] !== scope.writerDeviceId ||
+        envelope['writerProtocolVersion'] !== 1 ||
+        Object.hasOwn(envelope, 'secondaryCommandId') ||
+        envelope['eventType'] !== 'ORDER_PLACED'
+      )
+        throw Error('Local POS immutable journal scope mismatch.');
+      const ack = record(await this.input.localPos!.send(p, envelope));
+      if (
+        ack['status'] !== 'ACKNOWLEDGED' ||
+        ack['eventId'] !== p.eventId ||
+        ack['payloadDigest'] !== p.payloadDigest
+      )
+        throw Error('Local POS acknowledgment mismatch. Preserve local evidence.');
+      await markDelivered(p.eventId);
+      return 'ACKNOWLEDGED';
+    }
     let receipt = await readPending();
     if (receipt === null) {
       const cmd = await gateway.claimManaged(scope);

@@ -175,6 +175,37 @@ export function createManagedStageHandlers(
     materializeDone: (x) => apply('MATERIALIZE_DONE', x),
     materializePos: (x) => apply('MATERIALIZE_POS', x),
     rejectPos: (x) => primary('REJECT_POS', x),
+    materializeLocalPos: async (x) => {
+      const draft = parseOrderDraft(x.draft);
+      const payload = object(x.envelope['payload']);
+      const configurationVersion = payload['configurationVersion'];
+      if (
+        typeof configurationVersion !== 'number' ||
+        !Number.isSafeInteger(configurationVersion) ||
+        configurationVersion < 1
+      )
+        throw Error('Local historical configuration invalid.');
+      const scope = {
+        authUserId: x.authUserId,
+        deviceId: x.deviceId,
+        dayId: x.dayId,
+        epoch: x.epoch,
+        configurationVersion,
+      };
+      const bundle = parseOperationsConfigurationBundle(
+        await primary('LOCAL_POS_CONFIG', scope),
+        draft.shopId,
+      );
+      const validated = managedPosProjection(draft, bundle.snapshot, {
+        shopId: draft.shopId,
+        businessDayId: x.dayId,
+        configurationVersion,
+      });
+      const localPayload = { ...x, draft: validated.draft, projection: validated.projection };
+      const result = await primary('MATERIALIZE_LOCAL_POS', localPayload);
+      if (result !== 'ACKNOWLEDGED') throw Error('Local atomic acknowledgment absent.');
+      return 'ACKNOWLEDGED';
+    },
     close: {
       status: (x) => primary('CLOSE_STATUS', x),
       freeze: (x) => primary('CLOSE_FREEZE', x),
