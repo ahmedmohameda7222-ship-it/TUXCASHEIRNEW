@@ -49,6 +49,11 @@ import type {
 import { ApplicationCommandCoordinator } from './commandCoordinator';
 import type { ApplicationError } from './errors';
 import { err, ok, type Result } from './result';
+import {
+  assertManagedWriterIdentity,
+  parseManagedDeliveryInput,
+  type ManagedDeliveryCommand,
+} from './managedDeliveryCommands';
 
 export interface OrdersBoardRuntime {
   now(): Instant;
@@ -141,7 +146,10 @@ export interface PrimaryReadyCommandOutcome {
 interface PrimaryReadyExecutor {
   executePrimaryCommand(
     command:
-      VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand | VerifiedPrimaryLocalPosDoneCommand,
+      | VerifiedPrimaryReadyCommand
+      | VerifiedPrimaryDoneCommand
+      | VerifiedPrimaryLocalPosDoneCommand
+      | ManagedDeliveryCommand,
     work: (transaction: OperationsTransaction) => Promise<JsonValue>,
   ): Promise<PrimaryReadyCommandOutcome>;
 }
@@ -291,29 +299,32 @@ export class OperationsOrdersBoardService {
   }
 
   async dispatchDelivery(orderId: OrderId): Promise<OrderTransitionResult> {
-    return this.#mutate(async (transaction, context, now) => {
-      const order = await this.#currentOrder(transaction, context, orderId);
-      const updated = dispatchDeliveryOrder(order, now);
-      const transition = this.#transition(
-        'ORDER_DISPATCHED',
-        order,
-        updated,
-        context.operator,
-        now,
-      );
-      await transaction.orders.updateOperationalState(updated);
-      await transaction.audit.append(
-        this.#audit(updated, context.operator, now, 'ORDER_DISPATCHED', {
-          fromStatus: 'ACTIVE',
-          toStatus: 'ACTIVE',
-          operationalRevision: transition.revision,
-        }),
-      );
-      await transaction.outbox.append(
-        this.#outbox(updated, now, 'ORDER_DISPATCHED', transition, [], null),
-      );
-      return updated;
-    });
+    return this.#mutate((transaction, context, now) =>
+      this.#dispatchDeliveryInTransaction(transaction, context, now, orderId),
+    );
+  }
+
+  async #dispatchDeliveryInTransaction(
+    transaction: OperationsTransaction,
+    context: MutationContext,
+    now: Instant,
+    orderId: OrderId,
+  ): Promise<OrderSnapshot> {
+    const order = await this.#currentOrder(transaction, context, orderId);
+    const updated = dispatchDeliveryOrder(order, now);
+    const transition = this.#transition('ORDER_DISPATCHED', order, updated, context.operator, now);
+    await transaction.orders.updateOperationalState(updated);
+    await transaction.audit.append(
+      this.#audit(updated, context.operator, now, 'ORDER_DISPATCHED', {
+        fromStatus: 'ACTIVE',
+        toStatus: 'ACTIVE',
+        operationalRevision: transition.revision,
+      }),
+    );
+    await transaction.outbox.append(
+      this.#outbox(updated, now, 'ORDER_DISPATCHED', transition, [], null),
+    );
+    return updated;
   }
 
   async readyForPickup(orderId: OrderId): Promise<OrderTransitionResult> {
@@ -345,6 +356,108 @@ export class OperationsOrdersBoardService {
     command: VerifiedPrimaryLocalPosDoneCommand,
   ): Promise<PrimaryReadyCommandOutcome> {
     return this.#executeVerifiedSecondary(command, 'MARK_DONE');
+  }
+
+  /** Authenticated staged broker delivery transition; never bind to untrusted HTTP/IPC. */
+  async executeVerifiedPrimaryDeliveryTransition(
+    command: ManagedDeliveryCommand,
+  ): Promise<PrimaryReadyCommandOutcome> {
+    const c = structuredClone(command);
+    return this.#coordinator.runExclusive(async () => {
+      assertManagedWriterIdentity(c);
+      if (!Number.isSafeInteger(c.expectedOrderRevision) || c.expectedOrderRevision < 0)
+        throw new DomainInvariantError('Invalid verified delivery revision.');
+      const input = parseManagedDeliveryInput(c.kind, c.input);
+      const executor = this.#database as OperationsDatabase & Partial<PrimaryReadyExecutor>;
+      if (typeof executor.executePrimaryCommand !== 'function')
+        throw Error('Durable primary writer is required.');
+      return executor.executePrimaryCommand(c, async (transaction) => {
+        const shop = await transaction.shops.getById(c.shopId);
+        const actor = await transaction.workers.getById(c.workerId);
+        const config = await transaction.configuration.getForShop(c.shopId);
+        const verification = await transaction.businessDays.getCanonicalVerification(
+          c.businessDayId,
+        );
+        if (
+          !shop?.active ||
+          !actor?.active ||
+          actor.shopId !== c.shopId ||
+          verification?.match(/^(CONFLICT|RECOVERY_ONLY)/)
+        )
+          throw new DomainInvariantError('Verified delivery worker or day is unavailable.');
+        if (config?.version !== c.expectedConfigurationVersion)
+          throw new DomainInvariantError('Stale delivery configuration.');
+        if (
+          c.source === 'LOCAL' &&
+          !(await transaction.workerSessions.listByBusinessDay(c.businessDayId)).some(
+            (x) => x.workerId === c.workerId && x.endedAt === null,
+          )
+        )
+          throw new DomainInvariantError('Local worker attendance unavailable.');
+        const context = { shopId: c.shopId, businessDayId: c.businessDayId, operator: actor };
+        const order = await this.#currentOrder(transaction, context, input.orderId);
+        if (orderLifecycle(order).revision !== c.expectedOrderRevision)
+          throw new DomainInvariantError('Stale delivery order revision.');
+        if (
+          order.fulfillment.behavior !== 'DELIVERY' ||
+          order.source !== 'ONLINE' ||
+          !order.onlinePaymentIntent
+        )
+          throw new DomainInvariantError(
+            'Only modern online Delivery is supported by this typed command.',
+          );
+        const lifecycle = orderLifecycle(order);
+        if (
+          c.kind === 'MARK_DONE' &&
+          (order.status !== 'ACTIVE' ||
+            !lifecycle.dispatchedAt ||
+            order.onlinePaymentSettlement ||
+            order.payments.length)
+        )
+          throw new DomainInvariantError(
+            'Only an active dispatched unpaid Delivery supports collection.',
+          );
+        const now = this.#runtime.now();
+        let updated: OrderSnapshot;
+        switch (c.kind) {
+          case 'DISPATCH_DELIVERY':
+            if (order.onlinePaymentSettlement || order.payments.length)
+              throw Error('Cannot dispatch an already settled order.');
+            updated = await this.#dispatchDeliveryInTransaction(
+              transaction,
+              context,
+              now,
+              input.orderId,
+            );
+            break;
+          case 'MARK_DONE':
+            updated = await this.#markDoneInTransaction(transaction, context, now, input.orderId);
+            break;
+          case 'CANCEL_ORDER': {
+            const v = parseManagedDeliveryInput(c.kind, c.input);
+            updated = await this.#cancelOrderInTransaction(transaction, context, now, {
+              orderId: v.orderId,
+              reasonCodeId: v.reasonCodeId,
+              reason: '',
+              foodPrepared: v.foodPrepared,
+              ...(v.note === null ? {} : { note: v.note }),
+            });
+            break;
+          }
+          case 'RETURN_DELIVERY': {
+            const v = parseManagedDeliveryInput(c.kind, c.input);
+            updated = await this.#returnDeliveryInTransaction(transaction, context, now, {
+              orderId: v.orderId,
+              reasonCodeId: v.reasonCodeId,
+              reason: '',
+              ...(v.note === null ? {} : { note: v.note }),
+            });
+            break;
+          }
+        }
+        return { orderId: updated.id, revision: orderLifecycle(updated).revision };
+      });
+    });
   }
 
   async #executeVerifiedSecondary(
@@ -508,12 +621,21 @@ export class OperationsOrdersBoardService {
       const config = await transaction.configuration.getForShop(context.shopId);
       if (config === null) throw new DomainInvariantError('Payment configuration unavailable.');
       const methods = config.paymentMethods.filter(isOnlineCashOrInstaPay);
+      const paymentContext = {
+        channel: 'ONLINE' as const,
+        deliveryZoneId:
+          order.fulfillment.behavior === 'DELIVERY' ? order.fulfillment.delivery!.zoneId : null,
+        paymentMethodZoneRules: config.settings?.paymentMethodZoneRules,
+      };
       const chosen =
         finalPayment ??
-        defaultOnlinePaymentSettlement(order.onlinePaymentIntent!, methods, order.totalMinor);
-      const prepared = preparePaymentParts(chosen, methods, order.totalMinor, {
-        channel: 'ONLINE',
-      });
+        defaultOnlinePaymentSettlement(
+          order.onlinePaymentIntent!,
+          methods,
+          order.totalMinor,
+          paymentContext,
+        );
+      const prepared = preparePaymentParts(chosen, methods, order.totalMinor, paymentContext);
       if (
         prepared.some((part) => part.allocatedMinor <= 0) ||
         new Set(prepared.map((part) => part.method.logicType)).size !== prepared.length
@@ -672,287 +794,294 @@ export class OperationsOrdersBoardService {
   }
 
   async cancelOrder(input: CancelOrderInput): Promise<OrderTransitionResult> {
-    return this.#mutate(async (transaction, context, now) => {
-      const order = await this.#currentOrder(transaction, context, input.orderId);
-      const configuration = await transaction.configuration.getForShop(context.shopId);
-      const reasonCodes = configuration?.reasonCodes ?? [];
-      const configuredCancellationReasons = reasonCodes.filter(
-        (candidate) => candidate.active && candidate.family === 'CANCELLATION',
-      );
-      const configuredReasonAuthority = configuredCancellationReasons.length > 0;
+    return this.#mutate((transaction, context, now) =>
+      this.#cancelOrderInTransaction(transaction, context, now, input),
+    );
+  }
 
-      if (configuredReasonAuthority && input.reasonCodeId === undefined) {
+  async #cancelOrderInTransaction(
+    transaction: OperationsTransaction,
+    context: MutationContext,
+    now: Instant,
+    input: CancelOrderInput,
+  ): Promise<OrderSnapshot> {
+    const order = await this.#currentOrder(transaction, context, input.orderId);
+    const configuration = await transaction.configuration.getForShop(context.shopId);
+    const reasonCodes = configuration?.reasonCodes ?? [];
+    const configuredCancellationReasons = reasonCodes.filter(
+      (candidate) => candidate.active && candidate.family === 'CANCELLATION',
+    );
+    const configuredReasonAuthority = configuredCancellationReasons.length > 0;
+
+    if (configuredReasonAuthority && input.reasonCodeId === undefined) {
+      throw new DomainInvariantError(
+        'A published cancellation reason is required for this configuration.',
+      );
+    }
+
+    let reasonCode: OrderReasonCodeSnapshot | undefined;
+    if (input.reasonCodeId !== undefined) {
+      const configured = configuredCancellationReasons.find(
+        (candidate) => candidate.id === input.reasonCodeId,
+      );
+      if (configured === undefined) {
         throw new DomainInvariantError(
-          'A published cancellation reason is required for this configuration.',
+          'The selected cancellation reason is not active in the published configuration.',
         );
       }
+      reasonCode = {
+        id: configured.id,
+        key: configured.key,
+        family: configured.family,
+        label: configured.label,
+        version: configured.version,
+        scope: configured.scope,
+      };
+    }
 
-      let reasonCode: OrderReasonCodeSnapshot | undefined;
-      if (input.reasonCodeId !== undefined) {
-        const configured = configuredCancellationReasons.find(
-          (candidate) => candidate.id === input.reasonCodeId,
-        );
-        if (configured === undefined) {
-          throw new DomainInvariantError(
-            'The selected cancellation reason is not active in the published configuration.',
-          );
-        }
-        reasonCode = {
-          id: configured.id,
-          key: configured.key,
-          family: configured.family,
-          label: configured.label,
-          version: configured.version,
-          scope: configured.scope,
-        };
-      }
-
-      const updated = cancelActiveOrder(order, {
-        at: now,
-        workerId: context.operator.id,
-        workerName: context.operator.displayName,
-        foodPrepared: input.foodPrepared,
-        reason: reasonCode?.label ?? input.reason,
-        ...(reasonCode !== undefined ? { reasonCode } : {}),
-        ...(input.note !== undefined ? { note: input.note } : {}),
-      });
-      const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
-      const reservationByItem = activeReservationByItem(existingMovements);
-      const inventoryMovements: InventoryMovement[] = [];
-      const activeReservations = [...reservationByItem.entries()].filter(
-        ([, reservedMicros]) => reservedMicros > 0,
-      );
-
-      if (activeReservations.length > 0) {
-        for (const [itemId, reservedMicros] of activeReservations) {
-          const unitCostMinor = input.foodPrepared
-            ? await transaction.inventory.getWeightedUnitCost(itemId)
-            : undefined;
-          const movement: InventoryMovement = input.foodPrepared
-            ? {
-                id: this.#id<InventoryMovementId>(),
-                shopId: order.shopId,
-                businessDayId: order.businessDayId,
-                itemId,
-                movementType: 'ORDER_CONSUMPTION',
-                quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
-                reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
-                idempotencyKey: reviewKey(
-                  order,
-                  `cancel-prepared-consumption:${order.id}:${itemId}`,
-                ),
-                workerId: context.operator.id,
-                ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
-                orderId: order.id,
-                createdAt: now,
-                compensatesMovementId: null,
-              }
-            : {
-                id: this.#id<InventoryMovementId>(),
-                shopId: order.shopId,
-                businessDayId: order.businessDayId,
-                itemId,
-                movementType: 'ORDER_RESERVATION_RELEASE',
-                quantityDeltaMicros: stockQuantityMicros(0),
-                reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
-                idempotencyKey: reviewKey(order, `order-reservation-release:${order.id}:${itemId}`),
-                workerId: context.operator.id,
-                orderId: order.id,
-                createdAt: now,
-                compensatesMovementId: null,
-              };
-          inventoryMovements.push(movement);
-          await transaction.inventory.appendMovement(movement);
-        }
-      } else if (!input.foodPrepared) {
-        // Compatibility for ACTIVE orders created before reservation-at-placement was introduced.
-        const compensated = ownerReviewCompensatedMovementIds(existingMovements);
-        for (const movement of existingMovements) {
-          if (
-            movement.movementType !== 'ORDER_CONSUMPTION' ||
-            (movement.reservedDeltaMicros ?? 0) !== 0 ||
-            compensated.has(movement.id)
-          ) {
-            continue;
-          }
-          if (movement.quantityDeltaMicros >= 0) {
-            throw new DomainInvariantError('Order consumption movement must be negative.');
-          }
-          const restock: InventoryMovement = {
-            id: this.#id<InventoryMovementId>(),
-            shopId: order.shopId,
-            businessDayId: order.businessDayId,
-            itemId: movement.itemId,
-            movementType: 'CANCEL_RESTOCK',
-            quantityDeltaMicros: stockQuantityMicros(-movement.quantityDeltaMicros),
-            reservedDeltaMicros: stockQuantityMicros(0),
-            idempotencyKey: reviewKey(order, `cancel-restock:${order.id}:${movement.id}`),
-            workerId: context.operator.id,
-            orderId: order.id,
-            createdAt: now,
-            compensatesMovementId: movement.id,
-          };
-          inventoryMovements.push(restock);
-          await transaction.inventory.appendMovement(restock);
-        }
-      }
-
-      await transaction.orders.updateOperationalState(updated);
-      const cancellation = orderLifecycle(updated).cancellation;
-      if (cancellation === null)
-        throw new Error('Cancelled order is missing cancellation metadata.');
-      const transition = this.#transition(
-        'ORDER_CANCELLED',
-        order,
-        updated,
-        context.operator,
-        now,
-        {
-          reason: cancellation.reason,
-          foodPrepared: cancellation.foodPrepared,
-          stockRestored: cancellation.stockRestored,
-        },
-      );
-      await transaction.audit.append(
-        this.#audit(updated, context.operator, now, 'ORDER_CANCELLED', {
-          reason: cancellation.reason,
-          foodPrepared: cancellation.foodPrepared,
-          stockRestored: cancellation.stockRestored,
-          operationalRevision: transition.revision,
-        }),
-      );
-      await transaction.outbox.append(
-        this.#outbox(updated, now, 'ORDER_CANCELLED', transition, inventoryMovements, null),
-      );
-      return updated;
+    const updated = cancelActiveOrder(order, {
+      at: now,
+      workerId: context.operator.id,
+      workerName: context.operator.displayName,
+      foodPrepared: input.foodPrepared,
+      reason: reasonCode?.label ?? input.reason,
+      ...(reasonCode !== undefined ? { reasonCode } : {}),
+      ...(input.note !== undefined ? { note: input.note } : {}),
     });
+    const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
+    const reservationByItem = activeReservationByItem(existingMovements);
+    const inventoryMovements: InventoryMovement[] = [];
+    const activeReservations = [...reservationByItem.entries()].filter(
+      ([, reservedMicros]) => reservedMicros > 0,
+    );
+
+    if (activeReservations.length > 0) {
+      for (const [itemId, reservedMicros] of activeReservations) {
+        const unitCostMinor = input.foodPrepared
+          ? await transaction.inventory.getWeightedUnitCost(itemId)
+          : undefined;
+        const movement: InventoryMovement = input.foodPrepared
+          ? {
+              id: this.#id<InventoryMovementId>(),
+              shopId: order.shopId,
+              businessDayId: order.businessDayId,
+              itemId,
+              movementType: 'ORDER_CONSUMPTION',
+              quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
+              reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
+              idempotencyKey: reviewKey(order, `cancel-prepared-consumption:${order.id}:${itemId}`),
+              workerId: context.operator.id,
+              ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
+              orderId: order.id,
+              createdAt: now,
+              compensatesMovementId: null,
+            }
+          : {
+              id: this.#id<InventoryMovementId>(),
+              shopId: order.shopId,
+              businessDayId: order.businessDayId,
+              itemId,
+              movementType: 'ORDER_RESERVATION_RELEASE',
+              quantityDeltaMicros: stockQuantityMicros(0),
+              reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
+              idempotencyKey: reviewKey(order, `order-reservation-release:${order.id}:${itemId}`),
+              workerId: context.operator.id,
+              orderId: order.id,
+              createdAt: now,
+              compensatesMovementId: null,
+            };
+        inventoryMovements.push(movement);
+        await transaction.inventory.appendMovement(movement);
+      }
+    } else if (!input.foodPrepared) {
+      // Compatibility for ACTIVE orders created before reservation-at-placement was introduced.
+      const compensated = ownerReviewCompensatedMovementIds(existingMovements);
+      for (const movement of existingMovements) {
+        if (
+          movement.movementType !== 'ORDER_CONSUMPTION' ||
+          (movement.reservedDeltaMicros ?? 0) !== 0 ||
+          compensated.has(movement.id)
+        ) {
+          continue;
+        }
+        if (movement.quantityDeltaMicros >= 0) {
+          throw new DomainInvariantError('Order consumption movement must be negative.');
+        }
+        const restock: InventoryMovement = {
+          id: this.#id<InventoryMovementId>(),
+          shopId: order.shopId,
+          businessDayId: order.businessDayId,
+          itemId: movement.itemId,
+          movementType: 'CANCEL_RESTOCK',
+          quantityDeltaMicros: stockQuantityMicros(-movement.quantityDeltaMicros),
+          reservedDeltaMicros: stockQuantityMicros(0),
+          idempotencyKey: reviewKey(order, `cancel-restock:${order.id}:${movement.id}`),
+          workerId: context.operator.id,
+          orderId: order.id,
+          createdAt: now,
+          compensatesMovementId: movement.id,
+        };
+        inventoryMovements.push(restock);
+        await transaction.inventory.appendMovement(restock);
+      }
+    }
+
+    await transaction.orders.updateOperationalState(updated);
+    const cancellation = orderLifecycle(updated).cancellation;
+    if (cancellation === null) throw new Error('Cancelled order is missing cancellation metadata.');
+    const transition = this.#transition('ORDER_CANCELLED', order, updated, context.operator, now, {
+      reason: cancellation.reason,
+      foodPrepared: cancellation.foodPrepared,
+      stockRestored: cancellation.stockRestored,
+    });
+    await transaction.audit.append(
+      this.#audit(updated, context.operator, now, 'ORDER_CANCELLED', {
+        reason: cancellation.reason,
+        foodPrepared: cancellation.foodPrepared,
+        stockRestored: cancellation.stockRestored,
+        operationalRevision: transition.revision,
+      }),
+    );
+    await transaction.outbox.append(
+      this.#outbox(updated, now, 'ORDER_CANCELLED', transition, inventoryMovements, null),
+    );
+    return updated;
   }
 
   async returnDelivery(input: ReturnDeliveryInput): Promise<OrderTransitionResult> {
-    return this.#mutate(async (transaction, context, now) => {
-      const order = await this.#currentOrder(transaction, context, input.orderId);
-      const configuration = await transaction.configuration.getForShop(context.shopId);
-      const reasonCodes = configuration?.reasonCodes ?? [];
-      const configuredReturnReasons = reasonCodes.filter(
-        (candidate) => candidate.active && candidate.family === 'REFUND_RETURN',
-      );
-      const configuredReasonAuthority = configuredReturnReasons.length > 0;
+    return this.#mutate((transaction, context, now) =>
+      this.#returnDeliveryInTransaction(transaction, context, now, input),
+    );
+  }
 
-      if (configuredReasonAuthority && input.reasonCodeId === undefined) {
+  async #returnDeliveryInTransaction(
+    transaction: OperationsTransaction,
+    context: MutationContext,
+    now: Instant,
+    input: ReturnDeliveryInput,
+  ): Promise<OrderSnapshot> {
+    const order = await this.#currentOrder(transaction, context, input.orderId);
+    const configuration = await transaction.configuration.getForShop(context.shopId);
+    const reasonCodes = configuration?.reasonCodes ?? [];
+    const configuredReturnReasons = reasonCodes.filter(
+      (candidate) => candidate.active && candidate.family === 'REFUND_RETURN',
+    );
+    const configuredReasonAuthority = configuredReturnReasons.length > 0;
+
+    if (configuredReasonAuthority && input.reasonCodeId === undefined) {
+      throw new DomainInvariantError(
+        'A published refund/return reason is required for this configuration.',
+      );
+    }
+
+    let reasonCode: OrderReasonCodeSnapshot | undefined;
+    if (input.reasonCodeId !== undefined) {
+      const configured = configuredReturnReasons.find(
+        (candidate) => candidate.id === input.reasonCodeId,
+      );
+      if (configured === undefined) {
         throw new DomainInvariantError(
-          'A published refund/return reason is required for this configuration.',
+          'The selected refund/return reason is not active in the published configuration.',
         );
       }
-
-      let reasonCode: OrderReasonCodeSnapshot | undefined;
-      if (input.reasonCodeId !== undefined) {
-        const configured = configuredReturnReasons.find(
-          (candidate) => candidate.id === input.reasonCodeId,
-        );
-        if (configured === undefined) {
-          throw new DomainInvariantError(
-            'The selected refund/return reason is not active in the published configuration.',
-          );
-        }
-        reasonCode = {
-          id: configured.id,
-          key: configured.key,
-          family: configured.family,
-          label: configured.label,
-          version: configured.version,
-          scope: configured.scope,
-        };
-      }
-
-      const updated = returnFailedDelivery(order, {
-        at: now,
-        workerId: context.operator.id,
-        workerName: context.operator.displayName,
-        reason: reasonCode?.label ?? input.reason,
-        ...(reasonCode !== undefined ? { reasonCode } : {}),
-        ...(input.note !== undefined ? { note: input.note } : {}),
-      });
-      const inventoryMovements: InventoryMovement[] = [];
-      if (order.status === 'ACTIVE') {
-        const reservations = activeReservationByItem(
-          await transaction.inventory.listMovementsForOrder(order.id),
-        );
-        for (const [itemId, reservedMicros] of reservations) {
-          if (reservedMicros <= 0) continue;
-          const unitCostMinor = await transaction.inventory.getWeightedUnitCost(itemId);
-          const movement: InventoryMovement = {
-            id: this.#id<InventoryMovementId>(),
-            shopId: order.shopId,
-            businessDayId: order.businessDayId,
-            itemId,
-            movementType: 'ORDER_CONSUMPTION',
-            quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
-            reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
-            idempotencyKey: reviewKey(
-              order,
-              `delivery-failed-consumption:${order.id}:${orderLifecycle(updated).revision}:${itemId}`,
-            ),
-            workerId: context.operator.id,
-            ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
-            orderId: order.id,
-            createdAt: now,
-            compensatesMovementId: null,
-          };
-          inventoryMovements.push(movement);
-          await transaction.inventory.appendMovement(movement);
-        }
-      }
-      const returned = orderLifecycle(updated).returned;
-      if (returned === null) throw new Error('Returned Delivery is missing return metadata.');
-
-      const expense: Extract<Expense, { kind: 'DELIVERY_FAILED' }> = {
-        id: this.#id<ExpenseId>(),
-        shopId: order.shopId,
-        businessDayId: order.businessDayId,
-        kind: 'DELIVERY_FAILED',
-        description: `Delivery Failed — Order #${order.displayOrderNo}: ${itemSummary(order)}`,
-        amountMinor: null,
-        paidFrom: null,
-        note: returned.reason,
-        orderId: order.id,
-        createdByWorkerId: context.operator.id,
-        createdAt: now,
+      reasonCode = {
+        id: configured.id,
+        key: configured.key,
+        family: configured.family,
+        label: configured.label,
+        version: configured.version,
+        scope: configured.scope,
       };
+    }
 
-      await transaction.orders.updateOperationalState(updated);
-      await transaction.expenses.put(expense);
-      const transition = this.#transition(
-        'DELIVERY_RETURNED',
-        order,
-        updated,
-        context.operator,
-        now,
-        { reason: returned.reason },
-      );
-      await transaction.audit.append(
-        this.#audit(updated, context.operator, now, 'DELIVERY_RETURNED', {
-          reason: returned.reason,
-          ...(returned.reasonCode === undefined
-            ? {}
-            : {
-                reasonCodeId: returned.reasonCode.id,
-                reasonCodeKey: returned.reasonCode.key,
-                reasonCodeVersion: returned.reasonCode.version,
-              }),
-          historicalOrderTotalMinor: order.totalMinor,
-          recognizedRevenueMinor: ZERO_MONEY,
-          collectedPaymentMinor: ZERO_MONEY,
-          excludedFromExpectedReconciliation: true,
-          inventoryRestored: false,
-          expenseId: expense.id,
-          operationalRevision: transition.revision,
-        }),
-      );
-      await transaction.outbox.append(
-        this.#outbox(updated, now, 'DELIVERY_RETURNED', transition, inventoryMovements, expense),
-      );
-      return updated;
+    const updated = returnFailedDelivery(order, {
+      at: now,
+      workerId: context.operator.id,
+      workerName: context.operator.displayName,
+      reason: reasonCode?.label ?? input.reason,
+      ...(reasonCode !== undefined ? { reasonCode } : {}),
+      ...(input.note !== undefined ? { note: input.note } : {}),
     });
+    const inventoryMovements: InventoryMovement[] = [];
+    if (order.status === 'ACTIVE') {
+      const reservations = activeReservationByItem(
+        await transaction.inventory.listMovementsForOrder(order.id),
+      );
+      for (const [itemId, reservedMicros] of reservations) {
+        if (reservedMicros <= 0) continue;
+        const unitCostMinor = await transaction.inventory.getWeightedUnitCost(itemId);
+        const movement: InventoryMovement = {
+          id: this.#id<InventoryMovementId>(),
+          shopId: order.shopId,
+          businessDayId: order.businessDayId,
+          itemId,
+          movementType: 'ORDER_CONSUMPTION',
+          quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
+          reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
+          idempotencyKey: reviewKey(
+            order,
+            `delivery-failed-consumption:${order.id}:${orderLifecycle(updated).revision}:${itemId}`,
+          ),
+          workerId: context.operator.id,
+          ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
+          orderId: order.id,
+          createdAt: now,
+          compensatesMovementId: null,
+        };
+        inventoryMovements.push(movement);
+        await transaction.inventory.appendMovement(movement);
+      }
+    }
+    const returned = orderLifecycle(updated).returned;
+    if (returned === null) throw new Error('Returned Delivery is missing return metadata.');
+
+    const expense: Extract<Expense, { kind: 'DELIVERY_FAILED' }> = {
+      id: this.#id<ExpenseId>(),
+      shopId: order.shopId,
+      businessDayId: order.businessDayId,
+      kind: 'DELIVERY_FAILED',
+      description: `Delivery Failed — Order #${order.displayOrderNo}: ${itemSummary(order)}`,
+      amountMinor: null,
+      paidFrom: null,
+      note: returned.reason,
+      orderId: order.id,
+      createdByWorkerId: context.operator.id,
+      createdAt: now,
+    };
+
+    await transaction.orders.updateOperationalState(updated);
+    await transaction.expenses.put(expense);
+    const transition = this.#transition(
+      'DELIVERY_RETURNED',
+      order,
+      updated,
+      context.operator,
+      now,
+      { reason: returned.reason },
+    );
+    await transaction.audit.append(
+      this.#audit(updated, context.operator, now, 'DELIVERY_RETURNED', {
+        reason: returned.reason,
+        ...(returned.reasonCode === undefined
+          ? {}
+          : {
+              reasonCodeId: returned.reasonCode.id,
+              reasonCodeKey: returned.reasonCode.key,
+              reasonCodeVersion: returned.reasonCode.version,
+            }),
+        historicalOrderTotalMinor: order.totalMinor,
+        recognizedRevenueMinor: ZERO_MONEY,
+        collectedPaymentMinor: ZERO_MONEY,
+        excludedFromExpectedReconciliation: true,
+        inventoryRestored: false,
+        expenseId: expense.id,
+        operationalRevision: transition.revision,
+      }),
+    );
+    await transaction.outbox.append(
+      this.#outbox(updated, now, 'DELIVERY_RETURNED', transition, inventoryMovements, expense),
+    );
+    return updated;
   }
 
   async #mutate(

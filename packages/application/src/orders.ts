@@ -5,6 +5,8 @@ import {
   allocateDisplayOrderNo,
   hasMeaningfulOrderDraft,
   normalizeEgyptianPhone,
+  moneyMinor,
+  parseRequestedOnlinePaymentIntent,
   assertOrderSnapshotIntegrity,
   operationsSyncPayloadJson,
   parseEntityId,
@@ -51,6 +53,13 @@ import type {
   OperatorSessionReadModel,
   OrderDraftStore,
 } from '@tux/persistence';
+import { parseCachedOnlineOrderRequest } from '@tux/persistence';
+import { prepareOnlineOrderAcceptanceDraft } from './onlineOrderAcceptance';
+import {
+  assertManagedWriterIdentity,
+  parseManagedOnlineAcceptanceInput,
+  type ManagedOnlineAcceptanceCommand,
+} from './managedDeliveryCommands';
 import { ApplicationCommandCoordinator } from './commandCoordinator';
 import type { ApplicationError } from './errors';
 import { unavailableOrderPrinter, type OrderPrinter } from './orderPrinter';
@@ -168,7 +177,7 @@ export interface VerifiedPrimaryPosOutcome {
 }
 interface PrimaryPosExecutor {
   executePrimaryCommand(
-    command: VerifiedPrimaryPosPlacement,
+    command: VerifiedPrimaryPosPlacement | ManagedOnlineAcceptanceCommand,
     work: (transaction: OperationsTransaction) => Promise<JsonValue>,
   ): Promise<VerifiedPrimaryPosOutcome>;
 }
@@ -1273,6 +1282,150 @@ export class OperationsOrdersService {
       });
     });
   }
+  /** Trusted V3 claim returned to this primary by the authenticated server, never a mobile draft. */
+  async executeVerifiedPrimaryOnlineAcceptance(
+    command: ManagedOnlineAcceptanceCommand,
+    canonicalClaim: unknown,
+  ): Promise<VerifiedPrimaryPosOutcome> {
+    const c = structuredClone(command);
+    const claim = structuredClone(canonicalClaim);
+    return this.#coordinator.runExclusive(async () => {
+      assertManagedWriterIdentity(c);
+      if (c.kind !== 'ACCEPT_ONLINE_ORDER' || c.expectedOrderRevision !== null)
+        throw Error('Invalid verified online acceptance command.');
+      const input = parseManagedOnlineAcceptanceInput(c.input);
+      const executor = this.#database as OperationsDatabase & Partial<PrimaryPosExecutor>;
+      if (typeof executor.executePrimaryCommand !== 'function')
+        throw Error('Durable primary journal unavailable.');
+      return executor.executePrimaryCommand(c, async (transaction) => {
+        const request = parseCachedOnlineOrderRequest(claim);
+        if (
+          request.shopId !== c.shopId ||
+          request.requestId !== input.requestId ||
+          request.status !== 'PROCESSING' ||
+          request.processingOrderId !== input.processingOrderId ||
+          request.processingDeviceId !== c.writerDeviceId ||
+          request.reservationOriginDeviceId !== c.writerDeviceId ||
+          !request.onlineOrderNumber ||
+          request.requestedTotalMinor === undefined ||
+          !request.normalizedPhone ||
+          !request.paymentAllocations ||
+          request.deliveryFallbackUsed ||
+          request.requestedShopId !== c.shopId ||
+          request.promotionId != null ||
+          (request.loyaltyPointsToRedeem ?? 0) > 0
+        )
+          throw Error('Canonical managed online claim authority is unavailable or stale.');
+        const shop = await transaction.shops.getById(c.shopId);
+        const verification = await transaction.businessDays.getCanonicalVerification(
+          c.businessDayId,
+        );
+        const day = await transaction.businessDays.getOpenForShop(c.shopId);
+        const configuration = await transaction.configuration.getForShop(c.shopId);
+        const operator = await transaction.workers.getById(c.workerId);
+        if (
+          !shop?.active ||
+          verification?.match(/^(CONFLICT|RECOVERY_ONLY)/) ||
+          !day ||
+          day.status !== 'OPEN' ||
+          day.id !== c.businessDayId ||
+          !configuration ||
+          configuration.version !== c.expectedConfigurationVersion ||
+          !operator?.active ||
+          operator.shopId !== c.shopId
+        )
+          throw Error('Managed online acceptance authority stale.');
+        if (
+          c.source === 'LOCAL' &&
+          !(await transaction.workerSessions.listByBusinessDay(c.businessDayId)).some(
+            (x) => x.workerId === c.workerId && x.endedAt === null,
+          )
+        )
+          throw Error('Local worker attendance unavailable.');
+        const committedAt = this.#runtime.now();
+        const blocked = businessDayActivityBlockMessage(day.startedAt, committedAt);
+        if (blocked) throw Error(blocked);
+        const context: ResolvedContext = { shopId: c.shopId, day, configuration, operator };
+        const types = configuration.orderTypes.filter(
+          (t) =>
+            t.active &&
+            t.shopId === c.shopId &&
+            t.behavior ===
+              (request.fulfillmentPreference === 'DELIVERY' ? 'DELIVERY' : 'TAKE_AWAY'),
+        );
+        if (types.length !== 1) throw Error('Canonical fulfillment type unavailable or ambiguous.');
+        const draftScopeId = 'online-order:' + request.requestId;
+        const draft = prepareOnlineOrderAcceptanceDraft({
+          request,
+          workspace: {
+            shopId: c.shopId,
+            businessDayId: c.businessDayId,
+            configuration,
+            operator: { id: operator.id, displayName: operator.displayName },
+            draft: createEmptyOrderDraft({
+              shopId: c.shopId,
+              businessDayId: c.businessDayId,
+              draftScopeId,
+              configuration,
+              now: committedAt,
+              checkoutIntentKey: request.requestId,
+            }),
+            recoveryState: 'NONE',
+            parkedDrafts: [],
+          },
+          confirmation: {
+            orderTypeId: types[0]!.id,
+            deliveryZoneId:
+              request.fulfillmentPreference === 'DELIVERY' ? request.deliveryZoneId : null,
+            finalDeliveryFeeMinor:
+              request.fulfillmentPreference === 'DELIVERY' && request.deliveryFeeMinor !== null
+                ? moneyMinor(request.deliveryFeeMinor)
+                : null,
+            payment: { mode: 'NONE' },
+          },
+          runtime: { now: () => committedAt, createUuid: () => this.#runtime.createUuid() },
+        });
+        const intent = parseRequestedOnlinePaymentIntent({
+          requestedTotalMinor: request.requestedTotalMinor,
+          paymentPreference: request.paymentPreference,
+          paymentAllocations: request.paymentAllocations,
+        });
+        const validation = validateOrderDraft(draft, configuration, 'ONLINE', intent);
+        if (!validation.valid)
+          throw Error(validation.issues[0]?.message ?? 'Canonical online order validation failed.');
+        const placed = await this.#commitPreparedOrder({
+          transaction,
+          draft,
+          placement: {
+            source: 'ONLINE',
+            orderId: input.processingOrderId,
+            onlineOrderNumber: request.onlineOrderNumber,
+            onlinePaymentIntent: intent,
+            onlineCustomer: {
+              name: request.customerName.trim(),
+              normalizedPhone: request.normalizedPhone,
+            },
+          },
+          context,
+          validation,
+          preparedPayments: [],
+          inventoryUsage: calculateInventoryConsumption(draft, configuration),
+          committedAt,
+          rewardReservation: null,
+          onlinePaymentIntent: intent,
+        });
+        if (placed.replayed)
+          throw Error('A different command already accepted this online request.');
+        return {
+          orderId: placed.order.id,
+          onlineOrderNumber: request.onlineOrderNumber,
+          status: placed.order.status,
+          revision: 0,
+        };
+      });
+    });
+  }
+
   async reprintOrder(orderId: OrderId): Promise<Result<OrderSnapshot, ApplicationError>> {
     const lookup = await this.#coordinator.runExclusive(
       async (): Promise<Result<OrderSnapshot, ApplicationError>> => {
