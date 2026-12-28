@@ -103,6 +103,8 @@ console.log(sql(readFileSync(resolve('scripts/operations-multidevice-ready-claim
 
 console.log(sql(readFileSync(resolve('scripts/operations-multidevice-secondary-read-postgres.sql'),'utf8'),'inert multi-device private PIN/canonical secondary read acceptance'));
 
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-done-postgres.sql'),'utf8'),'inert multi-device exact first collection acceptance'));
+
 // Opt-in only: requires installed pg client, Chromium, openssl and workspace
 // dependencies. TEST_DATABASE_URL is loopback-only above and schemas were
 // recreated by this disposable runner. Never run this against a shared DB.

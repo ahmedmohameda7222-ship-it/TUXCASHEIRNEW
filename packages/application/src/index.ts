@@ -94,6 +94,7 @@ export type {
   OrdersBoardSnapshot,
   ReturnDeliveryInput,
   VerifiedPrimaryReadyCommand,
+  VerifiedPrimaryDoneCommand,
   PrimaryReadyCommandOutcome,
 } from './ordersBoard';
 export type {

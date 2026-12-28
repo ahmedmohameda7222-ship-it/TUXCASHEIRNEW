@@ -114,6 +114,14 @@ export interface VerifiedPrimaryReadyCommand {
   readonly expectedOrderRevision: number;
   readonly expectedConfigurationVersion: null;
 }
+/** First collection only; requested tender is immutable in this stage. */
+export interface VerifiedPrimaryDoneCommand extends Omit<
+  VerifiedPrimaryReadyCommand,
+  'kind' | 'expectedConfigurationVersion'
+> {
+  readonly kind: 'MARK_DONE';
+  readonly expectedConfigurationVersion: number;
+}
 export interface PrimaryReadyCommandOutcome {
   readonly status: 'COMMITTED_LOCALLY' | 'REPLAYED_LOCALLY';
   readonly outcome: JsonValue;
@@ -125,7 +133,7 @@ export interface PrimaryReadyCommandOutcome {
 }
 interface PrimaryReadyExecutor {
   executePrimaryCommand(
-    command: VerifiedPrimaryReadyCommand,
+    command: VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand,
     work: (transaction: OperationsTransaction) => Promise<JsonValue>,
   ): Promise<PrimaryReadyCommandOutcome>;
 }
@@ -315,14 +323,31 @@ export class OperationsOrdersBoardService {
   async executeVerifiedPrimaryReady(
     command: VerifiedPrimaryReadyCommand,
   ): Promise<PrimaryReadyCommandOutcome> {
-    // Snapshot the authenticated command before waiting for the coordinator.
+    return this.#executeVerifiedSecondary(command, 'READY_FOR_PICKUP');
+  }
+
+  /** Internal staged collection. No arbitrary tender is accepted from a device. */
+  async executeVerifiedPrimaryDone(
+    command: VerifiedPrimaryDoneCommand,
+  ): Promise<PrimaryReadyCommandOutcome> {
+    return this.#executeVerifiedSecondary(command, 'MARK_DONE');
+  }
+
+  async #executeVerifiedSecondary(
+    command: VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand,
+    kind: 'READY_FOR_PICKUP' | 'MARK_DONE',
+  ): Promise<PrimaryReadyCommandOutcome> {
     const candidate = structuredClone(command);
     return this.#coordinator.runExclusive(async () => {
       const input = candidate.input;
       if (
-        candidate.kind !== 'READY_FOR_PICKUP' ||
+        candidate.kind !== kind ||
         candidate.source !== 'SECONDARY' ||
-        candidate.expectedConfigurationVersion !== null ||
+        (kind === 'READY_FOR_PICKUP'
+          ? candidate.expectedConfigurationVersion !== null
+          : typeof candidate.expectedConfigurationVersion !== 'number' ||
+            !Number.isSafeInteger(candidate.expectedConfigurationVersion) ||
+            candidate.expectedConfigurationVersion < 1) ||
         !Number.isSafeInteger(candidate.expectedOrderRevision) ||
         candidate.expectedOrderRevision < 0 ||
         input === null ||
@@ -332,43 +357,64 @@ export class OperationsOrdersBoardService {
         !Object.hasOwn(input, 'orderId') ||
         !('orderId' in input) ||
         typeof input.orderId !== 'string'
-      ) {
-        throw new DomainInvariantError('Invalid verified Ready command payload.');
-      }
+      )
+        throw new DomainInvariantError('Invalid verified secondary command payload.');
       const orderId = parseEntityId<OrderId>(input.orderId);
       const executor = this.#database as OperationsDatabase & Partial<PrimaryReadyExecutor>;
-      if (typeof executor.executePrimaryCommand !== 'function') {
+      if (typeof executor.executePrimaryCommand !== 'function')
         throw new DomainInvariantError('Durable primary writer is required.');
-      }
       return executor.executePrimaryCommand(candidate, async (transaction) => {
-        const shop = await transaction.shops.getById(candidate.shopId);
-        const actor = await transaction.workers.getById(candidate.workerId);
-        if (!shop?.active || !actor?.active || actor.shopId !== candidate.shopId) {
+        const shop = await transaction.shops.getById(candidate.shopId),
+          actor = await transaction.workers.getById(candidate.workerId);
+        if (!shop?.active || !actor?.active || actor.shopId !== candidate.shopId)
           throw new DomainInvariantError('Verified command worker is unavailable.');
-        }
         const verification = await transaction.businessDays.getCanonicalVerification(
           candidate.businessDayId,
         );
-        if (verification?.match(/^(CONFLICT|RECOVERY_ONLY)/)) {
+        if (verification?.match(/^(CONFLICT|RECOVERY_ONLY)/))
           throw new DomainInvariantError(
             'Business Day recovery required; local events have been preserved.',
           );
-        }
         const context = {
           shopId: candidate.shopId,
           businessDayId: candidate.businessDayId,
           operator: actor,
         };
         const order = await this.#currentOrder(transaction, context, orderId);
-        if (orderLifecycle(order).revision !== candidate.expectedOrderRevision) {
+        if (orderLifecycle(order).revision !== candidate.expectedOrderRevision)
           throw new DomainInvariantError('Stale order revision.');
-        }
-        const updated = await this.#readyForPickupInTransaction(
-          transaction,
-          context,
-          this.#runtime.now(),
-          orderId,
-        );
+        let updated: OrderSnapshot;
+        if (kind === 'MARK_DONE') {
+          const config = await transaction.configuration.getForShop(context.shopId);
+          if (config?.version !== candidate.expectedConfigurationVersion)
+            throw new DomainInvariantError('Stale settlement configuration.');
+          if (
+            order.source !== 'ONLINE' ||
+            order.fulfillment.behavior !== 'TAKE_AWAY' ||
+            order.status !== 'ACTIVE' ||
+            orderLifecycle(order).readyForPickupAt == null ||
+            order.onlinePaymentIntent === undefined ||
+            order.onlinePaymentSettlement !== undefined ||
+            order.payments.length !== 0
+          )
+            throw new DomainInvariantError(
+              'Only an unpaid, ready modern pickup order supports this collection command.',
+            );
+          // Use original canonical intent; changing payment methods/amounts is a
+          // distinct future audited command, never an arbitrary device payload.
+          updated = await this.#markDoneInTransaction(
+            transaction,
+            context,
+            this.#runtime.now(),
+            orderId,
+          );
+        } else
+          updated = await this.#readyForPickupInTransaction(
+            transaction,
+            context,
+            this.#runtime.now(),
+            orderId,
+          );
         return { orderId: updated.id, revision: orderLifecycle(updated).revision };
       });
     });
@@ -404,109 +450,113 @@ export class OperationsOrdersBoardService {
   }
 
   async markDone(orderId: OrderId, finalPayment?: PaymentDraft): Promise<OrderTransitionResult> {
-    return this.#mutate(async (transaction, context, now) => {
-      const order = await this.#currentOrder(transaction, context, orderId);
-      const firstOnlineSettlement =
-        order.onlinePaymentIntent !== undefined && order.onlinePaymentSettlement === undefined;
-      if (finalPayment !== undefined && !firstOnlineSettlement)
-        throw new DomainInvariantError('Settled or legacy order payment cannot be rewritten.');
-      let updated = markOrderDone(order, now);
-      if (firstOnlineSettlement) {
-        const config = await transaction.configuration.getForShop(context.shopId);
-        if (config === null) throw new DomainInvariantError('Payment configuration unavailable.');
-        const methods = config.paymentMethods.filter(isOnlineCashOrInstaPay);
-        const chosen =
-          finalPayment ??
-          defaultOnlinePaymentSettlement(order.onlinePaymentIntent!, methods, order.totalMinor);
-        const prepared = preparePaymentParts(chosen, methods, order.totalMinor, {
-          channel: 'ONLINE',
-        });
-        if (
-          prepared.some((part) => part.allocatedMinor <= 0) ||
-          new Set(prepared.map((part) => part.method.logicType)).size !== prepared.length
-        )
-          throw new DomainInvariantError(
-            'Online split requires positive Cash and InstaPay allocations.',
-          );
-        const payments: PaymentPart[] = prepared.map((part) => {
-          const base = {
-            id: this.#id<PaymentId>(),
-            allocatedMinor: part.allocatedMinor,
-            reference: part.reference,
-            manuallyConfirmed: part.manualConfirmed,
-          };
-          return part.method.logicType === 'CASH'
-            ? {
-                ...base,
-                method: { ...part.method, logicType: 'CASH' },
-                receivedMinor: part.receivedMinor!,
-                changeMinor: part.changeMinor!,
-              }
-            : {
-                ...base,
-                method: { ...part.method, logicType: part.method.logicType },
-                receivedMinor: null,
-                changeMinor: null,
-              };
-        });
-        updated = {
-          ...updated,
-          payments,
-          onlinePaymentSettlement: { settledAt: now, workerId: context.operator.id },
-        };
-        assertOrderSnapshotIntegrity(updated);
-      }
-      const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
-      const reservationByItem = activeReservationByItem(existingMovements);
-      const inventoryMovements: InventoryMovement[] = [];
-      for (const [itemId, reservedMicros] of reservationByItem) {
-        if (reservedMicros <= 0) continue;
-        const unitCostMinor = await transaction.inventory.getWeightedUnitCost(itemId);
-        const movement: InventoryMovement = {
-          id: this.#id<InventoryMovementId>(),
-          shopId: order.shopId,
-          businessDayId: order.businessDayId,
-          itemId,
-          movementType: 'ORDER_CONSUMPTION',
-          quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
-          reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
-          idempotencyKey: reviewKey(
-            order,
-            `order-consumption:${order.id}:${orderLifecycle(order).revision + 1}:${itemId}`,
-          ),
-          workerId: context.operator.id,
-          ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
-          orderId: order.id,
-          createdAt: now,
-          compensatesMovementId: null,
-        };
-        inventoryMovements.push(movement);
-        await transaction.inventory.appendMovement(movement);
-      }
+    return this.#mutate((transaction, context, now) =>
+      this.#markDoneInTransaction(transaction, context, now, orderId, finalPayment),
+    );
+  }
 
-      const transition = this.#transition(
-        'ORDER_MARKED_DONE',
-        order,
-        updated,
-        context.operator,
-        now,
-      );
-      await transaction.orders.updateOperationalState(
-        updated,
-        firstOnlineSettlement ? { settleOnlinePayment: true } : undefined,
-      );
-      await transaction.audit.append(
-        this.#audit(updated, context.operator, now, 'ORDER_MARKED_DONE', {
-          fromStatus: 'ACTIVE',
-          toStatus: 'DONE',
-          operationalRevision: transition.revision,
-        }),
-      );
-      await transaction.outbox.append(
-        this.#outbox(updated, now, 'ORDER_MARKED_DONE', transition, inventoryMovements, null),
-      );
-      return updated;
-    });
+  async #markDoneInTransaction(
+    transaction: OperationsTransaction,
+    context: MutationContext,
+    now: Instant,
+    orderId: OrderId,
+    finalPayment?: PaymentDraft,
+  ): Promise<OrderSnapshot> {
+    const order = await this.#currentOrder(transaction, context, orderId);
+    const firstOnlineSettlement =
+      order.onlinePaymentIntent !== undefined && order.onlinePaymentSettlement === undefined;
+    if (finalPayment !== undefined && !firstOnlineSettlement)
+      throw new DomainInvariantError('Settled or legacy order payment cannot be rewritten.');
+    let updated = markOrderDone(order, now);
+    if (firstOnlineSettlement) {
+      const config = await transaction.configuration.getForShop(context.shopId);
+      if (config === null) throw new DomainInvariantError('Payment configuration unavailable.');
+      const methods = config.paymentMethods.filter(isOnlineCashOrInstaPay);
+      const chosen =
+        finalPayment ??
+        defaultOnlinePaymentSettlement(order.onlinePaymentIntent!, methods, order.totalMinor);
+      const prepared = preparePaymentParts(chosen, methods, order.totalMinor, {
+        channel: 'ONLINE',
+      });
+      if (
+        prepared.some((part) => part.allocatedMinor <= 0) ||
+        new Set(prepared.map((part) => part.method.logicType)).size !== prepared.length
+      )
+        throw new DomainInvariantError(
+          'Online split requires positive Cash and InstaPay allocations.',
+        );
+      const payments: PaymentPart[] = prepared.map((part) => {
+        const base = {
+          id: this.#id<PaymentId>(),
+          allocatedMinor: part.allocatedMinor,
+          reference: part.reference,
+          manuallyConfirmed: part.manualConfirmed,
+        };
+        return part.method.logicType === 'CASH'
+          ? {
+              ...base,
+              method: { ...part.method, logicType: 'CASH' },
+              receivedMinor: part.receivedMinor!,
+              changeMinor: part.changeMinor!,
+            }
+          : {
+              ...base,
+              method: { ...part.method, logicType: part.method.logicType },
+              receivedMinor: null,
+              changeMinor: null,
+            };
+      });
+      updated = {
+        ...updated,
+        payments,
+        onlinePaymentSettlement: { settledAt: now, workerId: context.operator.id },
+      };
+      assertOrderSnapshotIntegrity(updated);
+    }
+    const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
+    const reservationByItem = activeReservationByItem(existingMovements);
+    const inventoryMovements: InventoryMovement[] = [];
+    for (const [itemId, reservedMicros] of reservationByItem) {
+      if (reservedMicros <= 0) continue;
+      const unitCostMinor = await transaction.inventory.getWeightedUnitCost(itemId);
+      const movement: InventoryMovement = {
+        id: this.#id<InventoryMovementId>(),
+        shopId: order.shopId,
+        businessDayId: order.businessDayId,
+        itemId,
+        movementType: 'ORDER_CONSUMPTION',
+        quantityDeltaMicros: stockQuantityMicros(-reservedMicros),
+        reservedDeltaMicros: stockQuantityMicros(-reservedMicros),
+        idempotencyKey: reviewKey(
+          order,
+          `order-consumption:${order.id}:${orderLifecycle(order).revision + 1}:${itemId}`,
+        ),
+        workerId: context.operator.id,
+        ...(unitCostMinor === undefined ? {} : { unitCostMinor }),
+        orderId: order.id,
+        createdAt: now,
+        compensatesMovementId: null,
+      };
+      inventoryMovements.push(movement);
+      await transaction.inventory.appendMovement(movement);
+    }
+
+    const transition = this.#transition('ORDER_MARKED_DONE', order, updated, context.operator, now);
+    await transaction.orders.updateOperationalState(
+      updated,
+      firstOnlineSettlement ? { settleOnlinePayment: true } : undefined,
+    );
+    await transaction.audit.append(
+      this.#audit(updated, context.operator, now, 'ORDER_MARKED_DONE', {
+        fromStatus: 'ACTIVE',
+        toStatus: 'DONE',
+        operationalRevision: transition.revision,
+      }),
+    );
+    await transaction.outbox.append(
+      this.#outbox(updated, now, 'ORDER_MARKED_DONE', transition, inventoryMovements, null),
+    );
+    return updated;
   }
 
   async undoDone(orderId: OrderId): Promise<OrderTransitionResult> {
