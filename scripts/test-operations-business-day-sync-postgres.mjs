@@ -92,3 +92,5 @@ console.log(sql(readFileSync(resolve('scripts/tux-admin-realtime-hints-postgres.
 console.log(sql(readFileSync(resolve("scripts/tux-operations-realtime-hints-postgres.sql"),"utf8"),"private Operations Realtime lease acceptance"));
 
 console.log(sql(readFileSync(resolve('scripts/operations-reconciliation-opening-configuration-postgres.sql'),'utf8'),'opening reconciliation configuration authority acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-protocol-postgres.sql'),'utf8'),'inert multi-device protocol acceptance'));
