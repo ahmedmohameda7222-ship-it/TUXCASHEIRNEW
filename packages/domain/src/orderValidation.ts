@@ -240,16 +240,20 @@ export function validateOrderDraft(
       if (pendingOnlineIntent !== undefined) {
         if (
           channel !== 'ONLINE' ||
-          orderType?.behavior !== 'TAKE_AWAY' ||
+          (orderType?.behavior !== 'TAKE_AWAY' && orderType?.behavior !== 'DELIVERY') ||
           draft.payment.mode !== 'NONE'
         )
           throw new DomainInvariantError(
-            'Pending collection is only authorized for online pickup.',
+            'Pending collection is only authorized for online pickup or delivery.',
           );
         requestedOnlinePaymentMethods(
           pendingOnlineIntent,
           configuration.paymentMethods,
           pricing.totalMinor,
+          {
+            deliveryZoneId: orderType?.behavior === 'DELIVERY' ? draft.delivery.zoneId : null,
+            paymentMethodZoneRules: configuration.settings?.paymentMethodZoneRules,
+          },
         );
       } else
         preparePaymentParts(draft.payment, configuration.paymentMethods, pricing.totalMinor, {

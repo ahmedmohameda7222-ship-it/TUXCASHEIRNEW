@@ -2,7 +2,11 @@ import type { PaymentMethod } from './catalog.js';
 import type { PaymentDraft } from './orderDraft.js';
 import { moneyMinor } from './money.js';
 import { DomainInvariantError } from './errors.js';
-import { paymentMethodSupportsChannel } from './payment.js';
+import {
+  paymentMethodSupportsChannel,
+  paymentMethodAllowedForDeliveryZone,
+  type PaymentPreparationContext,
+} from './payment.js';
 import {
   parseRequestedOnlinePaymentIntent,
   type RequestedOnlinePaymentIntent,
@@ -20,6 +24,7 @@ export function requestedOnlinePaymentMethods(
   intent: RequestedOnlinePaymentIntent,
   methods: readonly PaymentMethod[],
   total: number,
+  context: PaymentPreparationContext = {},
 ) {
   const plan = parseRequestedOnlinePaymentIntent(intent);
   if (plan.requestedTotalMinor !== total)
@@ -30,6 +35,11 @@ export function requestedOnlinePaymentMethods(
     const candidates = methods.filter(
       (m) =>
         isOnlineCashOrInstaPay(m) &&
+        paymentMethodAllowedForDeliveryZone(
+          m,
+          context.deliveryZoneId,
+          context.paymentMethodZoneRules,
+        ) &&
         (part.method === 'CASH' ? m.logicType === 'CASH' : m.logicType === 'DIGITAL'),
     );
     if (candidates.length !== 1)
@@ -44,8 +54,9 @@ export function defaultOnlinePaymentSettlement(
   intent: RequestedOnlinePaymentIntent,
   methods: readonly PaymentMethod[],
   total: number,
+  context: PaymentPreparationContext = {},
 ): PaymentDraft {
-  const parts = requestedOnlinePaymentMethods(intent, methods, total);
+  const parts = requestedOnlinePaymentMethods(intent, methods, total, context);
   if (parts.length === 1) {
     const part = parts[0]!;
     return {

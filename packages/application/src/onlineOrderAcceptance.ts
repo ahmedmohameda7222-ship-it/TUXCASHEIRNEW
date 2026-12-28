@@ -461,12 +461,17 @@ export function prepareOnlineOrderAcceptanceDraft(
           paymentAllocations: request.paymentAllocations,
         });
   if (intent !== null) {
-    if (request.fulfillmentPreference !== 'PICKUP' || request.normalizedPhone === null)
-      fail('Pending online payment requires valid pickup contact authority.');
+    if (request.normalizedPhone === null)
+      fail('Pending online payment requires valid customer contact authority.');
     requestedOnlinePaymentMethods(
       intent,
       workspace.configuration.paymentMethods,
       pricing.totalMinor,
+      {
+        deliveryZoneId:
+          request.fulfillmentPreference === 'DELIVERY' ? request.deliveryZoneId : null,
+        paymentMethodZoneRules: workspace.configuration.settings?.paymentMethodZoneRules,
+      },
     );
   } else
     assertPaymentAuthority(
