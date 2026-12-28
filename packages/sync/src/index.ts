@@ -49,3 +49,5 @@ export {
 export * from './orderLifecycleConvergence';
 
 export * from './revisionProbe';
+
+export * from './privateRealtimeHints';

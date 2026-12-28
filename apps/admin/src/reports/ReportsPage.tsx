@@ -332,7 +332,7 @@ export function ReportsPage() {
                     <li key={row.orderId}>
                       <Link href={'/orders/' + encodeURIComponent(row.orderId)}>
                         <span>
-                          <strong>Order #{row.orderNo}</strong>
+                          <strong>Order {row.displayOrderLabel ?? `#${row.orderNo}`}</strong>
                           <small>
                             {new Date(row.occurredAt).toLocaleString('en-EG', {
                               timeZone: 'Africa/Cairo',

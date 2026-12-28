@@ -219,8 +219,11 @@ export function EndDayFlow({
           <div className="end-day-blocked">
             <h3>Resolve Active orders first</h3>
             <p>
-              {stage.gate.activeOrderNos.map((number) => `#${number}`).join(', ')} still need Done
-              or Cancel before reconciliation can start.
+              {(
+                stage.gate.activeOrderLabels ??
+                stage.gate.activeOrderNos.map((number) => `#${number}`)
+              ).join(', ')}{' '}
+              still need Done or Cancel before reconciliation can start.
             </p>
             <button type="button" className="primary-action" onClick={onReturnToBoard}>
               Go to Orders Board

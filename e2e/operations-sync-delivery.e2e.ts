@@ -200,6 +200,8 @@ async function routeRemoteRuntime(
       body: JSON.stringify({
         shopId: SHOP,
         openDayId: day?.id ?? null,
+        openingConfigurationAuthority: day === null ? 'NONE' : 'CAPTURED',
+        openingConfigurationVersion: day === null ? null : 1,
         openDay: day,
         openWorkerCount,
         localDayStatus: day && localDayId === day.id ? 'OPEN' : null,
@@ -417,7 +419,19 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
 
   const select = async (table: string, query: URLSearchParams) => {
     if (table === 'business_shops') return [{ shop_id: SHOP }];
-    if (table === 'orders') return [capture.orderRow];
+    if (table === 'orders') {
+      // Actual Admin REST aliases extract the immutable receipt identity from the
+      // canonical snapshot; this fixture returns those same projected columns.
+      const snapshot = capture.orderRow?.['snapshot_json'] as Record<string, unknown>;
+      expect(snapshot).toMatchObject({ posOrderNumber: 1, displayOrderLabel: 'POS-1' });
+      return [
+        {
+          ...capture.orderRow,
+          pos_order_number: String(snapshot.posOrderNumber),
+          snapshot_display_order_label: snapshot.displayOrderLabel,
+        },
+      ];
+    }
     if (table === 'payments') {
       expect(query.get('shop_id')).toBe(`eq.${SHOP}`);
       expect(query.get('order_id')).toBe(`in.(${String(capture.orderRow?.['id'])})`);
@@ -438,7 +452,7 @@ test('Chromium delivers a locally created Order and exposes its canonical Admin 
     shopId: SHOP,
     status: 'ACTIVE',
     source: 'POS',
-    displayOrderLabel: '#1',
+    displayOrderLabel: 'POS-1',
     paymentMethodLabels: ['Cash'],
   });
   const allowedUnavailable = new Set([

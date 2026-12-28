@@ -405,3 +405,41 @@ test('visual recovery: report date presets reflow at 200% root text', async ({ p
   expect(result).toEqual({ overlaps: 0, overflow: 0 });
   await page.screenshot({ path: info.outputPath('report-presets-large-text.png') });
 });
+
+test('modern ON receipt is named ON across sales drilldown, not internal #83', async ({
+  page,
+}, info) => {
+  await mockReports(page);
+  await page.route('**/api/admin/reports**', (route) => {
+    const p = new URL(route.request().url()).searchParams;
+    if (p.get('view') !== 'simple-orders') return route.fallback();
+    return route.fulfill({
+      json: {
+        ok: true,
+        totalCount: 1,
+        orders: [
+          {
+            orderId: recordId,
+            orderNo: 83,
+            displayOrderLabel: 'ON-7',
+            status: 'COMPLETED',
+            occurredAt: p.get('to') + 'T10:00:00Z',
+            netMinor: 94000,
+          },
+        ],
+      },
+    });
+  });
+  await page.goto('/reports');
+  await page
+    .getByRole('button', { name: /Net sales/i })
+    .first()
+    .click();
+  await expect(page.getByRole('link', { name: /Order ON-7/ })).toHaveAttribute(
+    'href',
+    '/orders/' + recordId,
+    { timeout: 3000 },
+  );
+  await expect(page.getByRole('link', { name: /Order #83/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('reports-identity.png') });
+});

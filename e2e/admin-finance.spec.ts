@@ -1168,3 +1168,58 @@ test('visual recovery: selected Finance section has persistent neutral fill', as
   expect(colors.own).not.toBe(colors.parent);
   await page.screenshot({ path: info.outputPath('finance-selected.png') });
 });
+
+test('modern ON receipt is named ON across Finance payment drilldown, not internal #83', async ({
+  page,
+}, info) => {
+  const posts = await mockFinance(page, 'CLOSED', { canReviewOrders: true });
+  let release = () => {};
+  const pending = new Promise<void>((r) => {
+    release = r;
+  });
+  let cashStarted = false;
+  const id = 'e0000000-0000-4000-8000-000000000001';
+  await page.route('**/api/admin/finance**', async (route) => {
+    const p = new URL(route.request().url()).searchParams;
+    if (p.get('view') !== 'daily-close-orders') return route.fallback();
+    const cash = p.get('paymentMethodId') === cashAccountId;
+    if (cash) {
+      cashStarted = true;
+      await pending;
+    }
+    const orders = [
+      {
+        orderId: cash ? 'e0000000-0000-4000-8000-000000000002' : id,
+        orderNo: 83,
+        displayOrderLabel: cash ? 'POS-8' : 'ON-7',
+        status: 'DONE',
+        createdAt: fixtureDate + 'T10:00:00Z',
+        allocatedMinor: cash ? 40001 : 53999,
+        refundMinor: 0,
+        netMinor: cash ? 40001 : 53999,
+      },
+    ];
+    try {
+      await route.fulfill({ json: { ok: true, totalCount: 1, orders } });
+    } catch {
+      /* canceled older query */
+    }
+  });
+  await page.goto('/finance/reconciliation');
+  await page.getByRole('button', { name: /Cash 2 orders/ }).click();
+  await expect.poll(() => cashStarted).toBe(true);
+  try {
+    await page.getByRole('button', { name: 'InstaPay', exact: true }).click();
+    await expect(page.getByRole('link', { name: /Order ON-7/ })).toHaveAttribute(
+      'href',
+      '/orders/' + id,
+      { timeout: 3000 },
+    );
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('link', { name: /Order ON-7/ })).toContainText('EGP 539.99');
+  await expect(page.getByRole('link', { name: /Order POS-8|Order #83/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('finance-identity.png') });
+  expect(posts).toHaveLength(0);
+});

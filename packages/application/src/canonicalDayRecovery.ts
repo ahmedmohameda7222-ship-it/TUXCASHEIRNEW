@@ -30,6 +30,8 @@ export interface CanonicalBusinessDayRecoveryState {
   openWorkerCount: number;
   localDayStatus?: 'OPEN' | 'CLOSED' | null;
   snapshot?: CanonicalDayRecoverySnapshot | null;
+  openingConfigurationAuthority?: 'NONE' | 'LEGACY' | 'MISSING' | 'CAPTURED';
+  openingConfigurationVersion?: number | null;
 }
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
@@ -57,10 +59,33 @@ export function parseCanonicalDayState(
     (localDayStatus !== null && localDayStatus !== 'OPEN' && localDayStatus !== 'CLOSED')
   )
     throw new Error('Invalid canonical Business Day state.');
+  const authority = body.openingConfigurationAuthority,
+    version = body.openingConfigurationVersion;
+  let opening: Pick<
+    CanonicalBusinessDayRecoveryState,
+    'openingConfigurationAuthority' | 'openingConfigurationVersion'
+  > = {};
+  if (authority !== undefined || version !== undefined) {
+    if (
+      (authority !== 'NONE' &&
+        authority !== 'LEGACY' &&
+        authority !== 'MISSING' &&
+        authority !== 'CAPTURED') ||
+      (authority === 'CAPTURED'
+        ? typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1
+        : version !== null) ||
+      (authority === 'NONE') !== (body.openDayId === null)
+    )
+      throw new Error('Invalid canonical opening configuration authority.');
+    opening = {
+      openingConfigurationAuthority: authority,
+      openingConfigurationVersion: version as number | null,
+    };
+  }
   if (body.openDayId === null) {
     if (body.openDay !== null || count !== 0 || body.snapshot != null)
       throw new Error('Inconsistent canonical closed Business Day state.');
-    return { day: null, openWorkerCount: count, localDayStatus };
+    return { day: null, openWorkerCount: count, localDayStatus, ...opening };
   }
   const raw = object(body.openDay),
     id = parseEntityId<BusinessDayId>(string(body.openDayId));
@@ -123,11 +148,20 @@ export function parseCanonicalDayState(
     if (snapshot.sessions.filter((s) => s.endedAt === null).length !== count)
       throw new Error('Incomplete canonical worker session snapshot.');
   }
-  return { day, openWorkerCount: count, localDayStatus, snapshot };
+  return { day, openWorkerCount: count, localDayStatus, snapshot, ...opening };
 }
 
 export class CanonicalTransportUnavailableError extends Error {}
 export class CanonicalPendingEventsError extends Error {}
+export class CanonicalConfigurationPendingError extends Error {
+  constructor(public readonly minimumVersion?: number) {
+    super(
+      minimumVersion === undefined
+        ? 'Updated Business Day configuration authority is required. Reconnect after the server update; keep local data.'
+        : 'Could not refresh restaurant data. Reconnect and try again. Your local records are safe.',
+    );
+  }
+}
 /** Only genuine transport failures permit verified offline work. Any malformed or
  * authoritative response revokes the prior offline verification. */
 export async function fetchCanonicalResponse(fetcher: () => Promise<Response>): Promise<Response> {
@@ -279,6 +313,7 @@ export async function reconcileCanonicalDayRecovery(input: {
     localDayId: BusinessDayId | null,
   ) => Promise<CanonicalBusinessDayRecoveryState>;
   drainLocalOutbox: () => Promise<void>;
+  requireOpeningAuthority?: boolean;
 }): Promise<{ existingDay: boolean }> {
   const { database, shopId } = input;
   const local = await database.transaction((tx) => tx.businessDays.getOpenForShop(shopId));
@@ -290,6 +325,25 @@ export async function reconcileCanonicalDayRecovery(input: {
       if ((current?.id ?? null) !== (local?.id ?? null)) throw new Error(CONFLICT);
       const remote = canonical.day;
       const delivery = await tx.outbox.getDeliveryStatus(shopId);
+      const verifyOpeningConfiguration = async () => {
+        if (!input.requireOpeningAuthority) return;
+        const authority = canonical.openingConfigurationAuthority;
+        if (authority === 'MISSING') throw new CanonicalConfigurationPendingError();
+        if (authority === undefined) {
+          const prior =
+            current === null ? null : await tx.businessDays.getCanonicalVerification(current.id);
+          if (!prior || !/^(?:RECOVERY_ONLY:)?[a-f0-9]{64}$/i.test(prior))
+            throw new CanonicalConfigurationPendingError();
+        }
+        if (authority === 'CAPTURED') {
+          const minimumVersion = canonical.openingConfigurationVersion;
+          if (!minimumVersion || !Number.isSafeInteger(minimumVersion) || minimumVersion < 1)
+            throw new Error('Invalid opening configuration version.');
+          const configuration = await tx.configuration.getForShop(shopId);
+          if (!configuration || configuration.version < minimumVersion)
+            throw new CanonicalConfigurationPendingError(minimumVersion);
+        }
+      };
       if (current !== null) {
         if (remote === null || remote.id !== current.id) throw new Error(CONFLICT);
         // A shared ID is not a license to overwrite unsynced or historical records.
@@ -342,6 +396,7 @@ export async function reconcileCanonicalDayRecovery(input: {
               'Keep all local records and pending events. Do not reset or reconcile incomplete totals.',
           );
         }
+        await verifyOpeningConfiguration();
         const prior = await tx.businessDays.getCanonicalVerification(remote.id);
         await tx.businessDays.putCanonicalVerification(
           remote.id,
@@ -355,6 +410,7 @@ export async function reconcileCanonicalDayRecovery(input: {
         throw new Error(
           'Synchronize all pending local Business Day events before starting or recovering another day. Do not clear local events.',
         );
+      await verifyOpeningConfiguration();
       if (remote === null) return { existingDay: false };
       if ((await tx.businessDays.getById(remote.id)) !== null)
         throw new Error(
@@ -405,7 +461,8 @@ export async function reconcileCanonicalDayRecovery(input: {
     if (
       local !== null &&
       !(cause instanceof CanonicalTransportUnavailableError) &&
-      !(cause instanceof CanonicalPendingEventsError)
+      !(cause instanceof CanonicalPendingEventsError) &&
+      !(cause instanceof CanonicalConfigurationPendingError)
     ) {
       await database.transaction(async (tx) => {
         const current = await tx.businessDays.getOpenForShop(shopId);

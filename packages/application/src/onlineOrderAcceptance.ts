@@ -15,6 +15,8 @@ import {
   type OrderId,
   type OrderTypeId,
   type PaymentDraft,
+  parseRequestedOnlinePaymentIntent,
+  requestedOnlinePaymentMethods,
   type ProductId,
 } from '@tux/domain';
 import type { CachedOnlineOrderRequest } from '@tux/persistence';
@@ -450,12 +452,29 @@ export function prepareOnlineOrderAcceptanceDraft(
   if (pricing.itemsSubtotalMinor < checkoutPolicy.minimumOrderMinor) {
     fail('The online order does not meet the published minimum order amount.');
   }
-  assertPaymentAuthority(
-    confirmation.payment,
-    workspace,
-    pricing.totalMinor,
-    request.fulfillmentPreference === 'DELIVERY' ? request.deliveryZoneId : null,
-  );
+  const intent =
+    request.requestedTotalMinor === undefined
+      ? null
+      : parseRequestedOnlinePaymentIntent({
+          requestedTotalMinor: request.requestedTotalMinor,
+          paymentPreference: request.paymentPreference,
+          paymentAllocations: request.paymentAllocations,
+        });
+  if (intent !== null) {
+    if (request.fulfillmentPreference !== 'PICKUP' || request.normalizedPhone === null)
+      fail('Pending online payment requires valid pickup contact authority.');
+    requestedOnlinePaymentMethods(
+      intent,
+      workspace.configuration.paymentMethods,
+      pricing.totalMinor,
+    );
+  } else
+    assertPaymentAuthority(
+      confirmation.payment,
+      workspace,
+      pricing.totalMinor,
+      request.fulfillmentPreference === 'DELIVERY' ? request.deliveryZoneId : null,
+    );
 
   return {
     shopId: workspace.shopId,
@@ -477,7 +496,7 @@ export function prepareOnlineOrderAcceptanceDraft(
           },
         }),
     delivery,
-    payment: confirmation.payment,
+    payment: intent === null ? confirmation.payment : { mode: 'NONE' },
   };
 }
 
@@ -520,8 +539,25 @@ export class OperationsOnlineOrderAcceptanceService {
       });
       assertReservationAcceptanceOwnership(request);
       const orderId = entityId<OrderId>(request.processingOrderId, 'Reserved processing order id');
+      const intent =
+        request.requestedTotalMinor === undefined
+          ? undefined
+          : parseRequestedOnlinePaymentIntent({
+              requestedTotalMinor: request.requestedTotalMinor,
+              paymentPreference: request.paymentPreference,
+              paymentAllocations: request.paymentAllocations,
+            });
       return this.#orders.placeOrder(draft, {
         source: 'ONLINE',
+        ...(intent === undefined
+          ? {}
+          : {
+              onlinePaymentIntent: intent,
+              onlineCustomer: {
+                name: request.customerName.trim(),
+                normalizedPhone: request.normalizedPhone!,
+              },
+            }),
         orderId,
         ...(request.onlineOrderNumber === undefined
           ? {}

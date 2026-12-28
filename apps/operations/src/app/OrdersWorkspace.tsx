@@ -80,7 +80,12 @@ import {
 import { createWorkerMenuLayoutClient, type OperationsOrdersClient } from './sessionClient';
 import { OrdersCart, type DraftMutation } from './OrdersCart';
 import { ProductCustomizer, type ProductCustomizerTarget } from './ProductCustomizer';
-import { formatMoneyMinor, nextDraftAddedSequence, resolveOrdersDraftScopeId } from './ordersView';
+import {
+  formatMoneyMinor,
+  formatOrderReference,
+  nextDraftAddedSequence,
+  resolveOrdersDraftScopeId,
+} from './ordersView';
 import { shouldEnsureSelectedCategoryVisible } from './selectedCategoryVisibility';
 import type { MenuLayoutExitController } from './unsavedChangesGuard';
 
@@ -211,7 +216,7 @@ interface UndoState {
 
 interface PrintNoticeState {
   readonly orderId: OrderId;
-  readonly displayOrderNo: number;
+  readonly orderReference: string;
   readonly kind: 'FAILED' | 'UNKNOWN';
   readonly message: string;
 }
@@ -1706,7 +1711,7 @@ export function OrdersWorkspace({
     setMobileCartOpen(false);
     setUndo(null);
     const prefix = result.value.replayed ? 'Recovered' : 'Placed';
-    setSuccessMessage(`${prefix} order #${result.value.order.displayOrderNo}`);
+    setSuccessMessage(`${prefix} order ${formatOrderReference(result.value.order)}`);
     window.setTimeout(() => setSuccessMessage(null), 4_500);
 
     const printFailed = result.value.postCommitWarnings.includes('PRINT_FAILED');
@@ -1714,7 +1719,7 @@ export function OrdersWorkspace({
     if (printFailed || printUnknown) {
       setPrintNotice({
         orderId: result.value.order.id,
-        displayOrderNo: result.value.order.displayOrderNo,
+        orderReference: formatOrderReference(result.value.order),
         kind: printFailed ? 'FAILED' : 'UNKNOWN',
         message: printFailed
           ? 'The order is saved locally, but the receipt did not print.'
@@ -1729,7 +1734,7 @@ export function OrdersWorkspace({
     );
     if (otherWarnings.length > 0) {
       setGlobalError(
-        `Order #${result.value.order.displayOrderNo} is saved locally. Follow-up issue: ${otherWarnings.join(', ')}`,
+        `Order ${formatOrderReference(result.value.order)} is saved locally. Follow-up issue: ${otherWarnings.join(', ')}`,
       );
     }
   }
@@ -1745,13 +1750,13 @@ export function OrdersWorkspace({
       setPrintNotice({
         ...notice,
         kind: 'FAILED',
-        message: `Order #${notice.displayOrderNo} is still saved locally. ${result.error.message}`,
+        message: `Order ${notice.orderReference} is still saved locally. ${result.error.message}`,
       });
       return;
     }
 
     setPrintNotice(null);
-    setSuccessMessage(`Receipt reprinted for order #${result.value.displayOrderNo}`);
+    setSuccessMessage(`Receipt reprinted for order ${formatOrderReference(result.value)}`);
     window.setTimeout(() => setSuccessMessage(null), 4_500);
   }
 
@@ -2486,7 +2491,7 @@ export function OrdersWorkspace({
       {printNotice === null ? null : (
         <div className="print-notice" role="status">
           <div>
-            <strong>Order #{printNotice.displayOrderNo} saved locally</strong>
+            <strong>Order {printNotice.orderReference} saved locally</strong>
             <span>{printNotice.message}</span>
           </div>
           <div className="print-notice-actions">

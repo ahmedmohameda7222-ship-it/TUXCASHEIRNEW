@@ -1,3 +1,8 @@
+import {
+  parseOnlineOrderTrackingV1,
+  type OnlineOrderTrackingStatus,
+  type OnlineOrderFulfillmentPreferenceV1,
+} from '@tux/order-intake-contracts';
 import { orderIntakeUrl } from './order-intake';
 export interface TrackedOrder {
   orderNumber: string;
@@ -8,14 +13,19 @@ export const TRACKABLE_STATUSES = [
   'PREPARING',
   'READY_FOR_PICKUP',
   'COLLECTED',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+  'RETURNED',
   'REJECTED',
   'CANCELLED',
 ] as const;
-export type TrackingStatus = (typeof TRACKABLE_STATUSES)[number];
+export type TrackingStatus = OnlineOrderTrackingStatus;
 export interface OrderTrackingResult {
   orderNumber: string;
   status: TrackingStatus;
   updatedAt: string;
+  rejectionReason?: string | null;
+  fulfillmentPreference?: OnlineOrderFulfillmentPreferenceV1;
 }
 const STORAGE_KEY = 'tux-tracked-orders-v1';
 let remembered: TrackedOrder[] = [];
@@ -98,24 +108,19 @@ export async function trackOnlineOrder(
   if (!response.ok)
     throw new Error(response.status === 429 ? 'tracking_rate_limited' : 'tracking_unavailable');
   const value: unknown = await response.json();
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('schemaVersion' in value) ||
-    value.schemaVersion !== 1 ||
-    !('orderNumber' in value) ||
-    value.orderNumber !== order.orderNumber ||
-    !('status' in value) ||
-    typeof value.status !== 'string' ||
-    !TRACKABLE_STATUSES.includes(value.status as TrackingStatus) ||
-    !('updatedAt' in value) ||
-    typeof value.updatedAt !== 'string' ||
-    !Number.isFinite(Date.parse(value.updatedAt))
-  )
+  try {
+    const parsed = parseOnlineOrderTrackingV1(value);
+    if (parsed.orderNumber !== order.orderNumber) throw new Error('tracking_invalid_response');
+    return {
+      orderNumber: parsed.orderNumber,
+      status: parsed.status,
+      updatedAt: parsed.updatedAt,
+      ...(parsed.rejectionReason === undefined ? {} : { rejectionReason: parsed.rejectionReason }),
+      ...(parsed.fulfillmentPreference === undefined
+        ? {}
+        : { fulfillmentPreference: parsed.fulfillmentPreference }),
+    };
+  } catch {
     throw new Error('tracking_invalid_response');
-  return {
-    orderNumber: order.orderNumber,
-    status: value.status as TrackingStatus,
-    updatedAt: value.updatedAt,
-  };
+  }
 }

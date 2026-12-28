@@ -667,6 +667,11 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
   );
 `,
   },
+  {
+    version: 22,
+    name: 'visible_pos_receipt_identity',
+    sql: `CREATE UNIQUE INDEX idx_orders_pos_visible_identity ON orders(shop_id,business_day_id,coalesce(json_extract(payload_json,'$.posOrderNumber'),display_order_no)) WHERE source='POS';`,
+  },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

@@ -150,6 +150,7 @@ async function mockOrders(
     financeVisible?: boolean;
     paginate?: boolean;
     archivedFinancialEvents?: boolean;
+    authoritativeIdentities?: boolean;
   } = {},
 ) {
   let active = detail({
@@ -170,6 +171,22 @@ async function mockOrders(
     phone: '+201000000002',
     itemId: doneItemId,
   });
+  if (options.authoritativeIdentities) {
+    active = { ...active, displayOrderLabel: 'POS-7' };
+    done = {
+      ...done,
+      displayOrderLabel: 'ON-7',
+      displayOrderNo: active.displayOrderNo,
+      fulfillment: {
+        ...done.fulfillment!,
+        orderTypeLabel: 'Take away',
+        behavior: 'TAKE_AWAY',
+        address: null,
+        deliveryZoneLabel: null,
+        finalDeliveryFeeMinor: 0,
+      },
+    };
+  }
   if (options.archivedFinancialEvents)
     done = {
       ...done,
@@ -1574,4 +1591,415 @@ test('visual recovery: approved palette and separated desktop KPI cards', async 
   await page.getByRole('button', { name: /Open order #102/ }).click();
   await expect(page.locator('.admin-orders-list')).toHaveCSS('overflow', 'hidden');
   await page.screenshot({ path: info.outputPath('order-selected-rounded.png') });
+});
+
+test('authoritative ON and POS order labels stay distinct and rejected history only appears with a real scoped request', async ({
+  page,
+}, info) => {
+  const fixture = await mockOrders(page, { financeVisible: true, authoritativeIdentities: true });
+  let hasRejected = false;
+  const calls: URL[] = [];
+  await page.route('**/api/admin/orders**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('view') !== 'online-requests') return route.fallback();
+    const rejected = url.searchParams.get('status') === 'REJECTED';
+    calls.push(url);
+    expect(url.searchParams.get('shopId')).toBe(shopId);
+    await route.fulfill({
+      json: {
+        shopId,
+        nextCursor: null,
+        rows:
+          rejected && !hasRejected
+            ? []
+            : [
+                {
+                  id: rejected ? 'fixture-rejected' : 'fixture-pending',
+                  shopId,
+                  status: rejected ? 'REJECTED' : 'PENDING',
+                  onlineOrderNumber: rejected ? 'ON-8' : 'ON-9',
+                  customerName: rejected ? 'Fixture rejected customer' : 'Fixture pending customer',
+                  normalizedPhone: '01000000000',
+                  fulfillmentPreference: 'PICKUP',
+                  paymentPreference: 'CASH',
+                  trustedItems: [{ productName: 'TUX Burger', quantity: 1 }],
+                  itemsSubtotalMinor: 12500,
+                  createdAt: '2026-10-01T10:00:00Z',
+                  resolvedAt: rejected ? '2026-10-01T10:05:00Z' : null,
+                  acceptedOrderId: null,
+                  rejectionReason: rejected ? 'internal_reason' : null,
+                  customerRejectionReason: rejected ? 'Kitchen closed' : null,
+                  catalogRevision: '1',
+                  sourceFingerprint: null,
+                },
+              ],
+      },
+    });
+  });
+  await page.goto('/orders?period=all');
+  await expect(page.getByRole('button', { name: /Open order POS-7/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Open order ON-7/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
+  await page.getByRole('searchbox', { name: 'Search', exact: true }).fill('ON-7');
+  await expect(page.getByRole('button', { name: /Open order ON-7/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open order POS-7/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /Open order ON-7/ }).click();
+  await expect(page.getByRole('heading', { name: 'Order ON-7' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('admin-online-number-detail.png') });
+  await page.getByRole('button', { name: 'Close order detail' }).click();
+  await page.goto('/orders?view=online-requests&status=PENDING&date=2026-10-01');
+  await expect(page.getByText('ON-9', { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      calls.some(
+        (c) =>
+          c.searchParams.get('status') === 'REJECTED' &&
+          c.searchParams.get('limit') === '1' &&
+          c.searchParams.get('date') === '2026-10-01',
+      ),
+    )
+    .toBe(true);
+  await expect(page.getByRole('option', { name: 'Rejected', exact: true })).toHaveCount(0);
+  hasRejected = true;
+  await page.reload();
+  await expect(page.getByRole('option', { name: 'Rejected', exact: true })).toHaveCount(1);
+  await page.getByLabel('Request status').selectOption('REJECTED');
+  await expect(page.getByText('ON-8', { exact: true })).toBeVisible();
+  await expect(page.getByText('Fixture rejected customer', { exact: true })).toBeVisible();
+  await expect(page.getByText('01000000000', { exact: true })).toBeVisible();
+  await expect(page.getByText('Rejection reason: Kitchen closed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Requested subtotal', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open order', exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Orders key metrics')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('admin-rejected-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: info.outputPath('admin-rejected-mobile.png') });
+  expect(fixture.commands).toHaveLength(0);
+});
+
+// A revision hint must refresh both the real list and independent verified KPI
+// query. Holding a slow search must never delay the ready-to-fetch KPI sibling.
+for (const holdSlowSearch of [false, true]) {
+  test(`Orders revision updates before the 20s interval${holdSlowSearch ? ' during a slow sibling search' : ''}`, async ({
+    page,
+  }) => {
+    const fixture = await mockOrders(page, { financeVisible: true });
+    let ordersRevision = '0';
+    let probes = 0;
+    let kpiReads = 0;
+    let slowSearchStarted = false;
+    let releaseSlowSearch = () => {};
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlowSearch = resolve;
+    });
+    const flags = {
+      configuration: '0',
+      inventory: '0',
+      purchasing: '0',
+      finance: '0',
+      staff: '0',
+      customers: '0',
+      whatsapp: '0',
+    };
+    await page.route(/\/api\/admin\/session\?revisions=1$/, (route) => {
+      probes++;
+      return route.fulfill({ json: { shopId, scopes: { ...flags, orders: ordersRevision } } });
+    });
+    await page.route('**/api/admin/orders**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('view') === 'kpis') {
+        kpiReads++;
+        const changed = ordersRevision !== '0';
+        const result = await queryOrdersKpis(
+          { shopId, from: url.searchParams.get('from'), to: url.searchParams.get('to') },
+          {
+            ...ownerSession.principal,
+            permissions: ['orders.view', 'finance.view'],
+          } as AdminSessionPrincipal,
+          {
+            rpc: async <T>() =>
+              ({
+                ok: true,
+                shopId,
+                orderCount: changed ? 66 : 65,
+                activeOrderCount: changed ? 8 : 7,
+                netSalesMinor: changed ? 481550 : 471550,
+                averageOrderMinor: 7918,
+                denominatorPaidOrderCount: changed ? 59 : 58,
+              }) as T,
+          },
+        );
+        return route.fulfill({ json: result });
+      }
+      if (url.searchParams.get('q') === 'slow' && holdSlowSearch && !slowSearchStarted) {
+        slowSearchStarted = true;
+        await slowGate;
+        // This request began before the new revision. Return its old snapshot.
+        return route.fallback();
+      }
+      if (ordersRevision !== '0' && !url.searchParams.get('orderId')) {
+        const newest = {
+          ...fixture.active,
+          id: '99999999-9999-4999-8999-999999999999',
+          displayOrderNo: 103,
+          displayOrderLabel: '#103',
+          customer: { ...fixture.active.customer!, name: 'slow' },
+        };
+        return route.fulfill({
+          json: {
+            shopId,
+            rows: [summary(newest), summary(fixture.active), summary(fixture.done)],
+            nextCursor: null,
+          },
+        });
+      }
+      return route.fallback();
+    });
+    await page.goto('/orders');
+    const strip = page.getByLabel('Orders key metrics');
+    await expect(strip).toContainText('EGP 4,715.50');
+    // Initial catch-up may run while the ordinary list is mounting. Wait for
+    // two successful probes so a real changed revision is compared.
+    await expect.poll(() => probes, { timeout: 8_000 }).toBeGreaterThanOrEqual(2);
+    const initialKpiReads = kpiReads;
+    if (holdSlowSearch) {
+      await page.getByRole('searchbox', { name: 'Search', exact: true }).fill('slow');
+      await expect.poll(() => slowSearchStarted).toBe(true);
+    }
+    const changedAt = Date.now();
+    ordersRevision = '1';
+    try {
+      await expect(strip).toContainText('EGP 4,815.50', { timeout: 8_000 });
+      await expect(strip).toContainText('66');
+      console.log(
+        `Orders KPI visible after ${Date.now() - changedAt}ms (slow sibling=${holdSlowSearch})`,
+      );
+      expect(kpiReads).toBe(initialKpiReads + 1);
+    } finally {
+      releaseSlowSearch();
+    }
+    await expect(page.getByRole('button', { name: /Open order #103/ })).toBeVisible({
+      timeout: 8_000,
+    });
+    expect(kpiReads).toBe(initialKpiReads + 1);
+  });
+}
+
+test('private Realtime wake refreshes Orders list and KPI before the next poll; disconnect falls back', async ({
+  page,
+}) => {
+  const fixture = await mockOrders(page, { financeVisible: true });
+  let revision = '0',
+    probes = 0,
+    kpiReads = 0,
+    lastProbeAt = 0;
+  let sendHint: (payload: unknown) => void = () => {};
+  let closeSocket: () => void = () => {};
+  let joined = false;
+  const topic = 'tux:admin:hint:' + '9'.repeat(64),
+    provider = 'https://realtime-fixture.invalid';
+  const flags = {
+    configuration: '0',
+    inventory: '0',
+    purchasing: '0',
+    finance: '0',
+    staff: '0',
+    customers: '0',
+    whatsapp: '0',
+  };
+  await page.route(/\/api\/admin\/session\?realtime=1$/, (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().headers()['x-tux-admin-csrf']).toBe(csrfToken);
+    return route.fulfill({
+      json: {
+        shopId,
+        topic,
+        expiresIn: 120,
+        projectUrl: provider,
+        publishableKey: 'sb_publishable_' + 'p'.repeat(36),
+      },
+    });
+  });
+  await page.routeWebSocket('wss://realtime-fixture.invalid/**', (socket) => {
+    socket.onMessage((raw) => {
+      const msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString()) as [
+        string | null,
+        string | null,
+        string,
+        string,
+        Record<string, unknown>,
+      ];
+      const [joinRef, ref, channel, event, payload] = msg;
+      if (event === 'phx_join') {
+        expect(channel).toBe('realtime:' + topic);
+        expect(payload).toMatchObject({
+          config: { private: true, broadcast: { ack: false, self: false } },
+        });
+        socket.send(
+          JSON.stringify([joinRef, ref, channel, 'phx_reply', { status: 'ok', response: {} }]),
+        );
+        sendHint = (data) =>
+          socket.send(
+            JSON.stringify([
+              joinRef,
+              null,
+              channel,
+              'broadcast',
+              { event: 'invalidate', type: 'broadcast', payload: data },
+            ]),
+          );
+        closeSocket = () => socket.close();
+        joined = true;
+      } else if (event === 'heartbeat' || event === 'phx_leave') {
+        socket.send(
+          JSON.stringify([joinRef, ref, channel, 'phx_reply', { status: 'ok', response: {} }]),
+        );
+      } else throw new Error('Client attempted unexpected websocket publish: ' + event);
+    });
+  });
+  await page.route(/\/api\/admin\/session\?revisions=1$/, (route) => {
+    probes++;
+    lastProbeAt = Date.now();
+    return route.fulfill({ json: { shopId, scopes: { ...flags, orders: revision } } });
+  });
+  await page.route('**/api/admin/orders**', async (route) => {
+    const url = new URL(route.request().url());
+    const changed = Number(revision);
+    if (url.searchParams.get('view') === 'kpis') {
+      kpiReads++;
+      const result = await queryOrdersKpis(
+        { shopId, from: url.searchParams.get('from'), to: url.searchParams.get('to') },
+        {
+          ...ownerSession.principal,
+          permissions: ['orders.view', 'finance.view'],
+        } as AdminSessionPrincipal,
+        {
+          rpc: async <T>() =>
+            ({
+              ok: true,
+              shopId,
+              orderCount: 65 + changed,
+              activeOrderCount: 7 + changed,
+              netSalesMinor: 471550 + 10000 * changed,
+              averageOrderMinor: 7918,
+              denominatorPaidOrderCount: 58 + changed,
+            }) as T,
+        },
+      );
+      return route.fulfill({ json: result });
+    }
+    if (changed && !url.searchParams.get('orderId')) {
+      const newest = {
+        ...fixture.active,
+        id: '99999999-9999-4999-8999-999999999999',
+        displayOrderNo: 103 + changed - 1,
+        displayOrderLabel: `#${103 + changed - 1}`,
+      };
+      return route.fulfill({
+        json: {
+          shopId,
+          rows: [summary(newest), summary(fixture.active), summary(fixture.done)],
+          nextCursor: null,
+        },
+      });
+    }
+    return route.fallback();
+  });
+  await page.goto('/orders');
+  const strip = page.getByLabel('Orders key metrics');
+  await expect(strip).toContainText('EGP 4,715.50');
+  await expect.poll(() => joined, { timeout: 10000 }).toBe(true);
+  await expect.poll(() => probes, { timeout: 8000 }).toBeGreaterThanOrEqual(2);
+  const count = probes;
+  sendHint({ kind: 'invalidate', amount: 1234 });
+  await page.waitForTimeout(300);
+  expect(probes).toBe(count);
+  expect(Date.now() - lastProbeAt).toBeLessThan(1500);
+  const started = Date.now(),
+    before = kpiReads;
+  revision = '1';
+  sendHint({ kind: 'invalidate' });
+  sendHint({ kind: 'invalidate' });
+  await expect(strip).toContainText('EGP 4,815.50', { timeout: 2000 });
+  await expect(page.getByRole('button', { name: /Open order #103/ })).toBeVisible({
+    timeout: 2000,
+  });
+  console.log(`Private WS hint to visible KPI+row: ${Date.now() - started}ms`);
+  expect(kpiReads).toBe(before + 1);
+  closeSocket();
+  revision = '2';
+  const fallback = Date.now();
+  await expect(strip).toContainText('EGP 4,915.50', { timeout: 7500 });
+  console.log(`Disconnected fallback to visible KPI: ${Date.now() - fallback}ms`);
+});
+
+test('delayed previous owner order read is excluded after sign-out and a different owner PIN', async ({
+  page,
+}) => {
+  const fixture = await mockOrders(page, { financeVisible: true });
+  let owner = 'A';
+  let release = () => {};
+  const hold = new Promise<void>((r) => {
+    release = r;
+  });
+  let oldStarted = false;
+  const ownerB = {
+    ...ownerSession,
+    principal: {
+      ...ownerSession.principal,
+      employeeId: '99999999-9999-4999-8999-999999999999',
+      displayName: 'Fixture Owner B',
+    },
+    csrfToken: 'b'.repeat(64),
+  };
+  await page.route('**/api/admin/session', (route) =>
+    route.fulfill({
+      status: owner === 'none' ? 401 : 200,
+      json:
+        owner === 'B' ? ownerB : owner === 'none' ? { error: 'session_required' } : ownerSession,
+    }),
+  );
+  await page.route('**/api/admin/logout', (route) => {
+    owner = 'none';
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/admin/login', (route) => {
+    owner = 'B';
+    return route.fulfill({ json: ownerB });
+  });
+  await page.route('**/api/admin/orders**', async (route) => {
+    const p = new URL(route.request().url()).searchParams;
+    if (p.has('view') || p.has('orderId')) return route.fallback();
+    const isOld = owner === 'A';
+    if (isOld) {
+      oldStarted = true;
+      await hold;
+    }
+    const row = {
+      ...summary(fixture.active),
+      customerName: isOld ? 'Old owner private fixture' : 'Current owner fixture',
+      displayOrderLabel: isOld ? 'POS-100' : 'POS-200',
+    };
+    try {
+      await route.fulfill({ json: { shopId, rows: [row], nextCursor: null } });
+    } catch {
+      /* old canceled read */
+    }
+  });
+  await page.goto('/orders');
+  await expect.poll(() => oldStarted).toBe(true);
+  try {
+    await page.getByRole('button', { name: 'User menu' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByRole('heading', { name: 'Enter PIN' })).toBeVisible();
+    await page.getByRole('textbox', { name: 'PIN' }).fill('1234');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('button', { name: /Open order POS-200/ })).toBeVisible();
+  } finally {
+    release();
+  }
+  await page.waitForTimeout(500);
+  await expect(page.getByText('Old owner private fixture', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Open order POS-200/ })).toBeVisible();
 });

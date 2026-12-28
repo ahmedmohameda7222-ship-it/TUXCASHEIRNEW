@@ -210,7 +210,7 @@ async function openBoard(page: Page) {
     .click();
 }
 
-async function deliveryOrder(page: Page, name: string) {
+async function deliveryOrder(page: Page, name: string, expectedNo: number) {
   await page.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
   const cart = await openCart(page);
   await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
@@ -225,7 +225,9 @@ async function deliveryOrder(page: Page, name: string) {
   await cart.getByLabel('Full address').blur();
   await cart.getByRole('button', { name: 'Instapay', exact: true }).click();
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expect(page.getByRole('status').filter({ hasText: /Placed order #\d+/ })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: `Placed order POS-${expectedNo}` }),
+  ).toBeVisible();
   await closeCart(page);
 }
 
@@ -270,6 +272,7 @@ test('phone checkout, split debit, deferred delivery and closing retain exactly 
   await expect.poll(async () => (await persisted(page)).orders.length).toBe(1);
   const split = (await persisted(page)).orders[0]!;
   expect(split.totalMinor).toBe(14_000);
+  expect(split).toMatchObject({ posOrderNumber: 1, displayOrderLabel: 'POS-1' });
   expect(split.items).toHaveLength(1);
   expect(split.items[0]?.modifiers).toMatchObject([
     { modifierId: CHEESE, quantity: 1, unitPriceMinor: 2_000 },
@@ -288,7 +291,7 @@ test('phone checkout, split debit, deferred delivery and closing retain exactly 
   await waitForActiveShell(page);
   expect((await persisted(page)).orders).toEqual([split]);
 
-  await deliveryOrder(page, 'Successful fixture');
+  await deliveryOrder(page, 'Successful fixture', 2);
   await openBoard(page);
   let card = page.locator('.active-order-card').filter({ hasText: 'Successful fixture' });
   await card.getByRole('button', { name: 'Out for delivery', exact: true }).click();
@@ -315,12 +318,12 @@ test('phone checkout, split debit, deferred delivery and closing retain exactly 
     .getByRole('navigation', { name: 'Operations' })
     .getByRole('button', { name: 'Orders', exact: true })
     .click();
-  await deliveryOrder(page, 'Failed fixture');
+  await deliveryOrder(page, 'Failed fixture', 3);
   await openBoard(page);
   card = page.locator('.active-order-card').filter({ hasText: 'Failed fixture' });
   await card.getByRole('button', { name: 'Out for delivery', exact: true }).click();
   await card.getByRole('button', { name: 'Delivery Failed', exact: true }).click();
-  const failure = page.getByRole('dialog', { name: /Order #/ }).last();
+  const failure = page.getByRole('dialog', { name: 'Order POS-3', exact: true });
   await failure.getByLabel('Reason').fill('Courier returned with order');
   await failure.getByRole('button', { name: 'Confirm Delivery Failed' }).click();
   await expect(page.getByRole('tab', { name: /Returned/ })).toHaveAttribute(

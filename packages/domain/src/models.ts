@@ -1,3 +1,4 @@
+import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
 import type { BusinessDayId } from './businessDay.ts';
 import type {
   AuditEventId,
@@ -286,8 +287,12 @@ export interface OrderSnapshot {
   readonly shopId: ShopId;
   readonly businessDayId: BusinessDayId;
   readonly displayOrderNo: number;
+  readonly posOrderNumber?: number;
   /** Separate immutable customer-facing reference, absent on POS/legacy orders. */
   readonly onlineOrderNumber?: string;
+  readonly onlinePaymentIntent?: RequestedOnlinePaymentIntent;
+  readonly onlineCustomer?: { readonly name: string; readonly normalizedPhone: string };
+  readonly onlinePaymentSettlement?: { readonly settledAt: Instant; readonly workerId: WorkerId };
   /** Immutable configured identity for orders created after receipt settings adoption. */
   readonly displayOrderLabel?: string;
   /** Optional for backwards compatibility with legacy persisted orders. */

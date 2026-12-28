@@ -60,8 +60,10 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             'x-tux-device-id': '11111111-1111-4111-8111-111111111111',
             accept: 'application/json',
             'x-tux-online-order-reference': '1',
+            'x-tux-online-payment-intent': '1',
           },
           signal: expect.any(AbortSignal),
+          cache: 'no-store',
         },
       ],
       [
@@ -74,10 +76,12 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             'x-tux-device-id': '11111111-1111-4111-8111-111111111111',
             accept: 'application/json',
             'x-tux-online-order-reference': '1',
+            'x-tux-online-payment-intent': '1',
             'content-type': 'application/json',
           },
           body: JSON.stringify({ action: 'CLAIM', requestId: REQUEST_ID }),
           signal: expect.any(AbortSignal),
+          cache: 'no-store',
         },
       ],
       [
@@ -90,6 +94,7 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             'x-tux-device-id': '11111111-1111-4111-8111-111111111111',
             accept: 'application/json',
             'x-tux-online-order-reference': '1',
+            'x-tux-online-payment-intent': '1',
             'content-type': 'application/json',
           },
           body: JSON.stringify({
@@ -98,6 +103,7 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             processingOrderId: PROCESSING_ORDER_ID,
           }),
           signal: expect.any(AbortSignal),
+          cache: 'no-store',
         },
       ],
       [
@@ -110,6 +116,7 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             'x-tux-device-id': '11111111-1111-4111-8111-111111111111',
             accept: 'application/json',
             'x-tux-online-order-reference': '1',
+            'x-tux-online-payment-intent': '1',
             'content-type': 'application/json',
           },
           body: JSON.stringify({
@@ -119,9 +126,39 @@ describe('SupabaseDesktopOnlineOrderOperationsRemote', () => {
             reason: 'Out of service area',
           }),
           signal: expect.any(AbortSignal),
+          cache: 'no-store',
         },
       ],
     ]);
+  });
+
+  it('reads rejected history via authenticated GET only, without caller shop or credentials in body', async () => {
+    const authorizationHeaders = vi
+      .fn()
+      .mockResolvedValue({ authorization: 'Bearer device-token', 'x-tux-device-id': 'device-id' });
+    const response = { schemaVersion: 1, requests: [] };
+    const fetcher = vi.fn().mockResolvedValue(jsonResponse(response));
+    const remote = new SupabaseDesktopOnlineOrderOperationsRemote({
+      projectUrl: 'https://project.supabase.co',
+      sessionManager: { authorizationHeaders },
+      fetcher,
+    });
+    await expect(remote.fetchRejectedRequests()).resolves.toEqual(response);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      'https://project.supabase.co/functions/v1/online-order-operations?status=REJECTED&limit=100',
+      {
+        method: 'GET',
+        headers: {
+          authorization: 'Bearer device-token',
+          'x-tux-device-id': 'device-id',
+          accept: 'application/json',
+          'x-tux-online-order-reference': '1',
+          'x-tux-online-payment-intent': '1',
+        },
+        signal: expect.any(AbortSignal),
+        cache: 'no-store',
+      },
+    );
   });
 
   it('rejects non-HTTPS project origins and surfaces non-success responses', async () => {

@@ -194,6 +194,7 @@ export type DailyCloseOrdersResponse = {
   readonly orders: readonly {
     readonly orderId: string;
     readonly orderNo: number;
+    readonly displayOrderLabel?: string | null;
     readonly status: string;
     readonly createdAt: string;
     readonly allocatedMinor: number;

@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { AdminOnlineOrderRequestsResult, AdminOnlineOrderRequest } from '@tux/admin-contracts';
 import { useState } from 'react';
 import { Link } from 'wouter';
@@ -71,6 +71,27 @@ export function OnlineRequestsPanel({
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
+  // The pending list is not proof that no rejected request exists. Ask for a
+  // single real rejected row in the same scope/date; no count or financial
+  // projection is synthesized from the request history.
+  const rejectedExists = useQuery({
+    queryKey: ['admin', 'orders', shopId, 'rejected-requests-exist', date],
+    enabled: status !== 'REJECTED',
+    refetchInterval: 20_000,
+    queryFn: () => {
+      const params = new URLSearchParams({
+        shopId,
+        view: 'online-requests',
+        status: 'REJECTED',
+        limit: '1',
+      });
+      if (date) params.set('date', date);
+      return adminFetch<AdminOnlineOrderRequestsResult>(`/api/admin/orders?${params}`);
+    },
+  });
+  const hasRejected =
+    rejectedExists.data?.shopId === shopId &&
+    rejectedExists.data.rows.some((row) => row.shopId === shopId && row.status === 'REJECTED');
   const pages = requests.data?.pages ?? [];
   const mismatchedShop = pages.some((page) => page.shopId !== shopId);
   const rows = mismatchedShop
@@ -99,7 +120,9 @@ export function OnlineRequestsPanel({
             <option value="PENDING">Incoming / Pending</option>
             <option value="PROCESSING">Claimed in Operations</option>
             <option value="ACCEPTED">Accepted</option>
-            <option value="REJECTED">Rejected</option>
+            {hasRejected || status === 'REJECTED' ? (
+              <option value="REJECTED">Rejected</option>
+            ) : null}
           </select>
         </label>
       </header>
@@ -131,7 +154,8 @@ export function OnlineRequestsPanel({
             <li className="admin-order-detail__card admin-online-order-row" key={request.id}>
               <div className="admin-online-card-heading">
                 <div>
-                  <strong>{request.customerName}</strong>
+                  <strong>{request.onlineOrderNumber ?? 'Online request'}</strong>
+                  <small>{request.customerName}</small>
                   {request.normalizedPhone ? <small>{request.normalizedPhone}</small> : null}
                 </div>
               </div>
@@ -149,9 +173,14 @@ export function OnlineRequestsPanel({
                 {cairoTime(request.createdAt)}
               </time>
               {request.resolvedAt ? <p>Resolved: {cairoTime(request.resolvedAt)}</p> : null}
-              {request.rejectionReason ? <p>Rejection reason: {request.rejectionReason}</p> : null}
+              {request.status === 'REJECTED' ? (
+                <p>
+                  Rejection reason:{' '}
+                  {request.customerRejectionReason ?? request.rejectionReason ?? 'Not recorded'}
+                </p>
+              ) : null}
               <div className="admin-online-order-amount">
-                <small>Item subtotal</small>
+                <small>Requested subtotal</small>
                 <strong>{formatEgp(request.itemsSubtotalMinor)}</strong>
               </div>
               {submittedItems(request.trustedItems).length ? (
@@ -166,7 +195,7 @@ export function OnlineRequestsPanel({
                   </ul>
                 </details>
               ) : null}
-              {request.acceptedOrderId ? (
+              {request.status === 'ACCEPTED' && request.acceptedOrderId ? (
                 <Link
                   className="admin-secondary-button"
                   href={`/orders/${request.acceptedOrderId}`}

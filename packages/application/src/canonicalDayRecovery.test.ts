@@ -12,6 +12,7 @@ import {
   assertSafeOfflineDay,
   reconcileCanonicalDayRecovery,
   CanonicalTransportUnavailableError,
+  CanonicalConfigurationPendingError,
 } from './canonicalDayRecovery';
 
 const shopId = parseEntityId<ShopId>('11111111-1111-4111-8111-111111111111');
@@ -32,6 +33,7 @@ function fixture(
   lastError: string | null = null,
 ) {
   const tx = {
+    configuration: { getForShop: vi.fn(async () => ({ version: 1 })) },
     businessDays: {
       getOpenForShop: vi.fn(async () => local),
       getById: vi.fn(async () => null),
@@ -54,6 +56,68 @@ function fixture(
   return { tx, database };
 }
 describe('canonical business day recovery', () => {
+  it('requires current opening configuration before activating and preserves pending local history', async () => {
+    const { database, tx } = fixture();
+    const snapshot = {
+      version: 1 as const,
+      dayId: day.id,
+      revision: '1',
+      fingerprint: 'b'.repeat(64),
+      orders: [],
+      expenses: [],
+      sessions: [],
+      workers: [],
+      reconciliation: null,
+    };
+    const input = {
+      database,
+      shopId,
+      requireOpeningAuthority: true,
+      drainLocalOutbox: async () => {},
+      readCanonicalState: async () => ({
+        day,
+        openWorkerCount: 0,
+        snapshot,
+        openingConfigurationAuthority: 'CAPTURED' as const,
+        openingConfigurationVersion: 2,
+      }),
+    };
+    await expect(reconcileCanonicalDayRecovery(input)).rejects.toBeInstanceOf(
+      CanonicalConfigurationPendingError,
+    );
+    expect(tx.businessDays.putCanonicalVerification).not.toHaveBeenCalled();
+    expect(tx.businessDays.put).not.toHaveBeenCalled();
+    tx.configuration.getForShop.mockResolvedValue({ version: 2 });
+    await expect(reconcileCanonicalDayRecovery(input)).resolves.toEqual({ existingDay: true });
+    expect(tx.businessDays.putCanonicalVerification).toHaveBeenCalledWith(
+      day.id,
+      snapshot.fingerprint,
+    );
+  });
+  it('does not open a fresh day through an older server without opening authority', async () => {
+    const { database, tx } = fixture(null);
+    await expect(
+      reconcileCanonicalDayRecovery({
+        database,
+        shopId,
+        requireOpeningAuthority: true,
+        drainLocalOutbox: async () => {},
+        readCanonicalState: async () => ({ day: null, openWorkerCount: 0 }),
+      }),
+    ).rejects.toBeInstanceOf(CanonicalConfigurationPendingError);
+    expect(tx.businessDays.put).not.toHaveBeenCalled();
+  });
+  it('keeps already verified offline day resumable through a mid-day configuration change', async () => {
+    const { database, tx } = fixture();
+    await expect(assertSafeOfflineDay(database, shopId)).resolves.toBeUndefined();
+    expect(tx.businessDays.putCanonicalVerification).not.toHaveBeenCalled();
+  });
+  it('blocks offline start after a lost START confirmation without clearing its day', async () => {
+    const { database, tx } = fixture();
+    tx.businessDays.getCanonicalVerification.mockResolvedValue(null);
+    await expect(assertSafeOfflineDay(database, shopId)).rejects.toThrow();
+    expect(tx.businessDays.put).not.toHaveBeenCalled();
+  });
   it('invalidates prior verified marker when authenticated snapshot is incomplete or malformed', async () => {
     const { database, tx } = fixture();
     await expect(

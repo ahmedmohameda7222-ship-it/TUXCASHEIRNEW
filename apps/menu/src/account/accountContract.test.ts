@@ -102,3 +102,36 @@ describe('Menu customer account boundaries', () => {
     ).toThrow();
   });
 });
+
+it('preserves only safe explicitly customer-visible rejection and fulfillment status in history', () => {
+  const base = {
+    orderNumber: 'ON-9',
+    createdAt: '2026-12-27T00:00:00Z',
+    updatedAt: '2026-12-27T00:10:00Z',
+    estimatedItemsSubtotalMinor: 12000,
+    items: [],
+  };
+  const page = (row: unknown) =>
+    parseHistory({ schemaVersion: 1, orders: [row], nextCursor: null });
+  expect(
+    page({
+      ...base,
+      status: 'REJECTED',
+      rejectionReason: 'Sorry, sold out.',
+      internalReason: 'private',
+    }).orders[0],
+  ).toMatchObject({ status: 'REJECTED', rejectionReason: 'Sorry, sold out.' });
+  expect(
+    JSON.stringify(page({ ...base, status: 'REJECTED', internalReason: 'private' })),
+  ).not.toContain('private');
+  expect(
+    page({ ...base, status: 'DELIVERED', fulfillmentPreference: 'DELIVERY' }).orders[0],
+  ).toMatchObject({ status: 'DELIVERED', fulfillmentPreference: 'DELIVERY' });
+  expect(() =>
+    page({ ...base, status: 'READY_FOR_PICKUP', fulfillmentPreference: 'DELIVERY' }),
+  ).toThrow();
+  expect(() =>
+    page({ ...base, status: 'REJECTED', rejectionReason: '<script>private</script>' }),
+  ).toThrow();
+  expect(() => page({ ...base, status: 'PREPARING', rejectionReason: 'private' })).toThrow();
+});

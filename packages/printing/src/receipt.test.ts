@@ -225,3 +225,27 @@ it('keeps long numeric price, total and quantity values complete on narrow recei
   expect(html).toMatch(/class="td c-total" style="font-size:[\d.]+pt">E£1523456776.26<\/div>/);
   expect(html).toContain('<div>TOTAL</div><div>E£1523456776.26</div>');
 });
+
+it('prints a modern online acceptance as unpaid with its ON reference and requested split', () => {
+  const html = renderOrderReceiptHtml({
+    ...order,
+    source: 'ONLINE',
+    onlineOrderNumber: 'ON-9',
+    displayOrderLabel: 'ON-9',
+    payments: [],
+    onlineCustomer: { name: 'QA contact', normalizedPhone: '01012345678' },
+    onlinePaymentIntent: {
+      requestedTotalMinor: 12000,
+      paymentPreference: 'MIXED',
+      paymentAllocations: [
+        { method: 'CASH', amountMinor: 4001 },
+        { method: 'INSTAPAY', amountMinor: 7999 },
+      ],
+    },
+  });
+  expect(html).toContain('ON-9');
+  expect(html).toContain('Requested payment (unpaid)');
+  expect(html).toContain('Awaiting collection');
+  expect(html).not.toContain('Paid by');
+  expect(html).not.toContain('Cash Received');
+});

@@ -321,7 +321,8 @@ describe('Delivery customer learning checkout atomicity', () => {
 
     expect(result.value.order as unknown).toEqual(
       expect.objectContaining({
-        displayOrderLabel: 'MD-1',
+        displayOrderLabel: 'POS-1',
+        posOrderNumber: 1,
         receiptSnapshot: {
           configurationVersion: 7,
           shopDisplayName: 'TUX Maadi',
@@ -360,7 +361,8 @@ describe('Delivery customer learning checkout atomicity', () => {
     );
     expect(persisted as unknown).toEqual(
       expect.objectContaining({
-        displayOrderLabel: 'MD-1',
+        displayOrderLabel: 'POS-1',
+        posOrderNumber: 1,
         receiptSnapshot: {
           configurationVersion: 7,
           shopDisplayName: 'TUX Maadi',

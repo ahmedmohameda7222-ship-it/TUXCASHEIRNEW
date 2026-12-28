@@ -1,12 +1,18 @@
 import { normalizeEgyptianPhone } from '@tux/domain';
+import {
+  parseOnlineOrderTrackingV1,
+  type OnlineOrderTrackingStatus,
+  type OnlineOrderFulfillmentPreferenceV1,
+} from '@tux/order-intake-contracts';
 
 export type AccountProfile = { name: string; contactNumber: string };
 export type HistoryCursor = { createdAt: string; requestId: string };
-export type HistoryStatus =
-  'SUBMITTED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'COLLECTED' | 'REJECTED' | 'CANCELLED';
+export type HistoryStatus = OnlineOrderTrackingStatus;
 export type HistoryOrder = {
   orderNumber: string;
   status: HistoryStatus;
+  fulfillmentPreference?: OnlineOrderFulfillmentPreferenceV1;
+  rejectionReason?: string | null;
   createdAt: string;
   updatedAt: string;
   estimatedItemsSubtotalMinor: number;
@@ -19,6 +25,9 @@ const statuses = new Set<HistoryStatus>([
   'PREPARING',
   'READY_FOR_PICKUP',
   'COLLECTED',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+  'RETURNED',
   'REJECTED',
   'CANCELLED',
 ]);
@@ -126,9 +135,25 @@ export function parseHistory(value: unknown): HistoryPage {
         throw new Error('Invalid history item.');
       return { productName: i.productName, quantity: i.quantity };
     });
-    return {
+    const tracking = parseOnlineOrderTrackingV1({
+      schemaVersion: 1,
       orderNumber: row.orderNumber,
-      status: row.status as HistoryStatus,
+      status: row.status,
+      updatedAt: row.updatedAt,
+      ...(row.fulfillmentPreference === undefined
+        ? {}
+        : { fulfillmentPreference: row.fulfillmentPreference }),
+      ...(row.rejectionReason === undefined ? {} : { rejectionReason: row.rejectionReason }),
+    });
+    return {
+      orderNumber: tracking.orderNumber,
+      status: tracking.status,
+      ...(tracking.fulfillmentPreference === undefined
+        ? {}
+        : { fulfillmentPreference: tracking.fulfillmentPreference }),
+      ...(tracking.rejectionReason === undefined
+        ? {}
+        : { rejectionReason: tracking.rejectionReason }),
       createdAt: timestamp(row.createdAt),
       updatedAt: timestamp(row.updatedAt),
       estimatedItemsSubtotalMinor: row.estimatedItemsSubtotalMinor,

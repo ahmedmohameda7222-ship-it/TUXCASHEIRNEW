@@ -1,4 +1,4 @@
-export const INDEXED_DB_VERSION = 17;
+export const INDEXED_DB_VERSION = 18;
 
 export const INDEXED_DB_STORES = [
   'shops',
@@ -12,6 +12,7 @@ export const INDEXED_DB_STORES = [
   'businessDays',
   'canonicalDayVerifications',
   'orders',
+  'posReceiptIdentities',
   'expenses',
   'inventoryItems',
   'inventoryMovements',
@@ -562,6 +563,29 @@ const MIGRATIONS: readonly IndexedDbMigration[] = [
     name: 'canonical_business_day_verification',
     apply(database) {
       database.createObjectStore('canonicalDayVerifications', { keyPath: 'dayId' });
+    },
+  },
+  {
+    version: 18,
+    name: 'visible_pos_receipt_identity',
+    apply(database, transaction) {
+      const identities = database.createObjectStore('posReceiptIdentities', {
+        keyPath: ['shopId', 'businessDayId', 'number'],
+      });
+      const request = transaction.objectStore('orders').openCursor();
+      request.addEventListener('success', () => {
+        const cursor = request.result;
+        if (cursor === null) return;
+        const order = cursor.value as Record<string, unknown>;
+        if (order.source === 'POS')
+          identities.add({
+            shopId: order.shopId,
+            businessDayId: order.businessDayId,
+            number: order.posOrderNumber ?? order.displayOrderNo,
+            orderId: order.id,
+          });
+        cursor.continue();
+      });
     },
   },
 ];

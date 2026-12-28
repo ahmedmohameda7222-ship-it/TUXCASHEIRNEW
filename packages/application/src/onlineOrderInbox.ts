@@ -34,7 +34,13 @@ const CLAIM_ENVELOPE_KEYS = [
   'processingDeviceId',
   'reservationOriginDeviceId',
 ] as const;
-const OPTIONAL_CLAIM_KEYS = ['onlineOrderNumber', 'promotionId', 'loyaltyPointsToRedeem'] as const;
+const OPTIONAL_CLAIM_KEYS = [
+  'onlineOrderNumber',
+  'promotionId',
+  'loyaltyPointsToRedeem',
+  'requestedTotalMinor',
+  'paymentAllocations',
+] as const;
 const REVIEW_ACK_KEYS = ['schemaVersion', 'requestId', 'status'] as const;
 const REMOTE_UNAVAILABLE_MESSAGE = 'Online orders could not refresh. Showing the saved inbox.';
 
@@ -89,6 +95,21 @@ function parseSnapshot(
   });
 }
 
+function samePaymentIntent(
+  previous: CachedOnlineOrderRequest | undefined,
+  next: CachedOnlineOrderRequest,
+): boolean {
+  if (previous?.requestedTotalMinor === undefined) return true;
+  const sorted = (value: CachedOnlineOrderRequest) =>
+    JSON.stringify(
+      [...(value.paymentAllocations ?? [])].sort((a, b) => a.method.localeCompare(b.method)),
+    );
+  return (
+    previous.requestedTotalMinor === next.requestedTotalMinor &&
+    previous.paymentPreference === next.paymentPreference &&
+    sorted(previous) === sorted(next)
+  );
+}
 function sameLifecycle(
   left: CachedOnlineOrderRequest | undefined,
   right: CachedOnlineOrderRequest | undefined,
@@ -201,6 +222,12 @@ export class OperationsOnlineOrderInboxService {
         sameLifecycle(beforeById.get(request.requestId), currentById.get(request.requestId)),
       );
 
+      if (
+        safeRemote.some(
+          (request) => !samePaymentIntent(currentById.get(request.requestId), request),
+        )
+      )
+        throw new Error('Online payment intent changed unexpectedly.');
       await this.#store.upsertMany(safeRemote);
       for (const request of cachedBeforeFetch) {
         if (
@@ -232,6 +259,8 @@ export class OperationsOnlineOrderInboxService {
         claimed.onlineOrderNumber !== previous.onlineOrderNumber
       )
         throw new Error('Online-order reference changed unexpectedly.');
+      if (!samePaymentIntent(previous ?? undefined, claimed))
+        throw new Error('Online payment intent changed unexpectedly.');
       await this.#store.upsertMany([claimed]);
       await this.#publishSynced(shopId);
       return claimed;

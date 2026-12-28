@@ -29,9 +29,11 @@ import {
   IPC_ONLINE_ORDERS_CHANGED,
   IPC_ONLINE_ORDERS_CLAIM,
   IPC_ONLINE_ORDERS_LOAD,
+  IPC_ONLINE_ORDERS_LIST_REJECTED,
   IPC_ONLINE_ORDERS_REJECT,
   IPC_ONLINE_ORDERS_RELEASE,
   OnlineOrderInboxIpcRuntime,
+  parseMarkDoneIpcArguments,
 } from './onlineOrderInboxIpc';
 
 const REQUEST_ID = '33333333-3333-4333-8333-333333333333';
@@ -86,6 +88,7 @@ describe('OnlineOrderInboxIpcRuntime', () => {
 
     expect([...electron.handlers.keys()]).toEqual([
       IPC_ONLINE_ORDERS_LOAD,
+      IPC_ONLINE_ORDERS_LIST_REJECTED,
       IPC_ONLINE_ORDERS_CLAIM,
       IPC_ONLINE_ORDERS_RELEASE,
       IPC_ONLINE_ORDERS_REJECT,
@@ -118,6 +121,52 @@ describe('OnlineOrderInboxIpcRuntime', () => {
     inbox.publish(snapshot);
     expect(sent).toHaveBeenCalledWith(IPC_ONLINE_ORDERS_CHANGED, snapshot);
     runtime.close();
+  });
+
+  it('reads rejected history only for an active unchanged authorized shop and strictly validates the response', async () => {
+    const inbox = service();
+    const readRejected = vi.fn().mockResolvedValue({ schemaVersion: 1, requests: [] });
+    const getRejectedScope = vi.fn().mockResolvedValue(SHOP_ID);
+    const runtime = new OnlineOrderInboxIpcRuntime({
+      service: inbox,
+      readRejected,
+      getRejectedScope,
+    });
+    runtime.register({ isDestroyed: () => false, webContents: { id: 77, send: vi.fn() } } as never);
+    const event = { sender: { id: 77 } };
+    const read = handler(IPC_ONLINE_ORDERS_LIST_REJECTED);
+    try {
+      security.assertTrustedIpcSender.mockImplementationOnce(() => {
+        throw Error('denied');
+      });
+      await expect(read(event)).rejects.toThrow('denied');
+      expect(readRejected).not.toHaveBeenCalled();
+      await expect(read(event, { shopId: SHOP_ID })).rejects.toThrow(/no arguments/);
+      expect(readRejected).not.toHaveBeenCalled();
+      await expect(read(event)).resolves.toEqual({ schemaVersion: 1, requests: [] });
+      expect(readRejected).toHaveBeenCalledTimes(1);
+      expect(getRejectedScope).toHaveBeenCalledTimes(2);
+      getRejectedScope.mockRejectedValueOnce(Error('Sign in'));
+      await expect(read(event)).rejects.toThrow('Sign in');
+      expect(readRejected).toHaveBeenCalledTimes(1);
+      readRejected.mockResolvedValueOnce({ schemaVersion: 1, requests: [], secret: 'unexpected' });
+      await expect(read(event)).rejects.toThrow(/Invalid rejected/);
+      getRejectedScope
+        .mockResolvedValueOnce(SHOP_ID)
+        .mockResolvedValueOnce('22222222-2222-4222-8222-222222222222');
+      await expect(read(event)).rejects.toThrow(/context changed/);
+      await expect(
+        handler(IPC_ONLINE_ORDERS_REJECT)(event, {
+          requestId: REQUEST_ID,
+          processingOrderId: PROCESSING_ORDER_ID,
+          reason: 'x'.repeat(241),
+        }),
+      ).rejects.toThrow(/240/);
+      expect(inbox.reject).not.toHaveBeenCalled();
+    } finally {
+      runtime.close();
+    }
+    expect(electron.handlers.has(IPC_ONLINE_ORDERS_LIST_REJECTED)).toBe(false);
   });
 
   it('delegates acceptance only after trusted sender, request lookup, and exact payload validation', async () => {
@@ -210,5 +259,43 @@ describe('OnlineOrderInboxIpcRuntime', () => {
     expect(inbox.claim).not.toHaveBeenCalled();
     expect(inbox.release).not.toHaveBeenCalled();
     expect(inbox.reject).not.toHaveBeenCalled();
+  });
+});
+
+describe('deferred online tender Mark Done IPC payload', () => {
+  it('preserves ordinary one-argument calls and validates the optional actual tender', () => {
+    const cashId = '77777777-7777-4777-8777-777777777777',
+      instaId = '88888888-8888-4888-8888-888888888888';
+    const single = { mode: 'SINGLE', methodId: cashId, cashReceivedMinor: 15000 };
+    const split = {
+      mode: 'SPLIT',
+      methodAId: cashId,
+      amountAMinor: 6000,
+      methodBId: instaId,
+      manualConfirmedB: true,
+    };
+    expect(parseMarkDoneIpcArguments([PROCESSING_ORDER_ID])).toEqual({
+      orderId: PROCESSING_ORDER_ID,
+    });
+    expect(parseMarkDoneIpcArguments([PROCESSING_ORDER_ID, undefined])).toEqual({
+      orderId: PROCESSING_ORDER_ID,
+    });
+    expect(parseMarkDoneIpcArguments([PROCESSING_ORDER_ID, single])).toEqual({
+      orderId: PROCESSING_ORDER_ID,
+      finalPayment: single,
+    });
+    expect(parseMarkDoneIpcArguments([PROCESSING_ORDER_ID, split])).toEqual({
+      orderId: PROCESSING_ORDER_ID,
+      finalPayment: split,
+    });
+    for (const payload of [
+      [],
+      [{}],
+      [PROCESSING_ORDER_ID, { mode: 'NONE' }],
+      [PROCESSING_ORDER_ID, { ...single, secret: 'x' }],
+      [PROCESSING_ORDER_ID, { ...split, amountAMinor: -1 }],
+      [PROCESSING_ORDER_ID, single, {}],
+    ])
+      expect(() => parseMarkDoneIpcArguments(payload)).toThrow();
   });
 });

@@ -83,6 +83,7 @@ export type SimpleReportResponse =
 export type SimpleSalesOrderRow = {
   readonly orderId: string;
   readonly orderNo: number;
+  readonly displayOrderLabel?: string | null;
   readonly occurredAt: string;
   readonly netMinor: number;
   readonly status: string;

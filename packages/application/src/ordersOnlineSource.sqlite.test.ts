@@ -289,6 +289,53 @@ describe('OperationsOrdersService placement origin', () => {
     }
   });
 
+  it('allocates independent daily visible POS identities across interleaved online checkout and replay', async () => {
+    const test = await fixture();
+    try {
+      const a = await test.service.placeOrder(draft('10101010-1010-4010-8010-101010101010'));
+      const onlineDraft = draft('20202020-2020-4020-8020-202020202020');
+      const online = await test.service.placeOrder(onlineDraft, {
+        source: 'ONLINE',
+        orderId: RESERVED_ORDER_ID,
+        onlineOrderNumber: 'ON-500',
+      });
+      const replay = await test.service.placeOrder(onlineDraft, {
+        source: 'ONLINE',
+        orderId: RESERVED_ORDER_ID,
+        onlineOrderNumber: 'ON-500',
+      });
+      const b = await test.service.placeOrder(draft('30303030-3030-4030-8030-303030303030'));
+      expect(a).toMatchObject({
+        ok: true,
+        value: { order: { displayOrderNo: 1, posOrderNumber: 1, displayOrderLabel: 'POS-1' } },
+      });
+      expect(online).toMatchObject({
+        ok: true,
+        value: { order: { displayOrderNo: 2, displayOrderLabel: 'ON-500' } },
+      });
+      expect(replay).toMatchObject({
+        ok: true,
+        value: { order: { id: RESERVED_ORDER_ID, displayOrderNo: 2 } },
+      });
+      expect(b).toMatchObject({
+        ok: true,
+        value: { order: { displayOrderNo: 3, posOrderNumber: 2, displayOrderLabel: 'POS-2' } },
+      });
+      if (!b.ok) throw new Error('placement failed');
+      await expect(
+        test.database.transaction((tx) =>
+          tx.orders.insert({
+            ...b.value.order,
+            id: parseEntityId<OrderId>('40404040-4040-4040-8040-404040404040'),
+            idempotencyKey: 'duplicate-visible',
+            displayOrderNo: 4,
+          }),
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await closeFixture(test);
+    }
+  });
   it('uses the worker-confirmed reserved remote identity only for explicit ONLINE placement', async () => {
     const test = await fixture();
     const result = await test.service.placeOrder(draft('dddddddd-dddd-4ddd-8ddd-dddddddddddd'), {

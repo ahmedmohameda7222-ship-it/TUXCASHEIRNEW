@@ -273,3 +273,46 @@ describe('canonical Menu product-specific extras projection', () => {
     expect(JSON.stringify(projection.extrasByProduct)).not.toContain(UNRELATED_EXTRA_ID);
   });
 });
+
+it('publishes a newly linked direct extra without a standalone product and never makes it global', () => {
+  const base = extrasSnapshot();
+  const directId = '82000000-0000-4000-8000-000000000001';
+  const next: PublicCatalogSnapshotV1 = {
+    ...base,
+    modifiers: [
+      ...base.modifiers,
+      {
+        id: directId,
+        name: 'New direct extra',
+        priceMinor: 1500,
+        active: true,
+        sortOrder: 2,
+        standaloneProductId: null,
+      },
+    ],
+    productModifierLinks: [
+      ...base.productModifierLinks,
+      { productId: PRODUCT_A_ID, modifierId: directId, maxQuantity: null, sortOrder: 1 },
+    ],
+  };
+  const projection = projectPublicCatalog(next);
+  expect(projection.extrasByProduct[PRODUCT_A_ID]).toEqual([
+    { id: EXTRA_A_ID, name: 'Extra cheese', price: 25 },
+    { id: 'modifier:' + directId, modifierId: directId, name: 'New direct extra', price: 15 },
+  ]);
+  expect(projection.extrasByProduct[PRODUCT_B_ID]).toEqual([
+    { id: EXTRA_B_ID, name: 'Extra mushroom', price: 30 },
+  ]);
+  expect(
+    projectPublicCatalog({
+      ...next,
+      modifiers: next.modifiers.map((m) => (m.id === directId ? { ...m, active: false } : m)),
+    }).extrasByProduct[PRODUCT_A_ID],
+  ).toEqual([{ id: EXTRA_A_ID, name: 'Extra cheese', price: 25 }]);
+  expect(
+    projectPublicCatalog({
+      ...next,
+      productModifierLinks: next.productModifierLinks.filter((l) => l.modifierId !== directId),
+    }).extrasByProduct[PRODUCT_A_ID],
+  ).toEqual([{ id: EXTRA_A_ID, name: 'Extra cheese', price: 25 }]);
+});

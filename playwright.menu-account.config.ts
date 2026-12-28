@@ -5,6 +5,7 @@ import { defineConfig } from '@playwright/test';
 // remains a separate requirement documented in CUSTOMER-ACCOUNTS.md.
 export default defineConfig({
   testDir: './e2e/menu-account',
+  outputDir: 'test-results/menu-account',
   testMatch: /.*\.e2e\.ts/,
   timeout: 60000,
   workers: 1,

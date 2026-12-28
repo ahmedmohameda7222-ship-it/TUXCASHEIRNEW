@@ -25,7 +25,10 @@ export const configuredOrderShopId = (): string => {
 // Only a recognized authoritative rejection may retire the idempotency attempt.
 // Network errors, malformed replies, conflicts and 5xx remain ambiguous.
 export class OnlineOrderRejected extends Error {
-  constructor(public readonly code: string) {
+  constructor(
+    public readonly code: string,
+    public readonly currentTotalMinor?: number,
+  ) {
     super(code);
   }
 }
@@ -41,6 +44,9 @@ const definiteRejections = new Set([
   'online_orders_paused',
   'customer_phone_required',
   'fulfillment_outside_hours',
+  'online_ordering_outside_hours',
+  'checkout_details_required',
+  'quote_changed',
   'fulfillment_unavailable',
   'minimum_order_not_met',
   'payment_method_unavailable',
@@ -80,6 +86,13 @@ export async function submitOnlineOrder(
         typeof body.error.code === 'string' &&
         definiteRejections.has(body.error.code)
       ) {
+        if (body.error.code === 'quote_changed') {
+          const total =
+            'currentTotalMinor' in body.error ? body.error.currentTotalMinor : undefined;
+          if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0)
+            throw new Error('order_intake_unavailable');
+          throw new OnlineOrderRejected(body.error.code, total);
+        }
         throw new OnlineOrderRejected(body.error.code);
       }
     }

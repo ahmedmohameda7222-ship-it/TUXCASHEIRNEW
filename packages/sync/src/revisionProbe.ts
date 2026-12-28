@@ -52,14 +52,18 @@ export function createOperationsRevisionProbe(input: {
   const now = input.now ?? Date.now;
   let stopped = false,
     running = false,
-    dirty = false;
+    dirty = false,
+    dirtyForce = false;
   let baseline: OperationsRevisionMap | null = null;
   let lastCatchup = Number.NEGATIVE_INFINITY,
     retryAt = Number.NEGATIVE_INFINITY;
-  const tick = async (force = false): Promise<void> => {
+  const tick = async (force = false, hinted = false): Promise<void> => {
     if (stopped || !input.isVisible()) return;
     if (running) {
-      if (force) dirty = true;
+      if (force || hinted) {
+        dirty = true;
+        dirtyForce ||= force;
+      }
       return;
     }
     if (!force && now() < retryAt) return;
@@ -97,13 +101,16 @@ export function createOperationsRevisionProbe(input: {
     } finally {
       running = false;
       if (dirty && !stopped) {
+        const nextForce = dirtyForce;
         dirty = false;
-        void tick(true);
+        dirtyForce = false;
+        void tick(nextForce, true);
       }
     }
   };
   return {
     tick,
+    wake: () => tick(false, true),
     stop() {
       stopped = true;
       dirty = false;

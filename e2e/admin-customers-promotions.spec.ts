@@ -303,3 +303,30 @@ test('global top spender stays actionable during search and lifetime sort goes t
   await page.getByRole('button', { name: 'Top spender' }).click();
   await expect(page).toHaveURL(new RegExp(`/customers/${otherId}$`));
 });
+
+test('modern ON receipt is named ON across Customer history, not internal #83', async ({
+  page,
+}, info) => {
+  await mock(page);
+  await page.route('**/api/admin/customers**', (route) => {
+    const p = new URL(route.request().url()).searchParams;
+    if (p.get('view') !== 'profile') return route.fallback();
+    return route.fulfill({
+      json: {
+        customer: {
+          ...detail,
+          orders: [{ ...detail.orders[0], displayOrderNo: 83, displayOrderLabel: 'ON-7' }],
+        },
+      },
+    });
+  });
+  await page.goto('/customers');
+  await page.getByRole('button', { name: /Mona Saleh/ }).click();
+  await expect(page.getByRole('link', { name: /ON-7/ })).toHaveAttribute(
+    'href',
+    '/orders/' + orderId,
+    { timeout: 3000 },
+  );
+  await expect(page.getByRole('link', { name: /#83/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('customer-identity.png') });
+});

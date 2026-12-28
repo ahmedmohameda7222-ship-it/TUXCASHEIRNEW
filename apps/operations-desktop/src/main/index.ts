@@ -7,6 +7,7 @@ import {
   assertSafeOfflineDay,
   fetchCanonicalResponse,
   CanonicalTransportUnavailableError,
+  CanonicalConfigurationPendingError,
   cacheVerifiedPurchaseProjection,
   parseCanonicalDayState,
   reconcileCanonicalDayRecovery,
@@ -78,7 +79,7 @@ import { BulkStockIpcRuntime } from './bulkStockIpc';
 import { DesktopWhatsAppRemote, parseTuxOperationsApiOrigin } from './desktopWhatsAppRemote';
 import { EndDayIpcRuntime } from './endDayIpc';
 import { ExpensesIpcRuntime } from './expensesIpc';
-import { OnlineOrderInboxIpcRuntime } from './onlineOrderInboxIpc';
+import { OnlineOrderInboxIpcRuntime, parseMarkDoneIpcArguments } from './onlineOrderInboxIpc';
 import { SupabaseDesktopOnlineOrderOperationsRemote } from './onlineOrderOperationsRemote';
 import { ElectronOrderPrinter } from './orderPrinter';
 import { NodePbkdf2PinVerifier } from './pinVerifier';
@@ -237,12 +238,15 @@ function unavailableWorkerUiPreferencesGateway(): WorkerUiPreferencesRemoteGatew
   };
 }
 
-function unavailableOnlineOrderInboxRemote(): OnlineOrderInboxRemoteGateway {
+function unavailableOnlineOrderInboxRemote(): OnlineOrderInboxRemoteGateway & {
+  fetchRejectedRequests(): Promise<unknown>;
+} {
   const unavailable = async (): Promise<never> => {
     throw new Error('Online-order Operations remote is not configured.');
   };
   return {
     fetchActiveRequests: unavailable,
+    fetchRejectedRequests: unavailable,
     claim: unavailable,
     release: unavailable,
     reject: unavailable,
@@ -390,6 +394,7 @@ async function initializeOperationsServices(): Promise<void> {
     return reconcileCanonicalDayRecovery({
       database: operationsDatabase!,
       shopId,
+      requireOpeningAuthority: true,
       drainLocalOutbox: async () => {
         await automaticSyncScheduler?.flush();
       },
@@ -419,17 +424,37 @@ async function initializeOperationsServices(): Promise<void> {
       await assertSafeOfflineDay(operationsDatabase!, shopId);
       return true;
     }
-    return coordinator.runExclusive(async () => {
-      try {
-        return (await reconcileOnlineDay(shopId)).existingDay;
-      } catch (cause) {
-        if (cause instanceof CanonicalTransportUnavailableError) {
-          await assertSafeOfflineDay(operationsDatabase!, shopId);
-          return true;
+    const read = () =>
+      coordinator.runExclusive(async () => {
+        try {
+          return (await reconcileOnlineDay(shopId)).existingDay;
+        } catch (cause) {
+          if (cause instanceof CanonicalTransportUnavailableError) {
+            await assertSafeOfflineDay(operationsDatabase!, shopId);
+            return true;
+          }
+          throw cause;
         }
-        throw cause;
+      });
+    try {
+      return await read();
+    } catch (cause) {
+      if (
+        cause instanceof CanonicalConfigurationPendingError &&
+        cause.minimumVersion !== undefined &&
+        activateConfiguration !== null
+      ) {
+        let refreshed: boolean;
+        try {
+          refreshed = await activateConfiguration(shopId);
+        } catch {
+          throw cause;
+        }
+        if (!refreshed) throw cause;
+        return await read();
       }
-    });
+      throw cause;
+    }
   };
   const verifyEndDayAuthority = async (shopId: ShopId): Promise<'ONLINE' | 'OFFLINE'> => {
     try {
@@ -528,7 +553,7 @@ async function initializeOperationsServices(): Promise<void> {
 
   onlineOrderInboxStore = new SqliteOnlineOrderInboxStore(databasePath);
   await onlineOrderInboxStore.initialize();
-  const onlineOrderInboxRemote: OnlineOrderInboxRemoteGateway =
+  const onlineOrderInboxRemote =
     remoteSessionManager !== null && supabaseUrl
       ? new SupabaseDesktopOnlineOrderOperationsRemote({
           projectUrl: supabaseUrl,
@@ -650,6 +675,13 @@ async function initializeOperationsServices(): Promise<void> {
   );
   onlineOrderInboxIpcRuntime = new OnlineOrderInboxIpcRuntime({
     service: onlineOrderInboxService,
+    readRejected: () => onlineOrderInboxRemote.fetchRejectedRequests(),
+    getRejectedScope: async () => {
+      const state = await currentSessionService().getState();
+      if (!state.ok || state.value.status !== 'ACTIVE')
+        throw new Error('Sign in before reading rejected online orders.');
+      return state.value.shopId;
+    },
     acceptance: new OperationsOnlineOrderAcceptanceService(ordersService, runtime),
     acceptanceStore: onlineOrderInboxStore,
     getActiveShopId: resolveOnlineOrderInboxShopId,
@@ -1035,10 +1067,12 @@ function registerIpcHandlers(window: BrowserWindow): void {
     if (typeof orderId !== 'string') throw new TypeError('Order ID must be a string.');
     return currentOrdersBoardService().readyForPickup(parseEntityId<OrderId>(orderId));
   });
-  ipcMain.handle(IPC_BOARD_MARK_DONE, async (event, orderId: unknown) => {
+  ipcMain.handle(IPC_BOARD_MARK_DONE, async (event, ...args: unknown[]) => {
     assertTrustedIpcSender(event, window.webContents.id);
-    if (typeof orderId !== 'string') throw new TypeError('Order ID must be a string.');
-    return currentOrdersBoardService().markDone(parseEntityId<OrderId>(orderId));
+    const { orderId, finalPayment } = parseMarkDoneIpcArguments(args);
+    return finalPayment === undefined
+      ? currentOrdersBoardService().markDone(orderId)
+      : currentOrdersBoardService().markDone(orderId, finalPayment);
   });
   ipcMain.handle(IPC_BOARD_UNDO_DONE, async (event, orderId: unknown) => {
     assertTrustedIpcSender(event, window.webContents.id);

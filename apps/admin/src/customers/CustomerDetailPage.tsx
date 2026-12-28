@@ -98,7 +98,7 @@ export function CustomerDetailPage({
                 <>
                   <span>
                     <strong>
-                      #{order.displayOrderNo} · {order.orderType}
+                      {order.displayOrderLabel ?? `#${order.displayOrderNo}`} · {order.orderType}
                     </strong>
                     <small>
                       {date(order.createdAt)} · {statusLabel[order.status]}

@@ -1,5 +1,7 @@
 import {
   instant,
+  parseOnlinePaymentIntent,
+  type OnlinePaymentAllocation,
   parseEntityId,
   type DeliveryZoneId,
   type Instant,
@@ -22,6 +24,8 @@ export interface CachedOnlineOrderRequest {
   readonly catalogRevision: string;
   readonly fulfillmentPreference: CachedOnlineOrderFulfillmentPreference;
   readonly paymentPreference: CachedOnlineOrderPaymentPreference;
+  readonly requestedTotalMinor?: number;
+  readonly paymentAllocations?: readonly OnlinePaymentAllocation[];
   readonly customerName: string;
   readonly normalizedPhone: string | null;
   readonly deliveryAddress: string | null;
@@ -176,6 +180,13 @@ export function parseCachedOnlineOrderRequest(value: unknown): CachedOnlineOrder
   if (normalizedPhone !== null && !NORMALIZED_PHONE_PATTERN.test(normalizedPhone)) {
     throw new Error('Cached online-order normalizedPhone is invalid.');
   }
+  const intent = parseOnlinePaymentIntent(
+    source.requestedTotalMinor,
+    source.paymentAllocations,
+    paymentPreference,
+  );
+  if (intent !== null && normalizedPhone === null)
+    throw new Error('Online payment intent requires a contact number.');
   const deliveryAddress = nullableString(source.deliveryAddress, 'deliveryAddress', 500);
   const requestedShopIdValue = uuid(source.requestedShopId, 'requestedShopId');
   let requestedShopId: ShopId;
@@ -294,6 +305,7 @@ export function parseCachedOnlineOrderRequest(value: unknown): CachedOnlineOrder
     catalogRevision,
     fulfillmentPreference,
     paymentPreference,
+    ...(intent === null ? {} : intent),
     customerName,
     normalizedPhone,
     deliveryAddress,

@@ -134,13 +134,13 @@ describe('OnlineOrderInboxPanel', () => {
     expect(html).toContain('Item note: Cut in half');
     expect(html.indexOf('Requested items')).toBeLessThan(html.indexOf('Accept in POS'));
     expect(html.indexOf('Double TUX')).toBeLessThan(html.indexOf('Accept in POS'));
-    expect(html).toContain('Release');
+    expect(html).toContain('Close review');
     expect(html).toContain('Reject');
     expect(html).toContain('Accept in POS');
     expect(html).toContain('Confirm before accepting');
     expect(html).toContain('delivery zone and fee');
-    expect(html).toContain('payment method and amount');
-    expect(html).toContain('current operator and business day');
+    expect(html).toContain('Payment method');
+    expect(html).not.toContain('current operator and business day');
   });
 
   it('keeps cached requests visible with an explicit remote-unavailable warning', () => {
@@ -205,7 +205,7 @@ describe('compact incoming inbox summary', () => {
     );
     expect(html).toContain('1 waiting');
     expect(html).toContain('1 in review');
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('aria-controls="online-order-inbox-details"');
+    expect(html).not.toContain('Review inbox');
+    expect(html).toContain('Online Customer');
   });
 });

@@ -12,6 +12,7 @@
     "test": "vitest run --passWithNoTests --config ../../vitest.config.ts"
   },
   "dependencies": {
+    "@supabase/realtime-js": "2.121.0",
     "@tux/domain": "*",
     "@tux/persistence": "*"
   }

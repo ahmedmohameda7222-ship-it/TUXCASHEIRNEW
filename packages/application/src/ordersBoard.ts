@@ -6,6 +6,13 @@ import {
   dispatchDeliveryOrder,
   markOnlinePickupReady,
   markOrderDone,
+  defaultOnlinePaymentSettlement,
+  isOnlineCashOrInstaPay,
+  preparePaymentParts,
+  assertOrderSnapshotIntegrity,
+  type PaymentDraft,
+  type PaymentId,
+  type PaymentPart,
   operationsSyncPayloadJson,
   orderLifecycle,
   parseEntityId,
@@ -285,10 +292,59 @@ export class OperationsOrdersBoardService {
     });
   }
 
-  async markDone(orderId: OrderId): Promise<OrderTransitionResult> {
+  async markDone(orderId: OrderId, finalPayment?: PaymentDraft): Promise<OrderTransitionResult> {
     return this.#mutate(async (transaction, context, now) => {
       const order = await this.#currentOrder(transaction, context, orderId);
-      const updated = markOrderDone(order, now);
+      const firstOnlineSettlement =
+        order.onlinePaymentIntent !== undefined && order.onlinePaymentSettlement === undefined;
+      if (finalPayment !== undefined && !firstOnlineSettlement)
+        throw new DomainInvariantError('Settled or legacy order payment cannot be rewritten.');
+      let updated = markOrderDone(order, now);
+      if (firstOnlineSettlement) {
+        const config = await transaction.configuration.getForShop(context.shopId);
+        if (config === null) throw new DomainInvariantError('Payment configuration unavailable.');
+        const methods = config.paymentMethods.filter(isOnlineCashOrInstaPay);
+        const chosen =
+          finalPayment ??
+          defaultOnlinePaymentSettlement(order.onlinePaymentIntent!, methods, order.totalMinor);
+        const prepared = preparePaymentParts(chosen, methods, order.totalMinor, {
+          channel: 'ONLINE',
+        });
+        if (
+          prepared.some((part) => part.allocatedMinor <= 0) ||
+          new Set(prepared.map((part) => part.method.logicType)).size !== prepared.length
+        )
+          throw new DomainInvariantError(
+            'Online split requires positive Cash and InstaPay allocations.',
+          );
+        const payments: PaymentPart[] = prepared.map((part) => {
+          const base = {
+            id: this.#id<PaymentId>(),
+            allocatedMinor: part.allocatedMinor,
+            reference: part.reference,
+            manuallyConfirmed: part.manualConfirmed,
+          };
+          return part.method.logicType === 'CASH'
+            ? {
+                ...base,
+                method: { ...part.method, logicType: 'CASH' },
+                receivedMinor: part.receivedMinor!,
+                changeMinor: part.changeMinor!,
+              }
+            : {
+                ...base,
+                method: { ...part.method, logicType: part.method.logicType },
+                receivedMinor: null,
+                changeMinor: null,
+              };
+        });
+        updated = {
+          ...updated,
+          payments,
+          onlinePaymentSettlement: { settledAt: now, workerId: context.operator.id },
+        };
+        assertOrderSnapshotIntegrity(updated);
+      }
       const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
       const reservationByItem = activeReservationByItem(existingMovements);
       const inventoryMovements: InventoryMovement[] = [];
@@ -324,7 +380,10 @@ export class OperationsOrdersBoardService {
         context.operator,
         now,
       );
-      await transaction.orders.updateOperationalState(updated);
+      await transaction.orders.updateOperationalState(
+        updated,
+        firstOnlineSettlement ? { settleOnlinePayment: true } : undefined,
+      );
       await transaction.audit.append(
         this.#audit(updated, context.operator, now, 'ORDER_MARKED_DONE', {
           fromStatus: 'ACTIVE',

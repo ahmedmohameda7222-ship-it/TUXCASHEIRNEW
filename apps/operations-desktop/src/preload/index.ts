@@ -8,6 +8,7 @@ import {
   parseWorkerUiPreferences,
   type OrderDraft,
   type OrderId,
+  type PaymentDraft,
   type ShopId,
 } from '@tux/domain';
 import type { TuxDesktopApi } from '@tux/platform-contracts';
@@ -41,6 +42,7 @@ import { assertOrderTransitionResult, assertOrdersBoardResult } from './ordersBo
 import {
   assertOnlineOrderInboxRequest,
   assertOnlineOrderInboxSnapshot,
+  assertRejectedOnlineOrderSnapshot,
   assertOnlineOrderInboxVoidResult,
 } from './onlineOrderInboxResult';
 import { assertSessionResult } from './sessionResult';
@@ -103,6 +105,7 @@ const IPC_END_DAY_DISCARD_DRAFT = 'tux:end-day:discard-draft';
 const IPC_END_DAY_PREVIEW = 'tux:end-day:preview';
 const IPC_END_DAY_CLOSE = 'tux:end-day:close';
 const IPC_ONLINE_ORDERS_LOAD = 'tux:online-orders:load';
+const IPC_ONLINE_ORDERS_LIST_REJECTED = 'tux:online-orders:list-rejected';
 const IPC_ONLINE_ORDERS_CLAIM = 'tux:online-orders:claim';
 const IPC_ONLINE_ORDERS_RELEASE = 'tux:online-orders:release';
 const IPC_ONLINE_ORDERS_REJECT = 'tux:online-orders:reject';
@@ -313,9 +316,11 @@ const api: TuxDesktopApi = Object.freeze({
       assertOrderTransitionResult(
         (await ipcRenderer.invoke(IPC_BOARD_READY_FOR_PICKUP, orderId)) as unknown,
       ),
-    markDone: async (orderId: OrderId) =>
+    markDone: async (orderId: OrderId, finalPayment?: PaymentDraft) =>
       assertOrderTransitionResult(
-        (await ipcRenderer.invoke(IPC_BOARD_MARK_DONE, orderId)) as unknown,
+        (await (finalPayment === undefined
+          ? ipcRenderer.invoke(IPC_BOARD_MARK_DONE, orderId)
+          : ipcRenderer.invoke(IPC_BOARD_MARK_DONE, orderId, finalPayment))) as unknown,
       ),
     undoDone: async (orderId: OrderId) =>
       assertOrderTransitionResult(
@@ -388,6 +393,8 @@ const api: TuxDesktopApi = Object.freeze({
       assertEndDayCloseResult((await ipcRenderer.invoke(IPC_END_DAY_CLOSE, input)) as unknown),
   }),
   onlineOrders: Object.freeze({
+    listRejected: async () =>
+      assertRejectedOnlineOrderSnapshot(await ipcRenderer.invoke(IPC_ONLINE_ORDERS_LIST_REJECTED)),
     load: async () =>
       assertOnlineOrderInboxSnapshot((await ipcRenderer.invoke(IPC_ONLINE_ORDERS_LOAD)) as unknown),
     claim: async (requestId: string) =>

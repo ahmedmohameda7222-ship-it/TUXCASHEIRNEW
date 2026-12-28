@@ -1584,3 +1584,17 @@ img {
     padding-bottom: 72px;
   }
 }
+
+.tracking-order-label {
+  display: block;
+  color: #555;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-top: 0.25rem;
+}
+.tracking-rejection-reason {
+  max-width: 100%;
+  margin: 0.7rem 0 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}

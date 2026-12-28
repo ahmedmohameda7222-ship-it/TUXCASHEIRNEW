@@ -246,16 +246,46 @@ function createRepositories(transaction: IDBTransaction): OperationsTransaction 
         );
       },
       async insert(order: OrderSnapshot) {
+        if (order.source === 'POS')
+          await requestResult(
+            store('posReceiptIdentities').add({
+              shopId: order.shopId,
+              businessDayId: order.businessDayId,
+              number: order.posOrderNumber ?? order.displayOrderNo,
+              orderId: order.id,
+            }),
+          );
         await requestResult(store('orders').add(order));
       },
-      async updateOperationalState(order: OrderSnapshot) {
+      async updateOperationalState(order: OrderSnapshot, options) {
         const orders = store('orders');
         const existing = await recordOrNull<OrderSnapshot>(orders.get(order.id));
         if (existing === null) throw new Error(`Order ${order.id} was not found.`);
+        if (
+          options?.settleOnlinePayment &&
+          (!existing.onlinePaymentIntent ||
+            existing.onlinePaymentSettlement ||
+            existing.payments.length !== 0 ||
+            existing.status !== 'ACTIVE' ||
+            order.status !== 'DONE' ||
+            !order.onlinePaymentSettlement ||
+            order.payments.length === 0)
+        )
+          throw new Error('Invalid first online payment settlement.');
         const updated =
           order.lifecycle === undefined
             ? { ...existing, status: order.status }
-            : { ...existing, status: order.status, lifecycle: order.lifecycle };
+            : {
+                ...existing,
+                status: order.status,
+                lifecycle: order.lifecycle,
+                ...(options?.settleOnlinePayment
+                  ? {
+                      payments: order.payments,
+                      onlinePaymentSettlement: order.onlinePaymentSettlement!,
+                    }
+                  : {}),
+              };
         await requestResult(orders.put(updated));
       },
       async getLifecycleSyncCursor(shopId) {

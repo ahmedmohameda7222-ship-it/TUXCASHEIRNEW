@@ -59,6 +59,8 @@ export type EndDayGate =
       readonly kind: 'ACTIVE_ORDERS_BLOCKED';
       readonly businessDayId: BusinessDayId;
       readonly activeOrderNos: readonly number[];
+      /** Visible references for new orders; optional for legacy IPC clients. */
+      readonly activeOrderLabels?: readonly string[];
     }
   | {
       readonly kind: 'UNFINISHED_DRAFT';
@@ -429,12 +431,27 @@ export class OperationsEndDayService {
     const orders = await this.#database.transaction((transaction) =>
       transaction.orders.listByBusinessDay(context.day.id),
     );
-    const activeOrderNos = orders
+    const activeOrders = orders
       .filter((order) => order.status === 'ACTIVE')
-      .map((order) => order.displayOrderNo)
-      .sort((left, right) => left - right);
-    if (activeOrderNos.length > 0) {
-      return { kind: 'ACTIVE_ORDERS_BLOCKED', businessDayId: context.day.id, activeOrderNos };
+      .sort((left, right) => left.displayOrderNo - right.displayOrderNo);
+    if (activeOrders.length > 0) {
+      const activeOrderNos = activeOrders.map((order) => order.displayOrderNo);
+      const hasVisibleReferences = activeOrders.some(
+        (order) => order.displayOrderLabel !== undefined || order.onlineOrderNumber !== undefined,
+      );
+      return {
+        kind: 'ACTIVE_ORDERS_BLOCKED',
+        businessDayId: context.day.id,
+        activeOrderNos,
+        ...(hasVisibleReferences
+          ? {
+              activeOrderLabels: activeOrders.map(
+                (order) =>
+                  order.displayOrderLabel ?? order.onlineOrderNumber ?? `#${order.displayOrderNo}`,
+              ),
+            }
+          : {}),
+      };
     }
 
     const draft = await this.#draftStore.get({
@@ -602,7 +619,7 @@ export class OperationsEndDayService {
     if (gate.kind === 'ACTIVE_ORDERS_BLOCKED') {
       return {
         code: 'CONFLICT_ERROR',
-        message: `End Day is blocked by Active orders: ${gate.activeOrderNos.map((number) => `#${number}`).join(', ')}.`,
+        message: `End Day is blocked by Active orders: ${(gate.activeOrderLabels ?? gate.activeOrderNos.map((number) => `#${number}`)).join(', ')}.`,
       };
     }
     if (gate.kind === 'PARKED_DRAFTS_BLOCKED') {

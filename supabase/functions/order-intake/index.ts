@@ -654,6 +654,8 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       status: recordToInsert.status,
       fulfillment_preference: recordToInsert.fulfillmentPreference,
       payment_preference: recordToInsert.paymentPreference,
+      requested_total_minor: recordToInsert.requestedTotalMinor ?? null,
+      payment_allocations: recordToInsert.paymentAllocations ?? null,
       customer_name: recordToInsert.customerName,
       normalized_phone: recordToInsert.normalizedPhone,
       delivery_address: recordToInsert.deliveryAddress,
@@ -704,5 +706,7 @@ Deno.serve((request) => {
       },
     );
   }
-  return handleOrderIntakeRequest(request, new SupabaseOnlineOrderIntakeStore(client));
+  return handleOrderIntakeRequest(request, new SupabaseOnlineOrderIntakeStore(client), {
+    requireRequestedPaymentAllocation: true,
+  });
 });

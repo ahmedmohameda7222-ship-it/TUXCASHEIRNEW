@@ -10,6 +10,9 @@ const statusLabels: Record<HistoryStatus, string> = {
   PREPARING: 'Preparing',
   READY_FOR_PICKUP: 'Ready for pickup',
   COLLECTED: 'Collected',
+  OUT_FOR_DELIVERY: 'In delivery',
+  DELIVERED: 'Delivered',
+  RETURNED: 'Returned',
   REJECTED: 'Not accepted',
   CANCELLED: 'Cancelled',
 };
@@ -445,10 +448,16 @@ export function CustomerAccountPanel() {
                               'tux-account-status tux-account-status-' + order.status.toLowerCase()
                             }
                           >
-                            {statusLabels[order.status]}
+                            {order.status === 'PREPARING' &&
+                            order.fulfillmentPreference === 'DELIVERY'
+                              ? 'Approved'
+                              : statusLabels[order.status]}
                           </span>
                         </div>
                         <p className="tux-account-caption">{formatDate(order.createdAt)}</p>
+                        {order.status === 'REJECTED' && order.rejectionReason && (
+                          <p className="tux-account-caption">{order.rejectionReason}</p>
+                        )}
                         <ul>
                           {order.items.map((item, itemIndex) => (
                             <li key={item.productName + itemIndex}>

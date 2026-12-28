@@ -1,4 +1,4 @@
-import { OnlineOrderMutationLock } from '@tux/application';
+import { OnlineOrderMutationLock, parseRejectedOnlineOrderSnapshot } from '@tux/application';
 import type {
   OnlineOrderAcceptanceConfirmation,
   OnlineOrderInboxSnapshot,
@@ -11,6 +11,7 @@ import {
   type DeliveryZoneId,
   type MoneyMinor,
   type OrderTypeId,
+  type OrderId,
   type PaymentDraft,
   type PaymentMethodId,
   type ShopId,
@@ -21,6 +22,7 @@ import { ipcMain } from 'electron';
 import { assertTrustedIpcSender } from './security';
 
 export const IPC_ONLINE_ORDERS_LOAD = 'tux:online-orders:load';
+export const IPC_ONLINE_ORDERS_LIST_REJECTED = 'tux:online-orders:list-rejected';
 export const IPC_ONLINE_ORDERS_CLAIM = 'tux:online-orders:claim';
 export const IPC_ONLINE_ORDERS_RELEASE = 'tux:online-orders:release';
 export const IPC_ONLINE_ORDERS_REJECT = 'tux:online-orders:reject';
@@ -29,6 +31,7 @@ export const IPC_ONLINE_ORDERS_CHANGED = 'tux:online-orders:changed';
 
 const MUTATION_CHANNELS = [
   IPC_ONLINE_ORDERS_LOAD,
+  IPC_ONLINE_ORDERS_LIST_REJECTED,
   IPC_ONLINE_ORDERS_CLAIM,
   IPC_ONLINE_ORDERS_RELEASE,
   IPC_ONLINE_ORDERS_REJECT,
@@ -113,7 +116,7 @@ function optionalBoolean(value: unknown, label: string): boolean | undefined {
   return value;
 }
 
-function paymentDraft(value: unknown): PaymentDraft {
+export function parseOnlineOrderPaymentDraft(value: unknown): PaymentDraft {
   const payment = objectPayload(value, 'Online-order payment confirmation');
   const mode = payment['mode'];
   if (mode === 'NONE') {
@@ -190,6 +193,20 @@ function paymentDraft(value: unknown): PaymentDraft {
   throw new TypeError('Online-order payment confirmation mode is invalid.');
 }
 
+export function parseMarkDoneIpcArguments(args: readonly unknown[]): {
+  orderId: OrderId;
+  finalPayment?: PaymentDraft;
+} {
+  if (args.length < 1 || args.length > 2 || typeof args[0] !== 'string')
+    throw new TypeError('Mark Done IPC payload is invalid.');
+  const orderId = parseEntityId<OrderId>(args[0]);
+  if (args[1] === undefined) return { orderId };
+  const finalPayment = parseOnlineOrderPaymentDraft(args[1]);
+  if (finalPayment.mode === 'NONE')
+    throw new TypeError('Final payment must record the actual tender.');
+  return { orderId, finalPayment };
+}
+
 function acceptanceConfirmation(value: unknown): OnlineOrderAcceptanceConfirmation {
   const confirmation = objectPayload(value, 'Online-order acceptance');
   exactKeys(
@@ -211,12 +228,14 @@ function acceptanceConfirmation(value: unknown): OnlineOrderAcceptanceConfirmati
       confirmation['finalDeliveryFeeMinor'],
       'Online-order final delivery fee',
     ),
-    payment: paymentDraft(confirmation['payment']),
+    payment: parseOnlineOrderPaymentDraft(confirmation['payment']),
   };
 }
 
 export class OnlineOrderInboxIpcRuntime {
   readonly #service: OnlineOrderInboxService;
+  readonly #readRejected: (() => Promise<unknown>) | null;
+  readonly #getRejectedScope: (() => Promise<ShopId>) | null;
   readonly #acceptance: OnlineOrderAcceptanceService | null;
   readonly #acceptanceStore: OnlineOrderAcceptanceStore | null;
   readonly #getActiveShopId: (() => Promise<ShopId>) | null;
@@ -228,12 +247,16 @@ export class OnlineOrderInboxIpcRuntime {
 
   constructor(input: {
     readonly service: OnlineOrderInboxService;
+    readonly readRejected?: () => Promise<unknown>;
+    readonly getRejectedScope?: () => Promise<ShopId>;
     readonly acceptance?: OnlineOrderAcceptanceService;
     readonly acceptanceStore?: OnlineOrderAcceptanceStore;
     readonly getActiveShopId?: () => Promise<ShopId>;
     readonly findCommittedOnlineOrder?: FindCommittedOnlineOrder;
   }) {
     this.#service = input.service;
+    this.#readRejected = input.readRejected ?? null;
+    this.#getRejectedScope = input.getRejectedScope ?? null;
     this.#acceptance = input.acceptance ?? null;
     this.#acceptanceStore = input.acceptanceStore ?? null;
     this.#getActiveShopId = input.getActiveShopId ?? null;
@@ -294,6 +317,19 @@ export class OnlineOrderInboxIpcRuntime {
       return this.#service.load();
     });
 
+    ipcMain.handle(IPC_ONLINE_ORDERS_LIST_REJECTED, async (event, ...args: unknown[]) => {
+      assertTrustedIpcSender(event, window.webContents.id);
+      if (args.length !== 0)
+        throw new TypeError('Rejected online-order history accepts no arguments.');
+      if (!this.#readRejected || !this.#getRejectedScope)
+        throw new Error('Rejected online-order history is unavailable.');
+      const shopId = await this.#getRejectedScope();
+      const response = parseRejectedOnlineOrderSnapshot(await this.#readRejected(), shopId);
+      if ((await this.#getRejectedScope()) !== shopId)
+        throw new Error('Operations context changed while reading rejected online orders.');
+      return response;
+    });
+
     ipcMain.handle(IPC_ONLINE_ORDERS_CLAIM, async (event, rawInput: unknown) => {
       assertTrustedIpcSender(event, window.webContents.id);
       const input = objectPayload(rawInput, 'Online-order claim');
@@ -329,6 +365,8 @@ export class OnlineOrderInboxIpcRuntime {
         'Online-order processing order ID',
       );
       const reason = nonEmpty(input['reason'], 'Online-order rejection reason');
+      if ([...reason].length > 240)
+        throw new TypeError('Online-order rejection reason must be at most 240 characters.');
       return this.#mutations.run(requestId, async () => {
         if (await this.#reconcileAcceptedOrders(requestId)) {
           throw new Error('Online order has already been accepted locally.');

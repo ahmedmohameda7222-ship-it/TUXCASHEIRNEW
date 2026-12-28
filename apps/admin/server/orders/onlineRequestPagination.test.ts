@@ -34,7 +34,10 @@ describe('read-only online request cursor pagination', () => {
         ? [{ shop_id: shopId }]
         : [onlineRow(3), onlineRow(2), onlineRow(1)],
     );
-    const store = createOrderStore({ select } as unknown as AdminSupabaseClient);
+    const store = createOrderStore({
+      select,
+      rpc: vi.fn(async () => []),
+    } as unknown as AdminSupabaseClient);
     const first = await store.listOnlineOrderRequests({
       shopId,
       businessId,

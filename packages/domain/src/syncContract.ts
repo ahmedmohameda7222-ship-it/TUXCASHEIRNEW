@@ -1,3 +1,4 @@
+import { parseRequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
 import { assertOrderSnapshotIntegrity } from './order.js';
 import type { BusinessDay } from './businessDay.js';
 import type { CustomerContact } from './catalog.js';
@@ -772,11 +773,39 @@ function parseOrder(value: unknown): OrderSnapshot {
     shopId: entityId<ShopId>(source['shopId'], 'order shopId'),
     businessDayId: entityId<BusinessDayId>(source['businessDayId'], 'order businessDayId'),
     displayOrderNo: safeInteger(source['displayOrderNo'], 'order displayOrderNo', 1),
+    ...(source['posOrderNumber'] === undefined
+      ? {}
+      : { posOrderNumber: safeInteger(source['posOrderNumber'], 'POS order number', 1) }),
     ...(displayOrderLabel === undefined ? {} : { displayOrderLabel }),
     ...(source['onlineOrderNumber'] === undefined
       ? {}
       : { onlineOrderNumber: fieldString(source, 'onlineOrderNumber') }),
     ...(receiptSnapshot === undefined ? {} : { receiptSnapshot }),
+    ...(source['onlineCustomer'] === undefined
+      ? {}
+      : {
+          onlineCustomer: (() => {
+            const v = record(source['onlineCustomer'], 'online customer');
+            return {
+              name: fieldString(v, 'name'),
+              normalizedPhone: fieldString(v, 'normalizedPhone'),
+            };
+          })(),
+        }),
+    ...(source['onlinePaymentIntent'] === undefined
+      ? {}
+      : { onlinePaymentIntent: parseRequestedOnlinePaymentIntent(source['onlinePaymentIntent']) }),
+    ...(source['onlinePaymentSettlement'] === undefined
+      ? {}
+      : {
+          onlinePaymentSettlement: (() => {
+            const v = record(source['onlinePaymentSettlement'], 'online payment settlement');
+            return {
+              settledAt: timestamp(v['settledAt'], 'online payment settledAt'),
+              workerId: entityId<WorkerId>(v['workerId'], 'online payment settlement worker'),
+            };
+          })(),
+        }),
     idempotencyKey: fieldString(source, 'idempotencyKey'),
     status: orderStatus(source['status']),
     lifecycle,

@@ -137,6 +137,15 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
             estimatedItemsSubtotalMinor: 19000,
             items: [{ productName: 'Double', quantity: 1 }],
           },
+          {
+            orderNumber: 'ON-6',
+            status: 'REJECTED',
+            createdAt: now,
+            updatedAt: now,
+            estimatedItemsSubtotalMinor: 12000,
+            items: [],
+            rejectionReason: 'Sorry, the kitchen is closed.',
+          },
         ],
         nextCursor: null,
       });
@@ -197,6 +206,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByRole('heading', { name: 'My account' })).toBeVisible();
   await expect(account.getByText('Ready for pickup')).toBeVisible();
   await expect(account.getByText('ON-4')).toBeVisible();
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toBeVisible();
   await expect(account.getByText('01012345678')).toBeVisible();
   expect(profileWrites).toBe(1);
   await page.screenshot({ path: info.outputPath('account-history.png') });
@@ -227,6 +237,8 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(accountOrders[0]).toMatchObject({
     customer: { name: 'Changed name', phone: '01012345678' },
     paymentPreference: 'CASH',
+    quotedTotalMinor: 18000,
+    paymentAllocations: [{ method: 'CASH', amountMinor: 18000 }],
   });
   expect(
     await page.evaluate(() => localStorage.getItem('tux-tracked-orders-v1') ?? ''),
@@ -237,6 +249,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(account.getByText('ON-4')).toHaveCount(0);
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
   expect(signedOut).toBe(true);
   await page.getByRole('link', { name: 'Track order', exact: true }).click();
   await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
@@ -246,6 +259,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(account.getByText('Second customer')).toBeVisible();
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Track order', exact: true }).click();
   await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
   await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);

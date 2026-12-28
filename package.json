@@ -37,7 +37,7 @@
     "dev:menu": "npm run dev -w @tux/menu",
     "build:menu": "npm run build -w @tux/menu",
     "typecheck:menu": "npm run typecheck -w @tux/menu",
-    "test:e2e:menu": "playwright test --config playwright.menu.config.ts",
+    "test:e2e:menu": "playwright test --config playwright.menu.config.ts && playwright test --config playwright.menu-account.config.ts",
     "test:monorepo-architecture": "node --test scripts/monorepo-architecture-guard.test.mjs && node scripts/test-monorepo-architecture.mjs",
     "test:catalog-direct-publish": "node scripts/test-admin-catalog-direct-publish.mjs",
     "test:admin-inventory-ledger": "node scripts/test-admin-inventory-ledger-migration.mjs",

@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 const menuLayoutTouchSpec = /menu-layout-editor\.touch\.e2e\.ts/;
-const menuSuiteSpec = /(?:^|[\\/])menu[\\/]/;
+const menuSuiteSpec = /(?:^|[\\/])(?:menu|menu-account)[\\/]/;
 const branchLoginSpec = /operations-branch-login\.e2e\.ts/;
 const branchLoginIgnore = process.env['TUX_OPERATIONS_BRANCH_E2E'] === '1' ? [] : [branchLoginSpec];
 

@@ -19,6 +19,7 @@ import {
   workerMenuLayoutUpdateFromFlatProductOrder,
   assertSafeOfflineDay,
   CanonicalTransportUnavailableError,
+  CanonicalConfigurationPendingError,
   cacheVerifiedPurchaseProjection,
   reconcileCanonicalDayRecovery,
   type OperationsSessionResult,
@@ -606,6 +607,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         reconcileCanonicalDayRecovery({
           database,
           shopId,
+          requireOpeningAuthority: true,
           drainLocalOutbox: () => flushShopOutbox(shopId),
           readCanonicalState: (localDayId) =>
             remoteGateway.readCanonicalOpenBusinessDay(shopId, localDayId),
@@ -614,6 +616,17 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         try {
           return (await reconcileOnlineDay(shopId)).existingDay;
         } catch (cause) {
+          if (
+            cause instanceof CanonicalConfigurationPendingError &&
+            cause.minimumVersion !== undefined
+          ) {
+            try {
+              await refreshShopMenu(shopId);
+            } catch {
+              throw cause;
+            }
+            return (await reconcileOnlineDay(shopId)).existingDay;
+          }
           if (cause instanceof CanonicalTransportUnavailableError) {
             await assertSafeOfflineDay(database, shopId);
             return true;
@@ -1136,7 +1149,8 @@ export function createOperationsOrdersBoardClient(): OperationsOrdersBoardClient
     readyForPickup: async (orderId) => (await browserRuntime()).ordersBoard.readyForPickup(orderId),
     dispatchDelivery: async (orderId) =>
       (await browserRuntime()).ordersBoard.dispatchDelivery(orderId),
-    markDone: async (orderId) => (await browserRuntime()).ordersBoard.markDone(orderId),
+    markDone: async (orderId, finalPayment) =>
+      (await browserRuntime()).ordersBoard.markDone(orderId, finalPayment),
     undoDone: async (orderId) => (await browserRuntime()).ordersBoard.undoDone(orderId),
     cancelOrder: async (input) => (await browserRuntime()).ordersBoard.cancelOrder(input),
     returnDelivery: async (input) => (await browserRuntime()).ordersBoard.returnDelivery(input),

@@ -123,6 +123,8 @@ for (const width of [1440, 768, 390, 360, 320]) {
     await checkout.getByLabel('Your name').fill('Fixture customer');
     await checkout.getByLabel('Contact number').fill('01000000000');
     await checkout.getByRole('button', { name: 'Split payment' }).click();
+    await checkout.getByLabel('Cash amount (EGP)').fill('200');
+    await checkout.getByLabel('InstaPay amount (EGP)').fill('280');
     await page.screenshot({ path: info.outputPath(`v14-${width}-05-checkout.png`) });
     await checkout.getByRole('button', { name: /^Place order ·/ }).click();
     await expect(page.getByRole('heading', { name: 'Order received' })).toBeVisible();

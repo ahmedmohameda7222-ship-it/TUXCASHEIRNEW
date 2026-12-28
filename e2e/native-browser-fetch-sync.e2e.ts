@@ -1,3 +1,4 @@
+import type * as SyncRealtime from '../packages/sync/src/index';
 import type * as RevisionProbe from '../packages/sync/src/revisionProbe';
 import { resolve } from 'node:path';
 import { build } from 'vite';
@@ -221,4 +222,146 @@ test('native Chromium uses one cheap scoped GET and refreshes only changed proje
     ['orders'],
   ]);
   expect(calls).toEqual(['GET', 'GET', 'GET']);
+});
+
+test('Operations private socket wakes only changed authoritative scope and disconnect uses five-second poll', async ({
+  page,
+}) => {
+  const built = await build({
+    configFile: false,
+    logLevel: 'silent',
+    build: {
+      write: false,
+      minify: false,
+      target: 'es2022',
+      lib: { entry: resolve('packages/sync/src/index.ts'), name: 'TuxRealtime', formats: ['iife'] },
+    },
+  });
+  const artifact = Array.isArray(built) ? built[0] : built;
+  if (!artifact || !('output' in artifact)) throw Error('Realtime bundle missing');
+  const code = artifact.output.find((asset) => asset.type === 'chunk')?.code;
+  if (!code) throw Error('Realtime bundle missing');
+  const topic = 'tux:operations:hint:' + 'a'.repeat(64),
+    origin = 'https://realtime-fixture.invalid';
+  let revision = '1',
+    reads = 0,
+    joined = false;
+  let hint: ((payload: unknown) => void) | undefined, disconnect: (() => void) | undefined;
+  await page.route('**/__tux_operations_realtime__', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><div id="orders">waiting</div>',
+    }),
+  );
+  await page.route('**/api/operations-sync?realtime=1', (route) =>
+    route.fulfill({
+      json: {
+        shopId: SHOP_ID,
+        topic,
+        expiresIn: 120,
+        projectUrl: origin,
+        publishableKey: 'sb_publishable_' + 'p'.repeat(36),
+      },
+    }),
+  );
+  await page.route('**/api/operations-sync?revisions=1', (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        shopId: SHOP_ID,
+        scopes: {
+          configuration: '1',
+          orders: revision,
+          inventory: '1',
+          purchasing: '1',
+          staff: '1',
+          whatsapp: '1',
+        },
+      },
+    });
+  });
+  await page.routeWebSocket('wss://realtime-fixture.invalid/**', (socket) => {
+    socket.onMessage((raw) => {
+      const [joinRef, ref, channel, event, payload] = JSON.parse(
+        typeof raw === 'string' ? raw : raw.toString(),
+      );
+      if (event === 'phx_join') {
+        expect(channel).toBe('realtime:' + topic);
+        expect(payload).toMatchObject({
+          config: { private: true, broadcast: { ack: false, self: false } },
+        });
+        socket.send(
+          JSON.stringify([joinRef, ref, channel, 'phx_reply', { status: 'ok', response: {} }]),
+        );
+        hint = (data) =>
+          socket.send(
+            JSON.stringify([
+              joinRef,
+              null,
+              channel,
+              'broadcast',
+              { event: 'invalidate', type: 'broadcast', payload: data },
+            ]),
+          );
+        disconnect = () => socket.close();
+        joined = true;
+      } else if (event === 'heartbeat' || event === 'phx_leave')
+        socket.send(
+          JSON.stringify([joinRef, ref, channel, 'phx_reply', { status: 'ok', response: {} }]),
+        );
+      else throw Error('Unexpected socket send ' + event);
+    });
+  });
+  await page.goto('/__tux_operations_realtime__');
+  await page.addScriptTag({ content: code });
+  await page.evaluate(
+    async ({ shopId, origin }) => {
+      const api = (window as unknown as { TuxRealtime: typeof SyncRealtime }).TuxRealtime;
+      const endpoint = location.origin + '/api/operations-sync';
+      let last = '';
+      const probe = api.createOperationsRevisionProbe({
+        read: async () => {
+          const r = await api.readOperationsRevisions(endpoint, shopId);
+          last = r.orders;
+          return r;
+        },
+        refresh: async (scopes) => {
+          document.getElementById('orders')!.textContent = last + ':' + scopes.join(',');
+        },
+        isVisible: () => true,
+      });
+      await probe.tick();
+      api.startPrivateRealtimeHints({
+        shopId,
+        namespace: 'operations',
+        expectedOrigin: origin,
+        available: () => true,
+        readLease: (signal) => api.readOperationsRealtimeLease(endpoint, signal),
+        onHint: () => void probe.wake(),
+        onReconnect: () => void probe.wake(),
+      });
+      setInterval(() => void probe.tick(), 5000);
+    },
+    { shopId: SHOP_ID, origin },
+  );
+  await expect.poll(() => joined).toBe(true);
+  await expect.poll(() => reads).toBe(2);
+  revision = '2';
+  const started = Date.now();
+  hint?.({ kind: 'invalidate', orderId: 'forged' });
+  await page.waitForTimeout(200);
+  expect(reads).toBe(2);
+  hint?.({ kind: 'invalidate' });
+  hint?.({ kind: 'invalidate' });
+  await expect(page.locator('#orders')).toHaveText('2:orders', { timeout: 2000 });
+  console.log(
+    'Ops authenticated socket hint -> scoped visible fixture',
+    Date.now() - started,
+    'ms',
+  );
+  expect(reads).toBe(3);
+  disconnect?.();
+  revision = '3';
+  await expect(page.locator('#orders')).toHaveText('3:orders', { timeout: 6500 });
+  expect(reads).toBe(4);
 });

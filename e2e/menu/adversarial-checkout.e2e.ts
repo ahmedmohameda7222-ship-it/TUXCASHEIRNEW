@@ -49,6 +49,8 @@ async function fillCheckout(page: Page) {
   await page.getByLabel('Your name').fill('Fixture customer');
   await page.getByLabel('Contact number').fill('01000000000');
   await page.getByRole('button', { name: 'Split payment' }).click();
+  await page.getByLabel('Cash amount (EGP)').fill('80');
+  await page.getByLabel('InstaPay amount (EGP)').fill('100');
 }
 const place = (page: Page) => page.getByRole('button', { name: /^Place order ·/ });
 

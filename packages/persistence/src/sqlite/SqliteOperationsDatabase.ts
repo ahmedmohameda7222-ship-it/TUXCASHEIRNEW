@@ -334,15 +334,36 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
             serialize(order),
           );
       },
-      async updateOperationalState(order: OrderSnapshot) {
+      async updateOperationalState(order: OrderSnapshot, options) {
         const existing = parsePayload<OrderSnapshot>(
           database.prepare('SELECT payload_json FROM orders WHERE id = ?').get(order.id),
         );
         if (existing === null) throw new Error(`Order ${order.id} was not found.`);
+        if (
+          options?.settleOnlinePayment &&
+          (!existing.onlinePaymentIntent ||
+            existing.onlinePaymentSettlement ||
+            existing.payments.length !== 0 ||
+            existing.status !== 'ACTIVE' ||
+            order.status !== 'DONE' ||
+            !order.onlinePaymentSettlement ||
+            order.payments.length === 0)
+        )
+          throw new Error('Invalid first online payment settlement.');
         const updated: OrderSnapshot =
           order.lifecycle === undefined
             ? { ...existing, status: order.status }
-            : { ...existing, status: order.status, lifecycle: order.lifecycle };
+            : {
+                ...existing,
+                status: order.status,
+                lifecycle: order.lifecycle,
+                ...(options?.settleOnlinePayment
+                  ? {
+                      payments: order.payments,
+                      onlinePaymentSettlement: order.onlinePaymentSettlement!,
+                    }
+                  : {}),
+              };
         database
           .prepare('UPDATE orders SET status = ?, payload_json = ? WHERE id = ?')
           .run(updated.status, serialize(updated), updated.id);

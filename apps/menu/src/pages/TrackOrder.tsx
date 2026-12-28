@@ -8,7 +8,7 @@ import {
   type OrderTrackingResult,
   type TrackedOrder,
 } from '@/lib/order-tracking';
-const stages = [
+const pickupStages = [
   { id: 'SUBMITTED', label: 'Submitted', description: 'TUX has received your order.' },
   {
     id: 'PREPARING',
@@ -22,6 +22,13 @@ const stages = [
   },
   { id: 'COLLECTED', label: 'Collected', description: 'Thank you for ordering at TUX.' },
 ] as const;
+const deliveryStages = [
+  { id: 'SUBMITTED', label: 'Submitted', description: 'TUX has received your order.' },
+  { id: 'PREPARING', label: 'Approved', description: 'The kitchen has accepted your order.' },
+  { id: 'OUT_FOR_DELIVERY', label: 'In delivery', description: 'Your order is on its way.' },
+  { id: 'DELIVERED', label: 'Delivered', description: 'Thank you for ordering at TUX.' },
+] as const;
+const terminalStatuses = ['REJECTED', 'CANCELLED', 'RETURNED'];
 export default function TrackOrder() {
   const account = useCustomerAccount();
   const verifiedAccountId =
@@ -101,7 +108,7 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
         setError('');
         // Done can be undone by the cashier (or synced later after an outage),
         // so Collected is still refreshable while this screen is visible.
-        terminal = ['REJECTED', 'CANCELLED'].includes(next.status);
+        terminal = terminalStatuses.includes(next.status);
       } catch (e) {
         if (!active || currentRequest.suppressed) return;
         const limited = e instanceof Error && e.message === 'tracking_rate_limited';
@@ -162,8 +169,9 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
       window.removeEventListener('offline', offline);
     };
   }, [selected]);
+  const stages = result?.fulfillmentPreference === 'DELIVERY' ? deliveryStages : pickupStages;
   const current = result ? stages.findIndex((stage) => stage.id === result.status) : -1;
-  const terminal = result && ['REJECTED', 'CANCELLED'].includes(result.status);
+  const terminal = result && terminalStatuses.includes(result.status);
   return (
     <main className="shell tracking-page">
       <div className="menu-heading">
@@ -201,6 +209,7 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
                 </select>
               </label>
             )}
+            <span className="tracking-order-label">Tracking order</span>
             <div className="tracking-number">{selected.orderNumber}</div>
             {loading && !result && <p role="status">Checking order status…</p>}
             {error && (
@@ -211,19 +220,29 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
             )}
             {result && (
               <>
-                <span className={`status-label${terminal ? ' closed' : ''}`}>
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className={`status-label${terminal ? ' closed' : ''}`}
+                >
                   {terminal
                     ? result.status === 'REJECTED'
                       ? 'Order rejected'
-                      : 'Order cancelled'
+                      : result.status === 'RETURNED'
+                        ? 'Order returned'
+                        : 'Order cancelled'
                     : stages[current]?.label}
                 </span>
+                {result.status === 'REJECTED' && result.rejectionReason && (
+                  <p className="tracking-rejection-reason">{result.rejectionReason}</p>
+                )}
                 {!terminal && (
                   <ol className="timeline">
                     {stages.map((stage, index) => (
                       <li
                         className={`stage${index < current ? ' done' : index === current ? ' current' : ''}`}
                         key={stage.id}
+                        aria-current={index === current ? 'step' : undefined}
                       >
                         <span className="circle">
                           {index < current ? <Check size={18} /> : index + 1}
@@ -238,7 +257,7 @@ function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | nul
                 )}
               </>
             )}
-            {(error || !result || !['REJECTED', 'CANCELLED'].includes(result.status)) && (
+            {(error || !result || !terminalStatuses.includes(result.status)) && (
               <button
                 type="button"
                 className="outline"

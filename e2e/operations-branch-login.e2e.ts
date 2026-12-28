@@ -1,5 +1,6 @@
 import { pbkdf2Sync } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { minimalConfiguration } from './worker-system-color-test-helpers';
 
 const A = '10000000-0000-4000-8000-000000000001';
 test('worker enters PIN directly; no branch listing and stable browser device', async ({
@@ -33,7 +34,7 @@ test('worker enters PIN directly; no branch listing and stable browser device', 
   expect(directoryReads).toBe(0);
 });
 
-test('a verified PIN opens Operations even when the server menu payload is invalid', async ({
+test('invalid opening data blocks Operations until safe retry without duplicate day or session', async ({
   page,
 }) => {
   let signedInDeviceId: string | null = null;
@@ -91,16 +92,20 @@ test('a verified PIN opens Operations even when the server menu payload is inval
     await delay();
     if (signedInDeviceId === null)
       return route.fulfill({ status: 401, json: { error: 'device_authentication_required' } });
-    if (route.request().postDataJSON().pin !== '5678')
+    const pin = route.request().postDataJSON().pin;
+    if (pin !== '5678' && pin !== '1234')
       return route.fulfill({ status: 401, json: { error: 'invalid_pin' } });
     const salt = Buffer.from('00112233445566778899aabbccddeeff', 'hex');
-    const digest = pbkdf2Sync('5678', salt, 210_000, 32, 'sha256');
+    const digest = pbkdf2Sync(pin, salt, 210_000, 32, 'sha256');
     return route.fulfill({
       json: {
         worker: {
-          id: '20000000-0000-4000-8000-000000000002',
+          id:
+            pin === '1234'
+              ? '20000000-0000-4000-8000-000000000001'
+              : '20000000-0000-4000-8000-000000000002',
           shopId: A,
-          displayName: 'Second Worker',
+          displayName: pin === '1234' ? 'Test Worker' : 'Second Worker',
           active: true,
           pinHash: `pbkdf2-sha256$210000$${salt.toString('hex')}$${digest.toString('hex')}`,
         },
@@ -144,6 +149,8 @@ test('a verified PIN opens Operations even when the server menu payload is inval
       json: {
         shopId: A,
         openDayId: openDay?.id ?? null,
+        openingConfigurationAuthority: openDay === null ? 'NONE' : 'CAPTURED',
+        openingConfigurationVersion: openDay === null ? null : 1,
         openDay,
         openWorkerCount: sessions.filter((session) => session.endedAt === null).length,
         localDayStatus: localDay !== null && localDay === openDay?.id ? 'OPEN' : null,
@@ -164,12 +171,17 @@ test('a verified PIN opens Operations even when the server menu payload is inval
       },
     });
   });
+  let validConfiguration = false;
   await page.route('**/api/operations-config*', (route) => {
     const requested = new URL(route.request().url()).searchParams.has('version');
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(requested ? { version: 1, bundle: { invalid: true } } : { version: 1 }),
+      body: JSON.stringify(
+        requested
+          ? { version: 1, bundle: validConfiguration ? minimalConfiguration() : { invalid: true } }
+          : { version: 1 },
+      ),
     });
   });
   let exitAttempts = 0;
@@ -198,18 +210,28 @@ test('a verified PIN opens Operations even when the server menu payload is inval
   await page.getByRole('button', { name: 'Sign In' }).click();
   await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled({ timeout: 100 });
   await expect(page.locator('.welcome-action')).toHaveCount(0);
-  await expect(page.locator('.welcome-action')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Could not refresh restaurant data');
+  await expect(page.getByRole('navigation', { name: 'Operations' })).toHaveCount(0);
+  // The server already accepted the opening facts before the captured version was
+  // fetched. Preserve exactly those identities; retry must not open another day.
+  const startedDay = canonicalDay as Record<string, unknown> | null;
+  expect(startedDay).not.toBeNull();
+  const startedSessions = [...canonicalSessions.keys()];
+  expect(startedSessions).toHaveLength(1);
+  validConfiguration = true;
+  await page.getByLabel('Enter PIN to Sign In').fill('1234');
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await expect(page.getByRole('heading', { name: 'Business Day is open' })).toBeVisible();
+  expect(canonicalDay).toEqual(startedDay);
+  expect([...canonicalSessions.keys()]).toEqual(startedSessions);
   console.log(
-    `OPS ${delayMs}ms fixture: first login ms`,
+    `OPS ${delayMs}ms fixture: safe activation retry ms`,
     Date.now() - started,
     'canonical checks',
     canonicalChecks,
   );
-  await expect(page.getByText('Could not install the Operations configuration')).toHaveCount(0);
-  await page.locator('.welcome-action').click();
-  await expect(page.getByRole('heading', { name: 'Orders unavailable' })).toBeVisible();
-  await expect(page.getByText('Menu data is syncing.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Retry menu' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
+  await expect(page.getByText('Single Smashed Patty', { exact: true }).first()).toBeVisible();
   deviceChecks = 0;
   started = Date.now();
   await page.reload();
@@ -220,7 +242,7 @@ test('a verified PIN opens Operations even when the server menu payload is inval
     .getByRole('dialog', { name: /End Day/ })
     .getByRole('button', { name: 'Cancel', exact: true })
     .click();
-  await expect(page.getByRole('heading', { name: 'Orders unavailable' })).toBeVisible();
+  await expect(page.getByText('Single Smashed Patty', { exact: true }).first()).toBeVisible();
   console.log(
     `OPS ${delayMs}ms fixture: active reload ms`,
     Date.now() - started,
@@ -254,7 +276,7 @@ test('a verified PIN opens Operations even when the server menu payload is inval
   console.log(`OPS ${delayMs}ms fixture: switch confirmation ms`, Date.now() - started);
   await page.locator('.welcome-action').click();
   await expect(page.locator('.operator-name')).toHaveText('Second Worker');
-  expect(workerAuthAttempts).toEqual(['9999', '5678']);
+  expect(workerAuthAttempts).toEqual(['1234', '9999', '5678']);
   await page.locator('.operator-trigger').click();
   await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Signing out…' })).toBeDisabled();
@@ -277,7 +299,7 @@ test('a verified PIN opens Operations even when the server menu payload is inval
   await expect(page.getByRole('heading', { name: 'Business Day is open' })).toBeVisible();
   await page.getByRole('button', { name: 'Continue existing day' }).click();
   expect(bootstrapDevices).toHaveLength(2);
-  expect(workerAuthAttempts).toEqual(['9999', '5678', '1234']);
+  expect(workerAuthAttempts).toEqual(['1234', '9999', '5678', '1234']);
   expect(bootstrapDevices[0]).toBe(bootstrapDevices[1]);
   await expect(page.getByRole('combobox', { name: 'Branch' })).toHaveCount(0);
   const originalDay = canonicalDay as Record<string, unknown> | null;

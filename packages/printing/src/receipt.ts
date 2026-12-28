@@ -90,7 +90,8 @@ export function renderOrderReceiptHtml(
   options: ReceiptRenderOptions = {},
 ): string {
   const receiptSnapshot = order.receiptSnapshot;
-  const orderLabel = order.displayOrderLabel ?? `#${order.displayOrderNo}`;
+  const orderLabel =
+    order.displayOrderLabel ?? order.onlineOrderNumber ?? `#${order.displayOrderNo}`;
   const paperWidthMm = options.paperWidthMm === 58 ? 58 : 80;
   const narrow = paperWidthMm === 58;
   const shopDisplayName = receiptSnapshot?.shopDisplayName;
@@ -155,9 +156,26 @@ export function renderOrderReceiptHtml(
         <div class="meta"><strong>Address:</strong> ${escapeHtml(order.fulfillment.delivery.address)}</div>
         <div class="meta"><strong>Zone:</strong> ${escapeHtml(order.fulfillment.delivery.zoneLabel)}</div>
       </div>`
-      : '';
-  const paymentLabel =
-    order.payments.length > 1 ? 'Split' : (order.payments[0]?.method.label ?? '—');
+      : order.onlineCustomer
+        ? `<div class="cust"><div class="meta"><strong>Customer:</strong> ${escapeHtml(order.onlineCustomer.name)}</div><div class="meta"><strong>Phone:</strong> ${escapeHtml(order.onlineCustomer.normalizedPhone)}</div></div>`
+        : '';
+  const pendingPayment =
+    order.onlinePaymentIntent !== undefined && order.onlinePaymentSettlement === undefined;
+  const paymentLabel = pendingPayment
+    ? 'Awaiting collection'
+    : order.payments.length > 1
+      ? 'Split'
+      : (order.payments[0]?.method.label ?? '—');
+  const requestedPaymentRows = pendingPayment
+    ? order
+        .onlinePaymentIntent!.paymentAllocations.map((part) =>
+          totalRow(
+            part.method === 'CASH' ? 'Cash' : 'InstaPay',
+            currency(BigInt(part.amountMinor)),
+          ),
+        )
+        .join('')
+    : '';
   const paymentRows = order.payments
     .map((payment) => totalRow(payment.method.label, currency(payment.allocatedMinor)))
     .join('');
@@ -267,6 +285,7 @@ export function renderOrderReceiptHtml(
       ${chargeRow('Service charge', serviceChargeBps, serviceCharge)}
       ${chargeRow('Tax', taxBps, tax)}
       ${totalRow('TOTAL', currency(order.totalMinor), true)}
+      ${requestedPaymentRows ? totalRow('Requested payment (unpaid)', '') + requestedPaymentRows : ''}
       ${paymentRows ? totalRow('Paid by', '') + paymentRows : ''}
       ${cashRows}
     </div>

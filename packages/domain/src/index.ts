@@ -214,3 +214,15 @@ export {
   type StaffMonthRate,
   type StaffMonthPayment,
 } from './staffPayroll.js';
+export {
+  parseOnlinePaymentIntent,
+  parseRequestedOnlinePaymentIntent,
+  type OnlinePaymentIntent,
+  type OnlinePaymentAllocation,
+  type RequestedOnlinePaymentIntent,
+} from './onlinePaymentIntent.js';
+export {
+  requestedOnlinePaymentMethods,
+  defaultOnlinePaymentSettlement,
+  isOnlineCashOrInstaPay,
+} from './onlinePaymentPlan.js';

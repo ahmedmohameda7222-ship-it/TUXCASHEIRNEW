@@ -7,6 +7,7 @@ import {
   restoreSessionCsrf,
 } from './adminAuthService.js';
 import { getAdminServerEnv } from './env.js';
+import { parseRealtimeLease, publicRealtimeKey } from './adminRealtimeLease.js';
 import {
   clientFingerprint,
   firstHeader,
@@ -130,6 +131,35 @@ export async function handleAdminSession(
   response: AdminResponse,
 ): Promise<void> {
   const query = new URL(request.url ?? '/', 'https://tux.invalid').searchParams;
+  if (query.get('realtime') === '1') {
+    if (!requireMethod(request, response, 'POST') || !requireSameOrigin(request, response)) return;
+    try {
+      const token = readAdminSessionToken(firstHeader(request.headers.cookie));
+      if (!token) throw new AdminAuthError('session_required', 401);
+      const csrf = firstHeader(request.headers['x-tux-admin-csrf']).trim();
+      if (!/^[a-f0-9]{64}$/.test(csrf)) throw new AdminAuthError('csrf_invalid', 403);
+      const { env, client } = serverContext();
+      const publishableKey = publicRealtimeKey();
+      if (!publishableKey || publishableKey === env.serviceRoleKey) {
+        sendJson(response, 503, { error: 'realtime_unavailable' });
+        return;
+      }
+      const raw = await client.rpc<unknown>('issue_tux_admin_realtime_capability_v1', {
+        p_token_hash: sha256Hex(token),
+        p_csrf_hash: sha256Hex(csrf),
+      });
+      if (raw === null) throw new AdminAuthError('session_required', 401);
+      const lease = parseRealtimeLease(raw);
+      if (!lease) {
+        sendJson(response, 503, { error: 'realtime_unavailable' });
+        return;
+      }
+      sendJson(response, 200, { ...lease, projectUrl: env.supabaseUrl, publishableKey });
+    } catch (error) {
+      handleFailure(response, error);
+    }
+    return;
+  }
   if (query.get('revisions') === '1') {
     if (!requireMethod(request, response, 'GET')) return;
     if (firstHeader(request.headers.origin) && !requireSameOrigin(request, response)) return;

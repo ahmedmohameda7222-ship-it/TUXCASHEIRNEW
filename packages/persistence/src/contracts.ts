@@ -71,7 +71,10 @@ export interface OrderRepository {
   getByIdempotencyKey(shopId: ShopId, idempotencyKey: string): Promise<OrderSnapshot | null>;
   listByBusinessDay(businessDayId: BusinessDayId): Promise<readonly OrderSnapshot[]>;
   insert(order: OrderSnapshot): Promise<void>;
-  updateOperationalState(order: OrderSnapshot): Promise<void>;
+  updateOperationalState(
+    order: OrderSnapshot,
+    options?: { readonly settleOnlinePayment: true },
+  ): Promise<void>;
   getLifecycleSyncCursor(shopId: ShopId): Promise<string | null>;
   setLifecycleSyncCursor(shopId: ShopId, cursor: string): Promise<void>;
 }
