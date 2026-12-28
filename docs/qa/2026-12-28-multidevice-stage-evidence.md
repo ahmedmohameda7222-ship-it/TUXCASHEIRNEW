@@ -37,3 +37,16 @@ Execution environment reset before the original stage files and full native log 
 - Baseline: 89ab69f47d1674c7d97bdcacab1af6b0f4cbdd44
 
 The migration includes private owner-only staged writer/queue/journal functions. The recorded JOURNAL_VERIFIED state is not financial close or handoff authority. Client-side durable protocol, actual worker auth/attendance, mobile projections/online command gateway, seal readiness/draft proof, direct purchase/online-order/financial fences, server-confirmed reconciliation, legacy client isolation, and two-device end-to-end testing remain release gates. Do not merge this stage into a production release.
+
+## Exact persisted commit retest, 11:49 CET
+
+Downloaded commit 936fe638545d75809b1c7d24b1104722a99debaa from GitHub after reconnection; migration, test and harness Git blob hashes matched the recovered manifest above. Re-ran actual PostgreSQL 17.12 x86_64 in a new disposable isolated database at loopback. Result: 301/301 migrations, protocol SQL fixture passed, three independently connected races passed with real advisory-lock blocking observed. Independent Node SHA256 implementation matched server genesis and nonempty 2-receipt journal digest; server registered sequence 2 then 1, normalized to causal order, and verified the exact seal proof.
+
+- Scope: only migration/SQL protocol stage and races. No application or worker mobile flow enabled; no actual close.
+- `native-exact.log` and `retest.mjs` were saved separately as Library QA artifacts.
+- Native verified commit's economic/domain/runtime files are unchanged by this evidence-only documentation update.
+
+Cross-language vector (all disposable fixture identities):
+```json
+{"shopId":"bc697c6b-b3c5-4d15-ba0f-7367d76d89a4","businessDayId":"f513d12f-df88-44d9-9b78-66faf30c3bea","epoch":2,"events":[{"sequence":1,"eventId":"ccd9039a-79cc-4057-a718-56372adc4d92","payloadDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"sequence":2,"eventId":"c5478612-fd2a-4dea-90ba-7d0b599c077b","payloadDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],"genesis":"790ded7eb38caf307012e8189ccf772adbeabf7e9481c6eea27d71749f7f6e71","digest":"2d977402785ebc5403658167be7ef566e62eb8ad8ba02b4ef582122a590b73b7"}
+```
