@@ -18,13 +18,19 @@ export function SavedAddressMap({
   latitude,
   longitude,
   onSelect,
+  disabled = false,
 }: {
   latitude: number | null;
   longitude: number | null;
   onSelect: (latitude: number, longitude: number) => void;
+  disabled?: boolean;
 }) {
-  const template = import.meta.env.VITE_TUX_MAP_TILE_URL;
-  const attribution = import.meta.env.VITE_TUX_MAP_ATTRIBUTION;
+  const geoapifyKey = (import.meta.env.VITE_MENU_GEOAPIFY_API_KEY as string | undefined)?.trim();
+  const template = geoapifyKey
+    ? 'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=' +
+      encodeURIComponent(geoapifyKey)
+    : import.meta.env.VITE_TUX_MAP_TILE_URL;
+  const attribution = geoapifyKey ? 'Geoapify' : import.meta.env.VITE_TUX_MAP_ATTRIBUTION;
   const [open, setOpen] = useState(false),
     [center, setCenter] = useState(() => toWorld(latitude ?? 30.0444, longitude ?? 31.2357)),
     [attempt, setAttempt] = useState(0);
@@ -71,7 +77,7 @@ export function SavedAddressMap({
   };
   const setStatus = (key: string, status: 'loaded' | 'failed') =>
     setTileStatus((old) => (old[key] === status ? old : { ...old, [key]: status }));
-  const canChoose = loaded && !failed;
+  const canChoose = loaded && !failed && !disabled;
   const point = latitude !== null && longitude !== null ? toWorld(latitude, longitude) : null;
   const choose = (e: MouseEvent<HTMLDivElement>) => {
     if (!canChoose) return;
@@ -95,6 +101,7 @@ export function SavedAddressMap({
       <button
         type="button"
         className="tux-account-outline"
+        disabled={disabled}
         onClick={() => {
           if (!open) {
             setCenter(toWorld(latitude ?? 30.0444, longitude ?? 31.2357));
@@ -132,7 +139,7 @@ export function SavedAddressMap({
                   )
                 }
                 onError={() => setStatus(t.key, 'failed')}
-                referrerPolicy="no-referrer"
+                referrerPolicy={geoapifyKey ? 'origin' : 'no-referrer'}
                 style={{
                   position: 'absolute',
                   width: `${(tileSize / width) * 100}%`,
@@ -154,14 +161,39 @@ export function SavedAddressMap({
                 ●
               </span>
             )}
-            <span className="tux-address-map-credit">{attribution}</span>
+            {!geoapifyKey && <span className="tux-address-map-credit">{attribution}</span>}
           </div>
+          {geoapifyKey && (
+            <p className="tux-account-caption">
+              Powered by{' '}
+              <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">
+                Geoapify
+              </a>
+              {' · '}
+              <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                © OpenStreetMap contributors
+              </a>
+              {' · '}
+              <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">
+                © OpenMapTiles
+              </a>
+            </p>
+          )}
           {failed ? (
             <>
               <p role="alert" className="tux-account-alert">
                 Map unavailable. Retry the map or use Detect my location before saving.
               </p>
-              <button type="button" className="tux-account-outline" onClick={retry}>
+              <button
+                type="button"
+                className="tux-account-outline"
+                disabled={disabled}
+                onClick={retry}
+              >
                 Retry map
               </button>
             </>
@@ -169,16 +201,36 @@ export function SavedAddressMap({
             <p role="status">Loading map…</p>
           ) : null}
           <div className="tux-account-actions tux-address-map-controls">
-            <button type="button" aria-label="Move map north" onClick={() => pan(0, -100)}>
+            <button
+              type="button"
+              aria-label="Move map north"
+              disabled={disabled || (!loaded && !failed)}
+              onClick={() => pan(0, -100)}
+            >
               ↑
             </button>
-            <button type="button" aria-label="Move map west" onClick={() => pan(-100, 0)}>
+            <button
+              type="button"
+              aria-label="Move map west"
+              disabled={disabled || (!loaded && !failed)}
+              onClick={() => pan(-100, 0)}
+            >
               ←
             </button>
-            <button type="button" aria-label="Move map east" onClick={() => pan(100, 0)}>
+            <button
+              type="button"
+              aria-label="Move map east"
+              disabled={disabled || (!loaded && !failed)}
+              onClick={() => pan(100, 0)}
+            >
               →
             </button>
-            <button type="button" aria-label="Move map south" onClick={() => pan(0, 100)}>
+            <button
+              type="button"
+              aria-label="Move map south"
+              disabled={disabled || (!loaded && !failed)}
+              onClick={() => pan(0, 100)}
+            >
               ↓
             </button>
             <button
