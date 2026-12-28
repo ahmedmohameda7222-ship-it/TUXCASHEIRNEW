@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { OutboxEvent } from '@tux/domain';
+import { appendPrimaryJournal } from './primaryWriterJournal';
 
 /** All SQLite mutation stores must persist identical outbox metadata and dependency fences. */
 export function appendSqliteOutbox(database: DatabaseSync, event: OutboxEvent): void {
@@ -51,4 +52,5 @@ export function appendSqliteOutbox(database: DatabaseSync, event: OutboxEvent): 
       blockedReason,
       blockedByEventId,
     );
+  appendPrimaryJournal(database, event);
 }

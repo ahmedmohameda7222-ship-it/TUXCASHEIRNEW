@@ -1,0 +1,136 @@
+/** Dormant schema. No existing application/IPC flow claims an epoch or enters this mode. */
+function guardedDayWrites(
+  table: string,
+  dayColumn: string,
+  operations: readonly ('INSERT' | 'UPDATE' | 'DELETE')[],
+): string {
+  return operations
+    .map((operation) => {
+      const rows =
+        operation === 'INSERT' ? ['NEW'] : operation === 'DELETE' ? ['OLD'] : ['OLD', 'NEW'];
+      const unmanaged = rows
+        .map(
+          (row) =>
+            `NOT EXISTS(SELECT 1 FROM operations_writer_state w WHERE w.shop_id=${row}.shop_id AND w.business_day_id=${row}.${dayColumn})`,
+        )
+        .join(' AND ');
+      const authorized = rows
+        .map(
+          (row) =>
+            `EXISTS(SELECT 1 FROM operations_writer_command_scope c JOIN operations_writer_state w ON w.shop_id=c.shop_id AND w.business_day_id=c.business_day_id AND w.epoch=c.epoch WHERE c.shop_id=${row}.shop_id AND c.business_day_id=${row}.${dayColumn} AND w.state IN ('OPEN','CLOSE_PREPARING'))`,
+        )
+        .join(' AND ');
+      return `
+CREATE TRIGGER guard_primary_writer_${table}_${operation.toLowerCase()}
+BEFORE ${operation} ON ${table}
+WHEN NOT ((${unmanaged}) AND NOT EXISTS(SELECT 1 FROM operations_writer_command_scope))
+  AND NOT (${authorized})
+BEGIN
+ SELECT RAISE(ABORT,'Primary writer command required for managed Business Day.');
+END;`;
+    })
+    .join('\n');
+}
+const immutable = (table: string) => `
+CREATE TRIGGER immutable_${table}_update BEFORE UPDATE ON ${table}
+BEGIN SELECT RAISE(ABORT,'Immutable primary writer journal evidence.'); END;
+CREATE TRIGGER immutable_${table}_delete BEFORE DELETE ON ${table}
+BEGIN SELECT RAISE(ABORT,'Immutable primary writer journal evidence.'); END;
+`;
+export const PRIMARY_WRITER_JOURNAL_SCHEMA = `
+CREATE TABLE operations_writer_state (
+ shop_id TEXT NOT NULL REFERENCES shops(id),
+ business_day_id TEXT NOT NULL REFERENCES business_days(id),
+ epoch INTEGER NOT NULL CHECK(epoch BETWEEN 1 AND 9007199254740991),
+ writer_device_id TEXT NOT NULL REFERENCES devices(id),
+ activation_id TEXT NOT NULL UNIQUE,
+ state TEXT NOT NULL CHECK(state IN ('OPEN','CLOSE_PREPARING','FENCED')),
+ highwater INTEGER NOT NULL CHECK(highwater BETWEEN 0 AND 1000000),
+ journal_digest TEXT NOT NULL CHECK(length(journal_digest)=64 AND journal_digest NOT GLOB '*[^0-9a-f]*'),
+ seal_id TEXT UNIQUE,
+ local_fence_id TEXT UNIQUE,
+ PRIMARY KEY(shop_id,business_day_id,epoch),
+ UNIQUE(shop_id,business_day_id),
+ CHECK((state='OPEN' AND seal_id IS NULL AND local_fence_id IS NULL)
+ OR (state='CLOSE_PREPARING' AND seal_id IS NOT NULL AND local_fence_id IS NULL)
+ OR (state='FENCED' AND seal_id IS NOT NULL AND local_fence_id IS NOT NULL))
+);
+CREATE TRIGGER primary_writer_state_no_reopen BEFORE UPDATE ON operations_writer_state
+WHEN OLD.state='FENCED' OR (OLD.state='CLOSE_PREPARING' AND NEW.state='OPEN')
+ OR NEW.shop_id<>OLD.shop_id OR NEW.business_day_id<>OLD.business_day_id OR NEW.epoch<>OLD.epoch
+ OR NEW.writer_device_id<>OLD.writer_device_id OR NEW.activation_id<>OLD.activation_id
+ OR (OLD.seal_id IS NOT NULL AND NEW.seal_id IS NOT OLD.seal_id)
+ OR NEW.highwater<OLD.highwater OR NEW.highwater>OLD.highwater+1
+ OR (NEW.highwater=OLD.highwater AND NEW.journal_digest<>OLD.journal_digest)
+BEGIN SELECT RAISE(ABORT,'Primary writer epoch fence is immutable.'); END;
+CREATE TRIGGER primary_writer_state_no_delete BEFORE DELETE ON operations_writer_state
+BEGIN SELECT RAISE(ABORT,'Primary writer epoch cannot be deleted.'); END;
+
+CREATE TABLE operations_command_receipts (
+ shop_id TEXT NOT NULL,
+ business_day_id TEXT NOT NULL,
+ epoch INTEGER NOT NULL,
+ command_id TEXT NOT NULL,
+ source TEXT NOT NULL CHECK(source IN ('LOCAL','SECONDARY')),
+ requester_device_id TEXT NOT NULL,
+ worker_id TEXT NOT NULL REFERENCES workers(id),
+ command_kind TEXT NOT NULL,
+ input_digest TEXT NOT NULL CHECK(length(input_digest)=64 AND input_digest NOT GLOB '*[^0-9a-f]*'),
+ server_input_digest TEXT CHECK(server_input_digest IS NULL OR (length(server_input_digest)=64 AND server_input_digest NOT GLOB '*[^0-9a-f]*')),
+ outcome_json TEXT NOT NULL CHECK(json_valid(outcome_json)),
+ PRIMARY KEY(shop_id,business_day_id,command_id),
+ UNIQUE(shop_id,business_day_id,epoch,command_id),
+ FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+
+-- Exists only inside BEGIN IMMEDIATE of the primary command. It never survives
+-- successful commit or a crash/rollback. Separate connections cannot see it.
+CREATE TABLE operations_writer_command_scope (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ shop_id TEXT NOT NULL,
+ business_day_id TEXT NOT NULL,
+ epoch INTEGER NOT NULL,
+ command_id TEXT NOT NULL,
+ source TEXT NOT NULL CHECK(source IN ('LOCAL','SECONDARY')),
+ requester_device_id TEXT NOT NULL,
+ worker_id TEXT NOT NULL REFERENCES workers(id),
+ command_kind TEXT NOT NULL,
+ input_digest TEXT NOT NULL CHECK(length(input_digest)=64 AND input_digest NOT GLOB '*[^0-9a-f]*'),
+ server_input_digest TEXT,
+ expected_order_revision INTEGER,
+ expected_configuration_version INTEGER,
+ FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+
+CREATE TABLE operations_writer_journal (
+ shop_id TEXT NOT NULL,
+ business_day_id TEXT NOT NULL,
+ epoch INTEGER NOT NULL,
+ writer_sequence INTEGER NOT NULL CHECK(writer_sequence BETWEEN 1 AND 1000000),
+ event_id TEXT NOT NULL UNIQUE REFERENCES outbox_events(id),
+ command_id TEXT NOT NULL,
+ payload_digest TEXT NOT NULL CHECK(length(payload_digest)=64 AND payload_digest NOT GLOB '*[^0-9a-f]*'),
+ chain_digest TEXT NOT NULL CHECK(length(chain_digest)=64 AND chain_digest NOT GLOB '*[^0-9a-f]*'),
+ envelope_json TEXT NOT NULL CHECK(json_valid(envelope_json)),
+ PRIMARY KEY(shop_id,business_day_id,epoch,writer_sequence),
+ FOREIGN KEY(shop_id,business_day_id,epoch,command_id)
+   REFERENCES operations_command_receipts(shop_id,business_day_id,epoch,command_id) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX idx_primary_writer_journal_command
+ON operations_writer_journal(shop_id,business_day_id,epoch,command_id);
+${immutable('operations_command_receipts')}
+${immutable('operations_writer_journal')}
+${guardedDayWrites('business_days', 'id', ['INSERT', 'UPDATE', 'DELETE'])}
+${guardedDayWrites('orders', 'business_day_id', ['INSERT', 'UPDATE', 'DELETE'])}
+${guardedDayWrites('expenses', 'business_day_id', ['INSERT', 'UPDATE', 'DELETE'])}
+${guardedDayWrites('inventory_movements', 'business_day_id', ['INSERT', 'UPDATE', 'DELETE'])}
+${guardedDayWrites('reconciliations', 'business_day_id', ['INSERT', 'UPDATE', 'DELETE'])}
+${guardedDayWrites('worker_sessions', 'business_day_id', ['INSERT', 'UPDATE', 'DELETE'])}
+${guardedDayWrites('audit_events', 'business_day_id', ['INSERT', 'UPDATE', 'DELETE'])}
+${guardedDayWrites('outbox_events', 'business_day_id', ['INSERT'])}
+
+-- Authoritative close/import requires a separate protocol, deliberately absent here.
+CREATE TRIGGER primary_writer_no_local_close BEFORE UPDATE OF status ON business_days
+WHEN NEW.status='CLOSED' AND EXISTS(SELECT 1 FROM operations_writer_state w WHERE w.shop_id=OLD.shop_id AND w.business_day_id=OLD.id)
+BEGIN SELECT RAISE(ABORT,'Primary writer close authority is not integrated.'); END;
+`;

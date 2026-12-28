@@ -1,0 +1,741 @@
+import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import {
+  toOperationsSyncEnvelopeV1,
+  type BusinessDayId,
+  type DeviceId,
+  type JsonValue,
+  type OperationsSyncEnvelopeV1,
+  type OperationsSyncPayloadV1,
+  type OutboxEvent,
+  type ShopId,
+  type WorkerId,
+} from '@tux/domain';
+
+/**
+ * Private, dormant transactional foundation. An authenticated adapter must
+ * verify the epoch/activation, worker presence, command payload, revisions and
+ * its explicit domain handler before calling these functions. This is neither
+ * an RPC nor an End Day authorization, and has no current application caller.
+ */
+export interface VerifiedWriterEpoch {
+  readonly shopId: ShopId;
+  readonly businessDayId: BusinessDayId;
+  readonly writerDeviceId: DeviceId;
+  readonly writerEpoch: number;
+  readonly activationId: string;
+}
+
+const COMMAND_EVENTS = {
+  PLACE_ORDER: 'ORDER_PLACED',
+  READY_FOR_PICKUP: 'ORDER_READY_FOR_PICKUP',
+  DISPATCH_DELIVERY: 'ORDER_DISPATCHED',
+  MARK_DONE: 'ORDER_MARKED_DONE',
+  UNDO_DONE: 'ORDER_DONE_UNDONE',
+  CANCEL_ORDER: 'ORDER_CANCELLED',
+  RETURN_DELIVERY: 'DELIVERY_RETURNED',
+  RECORD_EXPENSE: 'EXPENSE_CREATED',
+  EDIT_EXPENSE: 'EXPENSE_EDITED',
+  DELETE_EXPENSE: 'EXPENSE_DELETED',
+  RECORD_STOCK: 'INVENTORY_MOVEMENT_RECORDED',
+  START_BUSINESS_DAY: 'BUSINESS_DAY_STARTED',
+  SIGN_IN: 'WORKER_SIGNED_IN',
+  SWITCH_WORKER: 'WORKER_SWITCHED',
+  SIGN_OUT: 'WORKER_SIGNED_OUT',
+} as const;
+type CommandKind = keyof typeof COMMAND_EVENTS;
+const SECONDARY_KINDS = new Set<CommandKind>([
+  'PLACE_ORDER',
+  'READY_FOR_PICKUP',
+  'DISPATCH_DELIVERY',
+  'MARK_DONE',
+  'UNDO_DONE',
+  'CANCEL_ORDER',
+  'RETURN_DELIVERY',
+]);
+const CLOSING_KINDS = new Set<CommandKind>([
+  'READY_FOR_PICKUP',
+  'DISPATCH_DELIVERY',
+  'MARK_DONE',
+  'CANCEL_ORDER',
+  'RETURN_DELIVERY',
+]);
+export interface VerifiedPrimaryCommand extends VerifiedWriterEpoch {
+  readonly commandId: string;
+  readonly kind: CommandKind;
+  readonly source: 'LOCAL' | 'SECONDARY';
+  readonly requesterDeviceId: DeviceId;
+  readonly workerId: WorkerId;
+  readonly input: JsonValue;
+  /** PostgreSQL jsonb::text digest from authenticated broker. It is not the local stable JSON digest. */
+  readonly serverInputDigest: string | null;
+  readonly expectedOrderRevision: number | null;
+  readonly expectedConfigurationVersion: number | null;
+}
+export interface PrimaryJournalEnvelope extends OperationsSyncEnvelopeV1 {
+  readonly writerProtocolVersion: 1;
+  readonly writerEpoch: number;
+  readonly writerSequence: number;
+  readonly writerDeviceId: DeviceId;
+  readonly secondaryCommandId?: string;
+}
+interface JournalReceipt {
+  readonly eventId: string;
+  readonly writerSequence: number;
+  readonly payloadDigest: string;
+}
+export interface PrimaryCommandOutcome {
+  readonly status: 'COMMITTED_LOCALLY' | 'REPLAYED_LOCALLY';
+  readonly outcome: JsonValue;
+  readonly receipts: readonly JournalReceipt[];
+}
+export interface LocalJournalFence {
+  readonly writerEpoch: number;
+  readonly sealId: string;
+  readonly localFenceId: string;
+  readonly highwater: number;
+  readonly journalDigest: string;
+}
+type WriterRow = {
+  shop_id: ShopId;
+  business_day_id: BusinessDayId;
+  epoch: number;
+  writer_device_id: DeviceId;
+  activation_id: string;
+  state: 'OPEN' | 'CLOSE_PREPARING' | 'FENCED';
+  highwater: number;
+  journal_digest: string;
+  seal_id: string | null;
+  local_fence_id: string | null;
+};
+type CommandScope = {
+  shop_id: ShopId;
+  business_day_id: BusinessDayId;
+  epoch: number;
+  command_id: string;
+  source: 'LOCAL' | 'SECONDARY';
+  requester_device_id: DeviceId;
+  worker_id: WorkerId;
+  command_kind: CommandKind;
+  input_digest: string;
+  server_input_digest: string | null;
+  expected_order_revision: number | null;
+  expected_configuration_version: number | null;
+};
+type JournalRow = {
+  shop_id: ShopId;
+  business_day_id: BusinessDayId;
+  epoch: number;
+  writer_sequence: number;
+  event_id: string;
+  command_id: string;
+  payload_digest: string;
+  chain_digest: string;
+  envelope_json: string;
+};
+type StoredCommand = {
+  epoch: number;
+  source: string;
+  requester_device_id: string;
+  worker_id: string;
+  command_kind: string;
+  input_digest: string;
+  server_input_digest: string | null;
+  outcome_json: string;
+};
+type OutboxJournalRow = JournalRow & {
+  outbox_payload: string;
+  outbox_id: string;
+  outbox_shop: string;
+  outbox_day: string;
+  outbox_type: string;
+  outbox_aggregate_type: string;
+  outbox_aggregate_id: string;
+  outbox_revision: number | null;
+  outbox_key: string;
+  outbox_version: number;
+  outbox_created_at: string;
+};
+const SHA = /^[a-f0-9]{64}$/;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const MAX_SEQUENCE = 1_000_000;
+const MAX_JSON_BYTES = 32_768;
+const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+
+/** Same canonical UTF-8 stable JSON as the existing authenticated Edge envelope hash. */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string')
+    return JSON.stringify(value);
+  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + Array.from(value, stableJson).join(',') + ']';
+  if (
+    value === null ||
+    typeof value !== 'object' ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+  )
+    throw new Error('Primary writer requires exact JSON values.');
+  const o = value as Record<string, unknown>;
+  return (
+    '{' +
+    Object.keys(o)
+      .sort()
+      .map((key) => JSON.stringify(key) + ':' + stableJson(o[key]))
+      .join(',') +
+    '}'
+  );
+}
+function boundedJson(value: unknown): string {
+  const result = stableJson(value);
+  if (Buffer.byteLength(result, 'utf8') > MAX_JSON_BYTES)
+    throw new Error('Primary writer command or outcome is too large.');
+  return result;
+}
+function assertTransaction(db: DatabaseSync) {
+  if (!db.isTransaction)
+    throw new Error('Primary writer requires the same SQLite transaction as domain mutations.');
+}
+function uuid(value: string) {
+  if (typeof value !== 'string' || !UUID.test(value))
+    throw new Error('Primary writer requires a canonical UUID.');
+}
+function validateEpoch(scope: VerifiedWriterEpoch) {
+  for (const id of [scope.shopId, scope.businessDayId, scope.writerDeviceId, scope.activationId])
+    uuid(id);
+  if (!Number.isSafeInteger(scope.writerEpoch) || scope.writerEpoch < 1)
+    throw new Error('Invalid primary writer epoch.');
+}
+export function primaryJournalGenesis(scope: VerifiedWriterEpoch): string {
+  return sha(
+    'TUX_OPS_JOURNAL_V1:' + scope.shopId + ':' + scope.businessDayId + ':' + scope.writerEpoch,
+  );
+}
+export function advancePrimaryJournalDigest(
+  previous: string,
+  sequence: number,
+  eventId: string,
+  payloadDigest: string,
+): string {
+  if (
+    !SHA.test(previous) ||
+    !SHA.test(payloadDigest) ||
+    !UUID.test(eventId) ||
+    !Number.isSafeInteger(sequence) ||
+    sequence < 1 ||
+    sequence > MAX_SEQUENCE
+  )
+    throw new Error('Primary writer journal digest inputs are invalid.');
+  return sha(
+    Buffer.concat([
+      Buffer.from(previous, 'hex'),
+      Buffer.from(sequence + ':' + eventId + ':' + payloadDigest, 'utf8'),
+    ]),
+  );
+}
+function writer(db: DatabaseSync, shopId: ShopId, dayId: BusinessDayId): WriterRow | undefined {
+  return db
+    .prepare('SELECT * FROM operations_writer_state WHERE shop_id=? AND business_day_id=?')
+    .get(shopId, dayId) as WriterRow | undefined;
+}
+function requireWriter(db: DatabaseSync, scope: VerifiedWriterEpoch): WriterRow {
+  validateEpoch(scope);
+  const w = writer(db, scope.shopId, scope.businessDayId);
+  if (
+    !w ||
+    w.epoch !== scope.writerEpoch ||
+    w.writer_device_id !== scope.writerDeviceId ||
+    w.activation_id !== scope.activationId
+  )
+    throw new Error(
+      'Primary writer epoch, device or activation conflict. Preserve local evidence.',
+    );
+  return w;
+}
+function commandScope(db: DatabaseSync): CommandScope | undefined {
+  return db.prepare('SELECT * FROM operations_writer_command_scope WHERE singleton=1').get() as
+    CommandScope | undefined;
+}
+function assertNoScope(db: DatabaseSync) {
+  if (commandScope(db))
+    throw new Error('Primary writer command context was not cleared. Preserve local evidence.');
+}
+function assertOpenDay(db: DatabaseSync, scope: VerifiedWriterEpoch) {
+  if (
+    !db
+      .prepare("SELECT 1 FROM business_days WHERE id=? AND shop_id=? AND status='OPEN'")
+      .get(scope.businessDayId, scope.shopId)
+  )
+    throw new Error('Primary writer Business Day is not open.');
+}
+export function persistWriterEpoch(db: DatabaseSync, scope: VerifiedWriterEpoch): void {
+  assertTransaction(db);
+  validateEpoch(scope);
+  assertNoScope(db);
+  if (writer(db, scope.shopId, scope.businessDayId)) {
+    requireWriter(db, scope);
+    return;
+  }
+  assertOpenDay(db, scope);
+  if (
+    !db
+      .prepare('SELECT 1 FROM devices WHERE id=? AND shop_id=? AND active=1')
+      .get(scope.writerDeviceId, scope.shopId)
+  )
+    throw new Error('Primary writer device is not active in this shop.');
+  // Never synthesize an empty journal over a legacy day or imported business facts.
+  for (const table of [
+    'outbox_events',
+    'orders',
+    'expenses',
+    'inventory_movements',
+    'reconciliations',
+    'worker_sessions',
+    'audit_events',
+  ])
+    if (
+      db
+        .prepare(`SELECT 1 FROM ${table} WHERE shop_id=? AND business_day_id=? LIMIT 1`)
+        .get(scope.shopId, scope.businessDayId)
+    )
+      throw new Error(
+        'Existing Business Day history requires recovery, not an empty writer journal.',
+      );
+  db.prepare(
+    "INSERT INTO operations_writer_state(shop_id,business_day_id,epoch,writer_device_id,activation_id,state,highwater,journal_digest) VALUES(?,?,?,?,?,'OPEN',0,?)",
+  ).run(
+    scope.shopId,
+    scope.businessDayId,
+    scope.writerEpoch,
+    scope.writerDeviceId,
+    scope.activationId,
+    primaryJournalGenesis(scope),
+  );
+}
+
+function validateCommand(c: VerifiedPrimaryCommand): string {
+  validateEpoch(c);
+  for (const id of [c.commandId, c.requesterDeviceId, c.workerId]) uuid(id);
+  if (!Object.hasOwn(COMMAND_EVENTS, c.kind) || !['LOCAL', 'SECONDARY'].includes(c.source))
+    throw new Error('Unknown primary writer command.');
+  if (
+    (c.expectedOrderRevision !== null &&
+      (!Number.isSafeInteger(c.expectedOrderRevision) || c.expectedOrderRevision < 0)) ||
+    (c.expectedConfigurationVersion !== null &&
+      (!Number.isSafeInteger(c.expectedConfigurationVersion) || c.expectedConfigurationVersion < 1))
+  )
+    throw new Error('Invalid primary writer command revision.');
+  if (c.source === 'SECONDARY') {
+    if (
+      !SECONDARY_KINDS.has(c.kind) ||
+      c.input === null ||
+      typeof c.input !== 'object' ||
+      Array.isArray(c.input) ||
+      c.serverInputDigest === null ||
+      !SHA.test(c.serverInputDigest) ||
+      (c.kind === 'PLACE_ORDER'
+        ? c.expectedConfigurationVersion === null || c.expectedOrderRevision !== null
+        : c.expectedOrderRevision === null)
+    )
+      throw new Error('Invalid authenticated secondary command.');
+  } else if (c.requesterDeviceId !== c.writerDeviceId || c.serverInputDigest !== null)
+    throw new Error('Invalid local primary command identity.');
+  return sha(
+    boundedJson({
+      kind: c.kind,
+      input: c.input,
+      expectedOrderRevision: c.expectedOrderRevision,
+      expectedConfigurationVersion: c.expectedConfigurationVersion,
+    }),
+  );
+}
+function receipts(db: DatabaseSync, c: VerifiedPrimaryCommand): JournalReceipt[] {
+  return db
+    .prepare(
+      'SELECT event_id,writer_sequence,payload_digest FROM operations_writer_journal WHERE shop_id=? AND business_day_id=? AND epoch=? AND command_id=? ORDER BY writer_sequence',
+    )
+    .all(c.shopId, c.businessDayId, c.writerEpoch, c.commandId)
+    .map((row) => ({
+      eventId: String(row.event_id),
+      writerSequence: Number(row.writer_sequence),
+      payloadDigest: String(row.payload_digest),
+    }));
+}
+export function beginPrimaryCommand(
+  db: DatabaseSync,
+  c: VerifiedPrimaryCommand,
+): PrimaryCommandOutcome | null {
+  assertTransaction(db);
+  assertNoScope(db);
+  const digest = validateCommand(c),
+    w = requireWriter(db, c);
+  const stored = db
+    .prepare(
+      'SELECT * FROM operations_command_receipts WHERE shop_id=? AND business_day_id=? AND command_id=?',
+    )
+    .get(c.shopId, c.businessDayId, c.commandId) as StoredCommand | undefined;
+  if (stored) {
+    if (
+      stored.epoch !== c.writerEpoch ||
+      stored.source !== c.source ||
+      stored.requester_device_id !== c.requesterDeviceId ||
+      stored.worker_id !== c.workerId ||
+      stored.command_kind !== c.kind ||
+      stored.input_digest !== digest ||
+      stored.server_input_digest !== c.serverInputDigest
+    )
+      throw new Error('Primary writer command identity conflict.');
+    const committed = receipts(db, c);
+    if (committed.length === 0)
+      throw new Error('Primary command receipt has missing journal evidence.');
+    for (const entry of committed)
+      if (!readPrimaryEnvelope(db, entry.eventId))
+        throw new Error('Primary journal envelope missing.');
+    return {
+      status: 'REPLAYED_LOCALLY',
+      outcome: JSON.parse(stored.outcome_json) as JsonValue,
+      receipts: committed,
+    };
+  }
+  if (w.state === 'FENCED' || (w.state === 'CLOSE_PREPARING' && !CLOSING_KINDS.has(c.kind)))
+    throw new Error('Primary writer is fenced or preparing to close.');
+  assertOpenDay(db, c);
+  if (
+    !db
+      .prepare('SELECT 1 FROM workers WHERE id=? AND shop_id=? AND active=1')
+      .get(c.workerId, c.shopId)
+  )
+    throw new Error('Primary command effective worker is not active.');
+  db.prepare(
+    'INSERT INTO operations_writer_command_scope(singleton,shop_id,business_day_id,epoch,command_id,source,requester_device_id,worker_id,command_kind,input_digest,server_input_digest,expected_order_revision,expected_configuration_version) VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?)',
+  ).run(
+    c.shopId,
+    c.businessDayId,
+    c.writerEpoch,
+    c.commandId,
+    c.source,
+    c.requesterDeviceId,
+    c.workerId,
+    c.kind,
+    digest,
+    c.serverInputDigest,
+    c.expectedOrderRevision,
+    c.expectedConfigurationVersion,
+  );
+  return null;
+}
+function actor(payload: OperationsSyncPayloadV1): WorkerId | null {
+  switch (payload.eventType) {
+    case 'ORDER_PLACED':
+      return payload.order.operatorWorkerId;
+    case 'ORDER_READY_FOR_PICKUP':
+    case 'ORDER_DISPATCHED':
+    case 'ORDER_MARKED_DONE':
+    case 'ORDER_DONE_UNDONE':
+    case 'ORDER_CANCELLED':
+    case 'DELIVERY_RETURNED':
+      return payload.transition.workerId;
+    case 'EXPENSE_CREATED':
+      return payload.expense.createdByWorkerId;
+    case 'EXPENSE_EDITED':
+      return payload.expense.lifecycle.updatedByWorkerId;
+    case 'EXPENSE_DELETED':
+      return payload.expense.lifecycle.deletedByWorkerId;
+    case 'INVENTORY_MOVEMENT_RECORDED':
+      return payload.movement.workerId;
+    case 'BUSINESS_DAY_STARTED':
+      return payload.businessDay.startedByWorkerId;
+    case 'WORKER_SIGNED_IN':
+    case 'WORKER_SWITCHED':
+    case 'WORKER_SIGNED_OUT':
+      return payload.session.workerId;
+    default:
+      return null;
+  }
+}
+function makeWire(
+  event: OutboxEvent,
+  sequence: number,
+  w: WriterRow,
+  secondaryCommandId?: string,
+): PrimaryJournalEnvelope {
+  return {
+    ...toOperationsSyncEnvelopeV1(event),
+    writerProtocolVersion: 1,
+    writerEpoch: w.epoch,
+    writerSequence: sequence,
+    writerDeviceId: w.writer_device_id,
+    ...(secondaryCommandId ? { secondaryCommandId } : {}),
+  };
+}
+/** Called after outbox append, in the same transaction. The schema rejects unscoped managed-day inserts. */
+export function appendPrimaryJournal(db: DatabaseSync, event: OutboxEvent): void {
+  const c = commandScope(db);
+  if (!c) return;
+  assertTransaction(db);
+  const w = writer(db, c.shop_id, c.business_day_id);
+  if (
+    !w ||
+    w.epoch !== c.epoch ||
+    w.state === 'FENCED' ||
+    event.shopId !== c.shop_id ||
+    event.businessDayId !== c.business_day_id
+  )
+    throw new Error('Primary writer journal scope conflict.');
+  const sequence = w.highwater + 1;
+  const wire = makeWire(event, sequence, w, c.source === 'SECONDARY' ? c.command_id : undefined);
+  if (wire.eventType !== COMMAND_EVENTS[c.command_kind] || actor(wire.payload) !== c.worker_id)
+    throw new Error('Primary writer event kind or effective actor mismatch.');
+  if (
+    wire.payload.eventType === 'ORDER_PLACED' &&
+    c.expected_configuration_version !== null &&
+    wire.payload.configurationVersion !== c.expected_configuration_version
+  )
+    throw new Error('Primary writer event configuration mismatch.');
+  if (
+    'transition' in wire.payload &&
+    c.expected_order_revision !== null &&
+    wire.payload.transition.revision !== c.expected_order_revision + 1
+  )
+    throw new Error('Primary writer event order revision mismatch.');
+  if (event.attemptCount !== 0 || event.deliveredAt !== null)
+    throw new Error('Primary writer requires a new undelivered event.');
+  const envelope = stableJson(wire),
+    digest = sha(envelope),
+    chain = advancePrimaryJournalDigest(w.journal_digest, sequence, event.id, digest);
+  db.prepare(
+    'INSERT INTO operations_writer_journal(shop_id,business_day_id,epoch,writer_sequence,event_id,command_id,payload_digest,chain_digest,envelope_json) VALUES(?,?,?,?,?,?,?,?,?)',
+  ).run(
+    w.shop_id,
+    w.business_day_id,
+    w.epoch,
+    sequence,
+    event.id,
+    c.command_id,
+    digest,
+    chain,
+    envelope,
+  );
+  db.prepare(
+    'UPDATE operations_writer_state SET highwater=?,journal_digest=? WHERE shop_id=? AND business_day_id=? AND epoch=?',
+  ).run(sequence, chain, w.shop_id, w.business_day_id, w.epoch);
+}
+function assertTracked(db: DatabaseSync, w: WriterRow) {
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM outbox_events o WHERE o.shop_id=? AND o.business_day_id=? AND NOT EXISTS(SELECT 1 FROM operations_writer_journal j WHERE j.shop_id=o.shop_id AND j.business_day_id=o.business_day_id AND j.epoch=? AND j.event_id=o.id) LIMIT 1',
+      )
+      .get(w.shop_id, w.business_day_id, w.epoch)
+  )
+    throw new Error('Primary writer journal has untracked outbox evidence.');
+}
+export function finishPrimaryCommand(
+  db: DatabaseSync,
+  c: VerifiedPrimaryCommand,
+  outcome: JsonValue,
+): PrimaryCommandOutcome {
+  assertTransaction(db);
+  const w = requireWriter(db, c),
+    scope = commandScope(db),
+    digest = validateCommand(c);
+  if (
+    !scope ||
+    scope.command_id !== c.commandId ||
+    scope.shop_id !== c.shopId ||
+    scope.business_day_id !== c.businessDayId ||
+    scope.epoch !== c.writerEpoch ||
+    scope.source !== c.source ||
+    scope.requester_device_id !== c.requesterDeviceId ||
+    scope.worker_id !== c.workerId ||
+    scope.command_kind !== c.kind ||
+    scope.input_digest !== digest ||
+    scope.server_input_digest !== c.serverInputDigest ||
+    scope.expected_order_revision !== c.expectedOrderRevision ||
+    scope.expected_configuration_version !== c.expectedConfigurationVersion
+  )
+    throw new Error('Primary command identity changed before commit.');
+  const committed = receipts(db, c);
+  if (committed.length === 0)
+    throw new Error('Primary command cannot claim success without a durable journal receipt.');
+  assertTracked(db, w);
+  db.prepare(
+    'INSERT INTO operations_command_receipts(shop_id,business_day_id,epoch,command_id,source,requester_device_id,worker_id,command_kind,input_digest,server_input_digest,outcome_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+  ).run(
+    c.shopId,
+    c.businessDayId,
+    c.writerEpoch,
+    c.commandId,
+    c.source,
+    c.requesterDeviceId,
+    c.workerId,
+    c.kind,
+    digest,
+    c.serverInputDigest,
+    boundedJson(outcome),
+  );
+  db.prepare('DELETE FROM operations_writer_command_scope WHERE singleton=1').run();
+  return { status: 'COMMITTED_LOCALLY', outcome, receipts: committed };
+}
+const JOURNAL_SELECT = `SELECT j.*,o.payload_json AS outbox_payload,o.id AS outbox_id,o.shop_id AS outbox_shop,o.business_day_id AS outbox_day,o.event_type AS outbox_type,o.aggregate_type AS outbox_aggregate_type,o.aggregate_id AS outbox_aggregate_id,o.aggregate_revision AS outbox_revision,o.idempotency_key AS outbox_key,o.payload_version AS outbox_version,o.created_at AS outbox_created_at
+  FROM operations_writer_journal j JOIN outbox_events o ON o.id=j.event_id`;
+function verifyEnvelope(db: DatabaseSync, row: OutboxJournalRow): PrimaryJournalEnvelope {
+  const w = writer(db, row.shop_id, row.business_day_id);
+  if (!w || w.epoch !== row.epoch) throw new Error('Primary journal epoch evidence mismatch.');
+  const receipt = db
+    .prepare(
+      'SELECT source FROM operations_command_receipts WHERE shop_id=? AND business_day_id=? AND epoch=? AND command_id=?',
+    )
+    .get(row.shop_id, row.business_day_id, row.epoch, row.command_id);
+  if (!receipt) throw new Error('Primary journal command receipt is missing.');
+  const event = JSON.parse(row.outbox_payload) as OutboxEvent;
+  if (
+    event.id !== row.outbox_id ||
+    event.shopId !== row.outbox_shop ||
+    event.businessDayId !== row.outbox_day ||
+    event.eventType !== row.outbox_type ||
+    event.aggregateType !== row.outbox_aggregate_type ||
+    event.aggregateId !== row.outbox_aggregate_id ||
+    event.aggregateRevision !== row.outbox_revision ||
+    event.idempotencyKey !== row.outbox_key ||
+    event.payloadVersion !== row.outbox_version ||
+    event.createdAt !== row.outbox_created_at
+  )
+    throw new Error('Primary journal outbox envelope metadata mismatch.');
+  const wire = makeWire(
+      event,
+      row.writer_sequence,
+      w,
+      receipt.source === 'SECONDARY' ? row.command_id : undefined,
+    ),
+    envelope = stableJson(wire);
+  if (envelope !== row.envelope_json || sha(envelope) !== row.payload_digest)
+    throw new Error('Primary journal envelope digest mismatch.');
+  return wire;
+}
+export function readPrimaryEnvelope(
+  db: DatabaseSync,
+  eventId: string,
+): PrimaryJournalEnvelope | null {
+  assertTransaction(db);
+  const row = db.prepare(JOURNAL_SELECT + ' WHERE j.event_id=?').get(eventId) as
+    OutboxJournalRow | undefined;
+  if (row) return verifyEnvelope(db, row);
+  if (db.prepare('SELECT 1 FROM operations_writer_journal WHERE event_id=?').get(eventId))
+    throw new Error('Primary journal outbox envelope missing. Preserve local evidence.');
+  // A managed event without immutable journal metadata is never legacy.
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM outbox_events o JOIN operations_writer_state w ON w.shop_id=o.shop_id AND w.business_day_id=o.business_day_id WHERE o.id=?',
+      )
+      .get(eventId)
+  )
+    throw new Error('Primary writer journal envelope missing. Preserve local evidence.');
+  return null;
+}
+export function prepareWriterClose(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+  sealId: string,
+): void {
+  assertTransaction(db);
+  assertNoScope(db);
+  uuid(sealId);
+  const w = requireWriter(db, scope);
+  if (w.state !== 'OPEN') {
+    if (w.seal_id !== sealId) throw new Error('Primary writer seal conflict.');
+    return;
+  }
+  assertOpenDay(db, scope);
+  db.prepare(
+    "UPDATE operations_writer_state SET state='CLOSE_PREPARING',seal_id=? WHERE shop_id=? AND business_day_id=? AND epoch=?",
+  ).run(sealId, w.shop_id, w.business_day_id, w.epoch);
+}
+function fenceValue(w: WriterRow, sealId: string, localFenceId: string): LocalJournalFence {
+  if (w.state !== 'FENCED' || w.seal_id !== sealId || w.local_fence_id !== localFenceId)
+    throw new Error('Primary writer seal identity conflict.');
+  return {
+    writerEpoch: w.epoch,
+    sealId,
+    localFenceId,
+    highwater: w.highwater,
+    journalDigest: w.journal_digest,
+  };
+}
+export function fenceWriter(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+  sealId: string,
+  localFenceId: string,
+): LocalJournalFence {
+  assertTransaction(db);
+  assertNoScope(db);
+  uuid(sealId);
+  uuid(localFenceId);
+  const w = requireWriter(db, scope);
+  if (w.state === 'FENCED') return fenceValue(w, sealId, localFenceId);
+  if (w.state !== 'CLOSE_PREPARING' || w.seal_id !== sealId)
+    throw new Error('Primary writer seal preparation required.');
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM orders WHERE shop_id=? AND business_day_id=? AND status='ACTIVE' LIMIT 1",
+      )
+      .get(w.shop_id, w.business_day_id)
+  )
+    throw new Error('Active orders must be resolved before primary writer fence.');
+  assertTracked(db, w);
+  db.prepare(
+    "UPDATE operations_writer_state SET state='FENCED',local_fence_id=? WHERE shop_id=? AND business_day_id=? AND epoch=?",
+  ).run(localFenceId, w.shop_id, w.business_day_id, w.epoch);
+  return fenceValue(requireWriter(db, scope), sealId, localFenceId);
+}
+/** Journal completeness only, NOT remote End Day approval or proof of draft state. */
+export function readJournalProof(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+  sealId: string,
+  localFenceId: string,
+): LocalJournalFence {
+  assertTransaction(db);
+  assertNoScope(db);
+  const w = requireWriter(db, scope),
+    proof = fenceValue(w, sealId, localFenceId);
+  assertTracked(db, w);
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM outbox_events WHERE shop_id=? AND business_day_id=? AND (delivered_at IS NULL OR quarantined_at IS NOT NULL OR permanent_failure_reason IS NOT NULL OR blocked_by_event_id IS NOT NULL) LIMIT 1',
+      )
+      .get(w.shop_id, w.business_day_id)
+  )
+    throw new Error('Primary journal has pending or quarantined delivery evidence.');
+  let digest = primaryJournalGenesis(scope),
+    sequence = 0;
+  for (const row of db
+    .prepare(
+      JOURNAL_SELECT +
+        ' WHERE j.shop_id=? AND j.business_day_id=? AND j.epoch=? ORDER BY j.writer_sequence',
+    )
+    .iterate(w.shop_id, w.business_day_id, w.epoch) as Iterable<OutboxJournalRow>) {
+    sequence++;
+    if (row.writer_sequence !== sequence) throw new Error('Primary journal sequence gap.');
+    verifyEnvelope(db, row);
+    digest = advancePrimaryJournalDigest(digest, sequence, row.event_id, row.payload_digest);
+    if (row.chain_digest !== digest) throw new Error('Primary journal chain digest mismatch.');
+  }
+  if (sequence !== w.highwater || digest !== w.journal_digest)
+    throw new Error('Primary journal highwater digest mismatch.');
+  return proof;
+}
+
+/** Old transport must never send a journaled event without its versioned metadata. */
+export function assertLegacyOutboxReadable(db: DatabaseSync, shopId?: ShopId): void {
+  const managed =
+    shopId === undefined
+      ? db.prepare('SELECT 1 FROM operations_writer_state LIMIT 1').get()
+      : db.prepare('SELECT 1 FROM operations_writer_state WHERE shop_id=? LIMIT 1').get(shopId);
+  if (managed)
+    throw new Error(
+      'Primary writer journal requires versioned transport; legacy outbox is disabled. Preserve all local events.',
+    );
+}
