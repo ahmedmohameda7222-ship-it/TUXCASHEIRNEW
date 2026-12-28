@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="TUX Admin Update QA" android:networkSecurityConfig="@xml/updateqa_network_security" tools:replace="android:label"/>
+</manifest>

@@ -1,3 +1,8 @@
+import java.security.KeyFactory
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -16,6 +21,10 @@ val releaseStorePassword = providers.environmentVariable("TUX_ANDROID_STORE_PASS
 val releaseKeyAlias = providers.environmentVariable("TUX_ANDROID_KEY_ALIAS").orNull
 val releaseKeyPassword = providers.environmentVariable("TUX_ANDROID_KEY_PASSWORD").orNull
 val hasReleaseSigning = listOf(releaseKeystore,releaseStorePassword,releaseKeyAlias,releaseKeyPassword).all{!it.isNullOrBlank()}
+val updateQa = providers.gradleProperty("TUX_UPDATE_QA").orElse("false").get()=="true"
+val qaKeystore = providers.environmentVariable("TUX_ANDROID_QA_KEYSTORE").orNull
+val qaPassword = providers.environmentVariable("TUX_ANDROID_QA_PASSWORD").orNull
+if(updateQa) require(!qaKeystore.isNullOrBlank()&&!qaPassword.isNullOrBlank()) {"Disposable QA signer is required"}
 android {
     namespace = "com.tux.admin"
     compileSdk = 35
@@ -37,6 +46,14 @@ android {
             storePassword=releaseStorePassword
             keyAlias=releaseKeyAlias
             keyPassword=releaseKeyPassword
+            storeType="PKCS12"
+        }
+        if(updateQa) create("qaUpdateSigner") {
+            storeFile=file(requireNotNull(qaKeystore))
+            storePassword=qaPassword
+            keyAlias="updateqa"
+            keyPassword=qaPassword
+            storeType="PKCS12"
         }
     }
     buildTypes {
@@ -48,7 +65,15 @@ android {
             if(hasReleaseSigning) signingConfig=signingConfigs.getByName("tuxRelease")
             isMinifyEnabled = false
         }
+        if(updateQa) create("updateqa") {
+            initWith(getByName("release"))
+            applicationIdSuffix=".updateqa"
+            isDebuggable=true
+            signingConfig=signingConfigs.getByName("qaUpdateSigner")
+            matchingFallbacks+=listOf("release")
+        }
     }
+    if(updateQa) testBuildType="updateqa"
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -56,8 +81,17 @@ android {
 }
 tasks.matching { it.name=="assembleRelease" || it.name=="bundleRelease" || it.name=="packageRelease" }.configureEach {
     doFirst {
-        require(hasReleaseSigning) {"Production signing is not configured"}
-        require(origin.startsWith("https://")&&manifestUrl.startsWith("https://")&&publicKey.isNotBlank()&&updateHosts.isNotBlank()) {"Production update trust configuration is missing"}
+        require(!updateQa&&hasReleaseSigning) {"Production signing is not configured"}
+        require(origin=="https://tuxcasheirnew-admin.vercel.app"&&
+            manifestUrl=="https://raw.githubusercontent.com/ahmedmohameda7222-ship-it/TUXCASHEIRNEW/android-updates/stable.manifest"&&
+            updateHosts=="raw.githubusercontent.com,github.com,release-assets.githubusercontent.com,objects.githubusercontent.com") {"Production update trust configuration mismatch"}
+        val key=KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(publicKey))) as RSAPublicKey
+        require(key.modulus.bitLength()>=2048) {"Manifest RSA key too short"}
+    }
+}
+tasks.matching { it.name=="assembleUpdateqa" || it.name=="packageUpdateqa" }.configureEach {
+    doFirst {
+        require(updateQa&&origin=="https://10.0.2.2"&&manifestUrl=="https://10.0.2.2/stable.manifest"&&updateHosts=="10.0.2.2") {"QA must use isolated HTTPS fixture only"}
     }
 }
 dependencies {
