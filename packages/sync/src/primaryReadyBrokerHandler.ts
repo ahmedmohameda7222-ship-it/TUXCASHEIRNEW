@@ -192,3 +192,175 @@ export function createPrimaryReadyBrokerHandler(
     }
   };
 }
+
+type SecondaryScope = Pick<Scope, 'authUserId' | 'deviceId' | 'dayId'>;
+type PresenceScope = SecondaryScope & { readonly presenceId: string; readonly proofDigest: string };
+interface VerifiedReadyWorker {
+  readonly workerId: string;
+  readonly credentialDigest: string;
+}
+interface SecondaryReadyBroker {
+  readonly authenticate: ReadyBroker['authenticate'];
+  /** Implement with trusted active candidates scoped to the enrolled device,
+   * and the existing PIN bootstrap rate limiter before PBKDF2. */
+  readonly authenticatePin: (
+    scope: SecondaryScope,
+    pin: string,
+  ) => Promise<VerifiedReadyWorker | null>;
+  readonly login: (input: PresenceScope & VerifiedReadyWorker) => Promise<unknown>;
+  readonly submit: (
+    input: PresenceScope & {
+      readonly commandId: string;
+      readonly orderId: string;
+      readonly revision: number;
+    },
+  ) => Promise<unknown>;
+  readonly status: (input: PresenceScope & { readonly commandId: string }) => Promise<unknown>;
+  readonly read: (input: PresenceScope & { readonly orderId: string }) => Promise<unknown>;
+  readonly disconnect: (input: PresenceScope) => Promise<unknown>;
+}
+function hexBytes(hex: string): Uint8Array<ArrayBuffer> {
+  if (!/^[a-f0-9]+$/i.test(hex) || hex.length % 2 !== 0) throw new Error('Invalid PIN hash.');
+  const result = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < result.length; i++)
+    result[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return result;
+}
+/** Only call after per-device server rate limit and private active-worker lookup. */
+export async function verifyReadyWorkerPin(
+  pin: string,
+  candidates: readonly { readonly workerId: string; readonly pinHash: string }[],
+): Promise<VerifiedReadyWorker | null> {
+  if (!/^\d{4,12}$/.test(pin)) return null;
+  const matches: VerifiedReadyWorker[] = [];
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, [
+    'deriveBits',
+  ]);
+  for (const candidate of candidates) {
+    const [prefix, rawIterations, saltHex, digestHex, ...extra] = candidate.pinHash.split('$');
+    const iterations = Number(rawIterations);
+    if (
+      prefix !== 'pbkdf2-sha256' ||
+      !Number.isSafeInteger(iterations) ||
+      iterations < 100000 ||
+      iterations > 1000000 ||
+      !saltHex ||
+      !digestHex ||
+      extra.length
+    )
+      continue;
+    let salt: Uint8Array<ArrayBuffer>, expected: Uint8Array<ArrayBuffer>;
+    try {
+      salt = hexBytes(saltHex);
+      expected = hexBytes(digestHex);
+    } catch {
+      continue;
+    }
+    if (salt.length < 16 || salt.length > 64 || expected.length !== 32) continue;
+    const derived = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+        key,
+        256,
+      ),
+    );
+    let difference = 0;
+    for (let i = 0; i < 32; i++) difference |= (derived[i] ?? 0) ^ (expected[i] ?? 0);
+    if (difference === 0)
+      matches.push({
+        workerId: uuid(candidate.workerId),
+        credentialDigest: await sha256Hex(candidate.pinHash),
+      });
+  }
+  // Duplicate PINs are ambiguous; never silently attribute work to the first match.
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+export function createSecondaryReadyBrokerHandler(
+  broker: SecondaryReadyBroker,
+): (request: Request) => Promise<Response> {
+  return async (request) => {
+    if (request.method !== 'POST') return response(405, { error: 'method_not_allowed' });
+    const authorization = request.headers.get('authorization') ?? '';
+    if (!authorization.toLowerCase().startsWith('bearer ') || authorization.slice(7).trim() === '')
+      return response(401, { error: 'device_authentication_required' });
+    let authUserId: string, deviceId: string;
+    try {
+      deviceId = uuid(request.headers.get('x-tux-device-id'));
+    } catch {
+      return response(401, { error: 'device_authentication_required' });
+    }
+    try {
+      const verified = await broker.authenticate(authorization.slice(7).trim());
+      if (verified === null) return response(401, { error: 'invalid_access_token' });
+      authUserId = uuid(verified);
+    } catch {
+      return response(503, { error: 'authentication_unavailable' });
+    }
+    let source: Record<string, unknown>, scope: PresenceScope;
+    try {
+      source = await boundedBody(request);
+      const proof = source['proof'];
+      if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof))
+        throw new Error('Invalid presence proof.');
+      scope = {
+        authUserId,
+        deviceId,
+        dayId: uuid(source['dayId']),
+        presenceId: uuid(source['presenceId']),
+        proofDigest: await sha256Hex(proof),
+      };
+    } catch {
+      return response(400, { error: 'invalid_secondary_request' });
+    }
+    const keys = ['action', 'dayId', 'presenceId', 'proof'];
+    try {
+      if (source['action'] === 'LOGIN_READY' && exactKeys(source, [...keys, 'pin'])) {
+        const pin = source['pin'];
+        if (typeof pin !== 'string' || !/^\d{4,12}$/.test(pin))
+          return response(400, { error: 'invalid_secondary_request' });
+        const verified = await broker.authenticatePin(
+          { authUserId, deviceId, dayId: scope.dayId },
+          pin,
+        );
+        if (verified === null) return response(401, { error: 'invalid_pin' });
+        const opened = record(await broker.login({ ...scope, ...verified }));
+        if (opened['presenceId'] !== scope.presenceId) throw new Error('Invalid presence reply.');
+        return response(200, {
+          presenceId: scope.presenceId,
+          workerSessionId: uuid(opened['workerSessionId']),
+          expiresAt: opened['expiresAt'],
+        });
+      }
+      if (
+        source['action'] === 'SUBMIT_READY' &&
+        exactKeys(source, [...keys, 'commandId', 'orderId', 'revision'])
+      ) {
+        const revision = source['revision'];
+        if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)
+          return response(400, { error: 'invalid_secondary_request' });
+        return response(
+          200,
+          await broker.submit({
+            ...scope,
+            commandId: uuid(source['commandId']),
+            orderId: uuid(source['orderId']),
+            revision,
+          }),
+        );
+      }
+      if (source['action'] === 'STATUS_READY' && exactKeys(source, [...keys, 'commandId']))
+        return response(
+          200,
+          await broker.status({ ...scope, commandId: uuid(source['commandId']) }),
+        );
+      if (source['action'] === 'READ_READY' && exactKeys(source, [...keys, 'orderId']))
+        return response(200, await broker.read({ ...scope, orderId: uuid(source['orderId']) }));
+      if (source['action'] === 'DISCONNECT_READY' && exactKeys(source, keys))
+        return response(200, await broker.disconnect(scope));
+    } catch {
+      return response(503, { error: 'secondary_ready_unavailable' });
+    }
+    return response(400, { error: 'invalid_secondary_request' });
+  };
+}
