@@ -3,6 +3,7 @@ import { ReceiptText, X } from 'lucide-react';
 import type { CustomerReceiptOrder, renderOrderReceiptHtml } from '@tux/printing';
 import { useCustomerAccount } from './CustomerAccount';
 import { accountConfiguration } from './accountContract';
+import { awaitWithAbort } from '../lib/await-with-abort';
 import './customerReceipt.css';
 
 const eligible = new Set([
@@ -73,7 +74,7 @@ function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId:
     setReceipt(null);
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const token = await account.getVerifiedAccessToken(userId);
+      const token = await awaitWithAbort(account.getVerifiedAccessToken(userId), controller.signal);
       const response = await fetch(
         config!.url + '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1',
         {
@@ -91,9 +92,13 @@ function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId:
       if (!response.ok) throw new Error('receipt');
       const raw: unknown = await response.json();
       // Reconfirm the same session before allowing any sensitive DOM output.
-      await account.getVerifiedAccessToken(userId);
-      const { parseCustomerReceipt, renderOrderReceiptHtml } = await import('@tux/printing');
-      if (controller.signal.aborted || active.current !== controller) return;
+      await awaitWithAbort(account.getVerifiedAccessToken(userId), controller.signal);
+      const { parseCustomerReceipt, renderOrderReceiptHtml } = await awaitWithAbort(
+        import('@tux/printing'),
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
+      if (active.current !== controller) return;
       if (raw === null) {
         setError('The receipt is not available yet. Check the latest order status and try again.');
         return;

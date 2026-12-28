@@ -56,6 +56,10 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   let signedOut = false;
   let receiptReads = 0;
   let paid = false;
+  let stallAuth: 'initial' | 'reverify' | null = null;
+  let stallAfterReceiptReads = 0;
+  let releaseStalledAuth: (() => void) | undefined;
+  let stalledAuthCount = 0;
   const accountOrders: unknown[] = [];
   const unexpected: string[] = [];
   const respond = (route: Route, value: unknown, status = 200) =>
@@ -118,6 +122,16 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
     }
     if (url.pathname === '/auth/v1/user') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
+      if (
+        stallAuth === 'initial' ||
+        (stallAuth === 'reverify' && receiptReads > stallAfterReceiptReads)
+      ) {
+        stallAuth = null;
+        stalledAuthCount++;
+        await new Promise<void>((resolve) => {
+          releaseStalledAuth = resolve;
+        });
+      }
       return respond(route, { ...user, user_metadata: signupMetadata });
     }
     if (url.pathname === '/auth/v1/logout') {
@@ -245,6 +259,7 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
       202,
     );
   });
+  await page.clock.install();
   await page.goto('/account');
   const account = page.getByRole('region', { name: 'Customer account' });
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -281,8 +296,34 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await expect(account.getByText('01012345678')).toBeVisible();
   expect(profileWrites).toBe(1);
   await expect(account.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(1);
-  await account.getByRole('button', { name: 'Receipt', exact: true }).click();
   const receiptDialog = page.getByRole('dialog', { name: 'Order receipt' });
+  const button = account.getByRole('button', { name: 'Receipt', exact: true });
+  // Both initial and post-response authoritative auth reads can hang.
+  // Browser's actual 15s timeout must unblock UI, never reveal stale receipt.
+  for (const phase of ['initial', 'reverify'] as const) {
+    const previousStalls = stalledAuthCount;
+    const previousReads = receiptReads;
+    stallAfterReceiptReads = receiptReads;
+    stallAuth = phase;
+    await button.click();
+    await expect.poll(() => stalledAuthCount).toBe(previousStalls + 1);
+    expect(receiptReads).toBe(previousReads + (phase === 'reverify' ? 1 : 0));
+    await expect(receiptDialog.getByRole('status')).toHaveText('Loading receipt…');
+    await page.clock.fastForward(15100);
+    await expect(receiptDialog.getByRole('alert')).toHaveText(
+      'Could not load your receipt. Please try again.',
+    );
+    await expect(receiptDialog.getByRole('status')).toHaveCount(0);
+    await expect(page.locator('iframe[title="TUX thermal receipt"]')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('receipt-' + phase + '-timeout.png') });
+    // A real user may close, then the delayed auth reply can arrive; neither
+    // old receipt data nor the loading state may be resurrected.
+    await receiptDialog.getByRole('button', { name: 'Close receipt' }).click();
+    await expect(receiptDialog).not.toBeVisible();
+    releaseStalledAuth?.();
+    await expect(page.locator('iframe[title="TUX thermal receipt"]')).toHaveCount(0);
+  }
+  await button.click();
   await expect(receiptDialog).toBeVisible();
   const thermal = page.frameLocator('iframe[title="TUX thermal receipt"]');
   await expect(thermal.getByText('Requested payment (unpaid)', { exact: true })).toBeVisible();
@@ -372,7 +413,7 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
   await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
-  expect(receiptReads).toBe(3);
+  expect(receiptReads).toBe(4);
   expect(unexpected).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

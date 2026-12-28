@@ -1,6 +1,6 @@
 import { parseOnlineOrderTrackingV1 } from '@tux/order-intake-contracts';
 import { accountConfiguration } from './accountContract';
-import { awaitWithAbort } from '@/lib/await-with-abort';
+import { awaitWithAbort } from '../lib/await-with-abort';
 import type { OrderTrackingResult } from '@/lib/order-tracking';
 
 const config = accountConfiguration({
@@ -10,7 +10,7 @@ const config = accountConfiguration({
 });
 export const isOwnedTrackingNumber = (number: string) => /^ON-[1-9][0-9]{0,15}$/.test(number);
 
-export { awaitWithAbort as awaitTrackingAuthority } from '@/lib/await-with-abort';
+export { awaitWithAbort as awaitTrackingAuthority } from '../lib/await-with-abort';
 
 export async function trackOwnedOrder(
   orderNumber: string,

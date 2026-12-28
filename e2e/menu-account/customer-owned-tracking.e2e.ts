@@ -168,12 +168,12 @@ test('owned order tracking survives a fresh device and does not expose a differe
   const outsider = await browser.newContext({ viewport: { width: 390, height: 844 }, baseURL });
   try {
     const page1 = await login(first, a.user.email);
-    await page1.getByRole('link', { name: 'Track order', exact: true }).last().click();
+    await page1.locator('a[href="/track-order?order=ON-12"]').click();
     await expect(page1.locator('.status-label')).toHaveText('Submitted');
     await expect(page1.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
     // A second device starts from an empty browser, no local tracking token.
     const page2 = await login(other, a.user.email);
-    await page2.getByRole('link', { name: 'Track order', exact: true }).last().click();
+    await page2.locator('a[href="/track-order?order=ON-12"]').click();
     await expect(page2.locator('.status-label')).toHaveText('Submitted');
     status = 'PREPARING';
     await expect(page2.locator('.status-label')).toHaveText('Approved · Preparing', {
