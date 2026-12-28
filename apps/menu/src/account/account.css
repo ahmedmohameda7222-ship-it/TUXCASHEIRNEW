@@ -301,3 +301,35 @@
 .tux-google-signin:hover {
   background: #f8faff;
 }
+
+.tux-delete-account .tux-delete-link {
+  color: #b32028;
+}
+.tux-delete-account h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.tux-delete-confirm {
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 1px solid #a01920;
+  border-radius: 12px;
+  background: #b32028;
+  color: #fff;
+  font-weight: 700;
+}
+.tux-delete-confirm:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.tux-delete-account .tux-account-form {
+  display: grid;
+  gap: 12px;
+}
+.tux-delete-account .tux-account-form > p {
+  margin: 0;
+}
+.tux-delete-account .tux-account-form > button {
+  width: 100%;
+}
