@@ -248,16 +248,24 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await page.goto('/account');
   const account = page.getByRole('region', { name: 'Customer account' });
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(account.getByRole('link', { name: 'Back to menu' })).toHaveCount(0);
+  await expect(account.getByRole('link', { name: 'Continue as guest' })).toHaveCount(1);
   await page.screenshot({ path: info.outputPath('account-sign-in.png') });
   await account.getByRole('button', { name: 'Forgot password?' }).click();
+  await expect(
+    account.getByText('Enter your account email to receive a password reset link.'),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath('account-reset.png'), fullPage: true });
   await account.getByLabel('Email', { exact: true }).fill(email);
   await account.getByRole('button', { name: 'Send reset link' }).click();
   await expect(
     account.getByText('If the email belongs to an account', { exact: false }),
   ).toBeVisible();
   expect(resetRequests).toBe(1);
-  await account.getByRole('button', { name: 'Already have an account? Sign in' }).click();
+  await account.getByRole('button', { name: 'Back to sign in' }).click();
   await account.getByRole('button', { name: 'Create account' }).click();
+  await expect(account.getByRole('button', { name: 'Forgot password?' })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('account-signup.png'), fullPage: true });
   await account.getByLabel('Your name').fill('Test Customer');
   await account.getByLabel('Contact number').fill('+20 1012345678');
   await account.getByLabel('Email', { exact: true }).fill(email);
@@ -279,6 +287,17 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toBeVisible();
   await expect(account.getByText('01012345678')).toBeVisible();
   expect(profileWrites).toBe(1);
+  expect(
+    await account
+      .getByRole('heading', { name: 'Order history' })
+      .evaluate((node) =>
+        Boolean(
+          node.compareDocumentPosition(
+            [...document.querySelectorAll('h2')].find((x) => x.textContent === 'Password')!,
+          ) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ),
+  ).toBe(true);
   await page.screenshot({ path: info.outputPath('account-history.png') });
   expect(historyRequests).toBeGreaterThan(0);
   await account.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -287,6 +306,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByText('Changed name')).toBeVisible();
   expect(profileWrites).toBe(2);
   await account.getByRole('button', { name: 'Change password' }).click();
+  await page.screenshot({ path: info.outputPath('account-change-password.png'), fullPage: true });
   await account.getByLabel('Current password').fill('wrong-password');
   await account.getByLabel('New password').fill('new-fixture-password');
   await account.getByLabel('Confirm password').fill('new-fixture-password');
@@ -348,9 +368,13 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await page.getByRole('link', { name: 'Menu', exact: true }).click();
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();
-  await page.getByRole('button', { name: 'View bag' }).click();
+  const viewBag = page.getByRole('button', { name: 'View bag' });
+  if (await viewBag.isVisible()) await viewBag.click();
+  else await page.getByRole('button', { name: 'Cart', exact: true }).click();
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   const checkout = page.getByRole('dialog', { name: 'Checkout' });
+  await expect(checkout.getByRole('heading', { name: 'Order as' })).toBeVisible();
+  await expect(checkout.getByText('No account needed', { exact: true })).toHaveCount(0);
   await expect(checkout.getByRole('button', { name: /Continue as guest/ })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -372,11 +396,19 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(
     await page.evaluate(() => localStorage.getItem('tux-tracked-orders-v1') ?? ''),
   ).not.toContain('b'.repeat(64));
+  await expect(page.getByRole('button', { name: 'Contact TUX on WhatsApp' })).toBeVisible();
+  await expect(page.getByText('Continue on WhatsApp')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('account-confirmation.png') });
   await page.getByRole('button', { name: 'Track your order' }).click();
+  await expect(page.locator('.status-label')).toBeVisible();
+  await expect(page.getByText('Home /', { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('account-tracking.png'), fullPage: true });
   await expect(page.getByText('ON-5', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'My account', exact: true }).click();
   await account.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(account.getByRole('link', { name: 'Back to menu' })).toHaveCount(0);
+  await expect(account.getByRole('link', { name: 'Continue as guest' })).toHaveCount(1);
   await expect(account.getByText('ON-4')).toHaveCount(0);
   await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
   expect(signedOut).toBe(true);
@@ -391,7 +423,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Track order', exact: true }).click();
   await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View my orders' })).toBeVisible();
   await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);
   expect(unexpected).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
 });

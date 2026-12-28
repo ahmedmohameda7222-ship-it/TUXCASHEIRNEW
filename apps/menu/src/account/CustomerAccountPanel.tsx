@@ -10,13 +10,13 @@ import { SavedAddresses } from './SavedAddresses';
 type Mode = 'signin' | 'signup' | 'reset';
 const statusLabels: Record<HistoryStatus, string> = {
   SUBMITTED: 'Submitted',
-  PREPARING: 'Preparing',
+  PREPARING: 'Approved · Preparing',
   READY_FOR_PICKUP: 'Ready for pickup',
   COLLECTED: 'Collected',
   OUT_FOR_DELIVERY: 'In delivery',
   DELIVERED: 'Delivered',
   RETURNED: 'Returned',
-  REJECTED: 'Not accepted',
+  REJECTED: 'Rejected',
   CANCELLED: 'Cancelled',
 };
 const formatDate = (date: string) =>
@@ -193,11 +193,19 @@ export function CustomerAccountPanel() {
   return (
     <section className="tux-account" aria-label="Customer account">
       <div className="tux-account-heading">
-        <Link href="/menu" className="tux-account-back">
-          ← Back to menu
-        </Link>
+        {account.verified && (
+          <Link href="/menu" className="tux-account-back">
+            ← Back to menu
+          </Link>
+        )}
         <h1>{account.configured ? title : 'My account'}</h1>
-        <p>Keep your contact details and see orders you place with your account.</p>
+        {account.configured && !account.recovery && !profileForm && !account.verified && (
+          <p>
+            {mode === 'reset'
+              ? 'Enter your account email to receive a password reset link.'
+              : 'Track your orders and manage your delivery addresses.'}
+          </p>
+        )}
       </div>
       {!account.configured ? (
         <div className="tux-account-card">
@@ -244,19 +252,15 @@ export function CustomerAccountPanel() {
           {!account.recovery &&
             !account.verified &&
             window.location.pathname === '/account/confirm' && (
-              <p className="tux-account-notice">
-                Sign in after confirming your email. If you cannot sign in, request a new
-                confirmation or reset link.
-              </p>
+              <p className="tux-account-notice">Sign in after confirming your email.</p>
             )}
           {account.recovery || profileForm || !account.verified ? (
             <form className="tux-account-card tux-account-form" onSubmit={(e) => void submit(e)}>
               {profileForm ? (
                 <>
-                  <p>
-                    Your email is verified. Complete your contact details before placing an account
-                    order.
-                  </p>
+                  {!account.profile && (
+                    <p>Complete your contact details before placing an order.</p>
+                  )}
                   <label>
                     Your name
                     <input
@@ -278,9 +282,7 @@ export function CustomerAccountPanel() {
                       onChange={(e) => setPhone(e.target.value)}
                     />
                   </label>
-                  <p className="tux-account-caption">
-                    We use your number for order contact, not account sign-in.
-                  </p>
+                  <p className="tux-account-caption">So TUX can contact you about your order.</p>
                 </>
               ) : (
                 <>
@@ -307,6 +309,9 @@ export function CustomerAccountPanel() {
                           onChange={(e) => setPhone(e.target.value)}
                         />
                       </label>
+                      <p className="tux-account-caption">
+                        So TUX can contact you about your order.
+                      </p>
                     </>
                   )}
                   {!account.recovery && (
@@ -384,7 +389,7 @@ export function CustomerAccountPanel() {
                   <div className="tux-account-actions">
                     {mode !== 'signin' && (
                       <button type="button" onClick={() => changeMode('signin')}>
-                        Already have an account? Sign in
+                        {mode === 'reset' ? 'Back to sign in' : 'Already have an account? Sign in'}
                       </button>
                     )}
                     {mode === 'signin' && (
@@ -392,7 +397,7 @@ export function CustomerAccountPanel() {
                         Create account
                       </button>
                     )}
-                    {mode !== 'reset' && (
+                    {mode === 'signin' && (
                       <button type="button" onClick={() => changeMode('reset')}>
                         Forgot password?
                       </button>
@@ -437,12 +442,6 @@ export function CustomerAccountPanel() {
                     Sign out
                   </button>
                 </div>
-                {subject && (
-                  <>
-                    <ChangePasswordCard key={subject} />
-                    <SavedAddresses key={subject} subject={subject} />
-                  </>
-                )}
                 <div className="tux-account-card">
                   <div className="tux-account-card-head">
                     <h2>Order history</h2>
@@ -454,10 +453,7 @@ export function CustomerAccountPanel() {
                       Refresh
                     </button>
                   </div>
-                  <p className="tux-account-caption">
-                    Only orders you placed with this account appear here. Guest orders use their own
-                    tracking link.
-                  </p>
+                  <p className="tux-account-caption">Orders placed through your account.</p>
                   {historyError && (
                     <p role="alert" className="tux-account-alert">
                       {historyError}
@@ -498,7 +494,7 @@ export function CustomerAccountPanel() {
                           ))}
                         </ul>
                         <p>
-                          Estimated item subtotal:{' '}
+                          Estimated items total:{' '}
                           <strong>{money(order.estimatedItemsSubtotalMinor)}</strong>
                         </p>
                         <div className="tux-account-actions">
@@ -526,10 +522,18 @@ export function CustomerAccountPanel() {
                       {historyBusy ? 'Loading…' : 'Load more orders'}
                     </button>
                   )}
-                  <Link href="/menu" className="tux-account-primary">
-                    Explore our menu
-                  </Link>
+                  {visibleHistory?.orders.length === 0 && (
+                    <Link href="/menu" className="tux-account-primary">
+                      Explore our menu
+                    </Link>
+                  )}
                 </div>
+                {subject && (
+                  <>
+                    <SavedAddresses key={subject} subject={subject} />
+                    <ChangePasswordCard key={subject} />
+                  </>
+                )}
               </>
             )
           )}

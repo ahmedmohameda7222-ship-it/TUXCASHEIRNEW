@@ -796,7 +796,7 @@ export function CartDrawer() {
   const handleWhatsAppContinuation = () => {
     if (!pendingRequestId || !canViewSuccess) return;
     const message = encodeURIComponent(
-      `Hello TUX Burger, I placed online order ${trackedOrderNumber ?? pendingRequestId} and would like to continue on WhatsApp.`,
+      `Hello TUX Burger, I need help with online order ${trackedOrderNumber ?? pendingRequestId}.`,
     );
     window.open(
       `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`,
@@ -1003,13 +1003,13 @@ export function CartDrawer() {
             </div>
             {canViewSuccess ? (
               <>
-                <h3>Order submitted</h3>
                 {trackedOrderNumber ? (
-                  <strong className="v14-cart-order-number">{trackedOrderNumber}</strong>
+                  <>
+                    <h3>Order number</h3>
+                    <strong className="v14-cart-order-number">{trackedOrderNumber}</strong>
+                  </>
                 ) : (
-                  pendingRequestId && (
-                    <p className="v14-cart-reference">Request: {pendingRequestId}</p>
-                  )
+                  <p>Your order number is not available yet. Contact TUX if you need help.</p>
                 )}
                 <p>
                   Your order is pending confirmation. TUX will confirm the final order details
@@ -1032,7 +1032,7 @@ export function CartDrawer() {
                   className="v14-cart-outline"
                   onClick={handleWhatsAppContinuation}
                 >
-                  Continue on WhatsApp
+                  Contact TUX on WhatsApp
                 </button>
               </>
             ) : (
@@ -1167,51 +1167,53 @@ export function CartDrawer() {
           </>
         ) : (
           <div className="v14-cart-form">
-            <section aria-labelledby="checkout-guest-title">
-              <h3 id="checkout-guest-title">How would you like to order?</h3>
-              <div className={`v14-cart-options ${!accountCanOpen ? 'v14-cart-guest' : ''}`}>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  aria-pressed={orderMode === 'guest'}
-                  className={`v14-cart-option ${orderMode === 'guest' ? 'v14-cart-selected' : ''}`}
-                  onClick={() => {
-                    setOrderMode('guest');
-                    setFulfillment('PICKUP');
-                    setSelectedAddress(null);
-                    setDeliveryReviewRequired(false);
-                  }}
-                >
-                  Continue as guest<small>No account needed</small>
-                </button>
-                {accountReady ? (
+            {(account.configured || account.loading || orderMode === 'account') && (
+              <section aria-labelledby="checkout-guest-title">
+                <h3 id="checkout-guest-title">Order as</h3>
+                <div className={`v14-cart-options ${!accountCanOpen ? 'v14-cart-guest' : ''}`}>
                   <button
                     type="button"
                     disabled={submitting}
-                    aria-pressed={orderMode === 'account'}
-                    className={`v14-cart-option ${orderMode === 'account' ? 'v14-cart-selected' : ''}`}
-                    onClick={() => setOrderMode('account')}
+                    aria-pressed={orderMode === 'guest'}
+                    className={`v14-cart-option ${orderMode === 'guest' ? 'v14-cart-selected' : ''}`}
+                    onClick={() => {
+                      setOrderMode('guest');
+                      setFulfillment('PICKUP');
+                      setSelectedAddress(null);
+                      setDeliveryReviewRequired(false);
+                    }}
                   >
-                    Use my account<small>Save order history</small>
+                    Continue as guest
                   </button>
-                ) : (
-                  accountCanOpen && (
+                  {accountReady ? (
                     <button
                       type="button"
                       disabled={submitting}
-                      className="v14-cart-option"
-                      onClick={() => {
-                        setIsCartOpen(false);
-                        navigate('/account');
-                      }}
+                      aria-pressed={orderMode === 'account'}
+                      className={`v14-cart-option ${orderMode === 'account' ? 'v14-cart-selected' : ''}`}
+                      onClick={() => setOrderMode('account')}
                     >
-                      {accountNeedsProfile ? 'Complete account' : 'Sign in / create account'}
-                      <small>Verified account required</small>
+                      Use my account<small>Track your orders</small>
                     </button>
-                  )
-                )}
-              </div>
-            </section>
+                  ) : (
+                    accountCanOpen && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        className="v14-cart-option"
+                        onClick={() => {
+                          setIsCartOpen(false);
+                          navigate('/account');
+                        }}
+                      >
+                        {accountNeedsProfile ? 'Complete account' : 'Sign in or create account'}
+                        <small>Track your orders</small>
+                      </button>
+                    )
+                  )}
+                </div>
+              </section>
+            )}
             <section aria-labelledby="checkout-contact-title">
               <h3 id="checkout-contact-title">Contact details</h3>
               <label className="v14-cart-field" htmlFor="checkout-customer-name">
@@ -1259,7 +1261,7 @@ export function CartDrawer() {
               </p>
             </section>
             <section aria-labelledby="checkout-collection-title">
-              <h3 id="checkout-collection-title">Collection</h3>
+              <h3 id="checkout-collection-title">Pickup or delivery</h3>
               <div className="v14-cart-options">
                 <button
                   type="button"
@@ -1337,7 +1339,7 @@ export function CartDrawer() {
                       disabled={submitting}
                       onClick={() => setDeliveryRefresh((n) => n + 1)}
                     >
-                      Retry delivery quote
+                      Check delivery again
                     </button>
                   </>
                 ) : deliveryRequest ? (
@@ -1348,8 +1350,8 @@ export function CartDrawer() {
               </section>
             )}
             {isDelivery && deliveryReviewRequired && validDeliveryQuote && (
-              <section className="v14-cart-quote-review" aria-label="Updated delivery quote">
-                <h3>Review updated delivery quote</h3>
+              <section className="v14-cart-quote-review" aria-label="Updated delivery fee">
+                <h3>Delivery fee changed</h3>
                 <p>
                   Your updated delivery fee is {money(validDeliveryQuote.feeMinor / 100)} and total
                   is {money(validDeliveryQuote.totalMinor / 100)}.
@@ -1364,7 +1366,7 @@ export function CartDrawer() {
                     setSubmissionStatus('idle');
                   }}
                 >
-                  Confirm updated delivery quote
+                  Confirm updated total
                 </button>
               </section>
             )}
@@ -1437,14 +1439,9 @@ export function CartDrawer() {
                   </p>
                 </fieldset>
               )}
-              {paymentPreference && paymentPreference !== 'MIXED' && (
-                <p className="v14-cart-hint">
-                  Full amount {isDelivery ? 'on delivery' : 'at pickup'}: {displayTotal}
-                </p>
-              )}
+
               <p className="v14-cart-hint">
-                Nothing is paid online. Pay {isDelivery ? 'on delivery' : 'at pickup'} using your
-                selected amounts.
+                Pay {isDelivery ? 'on delivery' : 'at pickup'}. Nothing is paid online.
               </p>
             </section>
             {quoteReviewMinor !== null && (

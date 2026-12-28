@@ -222,7 +222,7 @@ test('account A order response cannot be shown under account B after a cross-tab
   await expect(page.getByRole('heading', { name: 'Order received' })).toBeVisible();
   expect(sent).toBe(1);
   await expect(page.getByText('ON-87', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Continue on WhatsApp' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Contact TUX on WhatsApp' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Track your order' })).toHaveCount(0);
   await expect(page.getByText('Previous checkout completed')).toBeVisible();
   expect(await other.evaluate(() => localStorage.getItem('tux-cart'))).toEqual(bCart);

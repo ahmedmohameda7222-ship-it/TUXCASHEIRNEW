@@ -320,7 +320,7 @@ test('requires explicit review of updated fee before sending a fresh order', asy
   await bag.getByRole('button', { name: 'Cash', exact: true }).click();
   await expect(bag.getByRole('button', { name: 'Place order · EGP 225' })).toBeDisabled();
   expect(f.orders).toHaveLength(1);
-  await bag.getByRole('button', { name: 'Confirm updated delivery quote' }).click();
+  await bag.getByRole('button', { name: 'Confirm updated total' }).click();
   await bag.getByRole('button', { name: 'Place order · EGP 225' }).click();
   await expect(page.getByText('ON-9', { exact: true })).toBeVisible();
   expect(f.orders).toHaveLength(2);
@@ -346,11 +346,11 @@ test('stalled account verification during a delivery quote times out and can ret
     await expect.poll(() => f.blockedAuthorityReads).toBeGreaterThan(0);
     await expect(bag.getByText('Checking delivery availability and fee…')).toBeVisible();
     await page.clock.fastForward(15_500);
-    await expect(bag.getByRole('button', { name: 'Retry delivery quote' })).toBeVisible();
+    await expect(bag.getByRole('button', { name: 'Check delivery again' })).toBeVisible();
     expect(f.quotes).toHaveLength(0);
     expect(f.orders).toHaveLength(0);
     f.releaseAuthority();
-    await bag.getByRole('button', { name: 'Retry delivery quote' }).click();
+    await bag.getByRole('button', { name: 'Check delivery again' }).click();
     await expect(bag.getByText('Zone A · Delivery EGP 25')).toBeVisible();
     expect(f.quotes).toHaveLength(1);
   } finally {

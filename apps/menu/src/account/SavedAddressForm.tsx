@@ -41,7 +41,7 @@ export function SavedAddressForm({
       async ({ coords }) => {
         const { latitude, longitude } = coords;
         update({ latitude, longitude });
-        setNotice('Delivery location detected. Check your address below.');
+        setNotice('Delivery location detected. Check your street and building details.');
         const endpoint = import.meta.env.VITE_MENU_REVERSE_GEOCODE_URL;
         try {
           if (endpoint) {
@@ -116,7 +116,7 @@ export function SavedAddressForm({
         longitude={draft.longitude}
         onSelect={(latitude, longitude) => {
           update({ latitude, longitude });
-          setNotice('Delivery location selected. Check your address below.');
+          setNotice('Delivery location selected. Check your street and building details.');
         }}
       />
       {notice && <p role="status">{notice}</p>}

@@ -107,10 +107,7 @@ export function SavedAddressMap({
       </button>
       {open && (
         <>
-          <p>
-            Move the map and select your building. Map tiles are loaded from the configured map
-            provider.
-          </p>
+          <p>Move the map and select your building.</p>
           <div
             className="tux-address-map"
             style={{ width: '100%', maxWidth: width, aspectRatio: `${width}/${height}` }}
@@ -162,8 +159,7 @@ export function SavedAddressMap({
           {failed ? (
             <>
               <p role="alert" className="tux-account-alert">
-                Map unavailable. Retry the map, use Detect my location, or edit your address
-                manually and confirm its location later.
+                Map unavailable. Retry the map or use Detect my location before saving.
               </p>
               <button type="button" className="tux-account-outline" onClick={retry}>
                 Retry map
