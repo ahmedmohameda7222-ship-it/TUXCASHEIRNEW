@@ -137,7 +137,7 @@ export function createManagedStageHandlers(
   ) => {
     const result = await primary(action, x);
     if (result !== 'ACKNOWLEDGED') throw Error('Atomic acknowledgment absent.');
-    return result;
+    return 'ACKNOWLEDGED' as const;
   };
   const primaryHandler = createPrimaryReadyBrokerHandler({
     authenticate,
