@@ -486,12 +486,13 @@ export function ProductEditor({
                       type="checkbox"
                       checked={current.linked}
                       disabled={readOnly || (!m.active && !current.linked)}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const linked = e.currentTarget.checked;
                         setModifierState((previous) => ({
                           ...previous,
-                          [m.id]: { ...current, linked: e.currentTarget.checked },
-                        }))
-                      }
+                          [m.id]: { ...(previous[m.id] ?? current), linked },
+                        }));
+                      }}
                     />
                   </label>
                   {current.linked ? (
@@ -504,12 +505,13 @@ export function ProductEditor({
                         value={current.maxQuantity}
                         placeholder="No limit"
                         disabled={readOnly || !m.active}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const maxQuantity = e.currentTarget.value;
                           setModifierState((previous) => ({
                             ...previous,
-                            [m.id]: { ...current, maxQuantity: e.currentTarget.value },
-                          }))
-                        }
+                            [m.id]: { ...(previous[m.id] ?? current), maxQuantity },
+                          }));
+                        }}
                       />
                     </label>
                   ) : null}
@@ -540,12 +542,13 @@ export function ProductEditor({
                     type="checkbox"
                     checked={comboState[o.productId] ?? o.selected}
                     disabled={readOnly || (!o.active && !o.selected)}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const selected = e.currentTarget.checked;
                       setComboState((previous) => ({
                         ...previous,
-                        [o.productId]: e.currentTarget.checked,
-                      }))
-                    }
+                        [o.productId]: selected,
+                      }));
+                    }}
                   />
                 </label>
               ))}

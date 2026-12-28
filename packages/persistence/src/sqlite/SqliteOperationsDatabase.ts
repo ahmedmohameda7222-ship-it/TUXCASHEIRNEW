@@ -1,5 +1,7 @@
+import { withSqliteFileWrite } from './sqliteWriteQueue';
 import { appendSqliteOutbox } from './appendSqliteOutbox';
 import { DatabaseSync } from 'node:sqlite';
+import { lstatSync } from 'node:fs';
 import type {
   AuditEvent,
   BusinessDay,
@@ -23,9 +25,30 @@ import type {
   WorkerSession,
 } from '@tux/domain';
 import { moneyMinor, toExpenseLedgerRecord, type Instant } from '@tux/domain';
-import type { OperationsDatabase, OperationsTransaction } from '../contracts';
+import {
+  OUTBOX_MAX_RETRY_DELAY_MS,
+  type OperationsDatabase,
+  type OperationsTransaction,
+} from '../contracts';
 import { applySqliteMigrations } from './migrations';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
+
+function sqliteFileExists(file: string): boolean {
+  try {
+    lstatSync(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function assertNoOrphanedRecoveryFiles(file: string): void {
+  if (file === ':memory:' || sqliteFileExists(file)) return;
+  if (['-journal', '-wal', '-shm'].some((suffix) => sqliteFileExists(file + suffix))) {
+    throw new Error('Local database recovery files exist but the main database is missing.');
+  }
+}
 
 function serialize(value: unknown): string {
   return JSON.stringify(value);
@@ -311,15 +334,36 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
             serialize(order),
           );
       },
-      async updateOperationalState(order: OrderSnapshot) {
+      async updateOperationalState(order: OrderSnapshot, options) {
         const existing = parsePayload<OrderSnapshot>(
           database.prepare('SELECT payload_json FROM orders WHERE id = ?').get(order.id),
         );
         if (existing === null) throw new Error(`Order ${order.id} was not found.`);
+        if (
+          options?.settleOnlinePayment &&
+          (!existing.onlinePaymentIntent ||
+            existing.onlinePaymentSettlement ||
+            existing.payments.length !== 0 ||
+            existing.status !== 'ACTIVE' ||
+            order.status !== 'DONE' ||
+            !order.onlinePaymentSettlement ||
+            order.payments.length === 0)
+        )
+          throw new Error('Invalid first online payment settlement.');
         const updated: OrderSnapshot =
           order.lifecycle === undefined
             ? { ...existing, status: order.status }
-            : { ...existing, status: order.status, lifecycle: order.lifecycle };
+            : {
+                ...existing,
+                status: order.status,
+                lifecycle: order.lifecycle,
+                ...(options?.settleOnlinePayment
+                  ? {
+                      payments: order.payments,
+                      onlinePaymentSettlement: order.onlinePaymentSettlement!,
+                    }
+                  : {}),
+              };
         database
           .prepare('UPDATE orders SET status = ?, payload_json = ? WHERE id = ?')
           .run(updated.status, serialize(updated), updated.id);
@@ -715,6 +759,10 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
         if (!Number.isSafeInteger(limit) || limit <= 0) {
           throw new RangeError('Outbox pending limit must be a positive safe integer.');
         }
+        // Retry delay is capped. A deadline beyond that horizon indicates a
+        // backward wall-clock correction, not an instruction to stop for days.
+        // Never skip an earlier genuinely delayed event or change its envelope.
+        const retryHorizon = new Date(Date.parse(now) + OUTBOX_MAX_RETRY_DELAY_MS).toISOString();
         // SQLite rowid records durable append order. Wall-clock timestamps can move backwards.
         const rows =
           shopId === undefined
@@ -724,37 +772,37 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
                    FROM outbox_events AS candidate
                    WHERE candidate.delivered_at IS NULL
                      AND candidate.quarantined_at IS NULL
-                     AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= ?)
+                     AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= ? OR candidate.next_attempt_at > ?)
                      AND NOT EXISTS (
                        SELECT 1 FROM outbox_events AS earlier
                        WHERE earlier.shop_id = candidate.shop_id
                          AND earlier.delivered_at IS NULL
                          AND earlier.quarantined_at IS NULL
-                         AND earlier.next_attempt_at > ?
+                         AND earlier.next_attempt_at > ? AND earlier.next_attempt_at <= ?
                          AND (COALESCE(earlier.recovery_before_rowid,earlier.rowid), CASE WHEN earlier.recovery_before_rowid IS NULL THEN 2 WHEN earlier.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,earlier.rowid) < (COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid)
                      )
                    ORDER BY COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid LIMIT ?`,
                 )
-                .all(now, now, limit)
+                .all(now, retryHorizon, now, retryHorizon, limit)
             : database
                 .prepare(
                   `SELECT candidate.payload_json, candidate.aggregate_revision
                    FROM outbox_events AS candidate
                    WHERE candidate.delivered_at IS NULL
                      AND candidate.quarantined_at IS NULL
-                     AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= ?)
+                     AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= ? OR candidate.next_attempt_at > ?)
                      AND candidate.shop_id = ?
                      AND NOT EXISTS (
                        SELECT 1 FROM outbox_events AS earlier
                        WHERE earlier.shop_id = candidate.shop_id
                          AND earlier.delivered_at IS NULL
                          AND earlier.quarantined_at IS NULL
-                         AND earlier.next_attempt_at > ?
+                         AND earlier.next_attempt_at > ? AND earlier.next_attempt_at <= ?
                          AND (COALESCE(earlier.recovery_before_rowid,earlier.rowid), CASE WHEN earlier.recovery_before_rowid IS NULL THEN 2 WHEN earlier.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,earlier.rowid) < (COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid)
                      )
                    ORDER BY COALESCE(candidate.recovery_before_rowid,candidate.rowid), CASE WHEN candidate.recovery_before_rowid IS NULL THEN 2 WHEN candidate.event_type='BUSINESS_DAY_STARTED' THEN 0 ELSE 1 END,candidate.rowid LIMIT ?`,
                 )
-                .all(now, shopId, now, limit);
+                .all(now, retryHorizon, shopId, now, retryHorizon, limit);
         return rows
           .map((row) => parseOutboxPayload(row))
           .filter((event): event is OutboxEvent => event !== null);
@@ -834,7 +882,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
              FROM outbox_events
              WHERE delivered_at IS NULL AND owner_review_resolved_at IS NULL
                AND last_error IS NOT NULL${whereShop}
-             ORDER BY CASE WHEN last_error LIKE 'Canonical Business Day % remains OPEN.%' OR last_error LIKE 'End Day financial snapshot changed%' OR last_error LIKE 'End Day purchase totals changed%' THEN 0 ELSE 1 END, created_at DESC
+             ORDER BY CASE WHEN last_error LIKE 'Canonical Business Day % remains OPEN.%' OR last_error LIKE 'End Day financial snapshot changed%' OR last_error LIKE 'End Day purchase totals changed%' OR last_error LIKE 'Local outbox recovery evidence conflict.%' THEN 0 ELSE 1 END, created_at DESC
              LIMIT 1`,
           )
           .get(...parameters) as
@@ -1075,7 +1123,7 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
              SET attempt_count = 0, next_attempt_at = NULL, last_error = NULL,
                  delivered_at = NULL, quarantined_at = NULL,
                  permanent_failure_reason = NULL, blocked_by_event_id = NULL,
-                 created_at = ?, payload_json = ? WHERE id = ?`,
+                 recovery_before_rowid = ?, payload_json = ? WHERE id = ?`,
           )
           .run(recoveryBeforeRowid, serialize(recovered), event.id);
         return 'RECOVERED';
@@ -1087,8 +1135,10 @@ function createTransaction(database: DatabaseSync): OperationsTransaction {
 export class SqliteOperationsDatabase implements OperationsDatabase {
   readonly #database: DatabaseSync;
   #initialized = false;
+  #closing: Promise<void> | null = null;
 
   constructor(path: string) {
+    assertNoOrphanedRecoveryFiles(path);
     this.#database = new DatabaseSync(path, { timeout: 5_000 });
   }
 
@@ -1104,22 +1154,33 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   async transaction<Result>(
     work: (transaction: OperationsTransaction) => Promise<Result>,
   ): Promise<Result> {
-    if (!this.#initialized) {
+    if (!this.#initialized || this.#closing) {
       throw new Error('SQLite Operations database must be initialized before use.');
     }
-    this.#database.exec('BEGIN IMMEDIATE');
-    try {
-      const result = await work(createTransaction(this.#database));
-      this.#database.exec('COMMIT');
-      return result;
-    } catch (error) {
-      if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
-      throw error;
-    }
+    return withSqliteFileWrite(this.#database, async () => {
+      this.#database.exec('BEGIN IMMEDIATE');
+      try {
+        const result = await work(createTransaction(this.#database));
+        this.#database.exec('COMMIT');
+        return result;
+      } catch (error) {
+        if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
+        throw error;
+      }
+    });
   }
 
   async close(): Promise<void> {
-    this.#database.close();
-    this.#initialized = false;
+    if (this.#closing !== null) return this.#closing;
+    this.#closing = withSqliteFileWrite(this.#database, () => {
+      this.#database.close();
+      this.#initialized = false;
+    });
+    try {
+      await this.#closing;
+    } catch (error) {
+      this.#closing = null;
+      throw error;
+    }
   }
 }

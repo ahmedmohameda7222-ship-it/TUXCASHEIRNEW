@@ -1,3 +1,7 @@
+import {
+  parseOnlinePaymentIntent,
+  type OnlinePaymentAllocation,
+} from '../../../packages/domain/src/onlinePaymentIntent.ts';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const REVISION_PATTERN = /^[0-9a-f]{64}$/i;
 const MAX_BODY_BYTES = 16 * 1024;
@@ -47,6 +51,7 @@ export function classifyOnlineOrderOperationsStoreError(
 }
 
 export interface OnlineOrderOperationsStore {
+  listRejected?(input: { authUserId: string; deviceId: string; limit: number }): Promise<unknown>;
   list(input: { authUserId: string; deviceId: string; limit: number }): Promise<unknown>;
   claim(input: { authUserId: string; deviceId: string; requestId: string }): Promise<unknown>;
   release(input: {
@@ -77,6 +82,8 @@ interface PendingRequest {
   readonly catalogRevision: string;
   readonly fulfillmentPreference: 'PICKUP' | 'DELIVERY';
   readonly paymentPreference: 'CASH' | 'INSTAPAY' | 'MIXED';
+  readonly requestedTotalMinor?: number;
+  readonly paymentAllocations?: readonly OnlinePaymentAllocation[];
   readonly customerName: string;
   readonly normalizedPhone: string | null;
   readonly deliveryAddress: string | null;
@@ -148,6 +155,46 @@ function nullableNonNegativeInteger(value: unknown): number | null | undefined {
   return value;
 }
 
+function parseRejectedRequest(value: unknown) {
+  const source = object(value);
+  if (source === null) return null;
+  const requestId = uuid(source.requestId),
+    shopId = uuid(source.shopId),
+    ref = source.onlineOrderNumber,
+    fulfillmentPreference = source.fulfillmentPreference,
+    customerName = source.customerName,
+    normalizedPhone = source.normalizedPhone,
+    reason = source.customerRejectionReason,
+    resolvedAt = isoInstant(source.resolvedAt);
+  if (
+    requestId === null ||
+    shopId === null ||
+    (ref !== null && (typeof ref !== 'string' || !/^ON-[1-9][0-9]{0,18}$/.test(ref))) ||
+    (fulfillmentPreference !== 'PICKUP' && fulfillmentPreference !== 'DELIVERY') ||
+    typeof customerName !== 'string' ||
+    customerName.trim().length === 0 ||
+    customerName.length > 200 ||
+    (normalizedPhone !== null &&
+      (typeof normalizedPhone !== 'string' || !/^01[0-9]{9}$/.test(normalizedPhone))) ||
+    resolvedAt === null ||
+    (reason !== null &&
+      (typeof reason !== 'string' ||
+        reason.length < 1 ||
+        reason.length > 240 ||
+        /[\u0000-\u001f\u007f<>]/.test(reason)))
+  )
+    return null;
+  return {
+    requestId,
+    shopId,
+    onlineOrderNumber: ref,
+    fulfillmentPreference,
+    customerName,
+    normalizedPhone,
+    resolvedAt,
+    customerRejectionReason: reason,
+  };
+}
 function parsePendingRequest(value: unknown): PendingRequest | null {
   const source = object(value);
   if (source === null) return null;
@@ -254,6 +301,18 @@ function parsePendingRequest(value: unknown): PendingRequest | null {
   ) {
     return null;
   }
+  let intent;
+  try {
+    intent = parseOnlinePaymentIntent(
+      source.requestedTotalMinor,
+      source.paymentAllocations,
+      paymentPreference,
+    );
+  } catch {
+    return null;
+  }
+  if (intent !== null && (normalizedPhone === null || !/^01[0-9]{9}$/.test(normalizedPhone)))
+    return null;
   return {
     requestId,
     ...(onlineOrderNumber === undefined ? {} : { onlineOrderNumber }),
@@ -262,6 +321,7 @@ function parsePendingRequest(value: unknown): PendingRequest | null {
     catalogRevision,
     fulfillmentPreference,
     paymentPreference,
+    ...(intent === null ? {} : intent),
     customerName,
     normalizedPhone,
     deliveryAddress,
@@ -362,13 +422,26 @@ export async function handleOnlineOrderOperationsRequest(
   try {
     if (request.method === 'GET') {
       const url = new URL(request.url);
-      if ([...url.searchParams.keys()].some((key) => key !== 'limit')) {
+      if ([...url.searchParams.keys()].some((key) => key !== 'limit' && key !== 'status')) {
         return jsonResponse(400, { error: 'invalid_online_order_operation' });
       }
+      const status = url.searchParams.get('status');
+      if (status !== null && status !== 'REJECTED')
+        return jsonResponse(400, { error: 'invalid_online_order_operation' });
       const rawLimit = url.searchParams.get('limit');
       const limit = rawLimit === null ? 100 : Number(rawLimit);
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
         return jsonResponse(400, { error: 'invalid_online_order_operation' });
+      }
+      if (status === 'REJECTED') {
+        if (limit > 100 || dependencies.store.listRejected === undefined)
+          return jsonResponse(400, { error: 'invalid_online_order_operation' });
+        const raw = await dependencies.store.listRejected({ authUserId, deviceId, limit });
+        if (!Array.isArray(raw)) return jsonResponse(502, { error: 'invalid_remote_response' });
+        const requests = raw.map(parseRejectedRequest);
+        if (requests.some((item) => item === null))
+          return jsonResponse(502, { error: 'invalid_remote_response' });
+        return jsonResponse(200, { schemaVersion: 1, requests });
       }
       const raw = await dependencies.store.list({ authUserId, deviceId, limit });
       if (!Array.isArray(raw)) return jsonResponse(502, { error: 'invalid_remote_response' });

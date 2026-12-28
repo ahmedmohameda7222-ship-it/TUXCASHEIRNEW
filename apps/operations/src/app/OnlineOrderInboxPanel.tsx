@@ -12,6 +12,7 @@ import {
   paymentMethodAllowedForDeliveryZone,
   paymentMethodSupportsChannel,
   type MoneyMinor,
+  type OrderSnapshot,
 } from '@tux/domain';
 import type { CachedOnlineOrderRequest } from '@tux/persistence';
 import { IndexedDbOnlineOrderInboxStore } from '@tux/persistence/browser';
@@ -33,6 +34,11 @@ import {
   OnlineOrderRequestedItems,
   parseOnlineOrderRequestedItems,
 } from './OnlineOrderRequestedItems';
+import {
+  OnlinePaymentAllocationList,
+  onlinePaymentLabel,
+  readOnlinePaymentPlan,
+} from './OnlinePaymentPlan';
 import './OnlineOrderInboxPanel.css';
 
 const EMPTY_SNAPSHOT: OnlineOrderInboxSnapshot = {
@@ -78,15 +84,14 @@ function paymentLabel(request: CachedOnlineOrderRequest): string {
     case 'INSTAPAY':
       return 'Instapay requested';
     case 'MIXED':
-      return 'Mixed payment requested';
+      return 'Split payment requested';
   }
 }
 
 function missingFacts(request: CachedOnlineOrderRequest): readonly string[] {
   return [
     ...(request.fulfillmentPreference === 'DELIVERY' ? ['delivery zone and fee'] : []),
-    'payment method and amount',
-    'current operator and business day',
+    'payment details for this older request',
   ];
 }
 
@@ -229,6 +234,59 @@ export function createOperationsOnlineOrderInboxClient(): OperationsOnlineOrderI
   };
 }
 
+function ModernOnlineOrderAcceptance({
+  request,
+  workspace,
+  busy,
+  onAccept,
+}: {
+  readonly request: CachedOnlineOrderRequest;
+  readonly workspace: OrdersWorkspace;
+  readonly busy: boolean;
+  readonly onAccept: (
+    request: CachedOnlineOrderRequest,
+    confirmation: OnlineOrderAcceptanceConfirmation,
+  ) => void | Promise<void>;
+}) {
+  const behavior = request.fulfillmentPreference === 'PICKUP' ? 'TAKE_AWAY' : 'DELIVERY';
+  const types = workspace.configuration.orderTypes.filter(
+    (type) => type.active && type.behavior === behavior,
+  );
+  const orderType = types.length === 1 ? types[0] : undefined;
+  const zone =
+    behavior === 'DELIVERY'
+      ? workspace.configuration.deliveryZones.find(
+          (zone) =>
+            zone.active &&
+            zone.id === request.deliveryZoneId &&
+            zone.feeMinor === request.deliveryFeeMinor,
+        )
+      : undefined;
+  if (!orderType || (behavior === 'DELIVERY' && !zone))
+    return (
+      <p className="online-order-warning" role="alert">
+        The current restaurant configuration cannot confirm this order. Ask an owner to review it.
+      </p>
+    );
+  return (
+    <button
+      className="board-primary-button"
+      type="button"
+      disabled={busy}
+      onClick={() =>
+        void onAccept(request, {
+          orderTypeId: orderType.id,
+          deliveryZoneId: zone?.id ?? null,
+          finalDeliveryFeeMinor: zone?.feeMinor ?? null,
+          payment: { mode: 'NONE' },
+        })
+      }
+    >
+      Accept order
+    </button>
+  );
+}
+
 function OnlineOrderAcceptanceForm({
   request,
   workspace,
@@ -305,8 +363,6 @@ function OnlineOrderAcceptanceForm({
       <div className="online-order-confirmed-authority">
         <span>Current operator</span>
         <strong>{workspace.operator.displayName}</strong>
-        <span>Open Business Day</span>
-        <strong>{workspace.businessDayId}</strong>
       </div>
       <div className="online-order-acceptance-fields">
         <label>
@@ -438,13 +494,16 @@ export function OnlineOrderInboxPanel({
   readonly refreshing?: boolean;
   readonly loading?: boolean;
   readonly snapshotUnavailable?: boolean;
-  readonly onClaim: (requestId: string) => void | Promise<void>;
-  readonly onRelease: (requestId: string, processingOrderId: string) => void | Promise<void>;
+  readonly onClaim: (requestId: string) => void | Promise<void | boolean>;
+  readonly onRelease: (
+    requestId: string,
+    processingOrderId: string,
+  ) => void | Promise<void | boolean>;
   readonly onReject: (
     requestId: string,
     processingOrderId: string,
     reason: string,
-  ) => void | Promise<void>;
+  ) => void | Promise<void | boolean>;
   readonly acceptanceWorkspaces?: Readonly<Record<string, OrdersWorkspace | null>>;
   readonly acceptanceErrors?: Readonly<Record<string, string | null>>;
   readonly acceptedRequestIds?: ReadonlySet<string>;
@@ -455,14 +514,12 @@ export function OnlineOrderInboxPanel({
 }) {
   const [rejectingRequestId, setRejectingRequestId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
-  // Keep the review form mounted when collapsed; rejection and acceptance drafts survive.
-  const [expandedByWorker, setExpandedByWorker] = useState<boolean | null>(null);
-  const waiting = snapshot.requests.filter((request) => request.status === 'PENDING').length;
-  const processing = useMemo(
-    () => snapshot.requests.filter((request) => request.status === 'PROCESSING').length,
-    [snapshot.requests],
+  // Do not re-show a committed request if a stale server read still lists it.
+  const incoming = snapshot.requests.filter(
+    (request) => !acceptedRequestIds.has(request.requestId),
   );
-  const expanded = expandedByWorker ?? processing > 0;
+  const waiting = incoming.filter((request) => request.status === 'PENDING').length;
+  const processing = incoming.length - waiting;
 
   function closeReject(): void {
     setRejectingRequestId(null);
@@ -477,13 +534,18 @@ export function OnlineOrderInboxPanel({
     if (request.processingOrderId === null || rejectReason.trim().length === 0) return;
     void Promise.resolve(
       onReject(request.requestId, request.processingOrderId, rejectReason.trim()),
-    ).then(closeReject, () => undefined);
+    ).then(
+      (success) => {
+        if (success !== false) closeReject();
+      },
+      () => undefined,
+    );
   }
 
   return (
     <section
       className="online-order-inbox"
-      data-empty={snapshot.requests.length === 0}
+      data-empty={incoming.length === 0}
       aria-labelledby="online-order-inbox-title"
     >
       <header className="online-order-inbox-heading">
@@ -492,17 +554,6 @@ export function OnlineOrderInboxPanel({
           {snapshotUnavailable ? 'Unavailable' : loading ? 'Checking…' : waiting + ' waiting'}
           {!loading && processing > 0 ? ' · ' + processing + ' in review' : null}
         </span>
-        {snapshot.requests.length > 0 ? (
-          <button
-            type="button"
-            className="online-order-disclosure"
-            aria-controls="online-order-inbox-details"
-            aria-expanded={expanded}
-            onClick={() => setExpandedByWorker(!expanded)}
-          >
-            {expanded ? 'Hide details' : 'Review inbox'}
-          </button>
-        ) : null}
       </header>
       {snapshotUnavailable || snapshot.syncState === 'REMOTE_UNAVAILABLE' ? (
         <div className="online-order-connection">
@@ -525,26 +576,28 @@ export function OnlineOrderInboxPanel({
           Saved inbox · checking connection
         </p>
       ) : null}
-      {snapshot.requests.length > 0 ? (
-        <div className="online-order-grid" id="online-order-inbox-details" hidden={!expanded}>
-          {snapshot.requests.map((request) => {
+      {incoming.length > 0 ? (
+        <div className="online-order-grid" id="online-order-inbox-details">
+          {incoming.map((request) => {
             const isBusy = busyRequestId === request.requestId;
             const isProcessing = request.status === 'PROCESSING';
             const facts = missingFacts(request);
+            const requestedPlan = readOnlinePaymentPlan(
+              request as CachedOnlineOrderRequest & Parameters<typeof readOnlinePaymentPlan>[0],
+            );
             const requestedItems = parseOnlineOrderRequestedItems(request.trustedItems);
             const acceptanceWorkspace = acceptanceWorkspaces[request.requestId];
             const acceptanceError = acceptanceErrors[request.requestId] ?? null;
-            const acceptedLocally = acceptedRequestIds.has(request.requestId);
             return (
-              <article className="online-order-card" key={request.requestId}>
+              <article
+                className="online-order-card"
+                key={request.requestId}
+                data-reviewing={isProcessing}
+              >
                 <header>
                   <div>
                     <span className="online-order-status">
-                      {acceptedLocally
-                        ? 'Accepted locally'
-                        : isProcessing
-                          ? 'In review'
-                          : 'Pending review'}
+                      {isProcessing ? 'In review' : 'New order'}
                     </span>
                     <strong>
                       {request.onlineOrderNumber ? `${request.onlineOrderNumber} · ` : ''}
@@ -566,46 +619,56 @@ export function OnlineOrderInboxPanel({
                   </div>
                   <div>
                     <dt>Payment</dt>
-                    <dd>{paymentLabel(request)}</dd>
+                    <dd>
+                      {requestedPlan ? onlinePaymentLabel(requestedPlan) : paymentLabel(request)}
+                    </dd>
                   </div>
                   <div>
-                    <dt>Requested subtotal</dt>
-                    <dd>{money(request.itemsSubtotalMinor)}</dd>
+                    <dt>{requestedPlan ? 'Order total' : 'Requested subtotal'}</dt>
+                    <dd>{money(requestedPlan?.totalMinor ?? request.itemsSubtotalMinor)}</dd>
                   </div>
                 </dl>
 
-                {request.normalizedPhone === null ? null : <p>{request.normalizedPhone}</p>}
-                {request.deliveryAddress === null ? null : <p>{request.deliveryAddress}</p>}
-                {requestedItems === null ? (
-                  <div className="online-order-warning" role="alert">
-                    Requested item details are unavailable; this request cannot be accepted yet.
-                  </div>
-                ) : (
-                  <>
-                    <p className="online-order-item-count">
-                      {requestedItems.length} canonical item line(s) received
-                    </p>
-                    <OnlineOrderRequestedItems items={requestedItems} />
-                  </>
+                {request.normalizedPhone === null ? null : (
+                  <p className="online-order-contact">
+                    <span>Contact number</span> <strong>{request.normalizedPhone}</strong>
+                  </p>
                 )}
-                {request.orderNote === null ? null : (
+                {isProcessing && requestedPlan ? (
+                  <section className="online-order-payment-summary">
+                    <h3>Customer payment plan</h3>
+                    <OnlinePaymentAllocationList plan={requestedPlan} />
+                    <p className="board-note">Payment is not confirmed or received yet.</p>
+                  </section>
+                ) : null}
+                {isProcessing && request.deliveryAddress !== null ? (
+                  <p>{request.deliveryAddress}</p>
+                ) : null}
+                {isProcessing &&
+                  (requestedItems === null ? (
+                    <div className="online-order-warning" role="alert">
+                      Requested item details are unavailable; this request cannot be accepted yet.
+                    </div>
+                  ) : (
+                    <>
+                      <p className="online-order-item-count">
+                        {requestedItems.length} item line{requestedItems.length === 1 ? '' : 's'}
+                      </p>
+                      <OnlineOrderRequestedItems items={requestedItems} />
+                    </>
+                  ))}
+                {!isProcessing || request.orderNote === null ? null : (
                   <p className="board-note">Customer note: {request.orderNote}</p>
                 )}
 
-                {isProcessing ? (
+                {isProcessing && !requestedPlan ? (
                   <div className="online-order-authority-note">
                     <strong>Confirm before accepting</strong>
                     <p>{facts.join('; ')}.</p>
                   </div>
                 ) : null}
 
-                {acceptedLocally ? (
-                  <div className="online-order-authority-note" role="status">
-                    <strong>Canonical order placed locally</strong>
-                    <p>The remote request will resolve through the existing Operations outbox.</p>
-                  </div>
-                ) : rejectingRequestId === request.requestId &&
-                  request.processingOrderId !== null ? (
+                {rejectingRequestId === request.requestId && request.processingOrderId !== null ? (
                   <form
                     className="online-order-reject-form"
                     onSubmit={(event) => submitReject(event, request)}
@@ -614,7 +677,7 @@ export function OnlineOrderInboxPanel({
                       Rejection reason
                       <input
                         value={rejectReason}
-                        maxLength={500}
+                        maxLength={240}
                         onChange={(event) => setRejectReason(event.target.value)}
                         autoFocus
                       />
@@ -643,7 +706,7 @@ export function OnlineOrderInboxPanel({
                           void onRelease(request.requestId, request.processingOrderId!)
                         }
                       >
-                        Release
+                        Close review
                       </button>
                       <button
                         className="board-danger-button"
@@ -663,11 +726,18 @@ export function OnlineOrderInboxPanel({
                         {acceptanceError}
                       </div>
                     ) : acceptanceWorkspace === undefined ? (
-                      <p className="online-order-item-count">Loading current POS authority…</p>
+                      <p className="online-order-item-count">Checking order…</p>
                     ) : acceptanceWorkspace === null || onAccept === undefined ? (
                       <p className="online-order-item-count">
-                        Current POS authority is unavailable; this request cannot be accepted yet.
+                        Could not check the order. Try again.
                       </p>
+                    ) : requestedPlan ? (
+                      <ModernOnlineOrderAcceptance
+                        request={request}
+                        workspace={acceptanceWorkspace}
+                        busy={isBusy}
+                        onAccept={onAccept}
+                      />
                     ) : (
                       <OnlineOrderAcceptanceForm
                         request={request}
@@ -701,9 +771,13 @@ export function OnlineOrderInboxPanel({
 export function OnlineOrderInboxPanelController({
   client: providedClient,
   ordersClient: providedOrdersClient,
+  onAccepted,
+  onRejected,
 }: {
   readonly client?: OperationsOnlineOrderInboxClient;
   readonly ordersClient?: OperationsOrdersClient;
+  readonly onAccepted?: (order: OrderSnapshot) => void;
+  readonly onRejected?: () => void;
 }) {
   const client = useMemo(
     () => providedClient ?? createOperationsOnlineOrderInboxClient(),
@@ -864,14 +938,16 @@ export function OnlineOrderInboxPanelController({
     }
   }
 
-  async function run(requestId: string, action: () => Promise<unknown>): Promise<void> {
-    if (!fence.beginAction()) return;
+  async function run(requestId: string, action: () => Promise<unknown>): Promise<boolean> {
+    if (!fence.beginAction()) return false;
     setBusyRequestId(requestId);
     setActionError(null);
     try {
       await action();
+      return true;
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Online-order review action failed.');
+      return false;
     } finally {
       fence.finishAction();
       setBusyRequestId(null);
@@ -905,6 +981,8 @@ export function OnlineOrderInboxPanelController({
       const result = await client.accept(request, confirmation);
       if (!result.ok) throw new Error(result.error.message);
       setAcceptedRequestIds((current) => new Set(current).add(request.requestId));
+      removeReviewedRequest(request.requestId);
+      onAccepted?.(result.value.order);
       return result;
     });
   }
@@ -938,6 +1016,7 @@ export function OnlineOrderInboxPanelController({
           run(requestId, async () => {
             await client.reject(requestId, processingOrderId, reason);
             removeReviewedRequest(requestId);
+            onRejected?.();
           })
         }
         onAccept={accept}

@@ -270,6 +270,7 @@ test('pending checkout freezes intent and a lost response retries the same reque
     });
   });
   await page.getByLabel('Your name').fill('Demo customer');
+  await page.getByLabel('Contact number').fill('01012345678');
   await page.getByRole('button', { name: 'Cash', exact: true }).click();
   await placeOrder(page).click();
   try {
@@ -336,6 +337,7 @@ test('checkout timeout leaves original cart and reuses exact key even after dela
       .catch(() => undefined);
   });
   await page.getByLabel('Your name').fill('Demo customer');
+  await page.getByLabel('Contact number').fill('01012345678');
   await page.getByRole('button', { name: 'Cash', exact: true }).click();
   await placeOrder(page).click();
   try {
@@ -390,6 +392,7 @@ test('recognized authoritative rejection allows correction and fresh intent whil
     });
   });
   await page.getByLabel('Your name').fill('Demo customer');
+  await page.getByLabel('Contact number').fill('01012345678');
   await page.getByRole('button', { name: 'Cash', exact: true }).click();
   await placeOrder(page).click();
   await expect(page.getByRole('alert')).toContainText('TUX could not accept this order');

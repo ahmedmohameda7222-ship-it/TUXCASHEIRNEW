@@ -156,7 +156,8 @@
 }
 
 .online-order-reject-form input,
-.online-order-reject-form select {
+.online-order-reject-form select,
+.online-order-reject-form textarea {
   min-height: var(--tux-touch-target);
   width: 100%;
   padding: 0 var(--tux-space-3);
@@ -202,7 +203,6 @@
 
 @media (max-width: 900px) {
   .online-order-grid,
-  .online-order-facts,
   .online-order-acceptance-fields {
     grid-template-columns: 1fr;
   }
@@ -212,7 +212,7 @@
   }
 }
 
-/* Compact truthful inbox summary; review content stays mounted while collapsed. */
+/* Incoming orders stay visible; only the claimed order expands into review details. */
 .orders-board-shell .online-order-inbox {
   padding: 8px 12px;
   margin-block-end: 10px;
@@ -236,7 +236,6 @@
   font-weight: 600;
   color: var(--tux-text-secondary);
 }
-.online-order-disclosure,
 .online-order-retry {
   min-height: 44px;
   min-width: 44px;
@@ -247,9 +246,6 @@
   color: var(--tux-text-primary);
   font-size: 0.875rem;
   font-weight: 600;
-}
-.online-order-disclosure {
-  flex: 0 1 auto;
 }
 .online-order-connection {
   display: flex;
@@ -275,6 +271,122 @@
 .online-order-grid {
   margin-top: 8px;
 }
-.online-order-grid[hidden] {
-  display: none;
+
+.online-order-card .online-order-contact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  color: var(--tux-text-secondary);
+  font-size: var(--tux-font-size-sm);
+  overflow-wrap: anywhere;
+}
+.online-order-card .online-order-contact strong {
+  color: var(--tux-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.online-order-facts dd {
+  overflow-wrap: anywhere;
+}
+.online-order-card[data-reviewing='true'] {
+  grid-column: 1 / -1;
+}
+.online-order-card[data-reviewing='true'] .online-order-status {
+  color: var(--tux-text-secondary);
+}
+@media (max-width: 430px) {
+  .online-order-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .online-order-card {
+    padding: 12px;
+  }
+}
+
+.online-rejected-list {
+  display: grid;
+  gap: 12px;
+}
+.online-rejected-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-sm);
+  background: var(--tux-surface-panel);
+}
+.online-rejected-card header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+.online-rejected-card header strong {
+  color: var(--tux-text-primary);
+  font-size: 1.1rem;
+}
+.online-rejected-card time,
+.online-rejected-card dt {
+  color: var(--tux-text-secondary);
+  font-size: 0.875rem;
+}
+.online-rejected-card dl {
+  display: grid;
+  grid-template-columns: minmax(0, 110px) minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+}
+.online-rejected-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.online-order-payment-summary {
+  padding: 12px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-sm);
+  background: var(--tux-surface-raised);
+}
+.online-order-payment-summary h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.online-payment-allocation {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.online-payment-allocation > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.online-payment-allocation dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.online-payment-allocation dt {
+  color: var(--tux-text-secondary);
+}
+.online-order-payment-summary .board-note {
+  margin-top: 8px;
+}
+.online-payment-editor fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.online-payment-editor legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.online-payment-edit-fields {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.online-order-reject-form textarea {
+  padding: 8px 12px;
+  resize: vertical;
 }

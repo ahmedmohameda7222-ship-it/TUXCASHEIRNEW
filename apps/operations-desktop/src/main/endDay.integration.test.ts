@@ -363,6 +363,54 @@ describe('Operations End Day SQLite integration', () => {
     expect(rows(fx.databasePath, 'SELECT id FROM reconciliations')).toHaveLength(0);
   });
 
+  it('uses visible ON and POS references while preserving immutable technical order identity', async () => {
+    const fx = await fixture();
+    await putOrder(fx, {
+      ...order({
+        id: '15400000-0000-4000-8000-000000000001',
+        displayOrderNo: 1,
+        status: 'ACTIVE',
+        cashMinor: 10000,
+        digitalMinor: 0,
+      }),
+      source: 'ONLINE',
+      onlineOrderNumber: 'ON-1234',
+      displayOrderLabel: 'ON-1234',
+    });
+    await putOrder(fx, {
+      ...order({
+        id: '15400000-0000-4000-8000-000000000002',
+        displayOrderNo: 2,
+        status: 'ACTIVE',
+        cashMinor: 10000,
+        digitalMinor: 0,
+      }),
+      posOrderNumber: 1,
+      displayOrderLabel: 'POS-1',
+    });
+    await putOrder(
+      fx,
+      order({
+        id: '15400000-0000-4000-8000-000000000003',
+        displayOrderNo: 3,
+        status: 'ACTIVE',
+        cashMinor: 10000,
+        digitalMinor: 0,
+      }),
+    );
+    const gate = await fx.service.beginEndDay(DRAFT_SCOPE);
+    expect(gate).toEqual({
+      ok: true,
+      value: {
+        kind: 'ACTIVE_ORDERS_BLOCKED',
+        businessDayId: DAY_ID,
+        activeOrderNos: [1, 2, 3],
+        activeOrderLabels: ['ON-1234', 'POS-1', '#3'],
+      },
+    });
+    expect(rows(fx.databasePath, 'SELECT id FROM reconciliations')).toHaveLength(0);
+  });
+
   it('requires explicit draft discard and never silently loses the draft', async () => {
     const fx = await fixture();
     const draft = createEmptyOrderDraft({

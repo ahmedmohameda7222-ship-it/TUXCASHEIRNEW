@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import { fetchPublicCatalog } from '@/lib/catalog-public';
-import { startMenuRefreshLifecycle } from './menuRefreshLifecycle';
+import { MENU_REFRESH_TIMEOUT_MS, startMenuRefreshLifecycle } from './menuRefreshLifecycle';
 import {
   projectPublishedCheckoutPolicy,
   type PublishedCheckoutPolicy,
@@ -66,20 +66,37 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
   const mountedRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const pendingRef = useRef<Promise<void> | null>(null);
+  const catchupRef = useRef(false);
+  const queuedWakeRef = useRef(false);
+  const lastReadAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const lastWakeAtRef = useRef(Number.NEGATIVE_INFINITY);
 
-  const refreshMenu = useCallback((): Promise<void> => {
+  const refreshMenu = useCallback(function refreshMenu(): Promise<void> {
+    if (navigator.onLine === false || document.hidden) return Promise.resolve();
     // A timer, focus event, and reconnect can arrive together. Never issue overlapping
     // reads or let an older response roll back a newly published menu.
     if (pendingRef.current) return pendingRef.current;
 
     const controller = new AbortController();
     controllerRef.current = controller;
+    lastReadAtRef.current = Date.now();
+    let timedOut = false;
+    const deadline = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, MENU_REFRESH_TIMEOUT_MS);
     if (!hasLoadedSnapshotRef.current) setLoading(true);
 
     const pending = (async () => {
       try {
         const snapshot = await fetchPublicCatalog(controller.signal);
-        if (controller.signal.aborted || !mountedRef.current) return;
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          navigator.onLine === false ||
+          document.hidden
+        )
+          return;
         const projection = projectPublicCatalog(snapshot);
         setSections([...projection.sections]);
         setProducts([...projection.products]);
@@ -97,7 +114,10 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
         hasLoadedSnapshotRef.current = true;
         setError(null);
       } catch (cause) {
-        if (controller.signal.aborted || !mountedRef.current) return;
+        if ((controller.signal.aborted && !timedOut) || !mountedRef.current) return;
+        // A later actual wake must be able to reverify even if the ordinary
+        // interval just attempted a retry; do not debounce the recovery hint.
+        catchupRef.current = true;
         console.error('Failed to refresh canonical public catalog', cause);
         // Keep a previously loaded catalog browsable during transient failures,
         // but never allow an order using an unverified old checkout policy.
@@ -107,12 +127,13 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
           setModifiersByProduct({});
           setExtrasByProduct({});
           setComboBeveragesByProduct({});
+          setShop(null);
         }
-        setShop(null);
         setCheckoutPolicy(null);
         setError('Menu temporarily unavailable. Please try again.');
       } finally {
-        if (!controller.signal.aborted && mountedRef.current) setLoading(false);
+        window.clearTimeout(deadline);
+        if ((!controller.signal.aborted || timedOut) && mountedRef.current) setLoading(false);
       }
     })();
 
@@ -121,6 +142,15 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       if (pendingRef.current === pending) {
         pendingRef.current = null;
         controllerRef.current = null;
+        if (
+          queuedWakeRef.current &&
+          mountedRef.current &&
+          navigator.onLine !== false &&
+          !document.hidden
+        ) {
+          queuedWakeRef.current = false;
+          void refreshMenu();
+        }
       }
     });
     return pending;
@@ -130,13 +160,54 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
     mountedRef.current = true;
     void refreshMenu();
 
-    const stopRefresh = startMenuRefreshLifecycle(window, document, () => {
-      void refreshMenu();
-    });
+    const pause = (reason: 'hidden' | 'offline') => {
+      catchupRef.current = true;
+      queuedWakeRef.current = false;
+      controllerRef.current?.abort();
+      // Cached product cards and prices remain browsable, but no stale policy
+      // can authorize checkout after a lost connection or hidden tab.
+      setCheckoutPolicy(null);
+      if (reason === 'offline') {
+        setError('Menu temporarily unavailable. Reconnect to verify online ordering.');
+        setLoading(false);
+      }
+    };
+    if (navigator.onLine === false) pause('offline');
+    const stopRefresh = startMenuRefreshLifecycle(
+      window,
+      document,
+      (reason) => {
+        if (navigator.onLine === false) return;
+        if (reason === 'interval') {
+          void refreshMenu();
+          return;
+        }
+        // Focus/visibility/online arrive together. A read which just began is
+        // current unless an actual offline/hidden transition invalidated it.
+        const now = Date.now();
+        if (
+          !catchupRef.current &&
+          (now - lastWakeAtRef.current < 500 || now - lastReadAtRef.current < 500)
+        )
+          return;
+        catchupRef.current = false;
+        lastWakeAtRef.current = now;
+        setCheckoutPolicy(null);
+        if (hasLoadedSnapshotRef.current) setError('Checking current menu availability…');
+        if (pendingRef.current) {
+          // Never allow a pre-wake response to restore checkout. Abort it and
+          // start exactly one fresh request after the old promise settles.
+          queuedWakeRef.current = true;
+          controllerRef.current?.abort();
+        } else void refreshMenu();
+      },
+      pause,
+    );
 
     return () => {
       mountedRef.current = false;
       stopRefresh();
+      queuedWakeRef.current = false;
       controllerRef.current?.abort();
       controllerRef.current = null;
       pendingRef.current = null;

@@ -576,6 +576,28 @@ export function buildRemoteMaterializationPlanV1(envelope: unknown): RemoteMater
     case 'ORDER_CANCELLED':
     case 'DELIVERY_RETURNED':
       mutations.push(orderLifecycleMutation(payload.order, payload.transition));
+      if (
+        payload.eventType === 'ORDER_MARKED_DONE' &&
+        payload.order.onlinePaymentSettlement?.settledAt === payload.transition.at
+      ) {
+        payload.order.payments.forEach((payment, index) =>
+          mutations.push(
+            mutation('payments', ['id'], {
+              id: payment.id,
+              shop_id: payload.order.shopId,
+              order_id: payload.order.id,
+              part_index: index + 1,
+              payment_method_id: payment.method.id,
+              payment_method_label_snapshot: payment.method.label,
+              logic_type_snapshot: payment.method.logicType,
+              allocated_minor: payment.allocatedMinor,
+              received_minor: payment.receivedMinor,
+              change_minor: payment.changeMinor,
+              created_at: payload.transition.at,
+            }),
+          ),
+        );
+      }
       mutations.push(statusEventMutation(normalizedEnvelope, payload.order, payload.transition));
       mutations.push(...payload.inventoryMovements.map(movementMutation));
       if (payload.deliveryFailedExpense !== null) {

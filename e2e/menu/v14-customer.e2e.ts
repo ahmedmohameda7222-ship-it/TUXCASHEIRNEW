@@ -68,7 +68,7 @@ for (const width of [1440, 768, 390, 360, 320]) {
     });
     const started = Date.now();
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Featured menu' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Menu highlights' })).toBeVisible();
     const rail = page.locator('.feature-grid');
     const x = await rail.evaluate((el) => el.scrollLeft);
     await expect.poll(() => rail.evaluate((el) => el.scrollLeft)).toBeGreaterThan(x);
@@ -92,6 +92,8 @@ for (const width of [1440, 768, 390, 360, 320]) {
     await expect(page).toHaveURL(/\/menu$/);
     expect(Date.now() - navigationStart).toBeLessThan(1000);
     await expect(page.getByRole('heading', { name: 'Our menu' })).toBeVisible();
+    await expect(page.locator('.menu-heading')).toHaveText('Our menu');
+    await expect(page.locator('.menu-heading a')).toHaveCount(0);
     expect(Date.now() - started).toBeLessThan(15000);
     await expect(page.getByText('Delivery currently unavailable', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'View bag' })).toHaveCount(0);
@@ -123,6 +125,8 @@ for (const width of [1440, 768, 390, 360, 320]) {
     await checkout.getByLabel('Your name').fill('Fixture customer');
     await checkout.getByLabel('Contact number').fill('01000000000');
     await checkout.getByRole('button', { name: 'Split payment' }).click();
+    await checkout.getByLabel('Cash amount (EGP)').fill('200');
+    await checkout.getByLabel('InstaPay amount (EGP)').fill('280');
     await page.screenshot({ path: info.outputPath(`v14-${width}-05-checkout.png`) });
     await checkout.getByRole('button', { name: /^Place order ·/ }).click();
     await expect(page.getByRole('heading', { name: 'Order received' })).toBeVisible();

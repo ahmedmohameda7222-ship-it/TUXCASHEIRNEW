@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { OperationsSessionState } from '@tux/application';
+import { instant } from '@tux/domain';
 import { App } from './App';
 
 const activeSession = {
@@ -39,17 +40,38 @@ afterAll(() => {
 
 describe('fresh browser bootstrap greeting handoff', () => {
   it('renders GreetingScreen when App receives a fresh authenticated ACTIVE transition', () => {
-    const html = renderToStaticMarkup(<App initialAuthenticatedSession={activeSession} />);
+    const html = renderToStaticMarkup(
+      <App
+        initialAuthenticatedSession={{
+          ...activeSession,
+          businessDayStartedAt: instant(new Date()),
+        }}
+      />,
+    );
 
     expect(html).toContain('greeting-shell');
     expect(html).toContain('Glad you made it in safely.');
     expect(html).not.toContain('aria-label="Operations"');
   });
 
+  it('requires closure even if an overdue authenticated day lacks the existingDay hint', () => {
+    const html = renderToStaticMarkup(<App initialAuthenticatedSession={activeSession} />);
+    expect(html).toContain('End previous day &amp; start new day');
+    expect(html).not.toContain('greeting-shell');
+    expect(html).not.toContain('Continue existing day');
+  });
+
   it('renders the logo relative to the installed file URL rather than the filesystem root', () => {
     vi.stubEnv('BASE_URL', './');
     try {
-      const html = renderToStaticMarkup(<App initialAuthenticatedSession={activeSession} />);
+      const html = renderToStaticMarkup(
+        <App
+          initialAuthenticatedSession={{
+            ...activeSession,
+            businessDayStartedAt: instant(new Date()),
+          }}
+        />,
+      );
       expect(html).toContain('src="./favicon.svg"');
       expect(gateSource).not.toContain('src="/favicon.svg"');
     } finally {
@@ -69,9 +91,28 @@ describe('fresh browser bootstrap greeting handoff', () => {
     );
     for (const html of [resumed, authenticated]) {
       expect(html).toContain('Business Day is open');
-      expect(html).toContain('Create new day');
-      expect(html).toContain('Review existing day');
+      expect(html).toContain('End previous day &amp; start new day');
+      expect(html).not.toContain('Review existing day');
+      expect(html).not.toContain('Continue existing day');
       expect(html).not.toContain('greeting-shell');
+    }
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-28T03:59:59Z'));
+      const overnight = {
+        ...activeSession,
+        businessDayStartedAt: '2026-12-28T00:46:03Z',
+      } as typeof activeSession;
+      const before = renderToStaticMarkup(<App initialResumedSession={overnight} />);
+      expect(before).toContain('Continue existing day');
+      expect(before).toContain('Create new day');
+      vi.setSystemTime(new Date('2026-12-28T04:00:00Z'));
+      const after = renderToStaticMarkup(<App initialResumedSession={overnight} />);
+      expect(after).toContain('End previous day &amp; start new day');
+      expect(after).not.toContain('Continue existing day');
+      expect(after).not.toContain('Review existing day');
+    } finally {
+      vi.useRealTimers();
     }
     expect(appSource).toContain("setScreen({ kind: 'GREETING', session: active, copy });");
     expect(appSource).toContain('onSwitch={applyPin}');

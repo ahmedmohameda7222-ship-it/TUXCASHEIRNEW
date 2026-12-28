@@ -308,12 +308,15 @@ test('pickup-only checkout persists a PENDING canonical order before any WhatsAp
   });
 
   await page.getByPlaceholder('Full name').fill('Ahmed Mohamed');
+  await page.getByLabel('Contact number').fill('01012345678');
   await expect(
     page.getByRole('button', { name: /Delivery.*Currently unavailable/i }),
   ).toBeDisabled();
   await expect(page.getByPlaceholder('Enter your full address')).toHaveCount(0);
   await page.getByRole('button', { name: /Pickup/i }).click();
   await page.getByRole('button', { name: 'Split payment' }).click();
+  await page.getByLabel('Cash amount (EGP)').fill('90.50');
+  await page.getByLabel('InstaPay amount (EGP)').fill('100');
   await page.getByRole('button', { name: /^Place order ·/ }).click();
 
   await expect(page.getByText(/Order received/i)).toBeVisible();
@@ -328,11 +331,16 @@ test('pickup-only checkout persists a PENDING canonical order before any WhatsAp
   );
   expect(payload.customer).toEqual({
     name: 'Ahmed Mohamed',
-    phone: null,
+    phone: '01012345678',
     address: null,
   });
   expect(payload.fulfillmentPreference).toBe('PICKUP');
   expect(payload.paymentPreference).toBe('MIXED');
+  expect(payload.quotedTotalMinor).toBe(19050);
+  expect(payload.paymentAllocations).toEqual([
+    { method: 'CASH', amountMinor: 9050 },
+    { method: 'INSTAPAY', amountMinor: 10000 },
+  ]);
   expect(payload.items).toEqual([
     {
       productId: productRows[0][0],
@@ -369,6 +377,7 @@ test('network retry reuses the same idempotency key and does not clear the cart 
   });
 
   await page.getByPlaceholder('Full name').fill('Ahmed Mohamed');
+  await page.getByLabel('Contact number').fill('01012345678');
   await page.getByRole('button', { name: /Pickup/i }).click();
   await page.getByRole('button', { name: 'Cash' }).click();
   await page.getByRole('button', { name: /^Place order ·/ }).click();
@@ -388,7 +397,7 @@ test('network retry reuses the same idempotency key and does not clear the cart 
   expect(submittedKeys[1]).toBe(submittedKeys[0]);
 });
 
-test('pickup Mixed Payment is preference only and omits delivery identity and settlement amounts', async ({
+test('pickup Mixed Payment preserves requested allocation and omits delivery identity and actual settlement', async ({
   page,
 }) => {
   await openCartWithFirstProduct(page);
@@ -403,19 +412,27 @@ test('pickup Mixed Payment is preference only and omits delivery identity and se
   });
 
   await page.getByPlaceholder('Full name').fill('Ahmed Mohamed');
+  await page.getByLabel('Contact number').fill('01012345678');
   await page.getByRole('button', { name: /Pickup/i }).click();
   await page.getByRole('button', { name: 'Split payment' }).click();
+  await page.getByLabel('Cash amount (EGP)').fill('90.50');
+  await page.getByLabel('InstaPay amount (EGP)').fill('100');
 
-  await expect(page.getByText('Cash Amount', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('InstaPay Amount', { exact: true })).toHaveCount(0);
-  await expect(page.getByPlaceholder('01XXXXXXXXX')).toHaveCount(0);
+  await expect(page.getByLabel('Cash amount (EGP)')).toHaveValue('90.50');
+  await expect(page.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
+  await expect(page.getByPlaceholder('01XXXXXXXXX')).toHaveCount(1);
   await page.getByRole('button', { name: /^Place order ·/ }).click();
   await expect(page.getByText(/Order received/i)).toBeVisible();
 
   expect(submitted).not.toBeNull();
   const payload = submitted!;
-  expect(payload.customer).toEqual({ name: 'Ahmed Mohamed', phone: null, address: null });
+  expect(payload.customer).toEqual({ name: 'Ahmed Mohamed', phone: '01012345678', address: null });
   expect(payload.fulfillmentPreference).toBe('PICKUP');
   expect(payload.paymentPreference).toBe('MIXED');
+  expect(payload.quotedTotalMinor).toBe(19050);
+  expect(payload.paymentAllocations).toEqual([
+    { method: 'CASH', amountMinor: 9050 },
+    { method: 'INSTAPAY', amountMinor: 10000 },
+  ]);
   assertNoBrowserAuthority(payload);
 });

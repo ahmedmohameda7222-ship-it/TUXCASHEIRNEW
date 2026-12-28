@@ -73,9 +73,9 @@ export function closeBusinessDay(
   return { ...day, status: 'CLOSED', endedAt, endedByWorkerId };
 }
 
-/** A forgotten close is never a calendar-midnight rollover. For a daily restaurant,
- * keep genuine overnight service open until at least 06:00 Cairo on a later date
- * AND twelve hours after opening. Multi-day abandoned days always need recovery.
+/** Cairo service dates run from 06:00 local time to 05:59:59.999 the next
+ * calendar day. Any still-open earlier service date must be reconciled, even
+ * when that day was opened after midnight or fewer than twelve hours ago.
  * Existing orders may still be settled and the operator can reconcile explicitly.
  */
 const cairoBusinessClock = new Intl.DateTimeFormat('en-CA', {
@@ -86,20 +86,32 @@ const cairoBusinessClock = new Intl.DateTimeFormat('en-CA', {
   hour: '2-digit',
   hourCycle: 'h23',
 });
-function cairoDayAndHour(value: number) {
+function cairoServiceDate(value: number): number {
   const parts = Object.fromEntries(
     cairoBusinessClock.formatToParts(new Date(value)).map((part) => [part.type, part.value]),
   );
-  return { day: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
+  // Subtract a CALENDAR day from the local date, never six elapsed UTC hours:
+  // Cairo summer-time transitions must not move the 06:00 wall-clock boundary.
+  return Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day) - (Number(parts.hour) < 6 ? 1 : 0),
+  );
 }
 export function businessDayRequiresRecovery(startedAt: string, now: string): boolean {
   const start = Date.parse(startedAt),
     current = Date.parse(now);
-  if (!Number.isFinite(start) || !Number.isFinite(current) || current - start < 12 * 60 * 60 * 1000)
-    return false;
-  const began = cairoDayAndHour(start),
-    clock = cairoDayAndHour(current);
-  return current - start >= 24 * 60 * 60 * 1000 || (clock.day > began.day && clock.hour >= 6);
+  if (!Number.isFinite(start) || !Number.isFinite(current)) return false;
+  // A backwards workstation clock cannot generate new activity predating its
+  // own Business Day. Exact previously committed receipt recovery runs first.
+  return current < start || cairoServiceDate(current) > cairoServiceDate(start);
 }
 export const BUSINESS_DAY_RECOVERY_MESSAGE =
   'Previous Business Day is still open. Complete End Day before recording new activity.';
+
+export function businessDayActivityBlockMessage(startedAt: string, now: string): string | null {
+  if (Date.parse(now) < Date.parse(startedAt)) {
+    return 'Device clock precedes this Business Day. Correct the device date and time before retrying. Do not close or reset the day.';
+  }
+  return businessDayRequiresRecovery(startedAt, now) ? BUSINESS_DAY_RECOVERY_MESSAGE : null;
+}

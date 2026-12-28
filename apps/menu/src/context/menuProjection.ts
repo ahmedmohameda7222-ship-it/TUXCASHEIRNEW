@@ -22,9 +22,30 @@ export interface MenuModifier {
 }
 
 export interface MenuExtraOption {
+  /** Existing standalone-product IDs stay stable for saved carts. Direct modifier IDs
+   * use a distinct UI namespace, so product and modifier identities cannot collide. */
   id: string;
   name: string;
   price: number;
+  modifierId?: string;
+}
+
+/** Resolve saved selections against the current published options, never stored prices
+ * or caller-provided modifier IDs. Removed, inactive, or duplicate choices fail closed. */
+export function resolveMenuExtraSelections(
+  available: readonly MenuExtraOption[],
+  selected: readonly { readonly id: string }[],
+): readonly MenuExtraOption[] | null {
+  const selectedIds = new Set<string>();
+  const result: MenuExtraOption[] = [];
+  for (const extra of selected) {
+    if (selectedIds.has(extra.id)) return null;
+    const current = available.find((option) => option.id === extra.id);
+    if (!current) return null;
+    selectedIds.add(extra.id);
+    result.push(current);
+  }
+  return result;
 }
 
 export interface SupabaseProduct {
@@ -128,7 +149,16 @@ export function projectPublicCatalog(
   );
   for (const link of sortedLinks) {
     const modifier = modifiersById.get(link.modifierId);
-    if (!modifier?.active || modifier.standaloneProductId === null) continue;
+    if (!modifier?.active) continue;
+    if (modifier.standaloneProductId === null) {
+      (extrasByProduct[link.productId] ??= []).push({
+        id: `modifier:${modifier.id}`,
+        modifierId: modifier.id,
+        name: modifier.name,
+        price: modifier.priceMinor / 100,
+      });
+      continue;
+    }
     const standaloneProduct = productsById.get(modifier.standaloneProductId);
     if (!customerProductAvailable(standaloneProduct)) continue;
     (extrasByProduct[link.productId] ??= []).push({

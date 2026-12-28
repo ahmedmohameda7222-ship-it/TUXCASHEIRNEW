@@ -9,13 +9,46 @@ import {
   SHOP,
 } from './worker-system-color-test-helpers';
 
-async function setup(page: Page) {
+async function setup(page: Page, withInstaPay = false) {
   await page
     .context()
     .route('**/*', (r) =>
       new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort(),
     );
   await seedBrowserFallback(page);
+  if (withInstaPay)
+    await page.evaluate(
+      async ({ dbName, shopId }) => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open(dbName);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('configurationSnapshots', 'readwrite');
+          const store = tx.objectStore('configurationSnapshots');
+          const read = store.get(shopId);
+          read.onsuccess = () => {
+            const snapshot = read.result;
+            snapshot.paymentMethods.push({
+              id: '50000000-0000-4000-8000-000000000002',
+              shopId,
+              displayName: 'InstaPay',
+              logicType: 'DIGITAL',
+              integrationReference: 'INSTAPAY',
+              requiresReconciliation: true,
+              sortOrder: 1,
+              active: true,
+            });
+            store.put(snapshot);
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      },
+      { dbName: DATABASE, shopId: SHOP },
+    );
   await page.evaluate(
     async ({ dbName, shopId }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -266,29 +299,12 @@ test('saved populated inbox expands, collapses and survives retry without losing
   await go(page, 'Orders Board');
   const inbox = page.getByRole('region', { name: 'Incoming web orders' });
   await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
-  await expect(inbox.getByRole('button', { name: 'Review inbox' })).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
-  await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeHidden();
-  await inbox.getByRole('button', { name: 'Review inbox' }).click();
+  await expect(inbox.getByRole('button', { name: 'Review inbox' })).toHaveCount(0);
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
   await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeVisible();
   await shot(page, info, 'board-390-saved-populated');
-  await inbox.getByRole('button', { name: 'Hide details' }).click();
-  await expect(inbox.getByRole('button', { name: 'Review inbox' })).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
-  await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeHidden();
   await inbox.getByRole('button', { name: 'Retry' }).click();
   await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toBeVisible();
-  await expect(inbox.getByRole('button', { name: 'Review inbox' })).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
-  await shot(page, info, 'board-390-saved-collapsed');
-  await inbox.getByRole('button', { name: 'Review inbox' }).click();
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
   await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
 });
@@ -449,7 +465,7 @@ test('strict long unbroken bilingual values remain fully reachable in Board card
   const cart = page.locator('.desktop-cart-wrap');
   await cart.getByRole('button', { name: 'Cash', exact: true }).click();
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expect(page.getByRole('status').filter({ hasText: /Placed order #\d+/ })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Placed order POS-1' })).toBeVisible();
   const long = 'UnbrokenProductTitleVeryLong'.repeat(7) + 'عميلطويلالاسم'.repeat(6);
   const note = 'KitchenNoteWithoutSpaces'.repeat(8);
   await page.evaluate(
@@ -465,8 +481,8 @@ test('strict long unbroken bilingual values remain fully reachable in Board card
         const req = store.getAll();
         req.onsuccess = () => {
           const order = req.result[0];
-          if (!order) {
-            reject(new Error('Fixture order absent'));
+          if (!order || order.displayOrderLabel !== 'POS-1' || order.posOrderNumber !== 1) {
+            reject(new Error('Exact persisted POS-1 fixture order absent'));
             return;
           }
           store.put({
@@ -524,131 +540,233 @@ test('strict long unbroken bilingual values remain fully reachable in Board card
     }
 });
 
-test('delayed revision read cannot overwrite online review claim or clear payment input', async ({
-  page,
-}, info) => {
-  await setup(page);
-  const requestId = '33333333-3333-4333-8333-333333333338';
-  const orderId = '66666666-6666-4666-8666-666666666668';
-  const deviceId = '77777777-7777-4777-8777-777777777778';
-  const pending = {
-    requestId,
-    onlineOrderNumber: 'ON-1234',
-    shopId: SHOP,
-    status: 'PENDING',
-    catalogRevision: 'a'.repeat(64),
-    fulfillmentPreference: 'PICKUP',
-    paymentPreference: 'CASH',
-    customerName: 'Race Fixture Customer',
-    normalizedPhone: '01012345678',
-    deliveryAddress: null,
-    requestedShopId: SHOP,
-    deliveryZoneId: null,
-    deliveryZoneName: null,
-    deliveryFeeMinor: null,
-    deliveryMinimumOrderMinor: null,
-    deliveryFallbackUsed: false,
-    trustedItems: [
-      {
-        productId: '40000000-0000-4000-8000-000000000001',
-        productName: 'Single Smashed Patty',
-        unitPriceMinor: 12000,
-        quantity: 1,
-        modifiers: [],
-        comboBeverage: null,
-        note: null,
-      },
-    ],
-    itemsSubtotalMinor: 12000,
-    orderNote: null,
-    createdAt: new Date().toISOString(),
-    processingOrderId: null,
-    processingStartedAt: null,
-    processingExpiresAt: null,
-    processingDeviceId: null,
-    reservationOriginDeviceId: null,
-  };
-  const processing = {
-    ...pending,
-    status: 'PROCESSING',
-    processingOrderId: orderId,
-    processingStartedAt: new Date().toISOString(),
-    processingExpiresAt: '2099-12-31T00:00:00.000Z',
-    processingDeviceId: deviceId,
-    reservationOriginDeviceId: deviceId,
-  };
-  let claims = 0,
-    reads = 0,
-    releaseDelayed!: () => void;
-  const delayed = new Promise<void>((resolve) => {
-    releaseDelayed = resolve;
-  });
-  let delayedStarted = false;
-  await page.route('**/api/online-order-operations*', async (route) => {
-    if (route.request().method() === 'POST') {
-      expect(route.request().postDataJSON()).toEqual({ action: 'CLAIM', requestId });
-      claims++;
-      return route.fulfill({ json: { schemaVersion: 1, ...processing } });
-    }
-    reads++;
-    if (reads === 2) {
-      delayedStarted = true;
-      await delayed;
-      return route.fulfill({ json: { schemaVersion: 1, requests: [pending] } });
-    }
-    return route.fulfill({ json: { schemaVersion: 1, requests: [claims ? processing : pending] } });
-  });
-  await go(page, 'Orders Board');
-  const inbox = page.getByRole('region', { name: 'Incoming web orders' });
-  await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
-  await inbox.getByRole('button', { name: 'Review inbox' }).click();
-  await expect(inbox.getByText('ON-1234 · Race Fixture Customer')).toBeVisible();
-  await shot(page, info, `online-reference-inbox-${info.project.name}`);
-  await page.evaluate(
-    (shopId) =>
-      window.dispatchEvent(
-        new CustomEvent('tux:canonical-projection-changed', {
-          detail: { shopId, kind: 'ONLINE_ORDERS' },
-        }),
-      ),
-    SHOP,
+for (const scenario of ['legacy', 'modern', 'rejected'] as const)
+  test(
+    scenario === 'rejected'
+      ? 'rejected online order tab appears from canonical history and survives reload'
+      : scenario === 'modern'
+        ? 'modern online order displays exact intent, edits pre-collection and settles only on Done'
+        : 'delayed revision read cannot overwrite online review claim or clear payment input',
+    async ({ page }, info) => {
+      const modern = scenario !== 'legacy';
+      await setup(page, modern);
+      const requestId = '33333333-3333-4333-8333-333333333338';
+      const orderId = '66666666-6666-4666-8666-666666666668';
+      const deviceId = '77777777-7777-4777-8777-777777777778';
+      const pending = {
+        requestId,
+        onlineOrderNumber: 'ON-1234',
+        shopId: SHOP,
+        status: 'PENDING',
+        catalogRevision: 'a'.repeat(64),
+        fulfillmentPreference: 'PICKUP',
+        paymentPreference: modern ? 'MIXED' : 'CASH',
+        ...(modern
+          ? {
+              requestedTotalMinor: 12000,
+              paymentAllocations: [
+                { method: 'CASH', amountMinor: 4000 },
+                { method: 'INSTAPAY', amountMinor: 8000 },
+              ],
+            }
+          : {}),
+        customerName: 'Race Fixture Customer',
+        normalizedPhone: '01012345678',
+        deliveryAddress: null,
+        requestedShopId: SHOP,
+        deliveryZoneId: null,
+        deliveryZoneName: null,
+        deliveryFeeMinor: null,
+        deliveryMinimumOrderMinor: null,
+        deliveryFallbackUsed: false,
+        trustedItems: [
+          {
+            productId: '40000000-0000-4000-8000-000000000001',
+            productName: 'Single Smashed Patty',
+            unitPriceMinor: 12000,
+            quantity: 1,
+            modifiers: [],
+            comboBeverage: null,
+            note: null,
+          },
+        ],
+        itemsSubtotalMinor: 12000,
+        orderNote: null,
+        createdAt: new Date().toISOString(),
+        processingOrderId: null,
+        processingStartedAt: null,
+        processingExpiresAt: null,
+        processingDeviceId: null,
+        reservationOriginDeviceId: null,
+      };
+      const processing = {
+        ...pending,
+        status: 'PROCESSING',
+        processingOrderId: orderId,
+        processingStartedAt: new Date().toISOString(),
+        processingExpiresAt: '2099-12-31T00:00:00.000Z',
+        processingDeviceId: deviceId,
+        reservationOriginDeviceId: deviceId,
+      };
+      let rejected = false;
+      let rejectAttempt = 0;
+      let claims = 0,
+        reads = 0,
+        releaseDelayed!: () => void;
+      const delayed = new Promise<void>((resolve) => {
+        releaseDelayed = resolve;
+      });
+      let delayedStarted = false;
+      await page.route('**/api/online-order-operations*', async (route) => {
+        if (route.request().method() === 'POST') {
+          if (route.request().postDataJSON().action === 'REJECT') {
+            expect(route.request().postDataJSON()).toEqual({
+              action: 'REJECT',
+              requestId,
+              processingOrderId: orderId,
+              reason: 'Kitchen unavailable',
+            });
+            if (++rejectAttempt === 1)
+              return route.fulfill({ status: 503, json: { error: 'Temporary outage' } });
+            rejected = true;
+            return route.fulfill({ json: { schemaVersion: 1, requestId, status: 'REJECTED' } });
+          }
+          expect(route.request().postDataJSON()).toEqual({ action: 'CLAIM', requestId });
+          claims++;
+          return route.fulfill({ json: { schemaVersion: 1, ...processing } });
+        }
+        if (new URL(route.request().url()).searchParams.get('status') === 'REJECTED')
+          return route.fulfill({
+            json: {
+              schemaVersion: 1,
+              requests: rejected
+                ? [
+                    {
+                      requestId,
+                      shopId: SHOP,
+                      onlineOrderNumber: 'ON-1234',
+                      fulfillmentPreference: 'PICKUP',
+                      customerName: 'Race Fixture Customer',
+                      normalizedPhone: '01012345678',
+                      resolvedAt: new Date().toISOString(),
+                      customerRejectionReason: 'Kitchen unavailable',
+                    },
+                  ]
+                : [],
+            },
+          });
+        if (rejected) return route.fulfill({ json: { schemaVersion: 1, requests: [] } });
+        reads++;
+        if (reads === 2) {
+          delayedStarted = true;
+          await delayed;
+          return route.fulfill({ json: { schemaVersion: 1, requests: [pending] } });
+        }
+        return route.fulfill({
+          json: { schemaVersion: 1, requests: [claims ? processing : pending] },
+        });
+      });
+      await go(page, 'Orders Board');
+      const inbox = page.getByRole('region', { name: 'Incoming web orders' });
+      await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
+      await expect(page.getByRole('tab', { name: /Rejected/ })).toHaveCount(0);
+      await expect(inbox.getByText('ON-1234 · Race Fixture Customer')).toBeVisible();
+      await shot(page, info, `online-reference-inbox-${scenario}`);
+      await page.evaluate(
+        (shopId) =>
+          window.dispatchEvent(
+            new CustomEvent('tux:canonical-projection-changed', {
+              detail: { shopId, kind: 'ONLINE_ORDERS' },
+            }),
+          ),
+        SHOP,
+      );
+      await expect.poll(() => delayedStarted).toBe(true);
+      await inbox.getByRole('button', { name: 'Review', exact: true }).click();
+      await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
+      if (modern) {
+        await expect(inbox.getByLabel('Fulfillment type')).toHaveCount(0);
+        await expect(inbox.getByLabel('Cash received')).toHaveCount(0);
+        await expect(inbox.getByText('Split payment', { exact: false }).first()).toBeVisible();
+      } else {
+        const fulfillment = inbox.getByLabel('Fulfillment type');
+        await fulfillment.selectOption({ label: 'Take Away' });
+        await inbox.getByLabel('Payment method').selectOption({ label: 'Cash' });
+        await inbox.getByLabel('Cash received').fill('140');
+      }
+      const delayedResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/online-order-operations?') && response.status() === 200,
+      );
+      releaseDelayed();
+      await delayedResponse;
+      // Check again after the stale response has been consumed.
+      if (!modern) await expect(inbox.getByLabel('Cash received')).toHaveValue('140');
+      await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
+      if (scenario === 'rejected') {
+        await inbox.getByRole('button', { name: 'Reject', exact: true }).click();
+        await inbox.getByLabel('Rejection reason').fill('Kitchen unavailable');
+        await inbox.getByRole('button', { name: 'Confirm Reject' }).click();
+        await expect(page.getByRole('alert')).toBeVisible();
+        await expect(inbox.getByLabel('Rejection reason')).toHaveValue('Kitchen unavailable');
+        await inbox.getByRole('button', { name: 'Confirm Reject' }).click();
+        const tab = page.getByRole('tab', { name: /Rejected/ });
+        await expect(tab).toBeVisible();
+        await expect(page.getByRole('tab').last()).toHaveText(/Rejected/);
+        await tab.click();
+        await expect(page.getByText('Kitchen unavailable', { exact: true })).toBeVisible();
+        await expect(page.getByText('ON-1234', { exact: true })).toBeVisible();
+        await shot(page, info, 'online-rejected-canonical');
+        await page.reload();
+        await page.waitForFunction(
+          () =>
+            document.querySelector('[aria-label="Operations"]') !== null ||
+            document.body.textContent?.includes('Continue existing day') ||
+            document.querySelector('.welcome-action') !== null,
+        );
+        const resume = page.getByRole('button', { name: /Continue existing day/i });
+        if (await resume.isVisible()) await resume.click();
+        if (await page.locator('.welcome-action').isVisible())
+          await page.locator('.welcome-action').click();
+        await waitForActiveShell(page);
+        await go(page, 'Orders Board');
+        await tab.click();
+        await expect(page.getByText('Kitchen unavailable', { exact: true })).toBeVisible();
+        return;
+      }
+      const accept = inbox.getByRole('button', { name: modern ? 'Accept order' : 'Accept in POS' });
+      await expect(accept).toBeEnabled();
+      await accept.click();
+      await expect(page.getByText('ON-1234 accepted. Preparing.')).toBeVisible();
+      expect(claims).toBe(1);
+      const card = page.locator('.active-order-card').filter({ hasText: 'ON-1234' });
+      await expect(card).toBeVisible();
+      await expect(card.getByText('POS #1')).toHaveCount(0);
+      await shot(page, info, `online-reference-board-${scenario}`);
+      await page.getByPlaceholder('Search order #').fill('on-1234');
+      await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
+      await page.getByPlaceholder('Search order #').fill('');
+      await expect(card).toBeVisible();
+      await card.getByRole('button', { name: 'Ready for pickup', exact: true }).click();
+      await expect(card.getByRole('button', { name: 'Mark Done', exact: true })).toBeVisible();
+      await expect(card.getByText('ON-1234', { exact: true })).toBeVisible();
+      await noOverflow(page);
+      await shot(page, info, `online-reference-ready-${scenario}`);
+      await card.getByRole('button', { name: 'Mark Done', exact: true }).click();
+      if (modern) {
+        const collection = page.getByRole('dialog', { name: /Collect payment/ });
+        await expect(collection).toBeVisible();
+        await expect(collection.getByText('Cash', { exact: true })).toBeVisible();
+        await expect(collection.getByText('InstaPay', { exact: true })).toBeVisible();
+        await collection.getByRole('button', { name: 'Edit payment' }).click();
+        await collection.getByRole('button', { name: 'Cash', exact: true }).click();
+        await collection.getByRole('button', { name: 'Use this payment plan' }).click();
+        await expect(collection.getByText('InstaPay', { exact: true })).toHaveCount(0);
+        await shot(page, info, 'online-modern-collection-edited');
+        await collection.getByRole('button', { name: 'Confirm received & Mark Done' }).click();
+        await expect(collection).toHaveCount(0);
+      }
+      await page.getByRole('tab', { name: /Done/ }).click();
+      await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
+    },
   );
-  await expect.poll(() => delayedStarted).toBe(true);
-  await inbox.getByRole('button', { name: 'Review', exact: true }).click();
-  await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
-  const fulfillment = inbox.getByLabel('Fulfillment type');
-  await fulfillment.selectOption({ label: 'Take Away' });
-  await inbox.getByLabel('Payment method').selectOption({ label: 'Cash' });
-  await inbox.getByLabel('Cash received').fill('140');
-  const delayedResponse = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/online-order-operations?') && response.status() === 200,
-  );
-  releaseDelayed();
-  await delayedResponse;
-  // Check again after the stale response has been consumed.
-  await expect(inbox.getByLabel('Cash received')).toHaveValue('140');
-  await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
-  await expect(inbox.getByRole('button', { name: 'Accept in POS' })).toBeEnabled();
-  await inbox.getByRole('button', { name: 'Accept in POS' }).click();
-  await expect(inbox.getByText('Canonical order placed locally')).toBeVisible();
-  expect(claims).toBe(1);
-  await go(page, 'Orders');
-  await go(page, 'Orders Board');
-  const card = page.locator('.active-order-card').filter({ hasText: 'ON-1234' });
-  await expect(card).toBeVisible();
-  await expect(card.getByText('POS #1')).toBeVisible();
-  await shot(page, info, `online-reference-board-${info.project.name}`);
-  await page.getByPlaceholder('Search order #').fill('on-1234');
-  await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
-  await page.getByPlaceholder('Search order #').fill('');
-  await expect(card).toBeVisible();
-  await card.getByRole('button', { name: 'Ready for pickup', exact: true }).click();
-  await expect(card.getByRole('button', { name: 'Mark Done', exact: true })).toBeVisible();
-  await expect(card.getByText('ON-1234', { exact: true })).toBeVisible();
-  await noOverflow(page);
-  await shot(page, info, `online-reference-ready-${info.project.name}`);
-  await card.getByRole('button', { name: 'Mark Done', exact: true }).click();
-  await page.getByRole('tab', { name: /Done/ }).click();
-  await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
-});

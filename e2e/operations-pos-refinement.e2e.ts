@@ -189,7 +189,9 @@ test('checkout footer leaves content usable and validation focuses payment befor
           (button as HTMLButtonElement).click();
         });
       else await action.click();
-      await expect(page.getByRole('status').filter({ hasText: /Placed order #\d+/ })).toBeVisible();
+      await expect(
+        page.getByRole('status').filter({ hasText: 'Placed order POS-1' }),
+      ).toBeVisible();
       await expect.poll(() => countOrders(page)).toBe(1);
     } finally {
       await context.close();
@@ -198,22 +200,35 @@ test('checkout footer leaves content usable and validation focuses payment befor
 });
 
 async function countOrders(page: Page): Promise<number> {
-  return page.evaluate(async () => {
+  const facts = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('tux-operations-v2');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
     try {
-      return await new Promise<number>((resolve, reject) => {
-        const request = db.transaction('orders', 'readonly').objectStore('orders').count();
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
+      const tx = db.transaction(['orders', 'outboxEvents'], 'readonly');
+      const read = (store: string) =>
+        new Promise<Record<string, unknown>[]>((resolve, reject) => {
+          const request = tx.objectStore(store).getAll();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const [orders, outbox] = await Promise.all([read('orders'), read('outboxEvents')]);
+      return { orders, placements: outbox.filter((e) => e.eventType === 'ORDER_PLACED') };
     } finally {
       db.close();
     }
   });
+  expect(facts.placements).toHaveLength(facts.orders.length);
+  if (facts.orders.length === 1) {
+    expect(facts.orders[0]).toMatchObject({ displayOrderLabel: 'POS-1', posOrderNumber: 1 });
+    expect(facts.placements[0]).toMatchObject({
+      aggregateId: facts.orders[0]?.id,
+      payload: { order: facts.orders[0] },
+    });
+  }
+  return facts.orders.length;
 }
 
 test('configured product thumbnail stays visible while broken media leaves no placeholder column', async ({
@@ -362,7 +377,7 @@ test('zero-payable order and boundary split do not invent extra payment rules', 
     await expect(submit).toContainText('EGP 0.00');
     await expect(cart.locator('.payment-section .checkout-payment-hint')).toHaveCount(0);
     await submit.click();
-    await expect(page.getByRole('status').filter({ hasText: /Placed order #\d+/ })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Placed order POS-1' })).toBeVisible();
     await expect.poll(() => countOrders(page)).toBe(1);
   } finally {
     await context.close();
@@ -439,7 +454,7 @@ test('payment reference and confirmation validation focus the actual missing fie
     expect(await countOrders(page)).toBe(0);
     await confirmation.check();
     await submit.click();
-    await expect(page.getByRole('status').filter({ hasText: /Placed order #\d+/ })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Placed order POS-1' })).toBeVisible();
     await expect.poll(() => countOrders(page)).toBe(1);
   } finally {
     await context.close();

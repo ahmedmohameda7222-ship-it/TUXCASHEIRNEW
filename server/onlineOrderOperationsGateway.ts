@@ -48,6 +48,9 @@ export async function handleOnlineOrderOperationsGateway(
         ...(request.headers['x-tux-online-order-reference'] === '1'
           ? { 'x-tux-online-order-reference': '1' }
           : {}),
+        ...(request.headers['x-tux-online-payment-intent'] === '1'
+          ? { 'x-tux-online-payment-intent': '1' }
+          : {}),
         accept: 'application/json',
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },

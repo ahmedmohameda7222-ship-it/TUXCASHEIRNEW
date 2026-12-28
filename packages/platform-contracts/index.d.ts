@@ -5,6 +5,7 @@ import type {
   OperationsExpensesService,
   OperationsOnlineOrderAcceptanceService,
   OperationsOnlineOrderInboxService,
+  RejectedOnlineOrderSnapshot,
   OperationsOrdersBoardService,
   OperationsOrdersService,
   OperationsSessionResult,
@@ -160,6 +161,7 @@ export type TuxOnlineOrdersApi = Pick<
   OperationsOnlineOrderInboxService,
   'load' | 'claim' | 'release' | 'reject' | 'subscribe'
 > & {
+  readonly listRejected: () => Promise<RejectedOnlineOrderSnapshot>;
   readonly accept: (
     requestId: string,
     confirmation: Parameters<OperationsOnlineOrderAcceptanceService['accept']>[1],

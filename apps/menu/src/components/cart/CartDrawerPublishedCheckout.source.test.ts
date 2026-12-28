@@ -28,8 +28,12 @@ describe('CartDrawer published checkout policy integration', () => {
     expect(source).toContain("setPaymentMethod('');");
   });
 
-  it('collects and submits pickup phone when the published policy requires it', () => {
-    expect(source).toContain('checkoutPolicy?.requireCustomerPhone');
-    expect(source).toContain('phoneRequiredForCheckout ? customerPhone.trim() : null');
+  it('always requires contact and submits exact requested pickup payment intent, not settlement', () => {
+    expect(source).toContain('checkoutContactNumber(customerPhone)');
+    expect(source).toContain('normalizedContact === null');
+    expect(source).toContain('phone: normalizedContact');
+    expect(source).toContain('quotedTotalMinor: checkoutEstimate.totalMinor');
+    expect(source).toContain('paymentAllocations,');
+    expect(source).not.toContain('phoneRequiredForCheckout');
   });
 });

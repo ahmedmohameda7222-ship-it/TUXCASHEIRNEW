@@ -5,6 +5,7 @@ declare
   c uuid := gen_random_uuid(); p uuid := gen_random_uuid(); p2 uuid := gen_random_uuid();
   x uuid := gen_random_uuid(); command_id uuid := gen_random_uuid();
   ingredient uuid := gen_random_uuid(); extra uuid := gen_random_uuid(); other_shop uuid := gen_random_uuid();
+  fresh uuid := gen_random_uuid();
   public_menu jsonb; config jsonb;
   legacy jsonb; result jsonb; replay jsonb; patch jsonb; product jsonb;
   draft_count integer; version_now bigint;
@@ -102,6 +103,39 @@ begin
   if not exists(select 1 from jsonb_array_elements(config#>'{snapshot,recipeLines}') q where q->>'productId'=p::text and (q->>'quantityMicros')::bigint=1500000)
     or not exists(select 1 from jsonb_array_elements(config#>'{snapshot,products}') q where q->>'id'=p::text and (q->>'priceMinor')::bigint=1500)
     then raise exception 'operations config projection stale'; end if;
+  -- Admin-created direct modifier (no standalone backing product) on a NEW product,
+  -- with an omitted optional max quantity. Both customer and Operations projections
+  -- must preserve the exact selected link and never attach it to an unrelated burger.
+  version_now:=(result->>'publishVersion')::bigint;
+  product:=product || jsonb_build_object('id',fresh,'slug','fresh-extra-burger','name','Fresh QA burger','imageKey',null,'priceMinor',2000);
+  patch:=jsonb_build_object('kind','product','create',true,'product',product,'advanced',jsonb_build_object(
+    'modifierLinks',jsonb_build_array(jsonb_build_object('shopId',s,'productId',fresh,'modifierId',extra,'sortOrder',0,'maxQuantity',null)),
+    'recipeLines','[]'::jsonb,'comboBeverageOptions','[]'::jsonb));
+  command_id:=gen_random_uuid();
+  result:=public.publish_admin_catalog_change_v1(e,s,version_now,command_id,patch);
+  if result->>'ok'<>'true' then raise exception 'new direct-extra product not published: %',result;end if;
+  replay:=public.publish_admin_catalog_change_v1(e,s,version_now,command_id,patch);
+  if replay->>'idempotentReplay'<>'true' or replay->>'publishVersion' is distinct from result->>'publishVersion' then raise exception 'new direct-extra replay mismatch';end if;
+  public_menu:=public.read_catalog_public_v1(s);
+  select bundle_json into config from public.operations_configuration_snapshots where shop_id=s and version=(result->>'operationsConfigurationVersion')::int;
+  if not exists(select 1 from public.product_modifiers where shop_id=s and product_id=fresh and modifier_id=extra and max_quantity is null)
+   or exists(select 1 from public.product_modifiers where shop_id=s and product_id=p2 and modifier_id=extra)
+   or not exists(select 1 from jsonb_array_elements(public_menu->'modifiers') m where m->>'id'=extra::text and m->'standalone_product_id'='null'::jsonb and (m->>'price_minor')::int=200)
+   or not exists(select 1 from jsonb_array_elements(public_menu->'productModifierLinks') q where q->>'product_id'=fresh::text and q->>'modifier_id'=extra::text and q->'max_quantity'='null'::jsonb)
+   or not exists(select 1 from jsonb_array_elements(config#>'{snapshot,productModifierLinks}') q where q->>'productId'=fresh::text and q->>'modifierId'=extra::text and q->'maxQuantity'='null'::jsonb)
+   or exists(select 1 from jsonb_array_elements(config#>'{snapshot,productModifierLinks}') q where q->>'productId'=p2::text and q->>'modifierId'=extra::text)
+  then raise exception 'direct extra not faithfully published or leaked globally';end if;
+  version_now:=(result->>'publishVersion')::bigint;
+  result:=public.publish_admin_catalog_change_v1(e,s,version_now,gen_random_uuid(),jsonb_build_object('kind','product','create',false,'product',product,'advanced',jsonb_build_object('modifierLinks','[]'::jsonb,'recipeLines','[]'::jsonb,'comboBeverageOptions','[]'::jsonb)));
+  if result->>'ok'<>'true' then raise exception 'remove direct-extra link did not publish';end if;
+  public_menu:=public.read_catalog_public_v1(s);
+  select bundle_json into config from public.operations_configuration_snapshots where shop_id=s and version=(result->>'operationsConfigurationVersion')::int;
+  if exists(select 1 from public.product_modifiers where shop_id=s and product_id=fresh and modifier_id=extra)
+   or exists(select 1 from jsonb_array_elements(public_menu->'productModifierLinks') q where q->>'product_id'=fresh::text and q->>'modifier_id'=extra::text)
+   or exists(select 1 from jsonb_array_elements(config#>'{snapshot,productModifierLinks}') q where q->>'productId'=fresh::text and q->>'modifierId'=extra::text)
+   or not exists(select 1 from public.product_modifiers where shop_id=s and product_id=p and modifier_id=extra)
+  then raise exception 'direct-extra edit removed wrong link or stale published relation';end if;
+  raise notice 'PASS new Admin direct extra relation, idempotent publish, Menu and Operations exact scope, removal';
   begin
     perform public.publish_admin_catalog_change_v1(e,other_shop,0,gen_random_uuid(),patch);
     raise exception 'unauthorized shop accepted';

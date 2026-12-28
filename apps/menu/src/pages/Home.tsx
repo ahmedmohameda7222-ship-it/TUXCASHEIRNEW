@@ -40,45 +40,150 @@ function FeaturedMenu() {
     const rail = railRef.current;
     if (!rail || selected.length < 2) return;
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let raf = 0,
-      last = 0,
-      position = 0,
-      cycle = 0;
-    rail.scrollLeft = 0;
-    let active = true;
+    const cards = rail.querySelectorAll<HTMLElement>(':scope > [data-product]');
+    const first = cards[0];
+    const repeat = cards[selected.length];
+    if (!first || !repeat) return;
+
+    const resumeDelayMs = 1500;
+    let raf = 0;
+    let last = 0;
+    let position = 0;
+    let previousScroll = 0;
+    let cycle = 0;
+    let resumeAt = 0;
+    let suppressClick = false;
+    let drag: {
+      pointerId: number;
+      startX: number;
+      startY: number;
+      lastX: number;
+      moved: boolean;
+    } | null = null;
+
+    // Keep an identical cycle on either side of the visible window, so the
+    // wrap never changes which products are visible when swiping either way.
+    const normalize = (value: number) =>
+      cycle > 0 ? cycle + (((value % cycle) + cycle) % cycle) : value;
+    const write = (value: number) => {
+      position = normalize(value);
+      rail.scrollLeft = position;
+      previousScroll = rail.scrollLeft;
+    };
+    const pause = () => {
+      resumeAt = performance.now() + resumeDelayMs;
+    };
+    const inDialog = (event: Event) =>
+      event.target instanceof Element && Boolean(event.target.closest('dialog'));
+
+    const pointerDown = (event: PointerEvent) => {
+      if (!event.isPrimary || event.button !== 0 || drag || inDialog(event)) return;
+      suppressClick = false;
+      drag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        moved: false,
+      };
+      position = rail.scrollLeft;
+    };
+    const pointerMove = (event: PointerEvent) => {
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      if (!drag.moved) {
+        const dx = event.clientX - drag.startX;
+        const dy = event.clientY - drag.startY;
+        if (Math.abs(dx) < 6 || Math.abs(dx) <= Math.abs(dy)) return;
+        drag.moved = true;
+        suppressClick = true;
+        rail.classList.add('is-dragging');
+        rail.setPointerCapture(event.pointerId);
+      }
+      event.preventDefault();
+      write(rail.scrollLeft + drag.lastX - event.clientX);
+      drag.lastX = event.clientX;
+    };
+    const finishDrag = (event: PointerEvent) => {
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      drag = null;
+      rail.classList.remove('is-dragging');
+      if (rail.hasPointerCapture(event.pointerId)) rail.releasePointerCapture(event.pointerId);
+      position = rail.scrollLeft;
+      pause();
+    };
+    const preventDragClick = (event: MouseEvent) => {
+      if (suppressClick && event.detail > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        suppressClick = false;
+      }
+    };
+    const preventNativeDrag = (event: Event) => {
+      if (!inDialog(event)) event.preventDefault();
+    };
+    const wheel = (event: WheelEvent) => {
+      if (!inDialog(event) && (event.deltaX !== 0 || event.shiftKey)) pause();
+    };
+
+    rail.addEventListener('pointerdown', pointerDown);
+    window.addEventListener('pointermove', pointerMove, { passive: false });
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+    rail.addEventListener('click', preventDragClick, true);
+    rail.addEventListener('dragstart', preventNativeDrag);
+    rail.addEventListener('wheel', wheel, { passive: true });
+
     const step = (now: number) => {
-      if (!active) return;
-      const repeat = rail.children[selected.length] as HTMLElement | undefined;
-      if (repeat && rail.offsetWidth) {
-        const nextCycle = repeat.offsetLeft - (rail.children[0] as HTMLElement).offsetLeft;
+      const nextCycle = repeat.offsetLeft - first.offsetLeft;
+      if (nextCycle > 0 && rail.clientWidth > 0) {
         if (nextCycle !== cycle) {
           cycle = nextCycle;
-          position = cycle > 0 ? rail.scrollLeft % cycle : 0;
+          write(rail.scrollLeft);
         }
+        // Native trackpad or keyboard scrolling must become the new position,
+        // rather than being overwritten by the auto-scroll accumulator.
+        if (rail.scrollLeft !== previousScroll) {
+          position = rail.scrollLeft;
+          previousScroll = position;
+          pause();
+        }
+        const focused = document.activeElement;
+        const keyboardFocus =
+          focused instanceof HTMLElement &&
+          rail.contains(focused) &&
+          focused.matches(':focus-visible');
         if (
           last &&
-          cycle > 0 &&
+          !drag &&
+          now >= resumeAt &&
           !motion.matches &&
+          !keyboardFocus &&
           !document.hidden &&
           !document.querySelector('dialog[open]')
         ) {
-          position = (position + Math.min(now - last, 60) * 0.043) % cycle;
-          rail.scrollLeft = position;
-        } else if (motion.matches) position = cycle > 0 ? rail.scrollLeft % cycle : 0;
+          write(position + Math.min(now - last, 60) * 0.043);
+        }
       }
       last = now;
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => {
-      active = false;
       cancelAnimationFrame(raf);
+      rail.classList.remove('is-dragging');
+      rail.removeEventListener('pointerdown', pointerDown);
+      window.removeEventListener('pointermove', pointerMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      rail.removeEventListener('click', preventDragClick, true);
+      rail.removeEventListener('dragstart', preventNativeDrag);
+      rail.removeEventListener('wheel', wheel);
     };
   }, [signature, selected.length]);
   if (loading && !selected.length)
     return (
-      <section className="featured" aria-label="Loading featured menu">
-        <h2>Featured menu</h2>
+      <section className="featured" aria-label="Loading menu highlights">
+        <h2>Menu highlights</h2>
         <div className="feature-grid skeleton-rail" aria-busy="true">
           <div />
           <div />
@@ -87,16 +192,19 @@ function FeaturedMenu() {
       </section>
     );
   if (!selected.length) return null;
-  const repeats = selected.length > 1 ? 3 : 1;
+  // Desktop displays up to four cards. Small collections need enough copies
+  // to wrap in either direction without hitting the physical scroll boundary.
+  const repeats = selected.length > 1 ? 2 + Math.ceil(4 / selected.length) : 1;
+  const heading = bestSellers.length ? 'Best Sellers' : 'Menu highlights';
   return (
     <section className="featured">
       <div className="featured-head">
-        <h2>{bestSellers.length ? 'Best sellers' : 'Featured menu'}</h2>
+        <h2>{heading}</h2>
       </div>
       <div
         className={`feature-grid${selected.length === 1 ? ' one-feature' : ''}`}
         ref={railRef}
-        aria-label="Featured menu"
+        aria-label={heading}
       >
         {Array.from({ length: repeats }, (_, repeat) =>
           selected.map((item) => (

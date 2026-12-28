@@ -74,6 +74,13 @@ async function mockCatalog(
       },
     ];
   let recipeLines = [{ shopId, productId, inventoryItemId: ingredient, quantityMicros: 250000 }];
+  let productModifierLinks: Array<{
+    shopId: string;
+    productId: string;
+    modifierId: string;
+    maxQuantity: number | null;
+    sortOrder: number;
+  }> = [];
   const commands: CatalogDirectPublishInput[] = [];
   let fail = false,
     delay = 0,
@@ -122,7 +129,7 @@ async function mockCatalog(
               modifiers,
               recipeLines,
               comboBeverageOptions: [],
-              productModifierLinks: [],
+              productModifierLinks,
             },
             inventoryItems: [
               {
@@ -205,10 +212,14 @@ async function mockCatalog(
     const p: CatalogDirectPatch = c.patch;
     if (p.kind === 'product') {
       products = products.filter((row) => row.id !== p.product.id).concat(p.product);
-      if (p.advanced)
+      if (p.advanced) {
         recipeLines = recipeLines
           .filter((row) => row.productId !== p.product.id)
           .concat(p.advanced.recipeLines);
+        productModifierLinks = productModifierLinks
+          .filter((row) => row.productId !== p.product.id)
+          .concat(p.advanced.modifierLinks);
+      }
     }
     if (p.kind === 'category')
       categories = categories.filter((row) => row.id !== p.definition.id).concat(p.definition);
@@ -300,6 +311,9 @@ async function mockCatalog(
     },
     get recipeLines() {
       return recipeLines;
+    },
+    get productModifierLinks() {
+      return productModifierLinks;
     },
   };
 }
@@ -483,6 +497,8 @@ test('read-only viewer cannot publish or add products and old work is not auto-p
 });
 
 test('Extras uses the same direct editor and canonical price', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
   const f = await mockCatalog(page);
   await page.goto('/catalog/products');
   await page.getByRole('button', { name: 'Extras', exact: true }).click();
@@ -775,3 +791,61 @@ for (const enlarged of [false, true]) {
     },
   );
 }
+
+test('new direct extra and newly added burger publish exact selected link, then edit removes it', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  const f = await mockCatalog(page);
+  await page.goto('/catalog/products');
+  await page.getByRole('button', { name: 'Extras', exact: true }).click();
+  await page.getByRole('button', { name: 'Add extra' }).click();
+  const panel = page.getByRole('complementary', { name: 'Catalog editor' });
+  await panel.getByLabel('Extra name').fill('Fresh direct extra');
+  await panel.getByLabel('Price (EGP)').fill('15');
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByText('Fresh direct extra', { exact: true })).toBeVisible();
+  const extra = f.commands.at(-1)?.patch;
+  if (extra?.kind !== 'modifier') throw Error('Missing modifier publish payload');
+  const extraId = extra.definition.id;
+  await page.getByRole('button', { name: 'Categories', exact: true }).click();
+  await page.getByRole('button', { name: /TUX Burger/ }).click();
+  await page.getByRole('button', { name: 'Add product' }).click();
+  await panel.getByLabel('Name', { exact: true }).fill('Fresh QA Burger');
+  await panel.getByLabel('Price (EGP)').fill('200');
+  await panel.getByRole('checkbox', { name: 'Fresh direct extra' }).click();
+  expect(pageErrors).toEqual([]);
+  await expect(panel.getByRole('checkbox', { name: 'Fresh direct extra' })).toBeChecked({
+    timeout: 3000,
+  });
+  const maxQuantity = panel.getByLabel('Max quantity (optional)');
+  await maxQuantity.fill('2');
+  await expect(maxQuantity).toHaveValue('2');
+  await maxQuantity.fill('');
+  await expect(maxQuantity).toHaveValue('');
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByText('Fresh QA Burger', { exact: true })).toBeVisible();
+  const command = f.commands.at(-1)?.patch;
+  if (command?.kind !== 'product') throw Error('Missing direct product publish');
+  expect(command.create).toBe(true);
+  expect(command.advanced?.modifierLinks).toEqual([
+    {
+      shopId,
+      productId: command.product.id,
+      modifierId: extraId,
+      maxQuantity: null,
+      sortOrder: expect.any(Number),
+    },
+  ]);
+  expect(f.productModifierLinks).toEqual(command.advanced?.modifierLinks);
+  await page.getByRole('button', { name: /Fresh QA Burger/ }).click();
+  await expect(panel.getByRole('checkbox', { name: 'Fresh direct extra' })).toBeChecked();
+  await panel.getByRole('checkbox', { name: 'Fresh direct extra' }).uncheck();
+  await panel.getByRole('button', { name: 'Publish', exact: true }).click();
+  const edited = f.commands.at(-1)?.patch;
+  if (edited?.kind !== 'product') throw Error('Missing edit payload');
+  expect(edited.advanced?.modifierLinks).toEqual([]);
+  expect(f.productModifierLinks).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

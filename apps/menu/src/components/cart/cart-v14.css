@@ -496,3 +496,52 @@
 .v14-cart-payment-options:has(button:only-child) {
   grid-template-columns: 1fr;
 }
+
+/* Requested split amounts are part of the checkout, not a separate payment dialog. */
+.v14-cart-split {
+  min-width: 0;
+  margin: 2px 0 0;
+  padding: 12px;
+  border: 1px solid var(--v14-cart-line);
+  border-radius: 12px;
+}
+.v14-cart-split legend {
+  padding: 0 4px;
+  color: var(--v14-cart-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.v14-cart-split-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.v14-cart-split-fields input {
+  margin-top: 5px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.v14-cart-split-summary {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--v14-cart-ink);
+}
+.v14-cart-form .v14-cart-quote-review {
+  padding: 12px;
+  border: 1px solid var(--v14-cart-line);
+  border-radius: 12px;
+  background: #f7f6f5;
+}
+.v14-cart-quote-review p {
+  margin: 0;
+  color: var(--v14-cart-ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+@media (max-width: 375px) {
+  .v14-cart-split-fields {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}

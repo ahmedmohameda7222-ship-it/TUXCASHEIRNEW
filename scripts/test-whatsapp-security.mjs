@@ -80,8 +80,18 @@ for (const path of productionSources) {
   for (const token of forbiddenRuntimeTokens) {
     if (text.includes(token)) fail(`${path} contains forbidden runtime token ${token}.`);
   }
+  // The explicitly public catalog bucket is not WhatsApp media. Allow only the
+  // exact constant in its reviewed product-image resolver; all other public
+  // storage paths, provider details and tokens remain forbidden in every file.
+  const mediaText =
+    path === 'apps/operations/src/app/catalogProductImage.ts'
+      ? text.replace(
+          "const PUBLIC_BUCKET = '/storage/v1/object/public/catalog-product-images/';",
+          '',
+        )
+      : text;
   for (const token of forbiddenClientMediaTokens) {
-    if (text.includes(token)) fail(`${path} exposes server-only WhatsApp media detail ${token}.`);
+    if (mediaText.includes(token)) fail(`${path} exposes server-only WhatsApp media detail ${token}.`);
   }
 }
 

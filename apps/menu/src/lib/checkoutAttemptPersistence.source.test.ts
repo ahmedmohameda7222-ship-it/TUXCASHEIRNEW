@@ -8,10 +8,18 @@ describe('Menu checkout idempotency recovery', () => {
     expect(source).toContain("from '@/lib/checkout-attempt'");
     expect(source).toContain('loadPendingCheckoutAttempt');
     expect(source).toContain('persistPendingCheckoutAttempt');
-    expect(source).toContain('clearPendingCheckoutAttempt');
+    expect(source).toContain('finishDurableCheckout');
+    expect(source).toContain('withCheckoutLock');
     expect(source).toMatch(/persistPendingCheckoutAttempt\(attempt\)[\s\S]*?submitOnlineOrder/);
     expect(source).toMatch(
-      /setSubmissionStatus\('success'\)[\s\S]*?clearPendingCheckoutAttempt\(\)/,
+      /setSubmissionStatus\('success'\)[\s\S]*?finishDurableCheckout\(clearCart\)/,
+    );
+    expect(source).toMatch(/if \(!shared\) \{[\s\S]*?retirePendingCheckoutAttempt\(\)/);
+    expect(source).toMatch(
+      /checkoutAttemptIdentityMatches\(attempt, selectedAccountId\)[\s\S]*?persistPendingCheckoutAttempt\(attempt\)/,
+    );
+    expect(source).toMatch(
+      /const shared = loadPendingCheckoutAttempt\(\)[\s\S]*?attempt = shared \?\?/,
     );
   });
 });

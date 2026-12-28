@@ -14,10 +14,11 @@ import {
   type OutboxEvent,
   type ShopId,
 } from '@tux/domain';
-import type {
-  OperationsDatabase,
-  OperationsTransaction,
-  OfflineConflictReview,
+import {
+  OUTBOX_MAX_RETRY_DELAY_MS,
+  type OperationsDatabase,
+  type OperationsTransaction,
+  type OfflineConflictReview,
 } from '@tux/persistence';
 
 export const isStickyOutboxConflict = (message: string | null | undefined) =>
@@ -25,7 +26,8 @@ export const isStickyOutboxConflict = (message: string | null | undefined) =>
     message &&
     ((message.startsWith('Canonical Business Day ') && message.includes(' remains OPEN.')) ||
       message.startsWith('End Day financial snapshot changed') ||
-      message.startsWith('End Day purchase totals changed')),
+      message.startsWith('End Day purchase totals changed') ||
+      message.startsWith('Local outbox recovery evidence conflict.')),
   );
 
 export type OutboxFailureKind = 'TRANSIENT' | 'PERMANENT';
@@ -101,14 +103,13 @@ export interface OutboxSyncSummary {
 
 const DEFAULT_BATCH_SIZE = 50;
 const BASE_RETRY_MS = 2_000;
-const MAX_RETRY_MS = 5 * 60_000;
 
 export function outboxRetryDelayMs(attemptCount: number): number {
   if (!Number.isSafeInteger(attemptCount) || attemptCount <= 0) {
     throw new RangeError('Outbox retry attempt count must be a positive safe integer.');
   }
   const exponent = Math.min(attemptCount - 1, 30);
-  return Math.min(BASE_RETRY_MS * 2 ** exponent, MAX_RETRY_MS);
+  return Math.min(BASE_RETRY_MS * 2 ** exponent, OUTBOX_MAX_RETRY_DELAY_MS);
 }
 
 export function nextOutboxRetryAt(now: Instant, attemptCount: number): Instant {

@@ -4,7 +4,6 @@ import { useMenu } from '@/context/MenuContext';
 import { ProductOrderCard } from '@/components/order/ProductOrderCard';
 import { RestaurantInfo } from '@/components/order/RestaurantInfo';
 import { DesktopBag } from '@/components/order/DesktopBag';
-import { NavLink } from '@/components/NavLink';
 import { getOrderProductElementId, isOrderProductElementId } from '@/lib/product-routes';
 import { STORE_HOURS } from '@/lib/menu-presentation';
 
@@ -88,9 +87,6 @@ export default function OrderNow({
   return (
     <main className="shell menu-shell" data-page="menu">
       <div className="menu-heading">
-        <NavLink href="/" className="crumb">
-          Home <span aria-hidden="true">/</span>
-        </NavLink>
         <h1>Our menu</h1>
       </div>
       <div className="pickup">

@@ -95,6 +95,144 @@ const order: OrderSnapshot = {
   ],
 };
 
+describe('order snapshot arithmetic integrity', () => {
+  it('rejects a stale item subtotal even when total and cash allocation agree with each other', () => {
+    const stale = {
+      ...order,
+      itemsSubtotalMinor: moneyMinor(19999),
+      totalMinor: moneyMinor(22499),
+      payments: [
+        { ...order.payments[0]!, allocatedMinor: moneyMinor(22499), changeMinor: moneyMinor(2501) },
+      ],
+    };
+    expect(() =>
+      parseCanonicalRecoveryRecords({
+        orders: [stale],
+        expenses: [],
+        sessions: [],
+        reconciliation: null,
+      }),
+    ).toThrow(/subtotal.*line/i);
+  });
+  it('rejects duplicate split payment IDs even when amounts total exactly', () => {
+    const repeated = {
+      ...order,
+      payments: [
+        {
+          ...order.payments[0]!,
+          allocatedMinor: moneyMinor(10001),
+          receivedMinor: moneyMinor(11000),
+          changeMinor: moneyMinor(999),
+        },
+        {
+          ...order.payments[0]!,
+          allocatedMinor: moneyMinor(12499),
+          receivedMinor: moneyMinor(12500),
+          changeMinor: moneyMinor(1),
+        },
+      ],
+    };
+    expect(() =>
+      parseCanonicalRecoveryRecords({
+        orders: [repeated],
+        expenses: [],
+        sessions: [],
+        reconciliation: null,
+      }),
+    ).toThrow(/duplicate payment/i);
+  });
+  it('preserves the one-payment-leg-per-method rule even with different payment IDs', () => {
+    const repeated = {
+      ...order,
+      payments: [
+        {
+          ...order.payments[0]!,
+          allocatedMinor: moneyMinor(10001),
+          receivedMinor: moneyMinor(11000),
+          changeMinor: moneyMinor(999),
+        },
+        {
+          ...order.payments[0]!,
+          id: id<PaymentId>('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaadd'),
+          allocatedMinor: moneyMinor(12499),
+          receivedMinor: moneyMinor(12500),
+          changeMinor: moneyMinor(1),
+        },
+      ],
+    };
+    expect(() =>
+      parseCanonicalRecoveryRecords({
+        orders: [repeated],
+        expenses: [],
+        sessions: [],
+        reconciliation: null,
+      }),
+    ).toThrow(/duplicate payment method/i);
+  });
+  it('rejects duplicate line IDs even when item extension and tender agree', () => {
+    const half = { ...order.items[0]!, quantity: 1 };
+    const repeated = { ...order, items: [half, half] };
+    expect(() =>
+      parseCanonicalRecoveryRecords({
+        orders: [repeated],
+        expenses: [],
+        sessions: [],
+        reconciliation: null,
+      }),
+    ).toThrow(/duplicate item/i);
+  });
+  it('accepts exact integer modifier quantity extension and split allocation', () => {
+    const item = {
+      ...order.items[0]!,
+      quantity: 3,
+      unitPriceMinor: moneyMinor(7999),
+      modifiers: [
+        {
+          modifierId: id('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaabc'),
+          label: 'Extra',
+          unitPriceMinor: moneyMinor(501),
+          quantity: 2,
+        },
+      ],
+    };
+    const total = moneyMinor((7999 + 501 * 2) * 3 + 2500);
+    const valid = {
+      ...order,
+      items: [item],
+      itemsSubtotalMinor: moneyMinor((7999 + 501 * 2) * 3),
+      totalMinor: total,
+      payments: [
+        {
+          ...order.payments[0]!,
+          allocatedMinor: moneyMinor(10001),
+          receivedMinor: moneyMinor(11000),
+          changeMinor: moneyMinor(999),
+        },
+        {
+          ...order.payments[0]!,
+          id: id<PaymentId>('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaacd'),
+          method: {
+            id: id<PaymentMethodId>('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaace'),
+            label: 'Digital',
+            logicType: 'DIGITAL' as const,
+          },
+          allocatedMinor: moneyMinor(total - 10001),
+          receivedMinor: null,
+          changeMinor: null,
+        },
+      ],
+    };
+    expect(
+      parseCanonicalRecoveryRecords({
+        orders: [valid],
+        expenses: [],
+        sessions: [],
+        reconciliation: null,
+      }).orders[0]?.totalMinor,
+    ).toBe(total);
+  });
+});
+
 const contact: CustomerContact = {
   id: order.fulfillment.delivery!.customerContactId!,
   shopId,

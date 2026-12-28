@@ -1,3 +1,4 @@
+import { withSqliteFileWrite } from './sqliteWriteQueue';
 import { appendSqliteOutbox } from './appendSqliteOutbox';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -62,55 +63,59 @@ export class SqliteExpenseLedgerStore implements ExpenseLedgerStore {
   }
 
   async commitMutation(mutation: ExpenseLedgerMutation): Promise<void> {
-    this.#assertInitialized();
-    this.#database.exec('BEGIN IMMEDIATE');
-    try {
-      this.#assertContext(mutation);
-      const existing = parsePayload<Expense>(
-        this.#database
-          .prepare('SELECT payload_json FROM expenses WHERE id = ?')
-          .get(mutation.expense.id),
-      );
-      if (mutation.action === 'CREATE') {
-        if (existing !== null || mutation.expectedRevision !== null) {
-          throw new Error('Expense create conflicted with existing local state.');
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      this.#database.exec('BEGIN IMMEDIATE');
+      try {
+        this.#assertContext(mutation);
+        const existing = parsePayload<Expense>(
+          this.#database
+            .prepare('SELECT payload_json FROM expenses WHERE id = ?')
+            .get(mutation.expense.id),
+        );
+        if (mutation.action === 'CREATE') {
+          if (existing !== null || mutation.expectedRevision !== null) {
+            throw new Error('Expense create conflicted with existing local state.');
+          }
+          this.#insertExpense(mutation.expense);
+        } else {
+          if (existing === null || existing.kind !== 'MANUAL') {
+            throw new Error('Only an existing manual expense can be updated.');
+          }
+          const current = toExpenseLedgerRecord(existing);
+          if (
+            current.kind !== 'MANUAL' ||
+            current.businessDayId !== mutation.expectedBusinessDayId ||
+            current.lifecycle.revision !== mutation.expectedRevision
+          ) {
+            throw new Error('Expense update conflicted with newer local state.');
+          }
+          this.#database
+            .prepare(
+              'UPDATE expenses SET amount_minor = ?, paid_from = ?, payload_json = ? WHERE id = ?',
+            )
+            .run(
+              mutation.expense.amountMinor,
+              mutation.expense.paidFrom,
+              serialize(mutation.expense),
+              mutation.expense.id,
+            );
         }
-        this.#insertExpense(mutation.expense);
-      } else {
-        if (existing === null || existing.kind !== 'MANUAL') {
-          throw new Error('Only an existing manual expense can be updated.');
-        }
-        const current = toExpenseLedgerRecord(existing);
-        if (
-          current.kind !== 'MANUAL' ||
-          current.businessDayId !== mutation.expectedBusinessDayId ||
-          current.lifecycle.revision !== mutation.expectedRevision
-        ) {
-          throw new Error('Expense update conflicted with newer local state.');
-        }
-        this.#database
-          .prepare(
-            'UPDATE expenses SET amount_minor = ?, paid_from = ?, payload_json = ? WHERE id = ?',
-          )
-          .run(
-            mutation.expense.amountMinor,
-            mutation.expense.paidFrom,
-            serialize(mutation.expense),
-            mutation.expense.id,
-          );
+        this.#appendAudit(mutation.audit);
+        this.#appendOutbox(mutation.outbox);
+        this.#database.exec('COMMIT');
+      } catch (error) {
+        if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
+        throw error;
       }
-      this.#appendAudit(mutation.audit);
-      this.#appendOutbox(mutation.outbox);
-      this.#database.exec('COMMIT');
-    } catch (error) {
-      if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   async close(): Promise<void> {
-    this.#database.close();
-    this.#initialized = false;
+    await withSqliteFileWrite(this.#database, () => {
+      this.#database.close();
+      this.#initialized = false;
+    });
   }
 
   #assertInitialized(): void {

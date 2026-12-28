@@ -3,6 +3,11 @@ import {
   loadPendingCheckoutAttempt,
   persistPendingCheckoutAttempt,
   checkoutAttemptIdentityMatches,
+  checkoutGeneration,
+  finishDurableCheckout,
+  originalCheckoutRequest,
+  retirePendingCheckoutAttempt,
+  withCheckoutLock,
 } from './checkout-attempt';
 
 const attemptId = 'c31242ce-f2e7-4e51-95bd-7b6fc342af41';
@@ -56,4 +61,126 @@ describe('checkout retry identity', () => {
     expect(checkoutAttemptIdentityMatches(pending, userA)).toBe(false);
     expect(map.size).toBe(1);
   });
+});
+
+describe('checkout recovery under interruption', () => {
+  it('restores the original payment and item intent without consulting current menu availability', () => {
+    const original = {
+      schemaVersion: 1,
+      shopId: userA,
+      customer: { name: 'Guest', phone: '01012345678', address: null },
+      fulfillmentPreference: 'PICKUP',
+      paymentPreference: 'MIXED',
+      items: [
+        {
+          productId: userB,
+          quantity: 2,
+          addonProductIds: [],
+          modifierSelections: [],
+          comboBeverageProductId: null,
+          note: null,
+        },
+      ],
+      orderNote: null,
+    };
+    const pending = {
+      fingerprint: JSON.stringify(original),
+      idempotencyKey: attemptId,
+      customerAuthUserId: null,
+    };
+    installStore();
+    persistPendingCheckoutAttempt(pending);
+    expect(originalCheckoutRequest(loadPendingCheckoutAttempt()!)).toEqual({
+      ...original,
+      idempotencyKey: attemptId,
+    });
+  });
+  it('marks stale tabs after authoritative retirement and retains the exact UUID while uncertain', () => {
+    installStore();
+    const tabGeneration = checkoutGeneration();
+    const original = { fingerprint, idempotencyKey: attemptId, customerAuthUserId: null };
+    persistPendingCheckoutAttempt(original);
+    expect(checkoutGeneration()).toBe(tabGeneration);
+    expect(loadPendingCheckoutAttempt()?.idempotencyKey).toBe(attemptId);
+    const completedGeneration = retirePendingCheckoutAttempt();
+    expect(checkoutGeneration()).toBe(completedGeneration);
+    expect(checkoutGeneration()).not.toBe(tabGeneration);
+    expect(loadPendingCheckoutAttempt()).toBeNull();
+  });
+  it('refuses another tab while the first sends, then releases the lock', async () => {
+    let held = false;
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (
+          _name: string,
+          _options: unknown,
+          task: (lock: object | null) => Promise<unknown>,
+        ) => {
+          if (held) return task(null);
+          held = true;
+          try {
+            return await task({});
+          } finally {
+            held = false;
+          }
+        },
+      },
+    });
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const first = withCheckoutLock(() => gate);
+    await expect(withCheckoutLock(async () => 'duplicate')).rejects.toThrow('checkout_lock_busy');
+    finish();
+    await first;
+    await expect(withCheckoutLock(async () => 'next')).resolves.toBe('next');
+  });
+});
+
+describe('authoritative receipt completion durability', () => {
+  const key = 'tux:menu:pending-online-order-attempt:v1';
+  const generationKey = 'tux:menu:checkout-generation:v1';
+  const attempt = { fingerprint, idempotencyKey: attemptId, customerAuthUserId: userA };
+  it('does not rotate generation or discard retry if durable cart clearing fails', () => {
+    const map = installStore();
+    map.set('tux-cart', '[{"id":"fixture"}]');
+    persistPendingCheckoutAttempt(attempt);
+    expect(() =>
+      finishDurableCheckout(() => {
+        throw new Error('injected storage fault');
+      }),
+    ).toThrow('injected');
+    expect(loadPendingCheckoutAttempt()).toEqual(attempt);
+    expect(checkoutGeneration()).toBeNull();
+    expect(map.get('tux-cart')).toContain('fixture');
+  });
+  it.each(['generation', 'retirement'])(
+    'preserves exact retry if %s fails after durable cart clear',
+    (fault) => {
+      const map = installStore();
+      map.set('tux-cart', '[{"id":"fixture"}]');
+      persistPendingCheckoutAttempt(attempt);
+      const store = window.localStorage;
+      const set = store.setItem.bind(store),
+        remove = store.removeItem.bind(store);
+      const setFault = vi.spyOn(store, 'setItem').mockImplementation((k, v) => {
+        if (fault === 'generation' && k === generationKey)
+          throw new Error('injected generation fault');
+        set(k, v);
+      });
+      const removeFault = vi.spyOn(store, 'removeItem').mockImplementation((k) => {
+        if (fault === 'retirement' && k === key) throw new Error('injected retirement fault');
+        remove(k);
+      });
+      expect(() => finishDurableCheckout(() => store.setItem('tux-cart', '[]'))).toThrow('fault');
+      expect(map.get('tux-cart')).toBe('[]');
+      expect(loadPendingCheckoutAttempt()).toEqual(attempt);
+      setFault.mockRestore();
+      removeFault.mockRestore();
+      const generation = finishDurableCheckout(() => store.setItem('tux-cart', '[]'));
+      expect(checkoutGeneration()).toBe(generation);
+      expect(loadPendingCheckoutAttempt()).toBeNull();
+    },
+  );
 });

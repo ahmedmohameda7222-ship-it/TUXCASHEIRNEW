@@ -30,19 +30,40 @@ Deno.serve(async (request) => {
   };
 
   const references = request.headers.get('x-tux-online-order-reference') === '1';
+  const intent = request.headers.get('x-tux-online-payment-intent') === '1';
   const store: OnlineOrderOperationsStore = {
-    list: ({ authUserId, deviceId, limit }) =>
-      rpc(references ? 'list_tux_online_order_requests_v2' : 'list_tux_online_order_requests_v1', {
+    listRejected: ({ authUserId, deviceId, limit }) =>
+      rpc('list_tux_rejected_online_order_requests_v1', {
         p_auth_user_id: authUserId,
         p_device_id: deviceId,
         p_limit: limit,
       }),
+    list: ({ authUserId, deviceId, limit }) =>
+      rpc(
+        intent
+          ? 'list_tux_online_order_requests_v3'
+          : references
+            ? 'list_tux_online_order_requests_v2'
+            : 'list_tux_online_order_requests_v1',
+        {
+          p_auth_user_id: authUserId,
+          p_device_id: deviceId,
+          p_limit: limit,
+        },
+      ),
     claim: ({ authUserId, deviceId, requestId }) =>
-      rpc(references ? 'claim_tux_online_order_request_v2' : 'claim_tux_online_order_request_v1', {
-        p_auth_user_id: authUserId,
-        p_device_id: deviceId,
-        p_request_id: requestId,
-      }),
+      rpc(
+        intent
+          ? 'claim_tux_online_order_request_v3'
+          : references
+            ? 'claim_tux_online_order_request_v2'
+            : 'claim_tux_online_order_request_v1',
+        {
+          p_auth_user_id: authUserId,
+          p_device_id: deviceId,
+          p_request_id: requestId,
+        },
+      ),
     release: ({ authUserId, deviceId, requestId, processingOrderId }) =>
       rpc('release_tux_online_order_request_claim_v1', {
         p_auth_user_id: authUserId,
@@ -51,7 +72,7 @@ Deno.serve(async (request) => {
         p_processing_order_id: processingOrderId,
       }),
     reject: ({ authUserId, deviceId, requestId, processingOrderId, reason }) =>
-      rpc('reject_tux_online_order_request_v1', {
+      rpc(intent ? 'reject_tux_online_order_request_v2' : 'reject_tux_online_order_request_v1', {
         p_auth_user_id: authUserId,
         p_device_id: deviceId,
         p_request_id: requestId,

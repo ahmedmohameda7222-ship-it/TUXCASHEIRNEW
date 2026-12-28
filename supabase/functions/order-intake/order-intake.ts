@@ -5,6 +5,7 @@ import {
   parseOnlineOrderTrackingV1,
   parseOnlineOrderIntakeSuccessV1,
   type OnlineOrderRequestV1,
+  type OnlineOrderPaymentAllocationV1,
 } from '../../../packages/order-intake-contracts/src/index.ts';
 import { normalizeEgyptianPhone } from '../../../packages/domain/src/phone.ts';
 
@@ -94,6 +95,8 @@ export interface OnlineOrderPendingInsert {
   status: 'PENDING';
   fulfillmentPreference: 'DELIVERY' | 'PICKUP';
   paymentPreference: 'CASH' | 'INSTAPAY' | 'MIXED';
+  requestedTotalMinor?: number | null;
+  paymentAllocations?: OnlineOrderPaymentAllocationV1[] | null;
   customerName: string;
   normalizedPhone: string | null;
   deliveryAddress: string | null;
@@ -214,8 +217,11 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
-function errorResponse(status: number, code: string): Response {
-  return jsonResponse(status, { schemaVersion: 1, error: { code } });
+function errorResponse(status: number, code: string, currentTotalMinor?: number): Response {
+  return jsonResponse(status, {
+    schemaVersion: 1,
+    error: { code, ...(currentTotalMinor === undefined ? {} : { currentTotalMinor }) },
+  });
 }
 
 async function successResponse(
@@ -353,6 +359,12 @@ function canonicalRequest(request: OnlineOrderRequestV1, normalizedPhone: string
     },
     fulfillmentPreference: request.fulfillmentPreference,
     paymentPreference: request.paymentPreference,
+    ...(request.quotedTotalMinor === undefined
+      ? {}
+      : {
+          quotedTotalMinor: request.quotedTotalMinor,
+          paymentAllocations: request.paymentAllocations,
+        }),
     items: request.items.map((item) => ({
       productId: item.productId,
       quantity: item.quantity,
@@ -793,7 +805,10 @@ function publishedCheckoutPolicyError(
 export async function handleOrderIntakeRequest(
   httpRequest: Request,
   store: OnlineOrderIntakeStore,
-  options: { readonly publicDeliveryEnabled?: boolean } = {},
+  options: {
+    readonly publicDeliveryEnabled?: boolean;
+    readonly requireRequestedPaymentAllocation?: boolean;
+  } = {},
 ): Promise<Response> {
   if (httpRequest.method === 'OPTIONS') {
     return new Response(null, {
@@ -895,6 +910,30 @@ export async function handleOrderIntakeRequest(
       return errorResponse(409, 'public_delivery_temporarily_disabled');
     }
 
+    // Old requests remain exactly replayable, even if the shop's current
+    // policy changed. Fresh public pickup must contain customer contact and
+    // explicit payment intent; a stale client must reload before creating one.
+    if (
+      parsed.fulfillmentPreference === 'PICKUP' &&
+      options.requireRequestedPaymentAllocation === true
+    ) {
+      if (normalizedPhone === null) return errorResponse(400, 'customer_phone_required');
+      if (parsed.quotedTotalMinor === undefined || parsed.paymentAllocations === undefined)
+        return errorResponse(409, 'checkout_details_required');
+    }
+    if (
+      parsed.quotedTotalMinor !== undefined &&
+      (normalizedPhone === null ||
+        parsed.fulfillmentPreference !== 'PICKUP' ||
+        (parsed.reward &&
+          (parsed.reward.promotionId !== null || parsed.reward.loyaltyPointsToRedeem !== 0)))
+    ) {
+      return errorResponse(
+        normalizedPhone === null ? 400 : 409,
+        normalizedPhone === null ? 'customer_phone_required' : 'checkout_details_required',
+      );
+    }
+
     const requestedShopId = parsed.shopId;
     let finalShopId = requestedShopId;
     let finalRequest = parsed;
@@ -992,6 +1031,18 @@ export async function handleOrderIntakeRequest(
       if (policyError) return policyError;
     }
 
+    // Price and tender are a requested allocation, never evidence of payment.
+    // Validate exact server-calculated total (including published tax/service
+    // charge) and reject stale displayed quotes instead of silently repricing.
+    if (parsed.quotedTotalMinor !== undefined) {
+      const currentTotalMinor = calculatePublishedCheckoutPricing(
+        finalTrusted.itemsSubtotalMinor,
+        checkoutAuthority,
+      ).totalMinor;
+      if (parsed.quotedTotalMinor !== currentTotalMinor)
+        return errorResponse(409, 'quote_changed', currentTotalMinor);
+    }
+
     const catalogRevision = await sha256Hex(canonicalCatalogForRevision(finalCatalog));
     const record: OnlineOrderPendingInsert = {
       id: crypto.randomUUID(),
@@ -1005,6 +1056,8 @@ export async function handleOrderIntakeRequest(
       status: 'PENDING',
       fulfillmentPreference: parsed.fulfillmentPreference,
       paymentPreference: parsed.paymentPreference,
+      requestedTotalMinor: parsed.quotedTotalMinor ?? null,
+      paymentAllocations: parsed.paymentAllocations ?? null,
       customerName: parsed.customer.name,
       normalizedPhone,
       deliveryAddress: parsed.customer.address,
@@ -1073,7 +1126,7 @@ export async function handleOrderIntakeRequest(
         return errorResponse(409, 'request_resolved');
       }
       if (raced) return errorResponse(409, 'idempotency_conflict');
-      throw new Error('pending insert failed');
+      throw new Error('pending insert failed', { cause: error });
     }
     return await successResponse(
       202,

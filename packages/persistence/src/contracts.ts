@@ -25,6 +25,9 @@ import type {
 } from '@tux/domain';
 import type { WorkerUiPreferencesRepository } from './workerUiPreferencesStore';
 
+/** Maximum wall-clock backoff; persisted deadlines beyond it are stale after a clock correction. */
+export const OUTBOX_MAX_RETRY_DELAY_MS = 5 * 60_000;
+
 export interface ShopRepository {
   getById(id: ShopId): Promise<Shop | null>;
   put(shop: Shop): Promise<void>;
@@ -68,7 +71,10 @@ export interface OrderRepository {
   getByIdempotencyKey(shopId: ShopId, idempotencyKey: string): Promise<OrderSnapshot | null>;
   listByBusinessDay(businessDayId: BusinessDayId): Promise<readonly OrderSnapshot[]>;
   insert(order: OrderSnapshot): Promise<void>;
-  updateOperationalState(order: OrderSnapshot): Promise<void>;
+  updateOperationalState(
+    order: OrderSnapshot,
+    options?: { readonly settleOnlinePayment: true },
+  ): Promise<void>;
   getLifecycleSyncCursor(shopId: ShopId): Promise<string | null>;
   setLifecycleSyncCursor(shopId: ShopId, cursor: string): Promise<void>;
 }

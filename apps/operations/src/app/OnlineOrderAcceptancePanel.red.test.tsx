@@ -93,7 +93,8 @@ describe('OnlineOrderInboxPanel Task 4 acceptance affordance', () => {
     expect(html).toContain('Requested items');
     expect(html).toContain('1 × Online Burger');
     expect(html).toContain('Current operator');
-    expect(html).toContain('Open Business Day');
+    expect(html).not.toContain('Open Business Day');
+    expect(html).not.toContain('22222222-2222-4222-8222-222222222222');
     expect(html).toContain('Fulfillment type');
     expect(html).toContain('Delivery zone');
     expect(html).toContain('Delivery fee: <strong>Choose a zone</strong>');
@@ -104,5 +105,30 @@ describe('OnlineOrderInboxPanel Task 4 acceptance affordance', () => {
     expect(html).toContain('Accept in POS');
     expect(html).toContain('type="submit" disabled=""');
     expect(html).not.toContain('title="Required POS delivery');
+  });
+  it('uses the exact modern customer quote and defers actual payment to collection', () => {
+    const modern = {
+      ...request,
+      requestedTotalMinor: 22000,
+      paymentAllocations: [{ method: 'CASH' as const, amountMinor: 22000 }],
+    };
+    const html = renderToStaticMarkup(
+      <OnlineOrderInboxPanel
+        snapshot={{ requests: [modern], syncState: 'SYNCED', errorMessage: null }}
+        busyRequestId={null}
+        acceptanceWorkspaces={{ [request.requestId]: workspace }}
+        onClaim={vi.fn()}
+        onRelease={vi.fn()}
+        onReject={vi.fn()}
+        onAccept={vi.fn()}
+      />,
+    );
+    expect(html).toContain('Customer payment plan');
+    expect(html).toContain('EGP 220.00');
+    expect(html).toContain('Payment is not confirmed or received yet.');
+    expect(html).toContain('Accept order');
+    expect(html).not.toContain('Cash received');
+    expect(html).not.toContain('Fulfillment type');
+    expect(html).not.toContain('22222222-2222-4222-8222-222222222222');
   });
 });

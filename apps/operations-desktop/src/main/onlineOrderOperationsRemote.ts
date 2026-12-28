@@ -1,3 +1,5 @@
+import { REJECTED_ONLINE_ORDER_LIMIT } from '@tux/application';
+
 interface DesktopOnlineOrderSessionManager {
   authorizationHeaders(): Promise<Readonly<Record<string, string>>>;
 }
@@ -55,21 +57,35 @@ export class SupabaseDesktopOnlineOrderOperationsRemote {
       method,
       headers:
         body === undefined
-          ? { ...authHeaders, accept: 'application/json', 'x-tux-online-order-reference': '1' }
+          ? {
+              ...authHeaders,
+              accept: 'application/json',
+              'x-tux-online-order-reference': '1',
+              'x-tux-online-payment-intent': '1',
+            }
           : {
               ...authHeaders,
               'x-tux-online-order-reference': '1',
+              'x-tux-online-payment-intent': '1',
               accept: 'application/json',
               'content-type': 'application/json',
             },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(10_000),
+      cache: 'no-store',
     });
     return parseJsonResponse(response);
   }
 
   async fetchActiveRequests(limit: number): Promise<unknown> {
     return this.#request('GET', `${this.#endpoint}?limit=${encodeURIComponent(String(limit))}`);
+  }
+
+  async fetchRejectedRequests(): Promise<unknown> {
+    return this.#request(
+      'GET',
+      `${this.#endpoint}?status=REJECTED&limit=${REJECTED_ONLINE_ORDER_LIMIT}`,
+    );
   }
 
   async claim(requestId: string): Promise<unknown> {

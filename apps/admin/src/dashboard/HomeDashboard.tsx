@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AdminHomeSnapshot } from '@tux/admin-contracts';
+import { businessDayRequiresRecovery } from '@tux/domain';
 import { ChartNoAxesColumn, ChevronRight, RefreshCw, Store, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
@@ -177,7 +178,9 @@ export function HomeDashboard() {
       ? `/finance/reconciliation?${new URLSearchParams({ businessDayId: data.day.id, date: data.day.date })}`
       : undefined;
   const previousOpen = Boolean(
-    canFinance && data?.day?.status === 'OPEN' && data.day.date < data.today,
+    canFinance &&
+    data?.day?.status === 'OPEN' &&
+    businessDayRequiresRecovery(data.day.startedAt, data.asOf),
   );
   const alerts = data
     ? [

@@ -223,11 +223,35 @@ test('real zero and no business day, no fake payment data or alerts', async ({ p
   await expect(page.getByText('No staff clocked in')).toBeVisible();
 });
 test('overdue open day is clearly dated and not mislabeled closed', async ({ page }) => {
-  await mockHome(page, 'OWNER', { ...snapshot, day: { ...snapshot.day!, date: '2026-12-25' } });
+  await mockHome(page, 'OWNER', {
+    ...snapshot,
+    day: { ...snapshot.day!, date: '2026-12-25', startedAt: '2026-12-25T13:00:00Z' },
+  });
   await page.goto('/');
   await expect(page.getByText('Previous business day still open')).toBeVisible();
   await expect(page.getByText('Open', { exact: true })).toBeVisible();
 });
+test('Home uses the same 06:00 Cairo cutoff as Operations for its overdue day warning', async ({
+  page,
+}) => {
+  const late = {
+    ...snapshot,
+    today: '2026-12-28',
+    day: { ...snapshot.day!, date: '2026-12-28', startedAt: '2026-12-28T00:46:03Z' },
+    asOf: '2026-12-28T03:59:59Z',
+  };
+  await mockHome(page, 'OWNER', late);
+  await page.goto('/');
+  await expect(page.getByText('Open', { exact: true })).toBeVisible();
+  await expect(page.getByText('Previous business day still open')).toHaveCount(0);
+  await page.route('**/api/admin/reports?*', (route) =>
+    route.fulfill({ json: { ...late, asOf: '2026-12-28T04:00:00Z' } }),
+  );
+  await page.getByRole('button', { name: 'Refresh Home' }).click();
+  await expect(page.getByText('Previous business day still open')).toBeVisible();
+  await expect(page.getByText('Open', { exact: true })).toBeVisible();
+});
+
 test('safe unavailable and retry, restaurant controls remain reachable', async ({ page }) => {
   await mockHome(page);
   let fail = true;

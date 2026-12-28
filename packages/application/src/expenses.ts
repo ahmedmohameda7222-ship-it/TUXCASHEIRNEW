@@ -1,7 +1,6 @@
 import {
   DomainInvariantError,
-  businessDayRequiresRecovery,
-  BUSINESS_DAY_RECOVERY_MESSAGE,
+  businessDayActivityBlockMessage,
   calculateExpenseTotals,
   createManualExpense,
   deleteManualExpense,
@@ -176,8 +175,9 @@ export class OperationsExpensesService {
         }
 
         const now = this.#runtime.now();
-        if (businessDayRequiresRecovery(context.businessDayStartedAt, now))
-          return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
+        const blockedActivity = businessDayActivityBlockMessage(context.businessDayStartedAt, now);
+        if (blockedActivity !== null)
+          return err({ code: 'CONFLICT_ERROR', message: blockedActivity });
         const expense = createManualExpense(
           {
             id: expenseId,

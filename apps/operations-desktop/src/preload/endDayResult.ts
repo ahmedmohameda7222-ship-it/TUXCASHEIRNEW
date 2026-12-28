@@ -40,8 +40,18 @@ export function assertEndDayGateResult(value: unknown): EndDayGateResult {
     ) {
       throw new TypeError('End Day gate is invalid.');
     }
-    if (kind === 'ACTIVE_ORDERS_BLOCKED' && !Array.isArray(value['value']['activeOrderNos'])) {
-      throw new TypeError('End Day Active Orders gate is invalid.');
+    if (kind === 'ACTIVE_ORDERS_BLOCKED') {
+      const ids = value['value']['activeOrderNos'];
+      const labels = value['value']['activeOrderLabels'];
+      if (
+        !Array.isArray(ids) ||
+        (labels !== undefined &&
+          (!Array.isArray(labels) ||
+            labels.length !== ids.length ||
+            !labels.every((label) => typeof label === 'string' && label.trim().length > 0)))
+      ) {
+        throw new TypeError('End Day Active Orders gate is invalid.');
+      }
     }
     if (
       kind === 'PARKED_DRAFTS_BLOCKED' &&

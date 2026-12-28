@@ -1,3 +1,5 @@
+import { requestedOnlinePaymentMethods } from './onlinePaymentPlan.js';
+import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
 import type { OperationsConfigurationSnapshot, OrderType } from './catalog.js';
 import {
   calculateCheckoutPricing,
@@ -47,6 +49,7 @@ export function validateOrderDraft(
   draft: OrderDraft,
   configuration: OperationsConfigurationSnapshot,
   channel: CheckoutChannel = 'POS',
+  pendingOnlineIntent?: RequestedOnlinePaymentIntent,
 ): OrderDraftValidationResult {
   const issues: OrderValidationIssue[] = [];
 
@@ -234,13 +237,28 @@ export function validateOrderDraft(
 
   if (pricing !== null) {
     try {
-      preparePaymentParts(draft.payment, configuration.paymentMethods, pricing.totalMinor, {
-        channel,
-        deliveryZoneId: orderType?.behavior === 'DELIVERY' ? draft.delivery.zoneId : null,
-        ...(configuration.settings?.paymentMethodZoneRules === undefined
-          ? {}
-          : { paymentMethodZoneRules: configuration.settings.paymentMethodZoneRules }),
-      });
+      if (pendingOnlineIntent !== undefined) {
+        if (
+          channel !== 'ONLINE' ||
+          orderType?.behavior !== 'TAKE_AWAY' ||
+          draft.payment.mode !== 'NONE'
+        )
+          throw new DomainInvariantError(
+            'Pending collection is only authorized for online pickup.',
+          );
+        requestedOnlinePaymentMethods(
+          pendingOnlineIntent,
+          configuration.paymentMethods,
+          pricing.totalMinor,
+        );
+      } else
+        preparePaymentParts(draft.payment, configuration.paymentMethods, pricing.totalMinor, {
+          channel,
+          deliveryZoneId: orderType?.behavior === 'DELIVERY' ? draft.delivery.zoneId : null,
+          ...(configuration.settings?.paymentMethodZoneRules === undefined
+            ? {}
+            : { paymentMethodZoneRules: configuration.settings.paymentMethodZoneRules }),
+        });
     } catch (error) {
       issues.push({
         path: 'payment',

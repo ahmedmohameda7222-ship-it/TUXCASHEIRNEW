@@ -277,8 +277,9 @@ async function fixture(input?: { failContactWrite?: boolean }) {
   await draftStore.initialize();
   fixtures.push({ directory, database, readModel, draftStore });
   let sequence = 0;
+  let now = createdAt;
   const runtime = {
-    now: () => createdAt,
+    now: () => now,
     createUuid: () => `10000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`,
   };
   const service = new OperationsOrdersService(
@@ -289,7 +290,16 @@ async function fixture(input?: { failContactWrite?: boolean }) {
     new ApplicationCommandCoordinator(),
     { print: async () => ({ ok: true as const }) },
   );
-  return { path, database, readModel, draftStore, service };
+  return {
+    path,
+    database,
+    readModel,
+    draftStore,
+    service,
+    setNow: (value: typeof createdAt) => {
+      now = value;
+    },
+  };
 }
 
 function scalar(path: string, sql: string): number {
@@ -311,7 +321,8 @@ describe('Delivery customer learning checkout atomicity', () => {
 
     expect(result.value.order as unknown).toEqual(
       expect.objectContaining({
-        displayOrderLabel: 'MD-1',
+        displayOrderLabel: 'POS-1',
+        posOrderNumber: 1,
         receiptSnapshot: {
           configurationVersion: 7,
           shopDisplayName: 'TUX Maadi',
@@ -350,7 +361,8 @@ describe('Delivery customer learning checkout atomicity', () => {
     );
     expect(persisted as unknown).toEqual(
       expect.objectContaining({
-        displayOrderLabel: 'MD-1',
+        displayOrderLabel: 'POS-1',
+        posOrderNumber: 1,
         receiptSnapshot: {
           configurationVersion: 7,
           shopDisplayName: 'TUX Maadi',
@@ -385,6 +397,36 @@ describe('Delivery customer learning checkout atomicity', () => {
     expect(scalar(test.path, 'select count(*) as value from customer_contacts')).toBe(1);
     expect(scalar(test.path, 'select count(*) as value from orders')).toBe(1);
     expect(scalar(test.path, 'select count(*) as value from outbox_events')).toBe(1);
+  });
+
+  it('replays a saved receipt after the workstation clock moves backwards but blocks new activity with an actionable message', async () => {
+    const test = await fixture();
+    const first = await test.service.placeOrder(draft());
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    test.setNow(instant(new Date(Date.parse(createdAt) - 60_000)));
+    const replay = await test.service.placeOrder(draft());
+    expect(replay).toMatchObject({
+      ok: true,
+      value: { replayed: true, order: { id: first.value.order.id } },
+    });
+    const newIntent = draft('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab');
+    const blocked = await test.service.placeOrder(newIntent);
+    expect(blocked).toMatchObject({
+      ok: false,
+      error: {
+        code: 'CONFLICT_ERROR',
+        message: expect.stringMatching(/Correct the device date and time.*Do not close or reset/),
+      },
+    });
+    expect(scalar(test.path, 'select count(*) as value from orders')).toBe(1);
+    expect(scalar(test.path, 'select count(*) as value from outbox_events')).toBe(1);
+    expect(
+      scalar(test.path, 'select last_allocated_display_order_no as value from business_days'),
+    ).toBe(1);
+    test.setNow(instant(new Date(Date.parse(createdAt) + 60_000)));
+    expect((await test.service.placeOrder(newIntent)).ok).toBe(true);
+    expect(scalar(test.path, 'select count(*) as value from orders')).toBe(2);
   });
 
   it('updates an existing contact inside the same checkout transaction', async () => {

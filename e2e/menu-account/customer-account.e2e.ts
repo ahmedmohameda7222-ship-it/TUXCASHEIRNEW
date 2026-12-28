@@ -3,6 +3,8 @@ import catalog from '../menu/fixtures/approved-v14-catalog.json';
 
 const uid = 'c3300000-0000-4000-8000-000000000001';
 const email = 'fixture@example.invalid';
+const secondUid = 'c3300000-0000-4000-8000-000000000002';
+const secondEmail = 'second@example.invalid';
 const now = '2026-12-27T15:00:00Z';
 const user = {
   id: uid,
@@ -21,6 +23,20 @@ const jwt =
     JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
     JSON.stringify({
       sub: uid,
+      role: 'authenticated',
+      aud: 'authenticated',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    }),
+  ]
+    .map((value) => Buffer.from(value).toString('base64url'))
+    .join('.') + '.fixture';
+
+const secondUser = { ...user, id: secondUid, email: secondEmail };
+const secondJwt =
+  [
+    JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
+    JSON.stringify({
+      sub: secondUid,
       role: 'authenticated',
       aud: 'authenticated',
       exp: Math.floor(Date.now() / 1000) + 3600,
@@ -56,6 +72,28 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     if (method === 'OPTIONS') return respond(route, {});
     if (url.pathname === '/auth/v1/signup')
       return respond(route, { ...user, email_confirmed_at: null });
+    if (
+      url.pathname === '/auth/v1/token' &&
+      url.searchParams.get('grant_type') === 'password' &&
+      request.postDataJSON().email === secondEmail
+    ) {
+      return respond(route, {
+        access_token: secondJwt,
+        refresh_token: 'fixture-refresh-second',
+        token_type: 'bearer',
+        expires_in: 3600,
+        user: secondUser,
+      });
+    }
+    if (request.headers()['authorization'] === 'Bearer ' + secondJwt) {
+      if (url.pathname === '/auth/v1/user') return respond(route, secondUser);
+      if (url.pathname === '/rest/v1/menu_customer_profiles')
+        return respond(route, [
+          { user_id: secondUid, name: 'Second customer', contact_number: '01098765432' },
+        ]);
+      if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1')
+        return respond(route, { schemaVersion: 1, orders: [], nextCursor: null });
+    }
     if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
       return respond(route, {
         access_token: jwt,
@@ -99,6 +137,15 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
             estimatedItemsSubtotalMinor: 19000,
             items: [{ productName: 'Double', quantity: 1 }],
           },
+          {
+            orderNumber: 'ON-6',
+            status: 'REJECTED',
+            createdAt: now,
+            updatedAt: now,
+            estimatedItemsSubtotalMinor: 12000,
+            items: [],
+            rejectionReason: 'Sorry, the kitchen is closed.',
+          },
         ],
         nextCursor: null,
       });
@@ -109,8 +156,19 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await page.route('https://catalog.test/**', (route) => respond(route, catalog));
   await page.route('https://orders.test/**', (route) => {
     if (route.request().method() === 'OPTIONS') return respond(route, {});
+    const requestBody = route.request().postDataJSON();
+    if (requestBody.action === 'TRACK_ORDER') {
+      expect(route.request().headers().authorization).toBeUndefined();
+      expect(requestBody.trackingToken).toBe('b'.repeat(64));
+      return respond(route, {
+        schemaVersion: 1,
+        orderNumber: 'ON-5',
+        status: 'READY_FOR_PICKUP',
+        updatedAt: now,
+      });
+    }
     expect(route.request().headers().authorization).toBe('Bearer ' + jwt);
-    accountOrders.push(route.request().postDataJSON());
+    accountOrders.push(requestBody);
     return respond(
       route,
       {
@@ -148,6 +206,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByRole('heading', { name: 'My account' })).toBeVisible();
   await expect(account.getByText('Ready for pickup')).toBeVisible();
   await expect(account.getByText('ON-4')).toBeVisible();
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toBeVisible();
   await expect(account.getByText('01012345678')).toBeVisible();
   expect(profileWrites).toBe(1);
   await page.screenshot({ path: info.outputPath('account-history.png') });
@@ -178,13 +237,32 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(accountOrders[0]).toMatchObject({
     customer: { name: 'Changed name', phone: '01012345678' },
     paymentPreference: 'CASH',
+    quotedTotalMinor: 18000,
+    paymentAllocations: [{ method: 'CASH', amountMinor: 18000 }],
   });
-  await page.getByRole('button', { name: 'Close cart' }).click();
+  expect(
+    await page.evaluate(() => localStorage.getItem('tux-tracked-orders-v1') ?? ''),
+  ).not.toContain('b'.repeat(64));
+  await page.getByRole('button', { name: 'Track your order' }).click();
+  await expect(page.getByText('ON-5', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'My account', exact: true }).click();
   await account.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(account.getByText('ON-4')).toHaveCount(0);
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
   expect(signedOut).toBe(true);
+  await page.getByRole('link', { name: 'Track order', exact: true }).click();
+  await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
+  await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'My account', exact: true }).click();
+  await account.getByLabel('Email', { exact: true }).fill(secondEmail);
+  await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
+  await account.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(account.getByText('Second customer')).toBeVisible();
+  await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Track order', exact: true }).click();
+  await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
+  await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);
   expect(unexpected).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

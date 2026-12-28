@@ -8,6 +8,8 @@ import {
   type RevisionMap,
 } from './adminRevisionProbe';
 
+import { createAdminRevisionQueryRefresh } from './adminRevisionQueryRefresh';
+
 const map = (n = '0') =>
   Object.fromEntries(ADMIN_REVISION_SCOPES.map((s) => [s, n])) as RevisionMap;
 const shop = 'shop-a',
@@ -202,6 +204,118 @@ describe('revision probe', () => {
     } finally {
       unsub();
       off();
+      client.clear();
+    }
+  });
+});
+
+describe('partial revision query catch-up', () => {
+  it('immediately refreshes idle KPI, defers one busy list, and never repeats the successful KPI for the same revision', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    let releaseSlow!: (value: string) => void;
+    const slowGate = new Promise<string>((resolve) => {
+      releaseSlow = resolve;
+    });
+    const listFetch = vi
+      .fn()
+      .mockImplementationOnce(() => slowGate)
+      .mockResolvedValue('new-list');
+    const kpiFetch = vi.fn(async () => 42);
+    const otherFetch = vi.fn(async () => 99);
+    const list = new QueryObserver(client, {
+      queryKey: ['admin', 'orders', shop, 'list'],
+      queryFn: listFetch,
+    });
+    const kpi = new QueryObserver(client, {
+      queryKey: ['admin', 'orders', shop, 'kpis'],
+      queryFn: kpiFetch,
+    });
+    const other = new QueryObserver(client, {
+      queryKey: ['admin', 'orders', 'another-shop', 'kpis'],
+      queryFn: otherFetch,
+    });
+    const unsubscribe = [list, kpi, other].map((q) => q.subscribe(() => undefined));
+    const refresh = createAdminRevisionQueryRefresh({
+      client,
+      shopId: shop,
+      namespace,
+      blocked: () => false,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(listFetch).toHaveBeenCalledTimes(1);
+      expect(kpiFetch).toHaveBeenCalledTimes(1);
+      const revisions = { ...map(), orders: '1' };
+      expect(await refresh.refresh(['orders'], revisions)).toBe(false);
+      expect(kpiFetch).toHaveBeenCalledTimes(2);
+      expect(listFetch).toHaveBeenCalledTimes(1);
+      expect(await refresh.refresh(['orders'], revisions)).toBe(false);
+      expect(kpiFetch).toHaveBeenCalledTimes(2);
+      expect(otherFetch).toHaveBeenCalledTimes(1);
+      releaseSlow('old-list');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await refresh.refresh(['orders'], revisions)).toBe(true);
+      expect(listFetch).toHaveBeenCalledTimes(2);
+      expect(kpiFetch).toHaveBeenCalledTimes(2);
+      expect(client.getQueryData(['admin', 'orders', shop, 'list'])).toBe('new-list');
+    } finally {
+      releaseSlow('old-list');
+      unsubscribe.forEach((stop) => stop());
+      client.clear();
+    }
+  });
+  it('updates already refreshed siblings again only for a newer revision or explicit reconnect and defers while dirty', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    let release!: (value: number) => void;
+    const gate = new Promise<number>((resolve) => {
+      release = resolve;
+    });
+    const slow = vi
+      .fn()
+      .mockImplementationOnce(() => gate)
+      .mockResolvedValue(1);
+    const fast = vi.fn(async () => 2);
+    const list = new QueryObserver(client, {
+      queryKey: ['admin', 'orders', shop, 'list'],
+      queryFn: slow,
+    });
+    const metric = new QueryObserver(client, {
+      queryKey: ['admin', 'orders', shop, 'kpis'],
+      queryFn: fast,
+    });
+    const stop = [list, metric].map((q) => q.subscribe(() => undefined));
+    let dirty = false;
+    const refresh = createAdminRevisionQueryRefresh({
+      client,
+      shopId: shop,
+      namespace,
+      blocked: () => dirty,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await refresh.refresh(['orders'], { ...map(), orders: '1' })).toBe(false);
+      expect(fast).toHaveBeenCalledTimes(2);
+      dirty = true;
+      expect(await refresh.refresh(['orders'], { ...map(), orders: '2' })).toBe(false);
+      expect(fast).toHaveBeenCalledTimes(2);
+      dirty = false;
+      expect(await refresh.refresh(['orders'], { ...map(), orders: '2' })).toBe(false);
+      expect(fast).toHaveBeenCalledTimes(3);
+      refresh.reset();
+      expect(await refresh.refresh(['orders'], { ...map(), orders: '2' })).toBe(false);
+      expect(fast).toHaveBeenCalledTimes(4);
+      release(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await refresh.refresh(['orders'], { ...map(), orders: '2' })).toBe(true);
+      expect(fast).toHaveBeenCalledTimes(4);
+      expect(slow).toHaveBeenCalledTimes(2);
+    } finally {
+      release(0);
+      stop.forEach((unsubscribe) => unsubscribe());
       client.clear();
     }
   });

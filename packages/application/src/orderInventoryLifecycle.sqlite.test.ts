@@ -622,6 +622,130 @@ describe('Operations order inventory lifecycle', () => {
     }
   });
 
+  it('accepts modern pickup unpaid then records changed split once and independent POS number', async () => {
+    const test = await fixture();
+    const digital = parseEntityId<PaymentMethodId>('88888888-8888-4888-8888-888888888889');
+    try {
+      await test.database.transaction(async (tx) => {
+        const cfg = (await tx.configuration.getForShop(SHOP_ID))!;
+        await tx.configuration.put({
+          ...cfg,
+          paymentMethods: [
+            ...cfg.paymentMethods,
+            {
+              id: digital,
+              shopId: SHOP_ID,
+              displayName: 'InstaPay',
+              logicType: 'DIGITAL',
+              requiresReconciliation: true,
+              active: true,
+              sortOrder: 1,
+            },
+          ],
+        });
+      });
+      const intent = {
+        requestedTotalMinor: 10000,
+        paymentPreference: 'CASH' as const,
+        paymentAllocations: [{ method: 'CASH' as const, amountMinor: 10000 }],
+      };
+      const placed = await test.orders.placeOrder(
+        { ...draft('11111111-aaaa-4aaa-8aaa-111111111111'), payment: { mode: 'NONE' } },
+        {
+          source: 'ONLINE',
+          orderId: parseEntityId<OrderId>('14141414-1414-4414-8414-141414141414'),
+          onlineOrderNumber: 'ON-9',
+          onlinePaymentIntent: intent,
+          onlineCustomer: { name: 'QA customer', normalizedPhone: '01012345678' },
+        },
+      );
+      expect(placed).toMatchObject({
+        ok: true,
+        value: { order: { payments: [], onlinePaymentIntent: intent, displayOrderLabel: 'ON-9' } },
+      });
+      if (!placed.ok) throw new Error(JSON.stringify(placed.error));
+      const id = placed.value.order.id;
+      expect((await test.board.markDone(id)).ok).toBe(false);
+      expect((await test.board.readyForPickup(id)).ok).toBe(true);
+      expect(await test.database.transaction((tx) => tx.orders.getById(id))).toMatchObject({
+        payments: [],
+        onlinePaymentIntent: intent,
+        status: 'ACTIVE',
+      });
+      expect(
+        (
+          await test.board.markDone(id, {
+            mode: 'SPLIT',
+            methodAId: PAYMENT_ID,
+            amountAMinor: moneyMinor(0),
+            methodBId: digital,
+          })
+        ).ok,
+      ).toBe(false);
+      expect(await test.database.transaction((tx) => tx.orders.getById(id))).toMatchObject({
+        payments: [],
+        status: 'ACTIVE',
+      });
+      const done = await test.board.markDone(id, {
+        mode: 'SPLIT',
+        methodAId: PAYMENT_ID,
+        amountAMinor: moneyMinor(4001),
+        methodBId: digital,
+      });
+      expect(done).toMatchObject({
+        ok: true,
+        value: {
+          status: 'DONE',
+          onlinePaymentIntent: intent,
+          onlinePaymentSettlement: { workerId: WORKER_ID },
+          payments: [
+            { allocatedMinor: 4001, receivedMinor: 4001, changeMinor: 0 },
+            { allocatedMinor: 5999, receivedMinor: null, changeMinor: null },
+          ],
+        },
+      });
+      expect(await test.database.transaction((tx) => tx.orders.getById(id))).toEqual(
+        done.ok ? done.value : null,
+      );
+      expect(
+        (
+          await test.board.markDone(id, {
+            mode: 'SINGLE',
+            methodId: PAYMENT_ID,
+            cashReceivedMinor: moneyMinor(10000),
+          })
+        ).ok,
+      ).toBe(false);
+      const pos = await test.orders.placeOrder(draft('22222222-bbbb-4bbb-8bbb-222222222222'));
+      expect(pos).toMatchObject({
+        ok: true,
+        value: { order: { displayOrderNo: 2, posOrderNumber: 1, displayOrderLabel: 'POS-1' } },
+      });
+      const pending = await test.orders.placeOrder(
+        { ...draft('33333333-aaaa-4aaa-8aaa-333333333333'), payment: { mode: 'NONE' } },
+        {
+          source: 'ONLINE',
+          orderId: parseEntityId<OrderId>('14141414-1414-4414-8414-141414141415'),
+          onlineOrderNumber: 'ON-10',
+          onlinePaymentIntent: intent,
+          onlineCustomer: { name: 'Second QA customer', normalizedPhone: '01012345679' },
+        },
+      );
+      if (!pending.ok) throw new Error(JSON.stringify(pending.error));
+      const cancelled = await test.board.cancelOrder({
+        orderId: pending.value.order.id,
+        foodPrepared: false,
+        reason: 'Customer cancelled before collection',
+      });
+      expect(cancelled).toMatchObject({
+        ok: true,
+        value: { status: 'CANCELLED', payments: [], onlinePaymentIntent: intent },
+      });
+      expect((await test.board.markDone(pending.value.order.id)).ok).toBe(false);
+    } finally {
+      await closeFixture(test);
+    }
+  });
   it('isolates two worker-device shops across POS/ONLINE payment, recipe reservation and costed COGS', async () => {
     // Separate offline Operations stores are required: each device must have exactly one active shop.
     // This deliberately exercises the actual application placement and DONE transition services,

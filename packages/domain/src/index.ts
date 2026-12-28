@@ -14,6 +14,7 @@ export {
 export {
   allocateDisplayOrderNo,
   businessDayRequiresRecovery,
+  businessDayActivityBlockMessage,
   BUSINESS_DAY_RECOVERY_MESSAGE,
   closeBusinessDay,
   createOpenBusinessDay,
@@ -213,3 +214,15 @@ export {
   type StaffMonthRate,
   type StaffMonthPayment,
 } from './staffPayroll.js';
+export {
+  parseOnlinePaymentIntent,
+  parseRequestedOnlinePaymentIntent,
+  type OnlinePaymentIntent,
+  type OnlinePaymentAllocation,
+  type RequestedOnlinePaymentIntent,
+} from './onlinePaymentIntent.js';
+export {
+  requestedOnlinePaymentMethods,
+  defaultOnlinePaymentSettlement,
+  isOnlineCashOrInstaPay,
+} from './onlinePaymentPlan.js';

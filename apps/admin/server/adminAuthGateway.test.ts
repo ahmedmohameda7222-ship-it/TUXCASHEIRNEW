@@ -551,3 +551,64 @@ describe('cheap authenticated revision probe', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('Admin Realtime lease', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const topic = 'tux:admin:hint:' + 'a'.repeat(64);
+  const publicKey = 'sb_publishable_' + 'p'.repeat(36);
+  const requestWithLease = () =>
+    ({ ...request('1234'), url: '/api/admin/session?realtime=1', body: {} }) as AdminRequest;
+  it('issues only a receive-only scoped capability through the current owner cookie/CSRF', async () => {
+    vi.stubEnv('TUX_SUPABASE_PUBLISHABLE_KEY', publicKey);
+    const upstream = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        p_token_hash: sha256Hex(sessionToken),
+        p_csrf_hash: sha256Hex(csrfToken),
+      });
+      return Response.json({
+        shopId: '10000000-0000-4000-8000-000000000001',
+        topic,
+        expiresIn: 120,
+        privateField: 'no leak',
+      });
+    });
+    vi.stubGlobal('fetch', upstream);
+    const capture = responseCapture();
+    await handleAdminSession(requestWithLease(), capture.response);
+    expect(capture.status()).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(String(upstream.mock.calls[0]?.[0])).toContain('issue_tux_admin_realtime_capability_v1');
+    expect(capture.body()).toMatchObject({ topic, expiresIn: 120, publishableKey: publicKey });
+    expect(capture.body()).not.toHaveProperty('privateField');
+    expect(capture.header('cache-control')).toBe('no-store');
+    expect(JSON.stringify(capture.body())).not.toContain(sessionToken);
+  });
+  it('rejects cross-origin/GET/absent CSRF and does not expose a server role key', async () => {
+    vi.stubEnv('TUX_SUPABASE_PUBLISHABLE_KEY', 'sb_secret_' + 'x'.repeat(36));
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    for (const [req, status] of [
+      [{ ...requestWithLease(), method: 'GET' }, 405],
+      [
+        {
+          ...requestWithLease(),
+          headers: { ...requestWithLease().headers, origin: 'https://evil.invalid' },
+        },
+        403,
+      ],
+      [
+        {
+          ...requestWithLease(),
+          headers: { ...requestWithLease().headers, 'x-tux-admin-csrf': '' },
+        },
+        403,
+      ],
+      [requestWithLease(), 503],
+    ] as const) {
+      const capture = responseCapture();
+      await handleAdminSession(req as AdminRequest, capture.response);
+      expect(capture.status()).toBe(status);
+    }
+    expect(upstream).not.toHaveBeenCalled();
+  });
+});

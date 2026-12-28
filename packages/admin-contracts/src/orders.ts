@@ -12,6 +12,9 @@ export type AdminOnlineOrderRequest = {
   resolvedAt: string | null;
   acceptedOrderId: string | null;
   rejectionReason: string | null;
+  /** Authoritative customer-facing reference, absent on legacy responses. */
+  onlineOrderNumber?: string | null;
+  customerRejectionReason?: string | null;
   sourceFingerprint: string | null;
   catalogRevision: string;
 };

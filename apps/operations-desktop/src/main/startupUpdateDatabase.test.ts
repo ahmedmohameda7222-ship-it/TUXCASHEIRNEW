@@ -1,8 +1,9 @@
-import { mkdtemp, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SqliteOperationsDatabase } from '@tux/persistence/sqlite';
 import { backupBeforeUpdate, canUpdateBeforeStartup } from './startupUpdateDatabase';
 const dirs: string[] = [];
 afterEach(async () => {
@@ -74,4 +75,18 @@ describe('update defers on real SQLite work state', () => {
     db.close();
     expect(await canUpdateBeforeStartup(file)).toBe(false);
   });
+});
+
+it('defers on corrupt database bytes or orphaned journal/WAL evidence rather than treating it as fresh', async () => {
+  const { dir } = await dbFixture();
+  const corrupt = join(dir, 'corrupt.sqlite');
+  await writeFile(corrupt, 'not a valid SQLite database');
+  expect(await canUpdateBeforeStartup(corrupt)).toBe(false);
+  for (const suffix of ['-journal', '-wal', '-shm']) {
+    const missing = join(dir, 'missing' + suffix + '.sqlite');
+    await writeFile(missing + suffix, 'possible local recovery evidence');
+    expect(await canUpdateBeforeStartup(missing)).toBe(false);
+    expect(() => new SqliteOperationsDatabase(missing)).toThrow('recovery files exist');
+    expect(await readdir(dir)).not.toContain('missing' + suffix + '.sqlite');
+  }
 });

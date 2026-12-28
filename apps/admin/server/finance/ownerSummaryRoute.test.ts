@@ -270,3 +270,46 @@ describe('Finance day actual counts from Operations authority', () => {
     expect(calls).toEqual([]);
   });
 });
+
+it('Finance daily close drilldown preserves exact allocation and authoritative ON label', async () => {
+  const orderId = '32000000-0000-4000-8000-000000000088';
+  const reqId = '32000000-0000-4000-8000-000000000089';
+  const original = {
+    ok: true,
+    totalCount: 1,
+    orders: [{ orderId, orderNo: 83, netMinor: 40001, allocatedMinor: 40001, refundMinor: 0 }],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      );
+      if (url.pathname.endsWith('/rpc/finance_daily_close_orders_v1'))
+        return Response.json(original);
+      if (url.pathname.endsWith('/rest/v1/orders'))
+        return Response.json([
+          { id: orderId, shop_id: shopId, source: 'ONLINE', display_order_no: 83 },
+        ]);
+      if (url.pathname.endsWith('/rpc/read_tux_admin_online_order_numbers_v1'))
+        return Response.json([
+          {
+            requestId: reqId,
+            acceptedOrderId: orderId,
+            onlineOrderNumber: 'ON-7',
+            customerRejectionReason: null,
+          },
+        ]);
+      return Response.json({ error: 'unexpected' }, { status: 500 });
+    }),
+  );
+  const captured = captureResponse();
+  const req = request(shopId);
+  req.url = `/api/admin/finance?view=daily-close-orders&shopId=${shopId}&businessDayId=${businessDayId}`;
+  await handleAdvancedFinance(req, captured.response);
+  expect(captured.status()).toBe(200);
+  expect(captured.json()).toEqual({
+    ...original,
+    orders: [{ ...original.orders[0], displayOrderLabel: 'ON-7' }],
+  });
+});
