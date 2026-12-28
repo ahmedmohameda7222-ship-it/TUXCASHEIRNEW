@@ -9,6 +9,17 @@ const config = accountConfiguration({
 });
 export const isOwnedTrackingNumber = (number: string) => /^ON-[1-9][0-9]{0,15}$/.test(number);
 
+/** SDK session verification does not accept a signal; bound its result to
+ * tracking's existing timeout/reconnect lifecycle without exposing stale data. */
+export function awaitTrackingAuthority<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', cancel, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+    if (signal.aborted) cancel();
+  });
+}
+
 export async function trackOwnedOrder(
   orderNumber: string,
   userId: string,
@@ -18,8 +29,9 @@ export async function trackOwnedOrder(
   if (!config || !isOwnedTrackingNumber(orderNumber)) throw new Error('tracking_access_denied');
   let token: string;
   try {
-    token = await getAccessToken(userId);
+    token = await awaitTrackingAuthority(getAccessToken(userId), signal);
   } catch {
+    signal.throwIfAborted();
     throw new Error('tracking_access_denied');
   }
   signal.throwIfAborted();
@@ -47,8 +59,9 @@ export async function trackOwnedOrder(
   // If a second tab switched accounts while the read was in flight, never
   // reveal the response under the new account.
   try {
-    await getAccessToken(userId);
+    await awaitTrackingAuthority(getAccessToken(userId), signal);
   } catch {
+    signal.throwIfAborted();
     throw new Error('tracking_access_denied');
   }
   signal.throwIfAborted();
