@@ -96,7 +96,7 @@ export default function PrivacyNotice() {
             <strong>Google</strong> handles the optional sign-in described above, when enabled.
           </li>
           <li>
-            <strong>Mailjet</strong>, when configured, would deliver account emails such as
+            <strong>Brevo</strong>, when configured, would deliver account emails such as
             confirmation and password recovery links, using your email address and the message
             content.
           </li>
