@@ -1,0 +1,75 @@
+name: Disposable exact Android release lint rehearsal
+on:
+  push:
+    branches: ['qa/release-lint-check-20261228']
+permissions:
+  contents: read
+jobs:
+  signed-release-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: android/native-admin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Assert exact independently verified metadata
+        run: |
+          set -euo pipefail
+          test "$(git hash-object gradle/verification-metadata.xml)" = 6f6534bbb8e260813017131a8bee3f43e7b7578a
+          test "$(git hash-object app/gradle.lockfile)" = e915497ac24d7519ce4be3f09fe3a68494a8e799
+      - name: Install checked Android SDK
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/tux-android-sdk"
+          mkdir -p "$sdk/cmdline-tools" "$RUNNER_TEMP/tux-sdk-unzip"
+          curl --fail --location --retry 3 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/tux-sdk.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/tux-sdk.zip" -d "$RUNNER_TEMP/tux-sdk-unzip"
+          mv "$RUNNER_TEMP/tux-sdk-unzip/cmdline-tools" "$sdk/cmdline-tools/latest"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: Build exact release variant and release lint with disposable signing only
+        run: |
+          set -euo pipefail
+          umask 077
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          export TUX_ANDROID_KEYSTORE="$temp/disposable-signing.p12"
+          export TUX_ANDROID_STORE_PASSWORD="$(openssl rand -hex 24)"
+          export TUX_ANDROID_KEY_PASSWORD="$TUX_ANDROID_STORE_PASSWORD"
+          export TUX_ANDROID_KEY_ALIAS="releaseqa"
+          keytool -genkeypair -keystore "$TUX_ANDROID_KEYSTORE" -storetype PKCS12 -storepass:env TUX_ANDROID_STORE_PASSWORD -keypass:env TUX_ANDROID_KEY_PASSWORD -alias "$TUX_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 30 -dname "CN=TUX Disposable Release QA"
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$temp/manifest-private.pem" 2>/dev/null
+          pub="$(openssl pkey -in "$temp/manifest-private.pem" -pubout -outform DER | base64 -w0)"
+          # Actual release configuration, with local ephemeral signing and manifest trust keys only.
+          ./gradlew --no-daemon --no-build-cache --dependency-verification strict :app:testDebugUnitTest :app:lintVitalAnalyzeRelease :app:assembleRelease \
+            -PTUX_ADMIN_ORIGIN=https://tuxcasheirnew-admin.vercel.app \
+            -PTUX_UPDATE_MANIFEST_URL=https://raw.githubusercontent.com/ahmedmohameda7222-ship-it/TUXCASHEIRNEW/android-updates/stable.manifest \
+            -PTUX_UPDATE_PUBLIC_KEY="$pub" \
+            -PTUX_UPDATE_HOSTS=raw.githubusercontent.com,github.com,release-assets.githubusercontent.com,objects.githubusercontent.com \
+            -PTUX_VERSION_CODE=115 -PTUX_VERSION_NAME=0.1.15
+          apk=app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$temp/badging.txt"
+          head -n 4 "$temp/badging.txt"
+          sha256sum "$apk"
+          mkdir -p release-qa
+          cp "$apk" release-qa/TUX-Admin-DO-NOT-INSTALL-disposable-release-qa.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-disposable-release-lint-apk
+          path: android/native-admin/release-qa/*.apk
+          if-no-files-found: error
+          retention-days: 3
