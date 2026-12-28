@@ -299,3 +299,26 @@ test('owner can save geographic boundary and retain it across reload while manua
   await expect(page.getByLabel('Geographic delivery area')).toBeChecked();
   await expect(page.getByText('Valid boundary')).toBeVisible();
 });
+
+test('unavailable map imagery cannot create a geographic point', async ({ page }) => {
+  test.skip(!process.env.VITE_GEOAPIFY_API_KEY, 'Requires fixture map key at Vite build time');
+  await page.route('https://maps.geoapify.com/**', (route) => route.abort('failed'));
+  const { commands } = await mockDelivery(page);
+  await page.goto('/delivery');
+  await page.getByRole('button', { name: 'Add zone' }).click();
+  await page.getByLabel('Zone name').fill('Unavailable map');
+  await page.getByLabel('Delivery fee (EGP)').fill('30');
+  await page.getByLabel('Geographic delivery area').check();
+  await expect(page.getByRole('alert')).toContainText(
+    'Street map unavailable. Drawing is disabled.',
+  );
+  await expect(page.getByLabel('Click to add boundary point')).toHaveCount(0);
+  await page.getByRole('group', { name: 'Delivery area map' }).click();
+  await expect(page.getByText('0 points — boundary must not cross itself')).toBeVisible();
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  expect(commands).toHaveLength(0);
+  await page.getByLabel('Latitude', { exact: true }).fill('30');
+  await page.getByLabel('Longitude', { exact: true }).fill('31');
+  await page.getByRole('button', { name: 'Add point' }).click();
+  await expect(page.getByText('1 points — boundary must not cross itself')).toBeVisible();
+});

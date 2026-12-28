@@ -33,6 +33,7 @@ export function DeliveryBoundaryEditor({
     value?.points[0] ?? { latitude: 30.0444, longitude: 31.2357 },
   );
   const [zoom, setZoom] = useState(13);
+  const [mapStatus, setMapStatus] = useState<{ url: string; ready: boolean } | null>(null);
   const [lat, setLat] = useState(''),
     [lng, setLng] = useState('');
   const key = import.meta.env.VITE_GEOAPIFY_API_KEY as string | undefined;
@@ -48,6 +49,8 @@ export function DeliveryBoundaryEditor({
   const mapUrl = key
     ? `https://maps.geoapify.com/v1/staticmap?style=osm-bright&width=${width}&height=${height}&center=lonlat:${center.longitude},${center.latitude}&zoom=${zoom}&apiKey=${encodeURIComponent(key)}`
     : null;
+  const mapReady = mapUrl !== null && mapStatus?.url === mapUrl && mapStatus.ready;
+  const mapFailed = mapUrl !== null && mapStatus?.url === mapUrl && !mapStatus.ready;
   return (
     <fieldset className="delivery-boundary" disabled={disabled}>
       <legend>Zone coverage</legend>
@@ -66,63 +69,92 @@ export function DeliveryBoundaryEditor({
       </label>
       {value && (
         <>
-          <p>Click map points around the area. At least three points form a boundary.</p>
-          <div className="delivery-map-controls">
-            <button type="button" onClick={() => setZoom((z) => Math.max(3, z - 1))}>
-              −
-            </button>
-            <button type="button" onClick={() => setZoom((z) => Math.min(18, z + 1))}>
-              +
-            </button>
-            {(
-              [
-                ['North', 0, -100],
-                ['South', 0, 100],
-                ['West', -100, 0],
-                ['East', 100, 0],
-              ] as const
-            ).map(([label, x, y]) => (
-              <button
-                type="button"
-                key={label}
-                onClick={() => setCenter(unproject(origin.x + x, origin.y + y, zoom))}
-              >
-                {label}
+          <p>
+            At least three points form a boundary. Use the verified street map or enter exact
+            coordinates.
+          </p>
+          {mapUrl && (
+            <div className="delivery-map-controls">
+              <button type="button" onClick={() => setZoom((z) => Math.max(3, z - 1))}>
+                −
               </button>
-            ))}
-          </div>
+              <button type="button" onClick={() => setZoom((z) => Math.min(18, z + 1))}>
+                +
+              </button>
+              {(
+                [
+                  ['North', 0, -100],
+                  ['South', 0, 100],
+                  ['West', -100, 0],
+                  ['East', 100, 0],
+                ] as const
+              ).map(([label, x, y]) => (
+                <button
+                  type="button"
+                  key={label}
+                  onClick={() => setCenter(unproject(origin.x + x, origin.y + y, zoom))}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {mapUrl ? (
             <div className="delivery-map" role="group" aria-label="Delivery area map">
-              <img src={mapUrl} alt="Street map" draggable={false} />
-              <svg
-                viewBox={`0 0 ${width} ${height}`}
-                aria-label="Click to add boundary point"
-                onClick={(e) => {
-                  const box = e.currentTarget.getBoundingClientRect();
-                  const point = unproject(
-                    origin.x + ((e.clientX - box.left) * width) / box.width - width / 2,
-                    origin.y + ((e.clientY - box.top) * height) / box.height - height / 2,
-                    zoom,
-                  );
-                  add(point);
-                }}
-              >
-                <polygon
-                  points={coords.join(' ')}
-                  fill="rgba(13,110,253,.24)"
-                  stroke="#0d6efd"
-                  strokeWidth="2"
-                />
-                {coords.map((point, index) => {
-                  const [cx, cy] = point.split(',');
-                  return <circle key={index} cx={cx} cy={cy} r="5" fill="#0d6efd" />;
-                })}
-              </svg>
+              <img
+                key={mapUrl}
+                src={mapUrl}
+                alt="Street map"
+                draggable={false}
+                onLoad={(event) =>
+                  setMapStatus({
+                    url: mapUrl,
+                    ready:
+                      event.currentTarget.naturalWidth === width &&
+                      event.currentTarget.naturalHeight === height,
+                  })
+                }
+                onError={() => setMapStatus({ url: mapUrl, ready: false })}
+              />
+              {mapReady && (
+                <svg
+                  viewBox={`0 0 ${width} ${height}`}
+                  aria-label="Click to add boundary point"
+                  onClick={(e) => {
+                    if (!mapReady) return;
+                    const box = e.currentTarget.getBoundingClientRect();
+                    const point = unproject(
+                      origin.x + ((e.clientX - box.left) * width) / box.width - width / 2,
+                      origin.y + ((e.clientY - box.top) * height) / box.height - height / 2,
+                      zoom,
+                    );
+                    add(point);
+                  }}
+                >
+                  <polygon
+                    points={coords.join(' ')}
+                    fill="rgba(13,110,253,.24)"
+                    stroke="#0d6efd"
+                    strokeWidth="2"
+                  />
+                  {coords.map((point, index) => {
+                    const [cx, cy] = point.split(',');
+                    return <circle key={index} cx={cx} cy={cy} r="5" fill="#0d6efd" />;
+                  })}
+                </svg>
+              )}
+              {!mapReady && (
+                <div className="delivery-map-status" role={mapFailed ? 'alert' : 'status'}>
+                  {mapFailed
+                    ? 'Street map unavailable. Drawing is disabled. Enter exact verified coordinates below.'
+                    : 'Loading street map…'}
+                </div>
+              )}
             </div>
           ) : (
             <p>
-              The street map requires a configured map key. Coordinates may also be entered
-              manually.
+              The street map requires a configured map key. Drawing is disabled. Enter exact
+              verified coordinates below.
             </p>
           )}
           <div className="delivery-coordinate-fields">
