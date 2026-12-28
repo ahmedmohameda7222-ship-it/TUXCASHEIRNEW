@@ -40,7 +40,7 @@ import {
   type ManagedOnlineRejectionIntent,
 } from './primaryOnlineRejection';
 import { fencePreparedEmptyDay, type PreparedEmptyServerPreview } from './primaryPreparedRecovery';
-import {persistPreparedActivationProof,importCanonicalPrimaryActivation,type PreparedActivationProof,type CanonicalPrimaryActivation} from './primaryActivation';
+import {persistPreparedActivationProof,importCanonicalPrimaryActivation,prepareLocalPrimaryActivationIntent,readPendingPrimaryActivation,markPrimaryActivationStale,readCanonicalPrimaryActivation,type LocalActivationIntent,type PreparedActivationProof,type CanonicalPrimaryActivation} from './primaryActivation';
 import {preparePreparedRecoveryIntent,readPreparedRecoveryIntent,acknowledgePreparedRecoveryIntent,type PreparedRecoveryCount} from './primaryPreparedRecoveryIntent';
 import {
   assertLegacyOutboxReadable,
@@ -1274,6 +1274,10 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   async readPreparedRecoveryIntent(scope:VerifiedWriterEpoch){return this.transaction(async()=>readPreparedRecoveryIntent(this.#database,scope));}
   async preparePreparedRecoveryIntent(scope:VerifiedWriterEpoch,opening:LocalOpeningIntent,actor:WorkerId,ids:{commandId:string;sealId:string;localFenceId:string},preview:unknown,counts:readonly PreparedRecoveryCount[]){return this.transaction(async()=>preparePreparedRecoveryIntent(this.#database,scope,opening,actor,ids,preview,counts));}
   async acknowledgePreparedRecoveryIntent(scope:VerifiedWriterEpoch,outcome:CanonicalManagedClose){return this.transaction(tx=>acknowledgePreparedRecoveryIntent(this.#database,tx,scope,outcome));}
+  async prepareLocalPrimaryActivationIntent(scope:VerifiedWriterEpoch,intent:LocalActivationIntent){return this.transaction(tx=>prepareLocalPrimaryActivationIntent(this.#database,tx,scope,intent));}
+  async readPendingPrimaryActivation(scope:VerifiedWriterEpoch){return this.transaction(async()=>readPendingPrimaryActivation(this.#database,scope));}
+  async markPrimaryActivationStale(scope:VerifiedWriterEpoch,response:{state:'SYNC_REQUIRED';businessDayId:string;attemptId:string}){return this.transaction(async()=>markPrimaryActivationStale(this.#database,scope,response));}
+  async readCanonicalPrimaryActivation(scope:VerifiedWriterEpoch){return this.transaction(async()=>readCanonicalPrimaryActivation(this.#database,scope));}
   async persistPreparedActivationProof(scope:VerifiedWriterEpoch,proof:PreparedActivationProof){return this.transaction(tx=>persistPreparedActivationProof(this.#database,tx,scope,proof));}
   async importCanonicalPrimaryActivation(scope:VerifiedWriterEpoch,outcome:CanonicalPrimaryActivation){return this.transaction(tx=>importCanonicalPrimaryActivation(this.#database,tx,scope,outcome));}
   async prepareManagedOnlineRejection(

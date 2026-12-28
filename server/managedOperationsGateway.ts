@@ -344,6 +344,22 @@ export function createManagedStageHandlers(
         preview: await rpc.call('open', 'READ_PREPARED_RECOVERY', input),
       };
     },
+    verifyManagedPrimaryPin: async(token:string,deviceId:string,pin:string)=>{
+      const user=await authenticate(token);if(!user)return null;
+      const raw=await rpc.call('open','PIN_CANDIDATES',{authUserId:user,deviceId});
+      if(!Array.isArray(raw)||raw.length>100)throw Error('Primary worker candidates invalid.');
+      const candidates=raw.map(x=>{const c=object(x);if(typeof c['workerId']!=='string'||typeof c['pinHash']!=='string')throw Error('Invalid worker candidate.');return {workerId:c['workerId'],pinHash:c['pinHash']}});
+      const worker=await verifyReadyWorkerPin(pin,candidates);return worker?{workerId:worker.workerId}:null;
+    },
+    primaryActivation: async(token:string,deviceId:string,pin:string,expectedWorkerId:string,action:'PREFLIGHT_ACTIVATION'|'COMMIT_ACTIVATION',payload:Record<string,unknown>)=>{
+      const user=await authenticate(token);if(!user)return null;
+      const raw=await rpc.call('open','PIN_CANDIDATES',{authUserId:user,deviceId});
+      if(!Array.isArray(raw)||raw.length>100)throw Error('Primary worker candidates invalid.');
+      const candidates=raw.map(x=>{const c=object(x);if(typeof c['workerId']!=='string'||typeof c['pinHash']!=='string')throw Error('Invalid worker candidate.');return {workerId:c['workerId'],pinHash:c['pinHash']}});
+      const worker=await verifyReadyWorkerPin(pin,candidates);if(!worker||worker.workerId!==expectedWorkerId)return null;
+      const input={authUserId:user,deviceId,...payload,workerId:worker.workerId,credentialDigest:worker.credentialDigest};
+      return rpc.call('open',action,input);
+    },
     verifyPreparedRecoveryActor: async(token:string,deviceId:string,activationId:string,businessDayId:string,epoch:number,pin:string,expectedWorkerId:string)=>{
       const user=await authenticate(token);if(!user)return false;
       const previewInput={authUserId:user,deviceId,activationId,businessDayId};const preview=object(await rpc.call('open','READ_PREPARED_RECOVERY',previewInput));
@@ -476,6 +492,22 @@ export async function managedOperationsGateway(
     return;
   }
   try {
+    if(lane==='primary'&&body['action']==='VERIFY_MANAGED_PRIMARY_PIN'){
+      const pin=body['pin'];if(Object.keys(body).length!==2||typeof pin!=='string'||!/^\d{4,12}$/.test(pin)){sendJson(response,400,{error:'invalid_primary_pin'});return;}
+      const worker=await handlers.verifyManagedPrimaryPin(token,deviceId,pin);if(!worker){sendJson(response,401,{error:'worker_pin_not_authorized'});return;}
+      await forwardResult(response,Response.json(worker));return;
+    }
+    if(lane==='primary'&&(body['action']==='PREFLIGHT_ACTIVATION'||body['action']==='COMMIT_ACTIVATION')){
+      const action=body['action'],pin=body['pin'],worker=body['expectedWorkerId'],activationId=body['activationId'],attemptId=body['attemptId'];
+      const fields=['action','pin','expectedWorkerId','activationId','attemptId',...(action==='PREFLIGHT_ACTIVATION'?['hydrationId','genesisDigest','stockProofId','configurationVersion','workerSessionId','attendanceDigest']:['proofDigest'])];
+      let payload:Record<string,unknown>;
+      try{if(Object.keys(body).length!==fields.length||!fields.every(f=>Object.hasOwn(body,f))||typeof pin!=='string'||!/^\d{4,12}$/.test(pin)||![worker,activationId,attemptId].every(v=>typeof v==='string'&&uuidPattern.test(v)))throw Error('Invalid activation input.');
+       if(action==='PREFLIGHT_ACTIVATION'){if(![body['hydrationId'],body['stockProofId'],body['workerSessionId']].every(v=>typeof v==='string'&&uuidPattern.test(v)))throw Error('Invalid proof IDs.');payload={activationId,attemptId,hydrationId:body['hydrationId'],genesisDigest:closeDigest(body['genesisDigest']),stockProofId:body['stockProofId'],configurationVersion:closeInteger(body['configurationVersion'],1,2147483647),workerSessionId:body['workerSessionId'],attendanceDigest:closeDigest(body['attendanceDigest'])};}
+       else payload={activationId,attemptId,proofDigest:closeDigest(body['proofDigest'])};
+      }catch{sendJson(response,400,{error:'invalid_primary_activation'});return;}
+      const result=await handlers.primaryActivation(token,deviceId,pin as string,worker as string,action,payload);if(result===null){sendJson(response,401,{error:'worker_pin_not_authorized'});return;}
+      await forwardResult(response,Response.json(result));return;
+    }
     if(lane==='primary'&&body['action']==='VERIFY_PREPARED_RECOVERY_ACTOR'){
       const {activationId,dayId,epoch,pin,expectedWorkerId}=body;
       if(Object.keys(body).length!==6||![activationId,dayId,expectedWorkerId].every(v=>typeof v==='string'&&uuidPattern.test(v))||typeof epoch!=='number'||!Number.isSafeInteger(epoch)||epoch<1||typeof pin!=='string'||!/^\d{4,12}$/.test(pin)){sendJson(response,400,{error:'invalid_prepared_recovery'});return;}

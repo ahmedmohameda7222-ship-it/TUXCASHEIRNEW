@@ -312,3 +312,17 @@ CREATE TABLE operations_writer_activation_acks (
 );
 ${immutable('operations_writer_activation_acks')}
 `;
+
+/** Prepare before either network activation request; exact attempt remains
+ * durable across timeout and restart. Only authenticated definite stale reply
+ * can permit another attempt. */
+export const PRIMARY_ACTIVATION_INTENT_SCHEMA = `
+CREATE TABLE operations_writer_activation_intents (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL,attempt_id TEXT PRIMARY KEY,
+ intent_json TEXT NOT NULL CHECK(json_valid(intent_json)),state TEXT NOT NULL CHECK(state IN ('PENDING','STALE')),
+ FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+CREATE UNIQUE INDEX one_pending_primary_activation ON operations_writer_activation_intents(activation_id) WHERE state='PENDING';
+CREATE TRIGGER primary_activation_intent_no_delete BEFORE DELETE ON operations_writer_activation_intents BEGIN SELECT RAISE(ABORT,'Preserve activation intent.');END;
+CREATE TRIGGER primary_activation_intent_only_stale BEFORE UPDATE ON operations_writer_activation_intents WHEN OLD.state<>'PENDING' OR NEW.state<>'STALE' OR OLD.shop_id<>NEW.shop_id OR OLD.business_day_id<>NEW.business_day_id OR OLD.epoch<>NEW.epoch OR OLD.activation_id<>NEW.activation_id OR OLD.attempt_id<>NEW.attempt_id OR OLD.intent_json<>NEW.intent_json OR EXISTS(SELECT 1 FROM operations_writer_activation_acks a WHERE a.activation_id=OLD.activation_id) BEGIN SELECT RAISE(ABORT,'Activation intent immutable.');END;
+`;

@@ -35,6 +35,9 @@ import type {
   PreparedInitialAttendance,
   InitialAttendanceProof,
   CanonicalManagedClose,
+  PreparedActivationProof,
+  CanonicalPrimaryActivation,
+  LocalActivationIntent,
 } from '@tux/persistence/sqlite';
 import type { SupabaseDeviceSessionRecord } from '@tux/sync';
 import { closeStatus, closeDigest, closeInteger, type CloseStatus } from '@tux/sync';
@@ -157,7 +160,7 @@ export class PrimaryReadyHttpGateway {
     return response.json();
   }
   async #openingRequest(
-    intent: LocalOpeningIntent,
+    intent: Pick<LocalOpeningIntent,'shopId'|'deviceId'>,
     body: Record<string, unknown>,
   ): Promise<unknown> {
     const session = await this.#sessionManager.requiredSession();
@@ -401,6 +404,27 @@ export class PrimaryReadyHttpGateway {
       writerEpoch: epoch,
       activationId: uuid(data['activationId']),
     };
+  }
+  async verifyManagedPrimaryPin(pin:string):Promise<WorkerId>{
+    if(!/^\d{4,12}$/.test(pin))throw Error('Enter worker PIN.');
+    const session=await this.#sessionManager.requiredSession(),result=record(await this.#openingRequest({shopId:session.shopId,deviceId:session.deviceId},{action:'VERIFY_MANAGED_PRIMARY_PIN',pin}));
+    return parseEntityId<WorkerId>(uuid(result['workerId']));
+  }
+  async preflightPrimaryActivation(intent:LocalActivationIntent,pin:string):Promise<PreparedActivationProof|{state:'SYNC_REQUIRED'|'RECOVERY_REQUIRED';businessDayId:BusinessDayId;attemptId:string}>{
+    if(!/^\d{4,12}$/.test(pin))throw Error('Enter worker PIN.');
+    const c=record(await this.#openingRequest({shopId:intent.shopId,deviceId:intent.writerDeviceId},{action:'PREFLIGHT_ACTIVATION',activationId:intent.activationId,expectedWorkerId:intent.workerId,attemptId:intent.attemptId,hydrationId:intent.hydrationId,genesisDigest:intent.genesisDigest,stockProofId:intent.stockProofId,configurationVersion:intent.configurationVersion,workerSessionId:intent.workerSessionId,attendanceDigest:intent.attendanceDigest,pin}));
+    if(c['businessDayId']!==intent.businessDayId||c['attemptId']!==intent.attemptId)throw Error('Activation response scope mismatch.');
+    if(c['state']==='SYNC_REQUIRED'||c['state']==='RECOVERY_REQUIRED')return {state:c['state'],businessDayId:intent.businessDayId,attemptId:intent.attemptId};
+    if(c['state']!=='PREFLIGHT_VERIFIED_NOT_ACTIVE'||c['shopId']!==intent.shopId||c['writerDeviceId']!==intent.writerDeviceId||c['writerEpoch']!==intent.writerEpoch||c['activationId']!==intent.activationId||c['workerId']!==intent.workerId||c['workerSessionId']!==intent.workerSessionId||c['hydrationId']!==intent.hydrationId||c['genesisDigest']!==intent.genesisDigest||c['stockProofId']!==intent.stockProofId||c['configurationVersion']!==intent.configurationVersion||c['attendanceDigest']!==intent.attendanceDigest)throw Error('Exact primary activation proof mismatch.');
+    return {...intent,state:'PREFLIGHT_VERIFIED_NOT_ACTIVE',proofDigest:closeDigest(c['proofDigest'])};
+  }
+  async commitPrimaryActivation(proof:PreparedActivationProof,pin:string):Promise<CanonicalPrimaryActivation|{state:'SYNC_REQUIRED'|'RECOVERY_REQUIRED';businessDayId:BusinessDayId;attemptId:string}>{
+    if(!/^\d{4,12}$/.test(pin))throw Error('Enter worker PIN.');
+    const c=record(await this.#openingRequest({shopId:proof.shopId,deviceId:proof.writerDeviceId},{action:'COMMIT_ACTIVATION',activationId:proof.activationId,expectedWorkerId:proof.workerId,attemptId:proof.attemptId,proofDigest:proof.proofDigest,pin}));
+    if(c['businessDayId']!==proof.businessDayId||c['attemptId']!==proof.attemptId)throw Error('Canonical activation scope mismatch.');
+    if(c['state']==='SYNC_REQUIRED'||c['state']==='RECOVERY_REQUIRED')return {state:c['state'],businessDayId:proof.businessDayId,attemptId:proof.attemptId};
+    if(c['state']!=='SERVER_ACTIVATED'||c['shopId']!==proof.shopId||c['writerDeviceId']!==proof.writerDeviceId||c['writerEpoch']!==proof.writerEpoch||c['activationId']!==proof.activationId||c['workerId']!==proof.workerId||c['workerSessionId']!==proof.workerSessionId||c['proofDigest']!==proof.proofDigest||c['configurationVersion']!==proof.configurationVersion||c['stockProofId']!==proof.stockProofId||typeof c['startedAt']!=='string')throw Error('Canonical activation outcome mismatch.');
+    return {state:'SERVER_ACTIVATED',shopId:proof.shopId,businessDayId:proof.businessDayId,writerDeviceId:proof.writerDeviceId,writerEpoch:proof.writerEpoch,activationId:proof.activationId,attemptId:proof.attemptId,proofDigest:proof.proofDigest,workerId:proof.workerId,workerSessionId:proof.workerSessionId,configurationVersion:proof.configurationVersion,stockProofId:proof.stockProofId,startedAt:instant(c['startedAt'])};
   }
   async verifyPreparedRecoveryActor(scope:WriterScope,expectedWorkerId:string,pin:string):Promise<boolean>{
     uuid(expectedWorkerId);if(!/^\d{4,12}$/.test(pin))return false;

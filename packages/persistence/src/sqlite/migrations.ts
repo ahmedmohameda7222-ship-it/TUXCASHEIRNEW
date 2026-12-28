@@ -10,6 +10,7 @@ import {
   PRIMARY_CLOCK_ANCHOR_SCHEMA,
   PRIMARY_MANAGED_CLOSE_HISTORY_SCHEMA,
   PRIMARY_RESERVED_ACTIVATION_SCHEMA,
+  PRIMARY_ACTIVATION_INTENT_SCHEMA,
 } from './primaryWriterJournalSchema';
 
 import { PRIMARY_PURCHASE_INTENT_SCHEMA } from './primaryPurchaseIntentSchema';
@@ -706,6 +707,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
   { version: 33, name: 'durable_online_rejection_intents', sql: PRIMARY_ONLINE_REJECTION_SCHEMA },
   {version:35,name:'durable_prepared_recovery_intent',sql:PRIMARY_PREPARED_RECOVERY_INTENT_SCHEMA},
   {version:36,name:'reserved_attendance_and_activation',sql:PRIMARY_RESERVED_ACTIVATION_SCHEMA},
+  {version:37,name:'durable_primary_activation_intent',sql:PRIMARY_ACTIVATION_INTENT_SCHEMA},
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

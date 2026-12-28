@@ -1172,7 +1172,9 @@ it('atomic prepared opening persists original request, survives crash/rollback a
           ),
         ).toHaveLength(0);
         if(dayIndex===1){
-          const preflight={...currentScope,state:'PREFLIGHT_VERIFIED_NOT_ACTIVE' as const,attemptId:randomUUID(),workerId,workerSessionId:reservation.workerSessionId,hydrationId:currentIntent.hydrationId,genesisDigest:primaryJournalGenesis(currentScope),stockProofId:stockProof.proofId,configurationVersion:req.configurationVersion,attendanceDigest:reservation.digest,proofDigest:'f'.repeat(64)};
+          const activationIntent={shopId:currentScope.shopId,businessDayId:currentScope.businessDayId,writerDeviceId:currentScope.writerDeviceId,writerEpoch:currentScope.writerEpoch,activationId:currentScope.activationId,attemptId:randomUUID(),workerId,workerSessionId:reservation.workerSessionId,hydrationId:currentIntent.hydrationId,genesisDigest:primaryJournalGenesis(currentScope),stockProofId:stockProof.proofId,configurationVersion:req.configurationVersion,attendanceDigest:reservation.digest};
+          expect(await recovered.prepareLocalPrimaryActivationIntent(currentScope,activationIntent)).toEqual(activationIntent);
+          const preflight={...activationIntent,state:'PREFLIGHT_VERIFIED_NOT_ACTIVE' as const,proofDigest:'f'.repeat(64)};
           await recovered.persistPreparedActivationProof(currentScope,preflight);
           expect(await recovered.persistPreparedActivationProof(currentScope,preflight)).toEqual(preflight);
           await expect(recovered.persistPreparedActivationProof(currentScope,{...preflight,proofDigest:'a'.repeat(64)})).rejects.toThrow(/identity conflict/);
