@@ -88,6 +88,18 @@ export function ProductCustomizer({
         quantity: modifier.quantity,
       })) ?? [],
   );
+  const unavailableSelections = modifierSelections.filter(
+    (selection) => !modifierOptions.some(({ modifier }) => modifier.id === selection.modifierId),
+  );
+  const overLimitSelections = modifierSelections.filter((selection) =>
+    modifierOptions.some(
+      ({ modifier, link }) =>
+        modifier.id === selection.modifierId &&
+        link.maxQuantity !== null &&
+        selection.quantity > link.maxQuantity,
+    ),
+  );
+  const needsExtraReview = unavailableSelections.length > 0 || overLimitSelections.length > 0;
   const requiredBeverageCount = product?.isCombo ? (line?.quantity ?? 1) : 0;
   const [beverages, setBeverages] = useState<readonly (ProductId | null)[]>(() => {
     const existing = line?.comboBeverages.map((beverage) => beverage.productId) ?? [];
@@ -121,7 +133,12 @@ export function ProductCustomizer({
     if (option === undefined) return;
     const bounded = Math.max(0, quantity);
     if (!Number.isSafeInteger(bounded)) return;
-    if (option.link.maxQuantity !== null && bounded > option.link.maxQuantity) return;
+    if (
+      option.link.maxQuantity !== null &&
+      bounded > option.link.maxQuantity &&
+      bounded >= modifierQuantity(modifierId)
+    )
+      return;
     setModifierSelections((current) => {
       const others = current.filter((selection) => selection.modifierId !== modifierId);
       return bounded === 0 ? others : [...others, { modifierId, quantity: bounded }];
@@ -129,6 +146,7 @@ export function ProductCustomizer({
   }
 
   const previewTotal = (() => {
+    if (needsExtraReview) return null;
     try {
       const additions = modifierOptions.map(({ modifier }) =>
         multiplyMoney(modifier.priceMinor, modifierQuantity(modifier.id)),
@@ -142,7 +160,7 @@ export function ProductCustomizer({
     }
   })();
   function submit(): void {
-    if (product === null) return;
+    if (product === null || needsExtraReview) return;
     if (product.isCombo && beverages.some((beverage) => beverage === null)) {
       setError('Choose one included drink for each combo.');
       return;
@@ -216,7 +234,7 @@ export function ProductCustomizer({
             </section>
           ) : null}
 
-          {modifierOptions.length > 0 ? (
+          {modifierOptions.length > 0 || unavailableSelections.length > 0 ? (
             <section
               ref={extrasSectionRef}
               className="customizer-section"
@@ -227,7 +245,42 @@ export function ProductCustomizer({
                 <h3 id="extras-title">Extras</h3>
                 <span>Optional</span>
               </div>
+              {needsExtraReview ? (
+                <p className="form-error" role="alert">
+                  The available extras changed. Remove unavailable extras or reduce the quantity to
+                  save this item.
+                </p>
+              ) : null}
               <div className="modifier-list">
+                {unavailableSelections.map((selection) => {
+                  const label =
+                    line?.modifiers.find((modifier) => modifier.modifierId === selection.modifierId)
+                      ?.label ??
+                    configuration.modifiers.find((modifier) => modifier.id === selection.modifierId)
+                      ?.name ??
+                    'Unavailable extra';
+                  return (
+                    <div className="modifier-row" key={selection.modifierId}>
+                      <div>
+                        <strong>{label}</strong>
+                        <span>Unavailable · {selection.quantity} selected</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="secondary-action"
+                        disabled={busy}
+                        aria-label={`Remove unavailable ${label}`}
+                        onClick={() =>
+                          setModifierSelections((current) =>
+                            current.filter((entry) => entry.modifierId !== selection.modifierId),
+                          )
+                        }
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  );
+                })}
                 {modifierOptions.map(({ modifier, link }) => {
                   const quantity = modifierQuantity(modifier.id);
                   return (
@@ -235,6 +288,9 @@ export function ProductCustomizer({
                       <div>
                         <strong>{modifier.name}</strong>
                         <span>+{formatMoneyMinor(modifier.priceMinor)} each</span>
+                        {link.maxQuantity !== null && quantity > link.maxQuantity ? (
+                          <span>Limit: {link.maxQuantity} per item</span>
+                        ) : null}
                       </div>
                       <div className="quantity-control" aria-label={`${modifier.name} quantity`}>
                         <button
@@ -295,7 +351,12 @@ export function ProductCustomizer({
           <button type="button" className="secondary-action" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="primary-action" disabled={busy} onClick={submit}>
+          <button
+            type="button"
+            className="primary-action"
+            disabled={busy || needsExtraReview}
+            onClick={submit}
+          >
             {target.kind === 'ADD' ? 'Add to order' : 'Save item'}
           </button>
         </div>
