@@ -94,3 +94,5 @@ console.log(sql(readFileSync(resolve("scripts/tux-operations-realtime-hints-post
 console.log(sql(readFileSync(resolve('scripts/operations-reconciliation-opening-configuration-postgres.sql'),'utf8'),'opening reconciliation configuration authority acceptance'));
 
 console.log(sql(readFileSync(resolve('scripts/operations-multidevice-protocol-postgres.sql'),'utf8'),'inert multi-device protocol acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-presence-postgres.sql'),'utf8'),'inert multi-device authenticated presence acceptance'));
