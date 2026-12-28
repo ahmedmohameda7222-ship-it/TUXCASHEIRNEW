@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { adminFetch } from './adminApi';
+import { adminFetch, hasPendingAdminWrites } from './adminApi';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -54,5 +54,35 @@ describe('Admin online-only writes', () => {
       adminFetch('/api/admin/finance', { method: 'POST', body: '{}' }, 'csrf'),
     ).rejects.toThrow(/connection|offline/i);
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('PWA update write barrier', () => {
+  it('holds every concurrent write until its response settles, without counting realtime lease reads', async () => {
+    const completions: Array<(response: Response) => void> = [];
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((done) => completions.push(done))),
+    );
+    const lease = adminFetch('/api/admin/session?realtime=1', { method: 'POST' });
+    expect(hasPendingAdminWrites()).toBe(false);
+    const save = adminFetch('/api/admin/finance', { method: 'POST' });
+    const second = adminFetch('/api/admin/delivery', { method: 'PATCH' });
+    expect(hasPendingAdminWrites()).toBe(true);
+    completions[1]!(new Response('{}', { headers: { 'content-type': 'application/json' } }));
+    await save;
+    expect(hasPendingAdminWrites()).toBe(true);
+    completions[2]!(new Response('{invalid', { headers: { 'content-type': 'application/json' } }));
+    await expect(second).rejects.toThrow();
+    expect(hasPendingAdminWrites()).toBe(false);
+    completions[0]!(new Response('{}', { headers: { 'content-type': 'application/json' } }));
+    await lease;
+  });
+  it('releases the barrier on network rejection', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network')));
+    await expect(adminFetch('/api/admin/logout', { method: 'POST' })).rejects.toThrow('network');
+    expect(hasPendingAdminWrites()).toBe(false);
   });
 });

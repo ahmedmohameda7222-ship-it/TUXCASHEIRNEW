@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useShopScope } from '../shops/ShopScopeProvider';
 import { adminFetch } from '../lib/adminApi';
 import { useAdminSession } from '../auth/useAdminSession';
+import { registerAdminPwaDraftGuard } from './registerAdminPwa';
 import { startAdminRealtimeHints } from './adminRealtimeHints';
 import {
   parseAdminRevisionMap,
@@ -19,6 +20,7 @@ export function AdminRevisionProbe() {
   const csrfToken = auth.status === 'authenticated' ? auth.session.csrfToken : undefined;
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
   const namespace = `${principal.businessId}:${principal.employeeId}`;
+  useEffect(() => registerAdminPwaDraftGuard(hasUnsavedDrafts), [hasUnsavedDrafts]);
   useEffect(() => {
     if (!shopId) return;
     const blocked = () => hasUnsavedDrafts() || client.isMutating() > 0;
