@@ -8,6 +8,7 @@ import {
   assertOrderSnapshotIntegrity,
   operationsSyncPayloadJson,
   parseEntityId,
+  parseOrderDraft,
   preparePaymentParts,
   stockQuantityMicros,
   validateOrderDraft,
@@ -15,6 +16,8 @@ import {
   type AuditEvent,
   type AuditEventId,
   type BusinessDayId,
+  type DeviceId,
+  type JsonValue,
   type CustomerContact,
   type CustomerContactId,
   type DeliveryZoneId,
@@ -44,6 +47,7 @@ import {
 } from '@tux/domain';
 import type {
   OperationsDatabase,
+  OperationsTransaction,
   OperatorSessionReadModel,
   OrderDraftStore,
 } from '@tux/persistence';
@@ -115,6 +119,43 @@ interface ResolvedContext {
   readonly operator: Worker;
 }
 
+type PlacementAuthority =
+  | { readonly source: 'POS'; readonly expectedConfigurationVersion?: number }
+  | {
+      readonly source: 'ONLINE';
+      readonly orderId: OrderId;
+      readonly onlineOrderNumber?: string;
+      readonly onlinePaymentIntent?: RequestedOnlinePaymentIntent;
+      readonly onlineCustomer?: NonNullable<OrderSnapshot['onlineCustomer']>;
+    };
+
+export interface VerifiedPrimaryPosPlacement {
+  readonly shopId: ShopId;
+  readonly businessDayId: BusinessDayId;
+  readonly writerDeviceId: DeviceId;
+  readonly writerEpoch: number;
+  readonly activationId: string;
+  readonly commandId: string;
+  readonly kind: 'PLACE_ORDER';
+  readonly source: 'LOCAL' | 'SECONDARY';
+  readonly requesterDeviceId: DeviceId;
+  readonly workerId: WorkerId;
+  readonly input: JsonValue;
+  readonly serverInputDigest: string | null;
+  readonly expectedOrderRevision: null;
+  readonly expectedConfigurationVersion: number;
+}
+export interface VerifiedPrimaryPosOutcome {
+  readonly status: 'COMMITTED_LOCALLY' | 'REPLAYED_LOCALLY';
+  readonly outcome: JsonValue;
+  readonly receipts: readonly { eventId: string; writerSequence: number; payloadDigest: string }[];
+}
+interface PrimaryPosExecutor {
+  executePrimaryCommand(
+    command: VerifiedPrimaryPosPlacement,
+    work: (transaction: OperationsTransaction) => Promise<JsonValue>,
+  ): Promise<VerifiedPrimaryPosOutcome>;
+}
 interface CommittedOrderPlacement {
   readonly order: OrderSnapshot;
   readonly replayed: boolean;
@@ -587,15 +628,7 @@ export class OperationsOrdersService {
 
   async placeOrder(
     draft: OrderDraft,
-    placement:
-      | { readonly source: 'POS'; readonly expectedConfigurationVersion?: number }
-      | {
-          readonly source: 'ONLINE';
-          readonly orderId: OrderId;
-          readonly onlineOrderNumber?: string;
-          readonly onlinePaymentIntent?: RequestedOnlinePaymentIntent;
-          readonly onlineCustomer?: NonNullable<OrderSnapshot['onlineCustomer']>;
-        } = {
+    placement: PlacementAuthority = {
       source: 'POS',
     },
   ): Promise<OrderPlacementResult> {
@@ -797,221 +830,21 @@ export class OperationsOrdersService {
           }
 
           const committedAt = this.#runtime.now();
-          const operator = context.operator;
 
-          const commitResult = await this.#database.transaction(async (transaction) => {
-            const replay = await transaction.orders.getByIdempotencyKey(
-              draft.shopId,
-              draft.checkoutIntentKey,
-            );
-            if (replay !== null) return { order: replay, replayed: true } as const;
-
-            const currentDay = await transaction.businessDays.getOpenForShop(context.shopId);
-            if (
-              currentDay === null ||
-              currentDay.status !== 'OPEN' ||
-              currentDay.id !== draft.businessDayId
-            ) {
-              throw new Error('The Business Day changed before checkout could commit.');
-            }
-            const blockedCommit = businessDayActivityBlockMessage(
-              currentDay.startedAt,
-              committedAt,
-            );
-            if (blockedCommit !== null) {
-              throw new DomainInvariantError(blockedCommit);
-            }
-            const currentConfiguration = await transaction.configuration.getForShop(context.shopId);
-            if (
-              currentConfiguration === null ||
-              currentConfiguration.version !== context.configuration.version
-            ) {
-              throw new Error('The local configuration changed before checkout could commit.');
-            }
-            const currentWorker = await transaction.workers.getById(operator.id);
-            if (
-              currentWorker === null ||
-              !currentWorker.active ||
-              currentWorker.shopId !== context.shopId
-            ) {
-              throw new Error('The Current Operator is no longer valid for checkout.');
-            }
-
-            const inventoryItems = new Map(
-              (await transaction.inventory.listItemsForShop(context.shopId)).map((item) => [
-                item.id,
-                item,
-              ]),
-            );
-            for (const [itemId, requiredMicros] of inventoryUsage) {
-              if (requiredMicros === 0) continue;
-              const balance = await transaction.inventory.getBalance(itemId);
-              if (balance.availableMicros < requiredMicros) {
-                throw new DomainInvariantError(
-                  `Insufficient available stock for ${inventoryItems.get(itemId)?.name ?? 'a required ingredient'}. Review stock or remove the affected item from this order.`,
-                );
-              }
-            }
-
-            const allocated = allocateDisplayOrderNo(currentDay);
-            const posOrderNumber =
-              placement.source === 'POS'
-                ? (await transaction.orders.listByBusinessDay(currentDay.id))
-                    .filter((order) => order.source === 'POS')
-                    .reduce(
-                      (max, order) => Math.max(max, order.posOrderNumber ?? order.displayOrderNo),
-                      0,
-                    ) + 1
-                : undefined;
-            if (posOrderNumber !== undefined && !Number.isSafeInteger(posOrderNumber))
-              throw new DomainInvariantError('Visible POS order number overflowed its safe range.');
-            const visibleLabel =
-              posOrderNumber === undefined
-                ? placement.source === 'ONLINE'
-                  ? placement.onlineOrderNumber
-                  : undefined
-                : `POS-${posOrderNumber}`;
-            const receiptIdentity = receiptIdentityForOrder(
-              currentConfiguration,
-              allocated.displayOrderNo,
-              visibleLabel,
-            );
-            const orderId = placement.source === 'ONLINE' ? placement.orderId : this.#id<OrderId>();
-            let customerContact: CustomerContact | null = null;
-            if (
-              validation.value.orderType.behavior === 'DELIVERY' &&
-              validation.value.normalizedDeliveryPhone !== null
-            ) {
-              const existingContact = await transaction.customerContacts.getByNormalizedPhone(
-                context.shopId,
-                validation.value.normalizedDeliveryPhone,
-              );
-              customerContact = {
-                id: existingContact?.id ?? this.#id<CustomerContactId>(),
-                shopId: context.shopId,
-                normalizedPhone: validation.value.normalizedDeliveryPhone,
-                displayPhone:
-                  draft.delivery.displayPhone.trim() || validation.value.normalizedDeliveryPhone,
-                name: draft.delivery.customerName.trim(),
-                latestAddress: draft.delivery.address.trim(),
-                latestZoneId: draft.delivery.zoneId,
-                lastOrderAt: committedAt,
-              };
-              await transaction.customerContacts.put(customerContact);
-            }
-
-            const fulfillment = this.#buildFulfillment(
+          const commitResult = await this.#database.transaction((transaction) =>
+            this.#commitPreparedOrder({
+              transaction,
               draft,
-              validation.value.orderType,
-              validation.value.normalizedDeliveryPhone,
-              customerContact,
-            );
-            const payments = this.#buildPayments(preparedPayments);
-            const checkoutPaymentRules = preparedPayments.map((part) => ({
-              paymentMethodId: part.method.id,
-              channel: part.method.channel ?? 'BOTH',
-              deliveryZoneId:
-                validation.value.orderType.behavior === 'DELIVERY' ? draft.delivery.zoneId : null,
-              zoneAllowed: true,
-            }));
-            const order: OrderSnapshot = {
-              id: orderId,
-              shopId: context.shopId,
-              businessDayId: currentDay.id,
-              displayOrderNo: allocated.displayOrderNo,
-              ...(posOrderNumber === undefined ? {} : { posOrderNumber }),
-              ...receiptIdentity,
-              idempotencyKey: draft.checkoutIntentKey,
-              status: 'ACTIVE',
-              lifecycle: { revision: 0, doneAt: null, cancellation: null, returned: null },
-              source: placement.source,
-              ...(onlinePaymentIntent === undefined || placement.source !== 'ONLINE'
-                ? {}
-                : { onlinePaymentIntent, onlineCustomer: placement.onlineCustomer! }),
-              ...(placement.source === 'ONLINE' && placement.onlineOrderNumber !== undefined
-                ? { onlineOrderNumber: placement.onlineOrderNumber }
-                : {}),
-              operatorWorkerId: currentWorker.id,
-              operatorName: currentWorker.displayName,
-              createdAt: committedAt,
-              fulfillment,
-              items: draft.lines.map((line) => ({
-                id: this.#id<OrderItemId>(),
-                productId: line.productId,
-                productName: line.productName,
-                unitPriceMinor: line.unitPriceMinor,
-                quantity: line.quantity,
-                modifiers: line.modifiers,
-                comboBeverages: line.comboBeverages,
-                itemNote: line.itemNote,
-              })),
-              orderNote: draft.orderNote,
-              itemsSubtotalMinor: validation.value.pricing.itemsSubtotalMinor,
-              discountMinor: validation.value.pricing.discountMinor,
-              deliveryFeeMinor: validation.value.pricing.deliveryFeeMinor,
-              serviceChargeMinor: validation.value.pricing.serviceChargeMinor,
-              taxMinor: validation.value.pricing.taxMinor,
-              checkoutSnapshot: {
-                configurationVersion: currentConfiguration.version,
-                settingsVersion: validation.value.checkoutPolicy.settingsVersion,
-                channel: placement.source,
-                minimumOrderMinor: validation.value.checkoutPolicy.minimumOrderMinor,
-                minimumOrderSatisfied: true,
-                allowDiscountStacking: validation.value.checkoutPolicy.allowDiscountStacking,
-                allowDeliveryFeeOverride: validation.value.checkoutPolicy.allowDeliveryFeeOverride,
-                serviceChargeBps: validation.value.checkoutPolicy.serviceChargeBps,
-                serviceChargeMinor: validation.value.pricing.serviceChargeMinor,
-                taxBps: validation.value.checkoutPolicy.taxBps,
-                taxMinor: validation.value.pricing.taxMinor,
-                deliveryFeeMinor: validation.value.pricing.deliveryFeeMinor,
-                discountMinor: validation.value.pricing.discountMinor,
-                manualDiscountMinor: draft.discountMinor,
-                rewardDiscountMinor: rewardReservation?.snapshot.rewardDiscountMinor ?? ZERO_MONEY,
-                paymentRules: checkoutPaymentRules,
-              },
-              rewardReservationId: rewardReservation?.id ?? null,
-              appliedRewardSnapshot: rewardReservation?.snapshot ?? null,
-              totalMinor: validation.value.pricing.totalMinor,
-              payments,
-            };
-            assertOrderSnapshotIntegrity(order);
-
-            await transaction.businessDays.put(allocated.businessDay);
-            await transaction.orders.insert(order);
-
-            const inventoryMovements: InventoryMovement[] = [];
-            for (const [itemId, consumedMicros] of inventoryUsage) {
-              if (consumedMicros === 0) continue;
-              const movement: InventoryMovement = {
-                id: this.#id<InventoryMovementId>(),
-                shopId: context.shopId,
-                businessDayId: currentDay.id,
-                itemId,
-                movementType: 'ORDER_RESERVATION',
-                quantityDeltaMicros: stockQuantityMicros(0),
-                reservedDeltaMicros: stockQuantityMicros(consumedMicros),
-                idempotencyKey: `order-reservation:${order.id}:${itemId}`,
-                workerId: currentWorker.id,
-                orderId: order.id,
-                createdAt: committedAt,
-                compensatesMovementId: null,
-              };
-              inventoryMovements.push(movement);
-              await transaction.inventory.appendMovement(movement);
-            }
-
-            await transaction.audit.append(this.#orderAudit(order, committedAt));
-            await transaction.outbox.append(
-              this.#orderOutbox(
-                order,
-                customerContact,
-                inventoryMovements,
-                context.configuration.version,
-                committedAt,
-              ),
-            );
-            return { order, replayed: false } as const;
-          });
+              placement,
+              context,
+              validation,
+              preparedPayments,
+              inventoryUsage,
+              committedAt,
+              rewardReservation,
+              onlinePaymentIntent,
+            }),
+          );
 
           activeRewardReservation = null;
           return ok({
@@ -1066,6 +899,348 @@ export class OperationsOrdersService {
     });
   }
 
+  async #commitPreparedOrder(input: {
+    transaction: OperationsTransaction;
+    draft: OrderDraft;
+    placement: PlacementAuthority;
+    context: ResolvedContext;
+    validation: Extract<ReturnType<typeof validateOrderDraft>, { valid: true }>;
+    preparedPayments: ReturnType<typeof preparePaymentParts>;
+    inventoryUsage: ReturnType<typeof calculateInventoryConsumption>;
+    committedAt: Instant;
+    rewardReservation: OrderRewardReservation | null;
+    onlinePaymentIntent: RequestedOnlinePaymentIntent | undefined;
+  }) {
+    const {
+      transaction,
+      draft,
+      placement,
+      context,
+      validation,
+      preparedPayments,
+      inventoryUsage,
+      committedAt,
+      rewardReservation,
+      onlinePaymentIntent,
+    } = input;
+    const operator = context.operator;
+    const replay = await transaction.orders.getByIdempotencyKey(
+      draft.shopId,
+      draft.checkoutIntentKey,
+    );
+    if (replay !== null) return { order: replay, replayed: true } as const;
+
+    const currentDay = await transaction.businessDays.getOpenForShop(context.shopId);
+    if (
+      currentDay === null ||
+      currentDay.status !== 'OPEN' ||
+      currentDay.id !== draft.businessDayId
+    ) {
+      throw new Error('The Business Day changed before checkout could commit.');
+    }
+    const blockedCommit = businessDayActivityBlockMessage(currentDay.startedAt, committedAt);
+    if (blockedCommit !== null) {
+      throw new DomainInvariantError(blockedCommit);
+    }
+    const currentConfiguration = await transaction.configuration.getForShop(context.shopId);
+    if (
+      currentConfiguration === null ||
+      currentConfiguration.version !== context.configuration.version
+    ) {
+      throw new Error('The local configuration changed before checkout could commit.');
+    }
+    const currentWorker = await transaction.workers.getById(operator.id);
+    if (
+      currentWorker === null ||
+      !currentWorker.active ||
+      currentWorker.shopId !== context.shopId
+    ) {
+      throw new Error('The Current Operator is no longer valid for checkout.');
+    }
+
+    const inventoryItems = new Map(
+      (await transaction.inventory.listItemsForShop(context.shopId)).map((item) => [item.id, item]),
+    );
+    for (const [itemId, requiredMicros] of inventoryUsage) {
+      if (requiredMicros === 0) continue;
+      const balance = await transaction.inventory.getBalance(itemId);
+      if (balance.availableMicros < requiredMicros) {
+        throw new DomainInvariantError(
+          `Insufficient available stock for ${inventoryItems.get(itemId)?.name ?? 'a required ingredient'}. Review stock or remove the affected item from this order.`,
+        );
+      }
+    }
+
+    const allocated = allocateDisplayOrderNo(currentDay);
+    const posOrderNumber =
+      placement.source === 'POS'
+        ? (await transaction.orders.listByBusinessDay(currentDay.id))
+            .filter((order) => order.source === 'POS')
+            .reduce(
+              (max, order) => Math.max(max, order.posOrderNumber ?? order.displayOrderNo),
+              0,
+            ) + 1
+        : undefined;
+    if (posOrderNumber !== undefined && !Number.isSafeInteger(posOrderNumber))
+      throw new DomainInvariantError('Visible POS order number overflowed its safe range.');
+    const visibleLabel =
+      posOrderNumber === undefined
+        ? placement.source === 'ONLINE'
+          ? placement.onlineOrderNumber
+          : undefined
+        : `POS-${posOrderNumber}`;
+    const receiptIdentity = receiptIdentityForOrder(
+      currentConfiguration,
+      allocated.displayOrderNo,
+      visibleLabel,
+    );
+    const orderId = placement.source === 'ONLINE' ? placement.orderId : this.#id<OrderId>();
+    let customerContact: CustomerContact | null = null;
+    if (
+      validation.value.orderType.behavior === 'DELIVERY' &&
+      validation.value.normalizedDeliveryPhone !== null
+    ) {
+      const existingContact = await transaction.customerContacts.getByNormalizedPhone(
+        context.shopId,
+        validation.value.normalizedDeliveryPhone,
+      );
+      customerContact = {
+        id: existingContact?.id ?? this.#id<CustomerContactId>(),
+        shopId: context.shopId,
+        normalizedPhone: validation.value.normalizedDeliveryPhone,
+        displayPhone:
+          draft.delivery.displayPhone.trim() || validation.value.normalizedDeliveryPhone,
+        name: draft.delivery.customerName.trim(),
+        latestAddress: draft.delivery.address.trim(),
+        latestZoneId: draft.delivery.zoneId,
+        lastOrderAt: committedAt,
+      };
+      await transaction.customerContacts.put(customerContact);
+    }
+
+    const fulfillment = this.#buildFulfillment(
+      draft,
+      validation.value.orderType,
+      validation.value.normalizedDeliveryPhone,
+      customerContact,
+    );
+    const payments = this.#buildPayments(preparedPayments);
+    const checkoutPaymentRules = preparedPayments.map((part) => ({
+      paymentMethodId: part.method.id,
+      channel: part.method.channel ?? 'BOTH',
+      deliveryZoneId:
+        validation.value.orderType.behavior === 'DELIVERY' ? draft.delivery.zoneId : null,
+      zoneAllowed: true,
+    }));
+    const order: OrderSnapshot = {
+      id: orderId,
+      shopId: context.shopId,
+      businessDayId: currentDay.id,
+      displayOrderNo: allocated.displayOrderNo,
+      ...(posOrderNumber === undefined ? {} : { posOrderNumber }),
+      ...receiptIdentity,
+      idempotencyKey: draft.checkoutIntentKey,
+      status: 'ACTIVE',
+      lifecycle: { revision: 0, doneAt: null, cancellation: null, returned: null },
+      source: placement.source,
+      ...(onlinePaymentIntent === undefined || placement.source !== 'ONLINE'
+        ? {}
+        : { onlinePaymentIntent, onlineCustomer: placement.onlineCustomer! }),
+      ...(placement.source === 'ONLINE' && placement.onlineOrderNumber !== undefined
+        ? { onlineOrderNumber: placement.onlineOrderNumber }
+        : {}),
+      operatorWorkerId: currentWorker.id,
+      operatorName: currentWorker.displayName,
+      createdAt: committedAt,
+      fulfillment,
+      items: draft.lines.map((line) => ({
+        id: this.#id<OrderItemId>(),
+        productId: line.productId,
+        productName: line.productName,
+        unitPriceMinor: line.unitPriceMinor,
+        quantity: line.quantity,
+        modifiers: line.modifiers,
+        comboBeverages: line.comboBeverages,
+        itemNote: line.itemNote,
+      })),
+      orderNote: draft.orderNote,
+      itemsSubtotalMinor: validation.value.pricing.itemsSubtotalMinor,
+      discountMinor: validation.value.pricing.discountMinor,
+      deliveryFeeMinor: validation.value.pricing.deliveryFeeMinor,
+      serviceChargeMinor: validation.value.pricing.serviceChargeMinor,
+      taxMinor: validation.value.pricing.taxMinor,
+      checkoutSnapshot: {
+        configurationVersion: currentConfiguration.version,
+        settingsVersion: validation.value.checkoutPolicy.settingsVersion,
+        channel: placement.source,
+        minimumOrderMinor: validation.value.checkoutPolicy.minimumOrderMinor,
+        minimumOrderSatisfied: true,
+        allowDiscountStacking: validation.value.checkoutPolicy.allowDiscountStacking,
+        allowDeliveryFeeOverride: validation.value.checkoutPolicy.allowDeliveryFeeOverride,
+        serviceChargeBps: validation.value.checkoutPolicy.serviceChargeBps,
+        serviceChargeMinor: validation.value.pricing.serviceChargeMinor,
+        taxBps: validation.value.checkoutPolicy.taxBps,
+        taxMinor: validation.value.pricing.taxMinor,
+        deliveryFeeMinor: validation.value.pricing.deliveryFeeMinor,
+        discountMinor: validation.value.pricing.discountMinor,
+        manualDiscountMinor: draft.discountMinor,
+        rewardDiscountMinor: rewardReservation?.snapshot.rewardDiscountMinor ?? ZERO_MONEY,
+        paymentRules: checkoutPaymentRules,
+      },
+      rewardReservationId: rewardReservation?.id ?? null,
+      appliedRewardSnapshot: rewardReservation?.snapshot ?? null,
+      totalMinor: validation.value.pricing.totalMinor,
+      payments,
+    };
+    assertOrderSnapshotIntegrity(order);
+
+    await transaction.businessDays.put(allocated.businessDay);
+    await transaction.orders.insert(order);
+
+    const inventoryMovements: InventoryMovement[] = [];
+    for (const [itemId, consumedMicros] of inventoryUsage) {
+      if (consumedMicros === 0) continue;
+      const movement: InventoryMovement = {
+        id: this.#id<InventoryMovementId>(),
+        shopId: context.shopId,
+        businessDayId: currentDay.id,
+        itemId,
+        movementType: 'ORDER_RESERVATION',
+        quantityDeltaMicros: stockQuantityMicros(0),
+        reservedDeltaMicros: stockQuantityMicros(consumedMicros),
+        idempotencyKey: `order-reservation:${order.id}:${itemId}`,
+        workerId: currentWorker.id,
+        orderId: order.id,
+        createdAt: committedAt,
+        compensatesMovementId: null,
+      };
+      inventoryMovements.push(movement);
+      await transaction.inventory.appendMovement(movement);
+    }
+
+    await transaction.audit.append(this.#orderAudit(order, committedAt));
+    await transaction.outbox.append(
+      this.#orderOutbox(
+        order,
+        customerContact,
+        inventoryMovements,
+        context.configuration.version,
+        committedAt,
+      ),
+    );
+    return { order, replayed: false } as const;
+  }
+
+  /** Internal stage only: exact primary journal command using unchanged order
+   * validation, POS display numbering, inventory reservation and outbox logic.
+   * Delivery and rewards remain unsupported until their typed authority gates. */
+  async executeVerifiedPrimaryPosPlacement(
+    command: VerifiedPrimaryPosPlacement,
+  ): Promise<VerifiedPrimaryPosOutcome> {
+    const c = structuredClone(command);
+    return this.#coordinator.runExclusive(async () => {
+      if (
+        c.kind !== 'PLACE_ORDER' ||
+        !['LOCAL', 'SECONDARY'].includes(c.source) ||
+        c.expectedOrderRevision !== null ||
+        !Number.isSafeInteger(c.expectedConfigurationVersion) ||
+        c.expectedConfigurationVersion < 1 ||
+        (c.source === 'LOCAL'
+          ? c.requesterDeviceId !== c.writerDeviceId || c.serverInputDigest !== null
+          : !c.serverInputDigest || !/^[a-f0-9]{64}$/.test(c.serverInputDigest)) ||
+        c.input === null ||
+        typeof c.input !== 'object' ||
+        Array.isArray(c.input) ||
+        Object.keys(c.input).length !== 1 ||
+        !Object.hasOwn(c.input, 'draft') ||
+        !('draft' in c.input)
+      )
+        throw Error('Invalid verified POS placement command.');
+      const draft = parseOrderDraft(c.input['draft']);
+      if (draft.shopId !== c.shopId || draft.businessDayId !== c.businessDayId)
+        throw Error('Verified POS draft scope mismatch.');
+      if (
+        draft.reward &&
+        (draft.reward.promotionId !== null || draft.reward.loyaltyPointsToRedeem > 0)
+      )
+        throw Error('Managed reward placement unavailable.');
+      const executor = this.#database as OperationsDatabase & Partial<PrimaryPosExecutor>;
+      if (typeof executor.executePrimaryCommand !== 'function')
+        throw Error('Durable primary journal unavailable.');
+      return executor.executePrimaryCommand(c, async (transaction) => {
+        const shop = await transaction.shops.getById(c.shopId);
+        const verification = await transaction.businessDays.getCanonicalVerification(
+          c.businessDayId,
+        );
+        if (!shop?.active || verification?.match(/^(CONFLICT|RECOVERY_ONLY)/))
+          throw Error('Verified POS day recovery required.');
+        if (
+          c.source === 'LOCAL' &&
+          !(await transaction.workerSessions.listByBusinessDay(c.businessDayId)).some(
+            (x) => x.workerId === c.workerId && x.endedAt === null,
+          )
+        )
+          throw Error('Verified local POS actor has no active attendance.');
+        const day = await transaction.businessDays.getOpenForShop(c.shopId);
+        const configuration = await transaction.configuration.getForShop(c.shopId);
+        const operator = await transaction.workers.getById(c.workerId);
+        if (
+          !day ||
+          day.status !== 'OPEN' ||
+          day.id !== c.businessDayId ||
+          !configuration ||
+          configuration.version !== c.expectedConfigurationVersion ||
+          !operator ||
+          !operator.active ||
+          operator.shopId !== c.shopId
+        )
+          throw Error('Verified POS placement authority stale.');
+        const committedAt = this.#runtime.now();
+        const blocked = businessDayActivityBlockMessage(day.startedAt, committedAt);
+        if (blocked) throw Error(blocked);
+        const context: ResolvedContext = { shopId: c.shopId, day, configuration, operator };
+        const validation = validateOrderDraft(draft, configuration, 'POS');
+        if (!validation.valid)
+          throw Error(validation.issues[0]?.message ?? 'Invalid managed order draft.');
+        if (validation.value.orderType.behavior === 'DELIVERY')
+          throw Error('Managed delivery placement unavailable.');
+        const preparedPayments = preparePaymentParts(
+          draft.payment,
+          configuration.paymentMethods,
+          validation.value.pricing.totalMinor,
+          {
+            channel: 'POS',
+            deliveryZoneId: null,
+            paymentMethodZoneRules: configuration.settings?.paymentMethodZoneRules,
+          },
+        );
+        const inventoryUsage = calculateInventoryConsumption(draft, configuration);
+        const placed = await this.#commitPreparedOrder({
+          transaction,
+          draft,
+          placement: {
+            source: 'POS',
+            expectedConfigurationVersion: c.expectedConfigurationVersion,
+          },
+          context,
+          validation,
+          preparedPayments,
+          inventoryUsage,
+          committedAt,
+          rewardReservation: null,
+          onlinePaymentIntent: undefined,
+        });
+        if (placed.replayed)
+          throw Error('A different command already used the POS checkout intent.');
+        return {
+          orderId: placed.order.id,
+          displayOrderNo: placed.order.displayOrderNo,
+          posOrderNumber: placed.order.posOrderNumber ?? placed.order.displayOrderNo,
+          status: placed.order.status,
+        };
+      });
+    });
+  }
   async reprintOrder(orderId: OrderId): Promise<Result<OrderSnapshot, ApplicationError>> {
     const lookup = await this.#coordinator.runExclusive(
       async (): Promise<Result<OrderSnapshot, ApplicationError>> => {

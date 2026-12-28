@@ -1,0 +1,269 @@
+import { randomUUID } from 'node:crypto';
+import { expect, it } from 'vitest';
+import { SqliteOperationsDatabase, SqliteOrderDraftStore } from '@tux/persistence/sqlite';
+import {
+  createOpenBusinessDay,
+  instant,
+  moneyMinor,
+  parseEntityId,
+  stockQuantityMicros,
+  type BusinessDayId,
+  type DeviceId,
+  type ShopId,
+  type WorkerId,
+  type ProductId,
+  type MenuCategoryId,
+  type OrderTypeId,
+  type PaymentMethodId,
+  type InventoryItemId,
+  type InventoryMovementId,
+  type DraftLineId,
+  type JsonValue,
+  type OrderDraft,
+} from '@tux/domain';
+import { OperationsOrdersService, type VerifiedPrimaryPosPlacement } from './orders';
+import { ApplicationCommandCoordinator } from './commandCoordinator';
+it('typed secondary POS uses exact existing checkout, continuous POS indices, actor, stock reservation, tender and replay', async () => {
+  const shopId = parseEntityId<ShopId>(randomUUID()),
+    businessDayId = parseEntityId<BusinessDayId>(randomUUID()),
+    writerDeviceId = parseEntityId<DeviceId>(randomUUID()),
+    requesterDeviceId = parseEntityId<DeviceId>(randomUUID()),
+    workerId = parseEntityId<WorkerId>(randomUUID()),
+    phoneWorker = parseEntityId<WorkerId>(randomUUID()),
+    productId = parseEntityId<ProductId>(randomUUID()),
+    categoryId = parseEntityId<MenuCategoryId>(randomUUID()),
+    orderTypeId = parseEntityId<OrderTypeId>(randomUUID()),
+    cash = parseEntityId<PaymentMethodId>(randomUUID()),
+    digital = parseEntityId<PaymentMethodId>(randomUUID()),
+    itemId = parseEntityId<InventoryItemId>(randomUUID());
+  const at = instant('2026-12-28T15:00:00Z'),
+    scope = { shopId, businessDayId, writerDeviceId, writerEpoch: 1, activationId: randomUUID() };
+  const db = new SqliteOperationsDatabase(':memory:'),
+    store = new SqliteOrderDraftStore(':memory:');
+  try {
+    await db.initialize();
+    await store.initialize();
+    await db.transaction(async (tx) => {
+      await tx.shops.put({ id: shopId, name: 'TUX isolated', active: true });
+      await tx.devices.put({ id: writerDeviceId, shopId, label: 'Primary', active: true });
+      await tx.workers.put({
+        id: workerId,
+        shopId,
+        displayName: 'Primary worker',
+        pinHash: 'fixture',
+        active: true,
+      });
+      await tx.workers.put({
+        id: phoneWorker,
+        shopId,
+        displayName: 'Phone worker',
+        pinHash: 'fixture',
+        active: true,
+      });
+      await tx.businessDays.put(
+        createOpenBusinessDay({
+          id: businessDayId,
+          shopId,
+          startedAt: at,
+          startedByWorkerId: workerId,
+        }),
+      );
+      await tx.configuration.put({
+        shopId,
+        version: 1,
+        updatedAt: at,
+        categories: [{ id: categoryId, shopId, name: 'Burgers', active: true, sortOrder: 0 }],
+        products: [
+          {
+            id: productId,
+            shopId,
+            categoryId,
+            name: 'Burger',
+            description: null,
+            priceMinor: moneyMinor(10000),
+            imageKey: null,
+            active: true,
+            soldOut: false,
+            isCombo: false,
+            sortOrder: 0,
+          },
+        ],
+        modifiers: [],
+        productModifierLinks: [],
+        comboBeverageOptions: [],
+        recipeLines: [
+          {
+            shopId,
+            productId,
+            inventoryItemId: itemId,
+            quantityMicros: stockQuantityMicros(1000000),
+          },
+        ],
+        orderTypes: [
+          {
+            id: orderTypeId,
+            shopId,
+            name: 'Pickup',
+            behavior: 'TAKE_AWAY',
+            active: true,
+            sortOrder: 0,
+          },
+        ],
+        deliveryZones: [],
+        paymentMethods: [
+          {
+            id: cash,
+            shopId,
+            displayName: 'Cash',
+            logicType: 'CASH',
+            requiresReconciliation: true,
+            active: true,
+            sortOrder: 0,
+          },
+          {
+            id: digital,
+            shopId,
+            displayName: 'InstaPay',
+            logicType: 'DIGITAL',
+            requiresReconciliation: true,
+            active: true,
+            sortOrder: 1,
+          },
+        ],
+      });
+      await tx.inventory.putItem({
+        id: itemId,
+        shopId,
+        name: 'Beef',
+        unitLabel: 'g',
+        trackingMode: 'RECIPE_TRACKED',
+        active: true,
+      });
+      await tx.inventory.appendMovement({
+        id: parseEntityId<InventoryMovementId>(randomUUID()),
+        shopId,
+        businessDayId: null,
+        itemId,
+        movementType: 'ADMIN_ADJUSTMENT',
+        quantityDeltaMicros: stockQuantityMicros(2000000),
+        idempotencyKey: 'opening-stock',
+        workerId: workerId,
+        orderId: null,
+        createdAt: at,
+        compensatesMovementId: null,
+      });
+    });
+    await db.persistVerifiedWriterEpoch(scope);
+    const service = new OperationsOrdersService(
+      db,
+      {
+        listActiveShops: async () => [{ id: shopId, name: 'TUX isolated', active: true }],
+        listActiveWorkers: async () => [],
+        getOpenWorkerSession: async () => {
+          throw Error('Must use trusted command actor');
+        },
+        close: async () => {},
+      },
+      store,
+      { now: () => at, createUuid: randomUUID },
+      new ApplicationCommandCoordinator(),
+      { print: async () => ({ ok: true }) },
+    );
+    const makeDraft = (): OrderDraft => ({
+      shopId,
+      businessDayId,
+      draftScopeId: 'managed-phone',
+      revision: 0,
+      updatedAt: at,
+      checkoutIntentKey: randomUUID(),
+      orderTypeId,
+      lines: [
+        {
+          id: parseEntityId<DraftLineId>(randomUUID()),
+          productId,
+          productName: 'Burger',
+          unitPriceMinor: moneyMinor(10000),
+          quantity: 1,
+          modifiers: [],
+          comboBeverages: [],
+          itemNote: null,
+          addedSequence: 1,
+        },
+      ],
+      orderNote: null,
+      discountMinor: moneyMinor(0),
+      payment: { mode: 'SINGLE', methodId: cash, cashReceivedMinor: moneyMinor(15000) },
+      delivery: {
+        displayPhone: '',
+        normalizedPhone: '',
+        customerName: '',
+        address: '',
+        zoneId: null,
+        zoneLabel: '',
+        configuredFeeMinor: moneyMinor(0),
+        finalFeeMinor: moneyMinor(0),
+      },
+    });
+    const make = (draft = makeDraft()): VerifiedPrimaryPosPlacement => ({
+      ...scope,
+      commandId: randomUUID(),
+      kind: 'PLACE_ORDER',
+      source: 'SECONDARY',
+      requesterDeviceId,
+      workerId: phoneWorker,
+      input: JSON.parse(JSON.stringify({ draft })) as JsonValue,
+      serverInputDigest: 'a'.repeat(64),
+      expectedConfigurationVersion: 1,
+      expectedOrderRevision: null,
+    });
+    const one = make();
+    await expect(
+      service.executeVerifiedPrimaryPosPlacement({ ...one, expectedConfigurationVersion: 2 }),
+    ).rejects.toThrow(/stale/i);
+    const first = await service.executeVerifiedPrimaryPosPlacement(one);
+    expect(first).toMatchObject({
+      status: 'COMMITTED_LOCALLY',
+      outcome: { posOrderNumber: 1, displayOrderNo: 1, status: 'ACTIVE' },
+    });
+    const replay = await service.executeVerifiedPrimaryPosPlacement(one);
+    expect(replay).toMatchObject({
+      status: 'REPLAYED_LOCALLY',
+      receipts: first.receipts,
+      outcome: first.outcome,
+    });
+    await expect(
+      service.executeVerifiedPrimaryPosPlacement({ ...one, commandId: randomUUID() }),
+    ).rejects.toThrow(/different command/);
+    const second = await service.executeVerifiedPrimaryPosPlacement(make());
+    expect(second).toMatchObject({
+      outcome: { posOrderNumber: 2, displayOrderNo: 2, status: 'ACTIVE' },
+    });
+    const balance = await db.transaction((tx) => tx.inventory.getBalance(itemId));
+    expect(balance.availableMicros).toBe(0);
+    await expect(service.executeVerifiedPrimaryPosPlacement(make())).rejects.toThrow(
+      /Insufficient available stock/,
+    );
+    const orders = await db.transaction((tx) => tx.orders.listByBusinessDay(businessDayId));
+    expect(orders).toHaveLength(2);
+    expect(
+      orders.every(
+        (o) =>
+          o.operatorWorkerId === phoneWorker &&
+          o.payments[0]?.allocatedMinor === 10000 &&
+          o.payments[0]?.changeMinor === 5000,
+      ),
+    ).toBe(true);
+    expect(await db.readPrimaryJournalEnvelope(first.receipts[0]!.eventId)).toMatchObject({
+      writerSequence: 1,
+      secondaryCommandId: one.commandId,
+      eventType: 'ORDER_PLACED',
+    });
+    expect(await db.readPrimaryJournalEnvelope(second.receipts[0]!.eventId)).toMatchObject({
+      writerSequence: 2,
+      eventType: 'ORDER_PLACED',
+    });
+  } finally {
+    await store.close();
+    await db.close();
+  }
+});

@@ -57,6 +57,7 @@ jobs:
       - run: npm ci
       - run: npm run build:domain
       - run: npm run typecheck -w @tux/persistence
+      - run: npm run typecheck -w @tux/application
       - run: npm run typecheck -w @tux/operations-desktop
       - run: npx tsc --noEmit -p tsconfig.api.json
       - run: npm run test:admin-deployment
