@@ -1,6 +1,7 @@
 package com.tux.admin
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -53,11 +54,14 @@ class NativeOrderIdentityUiTest {
         compose.onNodeWithText(text,substring=true).assertIsDisplayed()
     }
 
+    @OptIn(ExperimentalTestApi::class)
     private fun capture(name:String){
         compose.waitForIdle()
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val dir=File(instrumentation.targetContext.filesDir,"native-qa").apply{mkdirs()}
-        val bitmap=requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        // Synchronize with the actual Compose root draw. UiAutomation may capture the preceding
+        // surface frame immediately after navigation even after semantics are up to date.
+        val bitmap=compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir,name+".png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
     }
 
