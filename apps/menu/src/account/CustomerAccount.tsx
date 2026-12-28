@@ -458,15 +458,15 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    const result = await requireClient().auth.signOut({ scope: 'local' });
-    if (result.error) throw new Error('Could not sign out. Please try again.');
-    setSession(null);
-    setIdentity(null);
-    clearRecovery();
     setError(null);
     setGoogleError(null);
     setEmailConfirmationPending(false);
-  }, [requireClient, clearRecovery]);
+    // The SDK removes the local session and emits SIGNED_OUT before revoking
+    // its original refresh token remotely. The subscription above owns identity
+    // and recovery state; a late logout result must not clear a newer login.
+    const result = await requireClient().auth.signOut({ scope: 'local' });
+    if (result.error) throw new Error('Could not sign out. Please try again.');
+  }, [requireClient]);
 
   const verifiedSession = useCallback(
     async (expectedUserId: string) => {

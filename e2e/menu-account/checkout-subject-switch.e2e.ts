@@ -56,6 +56,19 @@ test('account A order response cannot be shown under account B after a cross-tab
     orderHeld = new Promise<void>((r) => {
       releaseOrder = r;
     });
+  let heldLogout: { started: () => void; released: Promise<void> } | null = null;
+  function holdNextLogout() {
+    let start = () => {},
+      release = () => {};
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    heldLogout = { started: start, released };
+    return { started, release };
+  }
   let sent = 0;
   let trackedStatus = 'SUBMITTED',
     receiptReads = 0;
@@ -99,7 +112,15 @@ test('account A order response cannot be shown under account B after a cross-tab
           : null;
     if (!identity) return respond(route, {}, 401);
     if (u.pathname === '/auth/v1/user') return respond(route, identity.user);
-    if (u.pathname === '/auth/v1/logout') return respond(route, {});
+    if (u.pathname === '/auth/v1/logout') {
+      const hold = heldLogout;
+      heldLogout = null;
+      if (hold) {
+        hold.started();
+        await hold.released;
+      }
+      return respond(route, {});
+    }
     if (u.pathname === '/rest/v1/menu_customer_profiles')
       return respond(route, [
         {
@@ -237,7 +258,18 @@ test('account A order response cannot be shown under account B after a cross-tab
   await expect(page.getByText('No orders tracked on this device')).toBeVisible();
   await page.getByRole('link', { name: 'My account' }).click();
   await expect(panel.getByText('Beta', { exact: true })).toBeVisible();
+  const firstLogout = holdNextLogout();
   await panel.getByRole('button', { name: 'Sign out' }).click();
+  await firstLogout.started;
+  // The actual SDK removes local auth and broadcasts before server revocation.
+  // Never expose a fillable sign-in form while the submitting tab still signs out.
+  try {
+    await expect(panel.getByText('Beta', { exact: true })).toHaveCount(0);
+    await expect(panel.getByText('Signing out…', { exact: true })).toBeVisible();
+    await expect(panel.getByLabel('Email', { exact: true })).toHaveCount(0);
+  } finally {
+    firstLogout.release();
+  }
   await panel.getByLabel('Email', { exact: true }).fill(a.user.email);
   await panel.getByLabel('Password', { exact: true }).fill('fixture-password');
   await panel.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -266,4 +298,22 @@ test('account A order response cannot be shown under account B after a cross-tab
   await expect(page.locator('iframe[title="TUX thermal receipt"]')).toHaveCount(0);
   expect(receiptReads).toBe(1);
   expect(sent).toBe(1);
+  // A new sign-in on the other tab may happen while the older logout response
+  // is outstanding. That response must not erase the new session or contact data.
+  await page.getByRole('link', { name: 'My account' }).click();
+  await expect(panel.getByText('Beta', { exact: true })).toBeVisible();
+  const secondLogout = holdNextLogout();
+  await panel.getByRole('button', { name: 'Sign out' }).click();
+  await secondLogout.started;
+  try {
+    await otherPanel.getByLabel('Email', { exact: true }).fill(a.user.email);
+    await otherPanel.getByLabel('Password', { exact: true }).fill('fixture-password');
+    await otherPanel.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(otherPanel.getByText('Alpha', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Beta', { exact: true })).toHaveCount(0);
+  } finally {
+    secondLogout.release();
+  }
+  await expect(panel.getByText('Alpha', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Beta', { exact: true })).toHaveCount(0);
 });

@@ -46,6 +46,7 @@ export function CustomerAccountPanel() {
   const [phone, setPhone] = useState('');
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [history, setHistory] = useState<{ subject: string; page: HistoryPage } | null>(null);
@@ -148,17 +149,17 @@ export function CustomerAccountPanel() {
   const signOut = async () => {
     if (busy) return;
     setBusy(true);
-    setError('');
+    setSigningOut(true);
+    // Clear the outgoing form before the asynchronous logout. The SDK may
+    // broadcast SIGNED_OUT before server revocation completes.
+    setEmail('');
+    changeMode('signin');
     try {
       await account.signOut();
-      setHistory(null);
-      setName('');
-      setPhone('');
-      setEmail('');
-      changeMode('signin');
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
+      setSigningOut(false);
       setBusy(false);
     }
   };
@@ -227,6 +228,10 @@ export function CustomerAccountPanel() {
           <Link href="/menu" className="tux-account-primary">
             Continue as guest
           </Link>
+        </div>
+      ) : signingOut ? (
+        <div role="status" className="tux-account-card">
+          <p>Signing out…</p>
         </div>
       ) : account.loading ? (
         <div role="status" className="tux-account-card">
