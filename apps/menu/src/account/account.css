@@ -263,3 +263,41 @@
   min-height: 44px;
   text-align: center;
 }
+
+/* Google-approved light button treatment; local official G mark, no external scripts. */
+.tux-google-separator {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #626262;
+  font-size: 13px;
+}
+.tux-google-separator::before,
+.tux-google-separator::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid #e6e4e0;
+}
+.tux-google-signin {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #fff;
+  color: #1f1f1f;
+  border: 1px solid #747775;
+  border-radius: 12px;
+  font:
+    500 15px Roboto,
+    Arial,
+    sans-serif;
+}
+.tux-google-signin img {
+  width: 20px;
+  height: 20px;
+}
+.tux-google-signin:hover {
+  background: #f8faff;
+}

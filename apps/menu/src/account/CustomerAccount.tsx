@@ -11,6 +11,7 @@ import {
 } from 'react';
 import {
   accountConfiguration,
+  googleRedirect,
   parseHistory,
   parseProfile,
   validatedProfile,
@@ -40,6 +41,10 @@ function matchesRecovery(authority: RecoveryAuthority, session: Session | null |
 }
 type AccountState = {
   configured: boolean;
+  googleEnabled: boolean;
+  googleError: string | null;
+  googleOnly: boolean;
+  signInWithGoogle(): Promise<void>;
   loading: boolean;
   verified: boolean;
   userId: string | null;
@@ -73,6 +78,10 @@ const notAvailable = async (): Promise<never> => {
 };
 const disabled: AccountState = {
   configured: false,
+  googleEnabled: false,
+  googleError: null,
+  googleOnly: false,
+  signInWithGoogle: notAvailable,
   loading: false,
   verified: false,
   userId: null,
@@ -103,6 +112,44 @@ const trustedConfig = accountConfiguration({
   VITE_SUPABASE_PUBLISHABLE_KEY: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
 });
 
+const googleCallbackPath = '/account/google';
+const googleIntentKey = 'tux-menu-google-intent-v1';
+const googleErrorMessage = 'Could not sign in with Google. Try again or use your email.';
+const googleCallback =
+  typeof window !== 'undefined' && window.location.pathname === googleCallbackPath;
+const googleReturnTo =
+  typeof window !== 'undefined' && trustedConfig
+    ? googleRedirect(
+        {
+          enabled: import.meta.env.VITE_MENU_GOOGLE_AUTH_ENABLED,
+          origin: import.meta.env.VITE_MENU_GOOGLE_AUTH_ORIGIN,
+        },
+        window.location.origin,
+      )
+    : null;
+// Distinguish this tab's explicit Google attempt from an unrelated email/recovery PKCE verifier.
+// This marker is not an identity credential; the SDK and Auth server still validate PKCE/state.
+function hasGoogleIntent() {
+  try {
+    const value = Number(window.sessionStorage.getItem(googleIntentKey));
+    const age = Date.now() - value;
+    return value > 0 && age >= 0 && age <= 15 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
+const googleCallbackAllowed = Boolean(googleReturnTo && googleCallback && hasGoogleIntent());
+function scrubGoogleCallback() {
+  if (window.location.pathname === googleCallbackPath) {
+    window.history.replaceState(window.history.state, '', googleCallbackPath);
+    try {
+      window.sessionStorage.removeItem(googleIntentKey);
+    } catch {
+      /* blocked storage */
+    }
+  }
+}
+
 let singletonPromise: Promise<SupabaseClient> | null = null;
 async function getClient(): Promise<SupabaseClient | null> {
   const config = trustedConfig;
@@ -113,7 +160,7 @@ async function getClient(): Promise<SupabaseClient | null> {
       createClient(config.url, config.key, {
         auth: {
           flowType: 'pkce',
-          detectSessionInUrl: true,
+          detectSessionInUrl: !googleCallback || googleCallbackAllowed,
           persistSession: true,
           autoRefreshToken: true,
           storageKey: 'tux-menu-customer-auth-v1',
@@ -156,6 +203,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null | undefined>(
     trustedConfig ? undefined : null,
   );
+  const [googleError, setGoogleError] = useState<string | null>(null);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [checking, setChecking] = useState(Boolean(trustedConfig));
   const [error, setError] = useState<string | null>(null);
@@ -170,13 +218,28 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    if (!trustedConfig) return;
+    if (!trustedConfig) {
+      if (googleCallback) scrubGoogleCallback();
+      return;
+    }
     let active = true;
     void getClient()
-      .then((value) => {
+      .then(async (value) => {
+        if (googleCallback && value) {
+          const initial = new URL(window.location.href);
+          const hadPayload = Boolean(initial.search || initial.hash);
+          const result = await value.auth.initialize();
+          // Successful PKCE exchange removes the code. A missing verifier, an
+          // OAuth error, an implicit token or an unrelated payload cannot be considered success.
+          const leftover = Boolean(window.location.search || window.location.hash);
+          if (hadPayload && (!googleCallbackAllowed || result.error || leftover) && active)
+            setGoogleError(googleErrorMessage);
+          scrubGoogleCallback();
+        }
         if (active) setClient(value);
       })
       .catch(() => {
+        if (googleCallback) scrubGoogleCallback();
         if (active) {
           setSession(null);
           setChecking(false);
@@ -250,6 +313,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         if (
           verified &&
           !profile &&
+          user.app_metadata?.provider === 'email' &&
+          !googleCallback &&
           trustedConfig &&
           typeof user.user_metadata?.tux_name === 'string' &&
           typeof user.user_metadata?.tux_contact_number === 'string'
@@ -320,6 +385,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     async (email: string, password: string) => {
       const auth = requireClient().auth;
       setError(null);
+      setGoogleError(null);
       const result = await auth.signInWithPassword({ email: email.trim(), password });
       if (result.error) {
         // Do not distinguish a non-existent account from a rejected credential.
@@ -332,9 +398,38 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     [requireClient, clearRecovery],
   );
 
+  const signInWithGoogle = useCallback(async () => {
+    if (!googleReturnTo || recoveryRef.current || session) throw new Error(googleErrorMessage);
+    setGoogleError(null);
+    setError(null);
+    try {
+      const auth = requireClient().auth;
+      const latest = await auth.getSession();
+      if (latest.error || latest.data.session) throw new Error(googleErrorMessage);
+      window.sessionStorage.setItem(googleIntentKey, String(Date.now()));
+      const { error } = await auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: googleReturnTo,
+          scopes: 'openid email profile',
+          queryParams: { prompt: 'select_account' },
+        },
+      });
+      if (error) throw error;
+    } catch {
+      try {
+        window.sessionStorage.removeItem(googleIntentKey);
+      } catch {
+        /* blocked storage */
+      }
+      throw new Error(googleErrorMessage);
+    }
+  }, [requireClient, session]);
+
   const signUp = useCallback(
     async (email: string, password: string, name: string, contactNumber: string) => {
       const profile = validatedProfile(name, contactNumber);
+      setGoogleError(null);
       requirePassword(password);
       const result = await requireClient().auth.signUp({
         email: email.trim(),
@@ -358,6 +453,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     setIdentity(null);
     clearRecovery();
     setError(null);
+    setGoogleError(null);
     setEmailConfirmationPending(false);
   }, [requireClient, clearRecovery]);
 
@@ -635,6 +731,17 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         ? disabled
         : {
             configured: true,
+            googleEnabled: Boolean(googleReturnTo && !session),
+            googleError,
+            googleOnly: Boolean(
+              approved &&
+              current?.user.app_metadata?.provider === 'google' &&
+              !(
+                Array.isArray(current.user.app_metadata?.providers) &&
+                current.user.app_metadata.providers.includes('email')
+              ),
+            ),
+            signInWithGoogle,
             loading,
             verified: approved,
             userId: approved ? (current?.user.id ?? null) : null,
@@ -659,6 +766,9 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
           },
     [
       client,
+      googleError,
+      session,
+      signInWithGoogle,
       loading,
       approved,
       current,

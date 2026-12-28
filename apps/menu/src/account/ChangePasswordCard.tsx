@@ -36,6 +36,43 @@ export function ChangePasswordCard() {
       setBusy(false);
     }
   };
+  const resetGooglePassword = async () => {
+    if (busy || !account.email) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await account.requestPasswordReset(account.email);
+      setNotice('If your account can receive email, you will receive a password reset link.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not request a password reset.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (account.googleOnly)
+    return (
+      <section className="tux-account-card">
+        <div className="tux-account-card-head">
+          <h2>Password</h2>
+          <button type="button" disabled={busy} onClick={() => void resetGooglePassword()}>
+            Set or reset password
+          </button>
+        </div>
+        <p>You can sign in with Google without a password.</p>
+        {notice && (
+          <>
+            <p role="status">{notice}</p>
+            <p>Sign out before opening the reset link.</p>
+          </>
+        )}
+        {error && (
+          <p role="alert" className="tux-account-alert">
+            {error}
+          </p>
+        )}
+      </section>
+    );
   return (
     <section className="tux-account-card">
       <div className="tux-account-card-head">

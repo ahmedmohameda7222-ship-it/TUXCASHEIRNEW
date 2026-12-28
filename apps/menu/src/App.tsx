@@ -50,6 +50,7 @@ function Router() {
           <Route path="/account" component={CustomerAccountPanel} />
           <Route path="/account/confirm" component={CustomerAccountPanel} />
           <Route path="/account/reset" component={CustomerAccountPanel} />
+          <Route path="/account/google" component={CustomerAccountPanel} />
           <Route path="/tux-burger">{() => <CanonicalCategoryRoute slug="tux-burger" />}</Route>
           <Route path="/tuxify">{() => <CanonicalCategoryRoute slug="tuxify" />}</Route>
           <Route path="/hawawshi">{() => <CanonicalCategoryRoute slug="hawawshi" />}</Route>

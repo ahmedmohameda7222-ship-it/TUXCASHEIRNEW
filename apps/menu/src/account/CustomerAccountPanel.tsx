@@ -132,6 +132,19 @@ export function CustomerAccountPanel() {
     }
   };
 
+  const googleSignIn = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await account.signInWithGoogle();
+    } catch (cause) {
+      setError(errorMessage(cause));
+      setBusy(false);
+    }
+  };
+
   const signOut = async () => {
     if (busy) return;
     setBusy(true);
@@ -234,9 +247,9 @@ export function CustomerAccountPanel() {
               </div>
             </div>
           )}
-          {error && (
+          {(error || account.googleError) && (
             <p className="tux-account-alert" role="alert">
-              {error}
+              {error || account.googleError}
             </p>
           )}
           {message && (
@@ -373,6 +386,26 @@ export function CustomerAccountPanel() {
                           ? 'Send reset link'
                           : 'Sign in'}
               </button>
+              {account.googleEnabled &&
+                !account.recovery &&
+                !profileForm &&
+                !account.verified &&
+                mode !== 'reset' && (
+                  <>
+                    <div className="tux-google-separator">
+                      <span>or</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="tux-google-signin"
+                      disabled={busy}
+                      onClick={() => void googleSignIn()}
+                    >
+                      <img alt="" aria-hidden="true" src="/google-signin-g.svg" />
+                      Continue with Google
+                    </button>
+                  </>
+                )}
               {profileForm ? (
                 <div className="tux-account-actions">
                   {account.profile && (

@@ -28,6 +28,8 @@ export default defineConfig({
     env: {
       ...process.env,
       VITE_MENU_CUSTOMER_AUTH_ENABLED: 'true',
+      VITE_MENU_GOOGLE_AUTH_ENABLED: 'true',
+      VITE_MENU_GOOGLE_AUTH_ORIGIN: 'http://127.0.0.1:4179',
       VITE_MENU_PUBLIC_DELIVERY_ENABLED: 'true',
       VITE_MENU_REVERSE_GEOCODE_URL: 'https://geocode.test/reverse',
       VITE_TUX_MAP_TILE_URL: 'https://tiles.test/{z}/{x}/{y}.png',
