@@ -57,6 +57,16 @@ test('account A order response cannot be shown under account B after a cross-tab
       releaseOrder = r;
     });
   let sent = 0;
+  let trackedStatus = 'SUBMITTED',
+    receiptReads = 0;
+  let startReceipt = () => {},
+    releaseReceipt = () => {};
+  const receiptStarted = new Promise<void>((r) => {
+    startReceipt = r;
+  });
+  const receiptHeld = new Promise<void>((r) => {
+    releaseReceipt = r;
+  });
   const respond = (route: Route, value: unknown, status = 200) =>
     route.fulfill({
       status,
@@ -101,6 +111,45 @@ test('account A order response cannot be shown under account B after a cross-tab
     if (u.pathname === '/rest/v1/menu_customer_saved_addresses') return respond(route, []);
     if (u.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1')
       return respond(route, { schemaVersion: 1, orders: [], nextCursor: null });
+    if (u.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1') {
+      expect(identity).toBe(a);
+      receiptReads++;
+      startReceipt();
+      await receiptHeld;
+      try {
+        await respond(route, {
+          schemaVersion: 1,
+          orderNumber: 'ON-87',
+          status: 'ACTIVE',
+          order: {
+            displayOrderLabel: 'ON-87',
+            operatorName: 'Worker',
+            createdAt: now,
+            fulfillment: { behavior: 'TAKE_AWAY', orderTypeLabel: 'Pickup', delivery: null },
+            onlineCustomer: { name: 'Alpha', normalizedPhone: '01012345678' },
+            items: [
+              {
+                productName: 'Double Smash Burger',
+                quantity: 1,
+                unitPriceMinor: 18000,
+                modifiers: [],
+                comboBeverages: [],
+              },
+            ],
+            orderNote: null,
+            itemsSubtotalMinor: 18000,
+            totalMinor: 18000,
+            discountMinor: 0,
+            deliveryFeeMinor: 0,
+            onlinePaymentIntent: { paymentAllocations: [{ method: 'CASH', amountMinor: 18000 }] },
+            payments: [],
+          },
+        });
+      } catch {
+        /* Browser aborts the obsolete receipt request on identity change. */
+      }
+      return;
+    }
     return respond(route, {}, 404);
   });
   await context.route('https://orders.test/**', async (route) => {
@@ -110,7 +159,7 @@ test('account A order response cannot be shown under account B after a cross-tab
       return respond(route, {
         schemaVersion: 1,
         orderNumber: 'ON-87',
-        status: 'SUBMITTED',
+        status: trackedStatus,
         updatedAt: now,
       });
     }
@@ -196,5 +245,25 @@ test('account A order response cannot be shown under account B after a cross-tab
   await page.getByRole('link', { name: 'Track order' }).click();
   await expect(page.locator('.tracking-number')).toHaveText('ON-87');
   await expect(page.locator('.status-label')).toHaveText('Submitted');
+  expect(sent).toBe(1);
+  trackedStatus = 'PREPARING';
+  await page.getByRole('button', { name: 'Refresh status' }).click();
+  await expect(page.locator('.status-label')).toHaveText('Approved · Preparing');
+  await page.getByRole('button', { name: 'Receipt', exact: true }).click();
+  await receiptStarted;
+  await expect(page.getByRole('dialog', { name: 'Order receipt' })).toBeVisible();
+  // While A's receipt is held, another tab signs out and logs into B.
+  await other.getByRole('link', { name: 'My account' }).click();
+  await expect(otherPanel.getByText('Alpha', { exact: true })).toBeVisible();
+  await otherPanel.getByRole('button', { name: 'Sign out' }).click();
+  await otherPanel.getByLabel('Email', { exact: true }).fill(b.user.email);
+  await otherPanel.getByLabel('Password', { exact: true }).fill('fixture-password');
+  await otherPanel.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(otherPanel.getByText('Beta', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Order receipt' })).toHaveCount(0);
+  releaseReceipt();
+  await expect(page.getByText('No orders tracked on this device')).toBeVisible();
+  await expect(page.locator('iframe[title="TUX thermal receipt"]')).toHaveCount(0);
+  expect(receiptReads).toBe(1);
   expect(sent).toBe(1);
 });
