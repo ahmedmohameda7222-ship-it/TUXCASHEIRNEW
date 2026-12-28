@@ -1,4 +1,4 @@
-import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
+import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.ts';
 import type { BusinessDayId } from './businessDay.ts';
 import type {
   AuditEventId,
