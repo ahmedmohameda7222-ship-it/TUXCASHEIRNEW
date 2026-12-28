@@ -95,7 +95,7 @@ export function ManagedPosWorkspace({
       throw Error('This cart is no longer open. The saved cart has been preserved.');
     setRegistered(true);
   }
-  async function load() {
+  async function load(isCurrent: () => boolean = () => active.current) {
     setInitializing(true);
     setError(null);
     try {
@@ -106,7 +106,7 @@ export function ManagedPosWorkspace({
         setRecord(loaded);
       }
       const bundle = await gateway.readPosConfiguration(configurationVersion);
-      if (!active.current) return;
+      if (!isCurrent()) return;
       const nextConfig = {
         ...bundle.snapshot,
         orderTypes: bundle.snapshot.orderTypes.filter((t) => t.active && t.behavior !== 'DELIVERY'),
@@ -124,10 +124,9 @@ export function ManagedPosWorkspace({
       if (next.phase === 'EDITING') await register(next);
       else setRegistered(true);
     } catch (e) {
-      if (active.current)
-        setError(e instanceof Error ? e.message : 'Could not open the saved cart.');
+      if (isCurrent()) setError(e instanceof Error ? e.message : 'Could not open the saved cart.');
     } finally {
-      if (active.current) setInitializing(false);
+      if (isCurrent()) setInitializing(false);
     }
   }
   useEffect(() => {
@@ -139,8 +138,11 @@ export function ManagedPosWorkspace({
       setInitializing(false);
       return;
     }
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 3000);
     void navigator.locks
-      .request(key, { ifAvailable: true }, async (lock) => {
+      .request(key, { signal: controller.signal }, async (lock) => {
+        clearTimeout(timeout);
         if (cancelled) return;
         if (!lock) {
           setError('This order cart is already open on this device.');
@@ -152,17 +154,19 @@ export function ManagedPosWorkspace({
         const hold = new Promise<void>((resolve) => {
           release = resolve;
         });
-        await load();
+        await load(() => !cancelled && active.current);
         await hold;
       })
       .catch(() => {
-        if (active.current) {
-          setError('Could not safely open the order cart.');
+        if (!cancelled && active.current) {
+          setError('This order cart is already open on this device.');
           setInitializing(false);
         }
       });
     return () => {
       cancelled = true;
+      clearTimeout(timeout);
+      controller.abort();
       active.current = false;
       lockOwner.current = false;
       release();
