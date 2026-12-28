@@ -248,7 +248,7 @@ Deno.serve(async (request) => {
   }
 
   const { data: attempts, error: rateError } = await service.rpc(
-    'claim_tux_worker_pin_bootstrap_attempt',
+    'claim_tux_public_worker_pin_bootstrap_attempt_v1',
     {
       p_rate_key: trustedBody.rateLimitKey,
       p_max_attempts: MAX_ATTEMPTS,
