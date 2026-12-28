@@ -67,9 +67,25 @@ def main():
     command("install","-t",str(tmp/"test.apk"),timeout=90)
     old_uid=package_info(112)
     instrument("seedQaState")
-    command("shell","appops","set",PACKAGE,"REQUEST_INSTALL_PACKAGES","allow")
     command("shell","am","start","-n",PACKAGE+"/com.tux.admin.MainActivity")
     install=wait_ui(lambda nodes:text_node(nodes,"Install update",{PACKAGE}),"01-real-updater-ready")
+    tap(install)
+    # A fresh Android device requires explicit per-app installation permission.
+    # Exercise actual Settings rather than race an adb appops override.
+    settings=wait_ui(lambda nodes:text_node(nodes,"Open Android settings",{PACKAGE}),"01a-permission-required")
+    tap(settings)
+    settings_packages={"com.android.settings","com.google.android.settings"}
+    def permission_switch(nodes, checked=None):
+        visible=[n for n in nodes if n.get("package") in settings_packages]
+        # Verify the intended app's unknown-source permission screen before tapping.
+        if not any("TUX Admin Update QA" in (n.get("text") or "") for n in visible):return None
+        if not any("Allow from this source" in (n.get("text") or "") for n in visible):return None
+        return next((n for n in visible if n.get("checkable")=="true" and n.get("enabled")=="true" and (checked is None or n.get("checked")==checked)),None)
+    switch=wait_ui(permission_switch,"01b-actual-android-settings")
+    if switch.get("checked")!="true":tap(switch)
+    wait_ui(lambda nodes:permission_switch(nodes,"true"),"01c-install-source-allowed")
+    command("shell","input","keyevent","KEYCODE_BACK")
+    install=wait_ui(lambda nodes:text_node(nodes,"Install update",{PACKAGE}),"01d-updater-ready-after-settings")
     tap(install)
     installer_packages={"com.google.android.packageinstaller","com.android.packageinstaller","com.android.permissioncontroller","com.google.android.permissioncontroller"}
     def confirm(nodes):
@@ -89,5 +105,5 @@ def main():
     instrument("verifyQaState")
     command("shell","am","start","-n",PACKAGE+"/com.tux.admin.MainActivity")
     wait_ui(lambda nodes:text_node(nodes,"Sign in",{PACKAGE}),"03-updated-native-pin")
-    (evidence/"result.txt").write_text("PASS: real signed 112→113 HTTPS update, OS confirmation, same UID, encrypted Keystore token, retained command and private file; PIN screen after current-version check. No production service used.\n")
+    (evidence/"result.txt").write_text("PASS: real signed 112→113 HTTPS update, actual OS permission and confirmation, same UID, encrypted Keystore token, retained command and private file; PIN screen after current-version check. No production service used.\n")
 if __name__=="__main__":main()
