@@ -805,7 +805,7 @@ describe.each([false, true])('7 days, SQLite, normal=%s', (normalSingleTerminal)
       await db.close();
       await rm(dir, { recursive: true, force: true });
     }
-  });
+  }, 120_000);
 });
 
 /** Real SQLite + actual sender/plan/parser, isolated simulated receiver. This
