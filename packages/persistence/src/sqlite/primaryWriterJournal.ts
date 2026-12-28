@@ -417,6 +417,16 @@ export function beginPrimaryCommand(
       receipts: committed,
     };
   }
+  if (
+    db
+      .prepare(
+        'SELECT 1 FROM operations_writer_open_hydrations WHERE shop_id=? AND business_day_id=?',
+      )
+      .get(c.shopId, c.businessDayId)
+  )
+    throw Error(
+      'Prepared Business Day is not active. Await verified stock and attendance initialization.',
+    );
   if (w.state === 'FENCED' || (w.state === 'CLOSE_PREPARING' && !CLOSING_KINDS.has(c.kind)))
     throw new Error('Primary writer is fenced or preparing to close.');
   assertOpenDay(db, c);

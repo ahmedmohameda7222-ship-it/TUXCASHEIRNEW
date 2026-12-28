@@ -59,6 +59,12 @@ import {
   type StrictRemoteCloseProof,
   type PrimaryJournalEnvelope,
 } from './primaryWriterJournal';
+import {
+  prepareLocalPrimaryOpen,
+  hydratePreparedPrimaryOpen,
+  type LocalOpeningIntent,
+  type ServerPreparedOpening,
+} from './primaryOpenPreparation';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
 
 function sqliteFileExists(file: string): boolean {
@@ -1201,6 +1207,12 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async prepareLocalPrimaryOpen(request: LocalOpeningIntent) {
+    return this.transaction(async () => prepareLocalPrimaryOpen(this.#database, request));
+  }
+  async hydratePreparedPrimaryOpen(server: ServerPreparedOpening) {
+    return this.transaction((tx) => hydratePreparedPrimaryOpen(this.#database, tx, server));
+  }
   async verifyPersistedPrimaryWriter(
     scope: VerifiedWriterEpoch,
   ): Promise<ReturnType<typeof readVerifiedWriterState>> {

@@ -63,7 +63,7 @@ class ManagedRpc {
     return typeof id === 'string' && uuidPattern.test(id) ? id : null;
   }
   async call(
-    lane: 'primary' | 'secondary',
+    lane: 'primary' | 'secondary' | 'open',
     action: string,
     input: Scope & object,
   ): Promise<unknown> {
@@ -71,7 +71,9 @@ class ManagedRpc {
     const path =
       lane === 'primary'
         ? 'tux_ops_managed_primary_gateway_v1'
-        : 'tux_ops_managed_secondary_gateway_v1';
+        : lane === 'open'
+          ? 'tux_ops_managed_primary_open_gateway_v1'
+          : 'tux_ops_managed_secondary_gateway_v1';
     const r = await this.fetcher(this.config.projectUrl + '/rest/v1/rpc/' + path, {
       method: 'POST',
       headers: {
@@ -216,6 +218,45 @@ export function createManagedStageHandlers(
   return {
     secondaryHandler,
     primaryHandler,
+    preparePrimaryOpen: async (
+      token: string,
+      deviceId: string,
+      pin: string,
+      activationId: string,
+    ) => {
+      const user = await authenticate(token);
+      if (!user) return null;
+      const raw = await rpc.call('open', 'PIN_CANDIDATES', { authUserId: user, deviceId });
+      if (!Array.isArray(raw) || raw.length > 100) throw Error('Invalid primary workers.');
+      const candidates = raw.map((x) => {
+        const c = object(x);
+        if (typeof c['workerId'] !== 'string' || typeof c['pinHash'] !== 'string')
+          throw Error('Invalid primary worker.');
+        return { workerId: c['workerId'], pinHash: c['pinHash'] };
+      });
+      const worker = await verifyReadyWorkerPin(pin, candidates);
+      if (!worker) return null;
+      const input = {
+        authUserId: user,
+        deviceId,
+        workerId: worker.workerId,
+        credentialDigest: worker.credentialDigest,
+        activationId,
+      };
+      return rpc.call('open', 'PREPARE', input);
+    },
+    acknowledgePrimaryHydration: async (
+      token: string,
+      deviceId: string,
+      activationId: string,
+      hydrationId: string,
+      genesisDigest: string,
+    ) => {
+      const user = await authenticate(token);
+      if (!user) return null;
+      const input = { authUserId: user, deviceId, activationId, hydrationId, genesisDigest };
+      return rpc.call('open', 'ACK_HYDRATION', input);
+    },
     discover: async (token: string, deviceId: string) => {
       const user = await authenticate(token);
       if (!user) return null;
@@ -288,6 +329,52 @@ export async function managedOperationsGateway(
     return;
   }
   try {
+    if (
+      lane === 'primary' &&
+      (body['action'] === 'PREPARE_PRIMARY_OPEN' || body['action'] === 'ACK_PRIMARY_HYDRATION')
+    ) {
+      const action = body['action'],
+        activationId = body['activationId'];
+      if (typeof activationId !== 'string' || !uuidPattern.test(activationId)) {
+        sendJson(response, 400, { error: 'invalid_primary_open' });
+        return;
+      }
+      let result: unknown;
+      if (action === 'PREPARE_PRIMARY_OPEN') {
+        const pin = body['pin'];
+        if (Object.keys(body).length !== 3 || typeof pin !== 'string' || !/^\d{4,12}$/.test(pin)) {
+          sendJson(response, 400, { error: 'invalid_primary_open' });
+          return;
+        }
+        result = await handlers.preparePrimaryOpen(token, deviceId, pin, activationId);
+      } else {
+        const hydrationId = body['hydrationId'],
+          genesisDigest = body['genesisDigest'];
+        if (
+          Object.keys(body).length !== 4 ||
+          typeof hydrationId !== 'string' ||
+          !uuidPattern.test(hydrationId) ||
+          typeof genesisDigest !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(genesisDigest)
+        ) {
+          sendJson(response, 400, { error: 'invalid_primary_open' });
+          return;
+        }
+        result = await handlers.acknowledgePrimaryHydration(
+          token,
+          deviceId,
+          activationId,
+          hydrationId,
+          genesisDigest,
+        );
+      }
+      if (result === null) {
+        sendJson(response, 401, { error: 'primary_open_not_authorized' });
+        return;
+      }
+      await forwardResult(response, Response.json(result));
+      return;
+    }
     if (
       (lane === 'secondary' && body['action'] === 'DISCOVER_MANAGED_DAY') ||
       (lane === 'primary' && body['action'] === 'DISCOVER_PRIMARY_DAY')

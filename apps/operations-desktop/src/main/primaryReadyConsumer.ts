@@ -10,6 +10,7 @@ import type {
 import {
   parseEntityId,
   parseOrderDraft,
+  instant,
   type JsonValue,
   type ShopId,
   type BusinessDayId,
@@ -23,6 +24,9 @@ import type {
   PrimaryNegativeReceipt,
   PrimaryPosRejectionReason,
   PendingLocalPosWork,
+  LocalOpeningIntent,
+  ServerPreparedOpening,
+  LocalHydrationProof,
 } from '@tux/persistence/sqlite';
 import type { SupabaseDeviceSessionRecord } from '@tux/sync';
 import { closeStatus, closeDigest, closeInteger, type CloseStatus } from '@tux/sync';
@@ -143,6 +147,109 @@ export class PrimaryReadyHttpGateway {
         `Primary Ready gateway failed HTTP ${response.status}. Preserve local events.`,
       );
     return response.json();
+  }
+  async #openingRequest(
+    intent: LocalOpeningIntent,
+    body: Record<string, unknown>,
+  ): Promise<unknown> {
+    const session = await this.#sessionManager.requiredSession();
+    if (session.shopId !== intent.shopId || session.deviceId !== intent.deviceId)
+      throw Error('Primary opening session mismatch.');
+    const response = await this.#fetcher(this.#endpoint, {
+      method: 'POST',
+      headers: {
+        ...this.#sessionManager.authorizationHeadersFor(session),
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok)
+      throw Error('Prepared opening could not be verified; preserve saved opening intent.');
+    return response.json();
+  }
+  async preparePrimaryOpen(
+    intent: LocalOpeningIntent,
+    pin: string,
+  ): Promise<
+    | ServerPreparedOpening
+    | {
+        state: 'RECOVERY_REQUIRED';
+        businessDayId: BusinessDayId;
+        requiresPreviousDayClose: boolean;
+      }
+  > {
+    if (!/^\d{4,12}$/.test(pin)) throw Error('Enter a valid worker PIN.');
+    const value = record(
+      await this.#openingRequest(intent, {
+        action: 'PREPARE_PRIMARY_OPEN',
+        pin,
+        activationId: intent.activationId,
+      }),
+    );
+    const day = parseEntityId<BusinessDayId>(uuid(value['businessDayId'])),
+      overdue = value['requiresPreviousDayClose'];
+    if (typeof overdue !== 'boolean') throw Error('Prepared opening cutoff missing.');
+    if (value['state'] === 'RECOVERY_REQUIRED')
+      return { state: 'RECOVERY_REQUIRED', businessDayId: day, requiresPreviousDayClose: overdue };
+    const epoch = value['writerEpoch'],
+      config = value['configurationVersion'];
+    if (
+      value['state'] !== 'SERVER_PREPARED' ||
+      value['shopId'] !== intent.shopId ||
+      value['writerDeviceId'] !== intent.deviceId ||
+      value['activationId'] !== intent.activationId ||
+      value['workerId'] !== intent.workerId ||
+      typeof epoch !== 'number' ||
+      !Number.isSafeInteger(epoch) ||
+      epoch < 1 ||
+      typeof config !== 'number' ||
+      !Number.isSafeInteger(config) ||
+      config < 1 ||
+      typeof value['startedAt'] !== 'string' ||
+      typeof value['serverNow'] !== 'string'
+    )
+      throw Error('Prepared opening scope mismatch.');
+    return {
+      state: 'SERVER_PREPARED',
+      shopId: intent.shopId,
+      businessDayId: day,
+      writerDeviceId: intent.deviceId,
+      writerEpoch: epoch,
+      activationId: intent.activationId,
+      workerId: intent.workerId,
+      configurationVersion: config,
+      startedAt: instant(value['startedAt']),
+      serverNow: instant(value['serverNow']),
+      requiresPreviousDayClose: overdue,
+    };
+  }
+  async acknowledgePrimaryHydration(intent: LocalOpeningIntent, proof: LocalHydrationProof) {
+    if (
+      proof.activationId !== intent.activationId ||
+      proof.hydrationId !== intent.hydrationId ||
+      !SHA.test(proof.genesisDigest)
+    )
+      throw Error('Hydration proof scope mismatch.');
+    const result = record(
+      await this.#openingRequest(intent, {
+        action: 'ACK_PRIMARY_HYDRATION',
+        activationId: proof.activationId,
+        hydrationId: proof.hydrationId,
+        genesisDigest: proof.genesisDigest,
+      }),
+    );
+    if (
+      result['state'] !== 'LOCAL_HYDRATION_RECORDED' ||
+      result['businessDayId'] !== proof.businessDayId ||
+      result['activationId'] !== proof.activationId ||
+      result['hydrationId'] !== proof.hydrationId ||
+      result['genesisDigest'] !== proof.genesisDigest
+    )
+      throw Error('Hydration ACK mismatch. Preserve local opening evidence.');
   }
   async discoverPrimary(): Promise<WriterScope | null> {
     const session = await this.#sessionManager.requiredSession();

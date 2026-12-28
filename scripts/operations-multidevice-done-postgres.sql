@@ -265,5 +265,41 @@ begin
  if private.tux_ops_close_verify_journal_v1(a,d,next_day,next_epoch,pos_close_seal,gen_random_uuid(),4,digest,true)<>'JOURNAL_VERIFIED' then raise exception 'Exact local and secondary journal proof failed';end if;
 
 end $test$;
+-- Fresh server opening requires an authenticated designated existing device.
+do $opening$
+declare s uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); a2 uuid:=gen_random_uuid(); d2 uuid:=gen_random_uuid(); w uuid:=gen_random_uuid(); binding uuid:=gen_random_uuid(); activation uuid:=gen_random_uuid(); hydration uuid:=gen_random_uuid(); method uuid:=gen_random_uuid(); cfg jsonb; prepared jsonb; replay jsonb; result jsonb; day_id uuid; epoch bigint; digest text; credential text:=encode(sha256(convert_to('fixture-open-pin','UTF8')),'hex');
+begin
+ insert into public.businesses(id,name) values(b,'Atomic opening QA');insert into public.shops(id,name) values(s,'Atomic opening QA');insert into public.business_shops(business_id,shop_id) values(b,s);
+ insert into auth.users(id) values(a),(a2);insert into public.shop_memberships(id,shop_id,auth_user_id,role,active) values(gen_random_uuid(),s,a,'OPERATIONS_DEVICE',true),(gen_random_uuid(),s,a2,'OPERATIONS_DEVICE',true);
+ insert into public.devices(id,shop_id,label,auth_user_id,active) values(d,s,'Counter primary',a,true),(d2,s,'TUX Operations Desktop',a2,true);
+ insert into public.workers(id,shop_id,display_name,pin_hash,active) values(w,s,'QA Worker','fixture-open-pin',true);
+ begin perform private.tux_ops_prepare_primary_open_v1(a,d,w,credential,activation);raise exception 'Unbound primary opened';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_PRIMARY_BINDING_REQUIRED' then raise;end if;end;
+ insert into private.operations_multidevice_primary_bindings(shop_id,device_id,auth_user_id,binding_id) values(s,d,a,binding);
+ begin insert into private.operations_multidevice_primary_bindings(shop_id,device_id,auth_user_id,binding_id) values(s,d2,a2,gen_random_uuid());raise exception 'Duplicated primary binding';exception when unique_violation then null;end;
+ begin perform private.tux_ops_prepare_primary_open_v1(a2,d2,w,credential,activation);raise exception 'Untrusted desktop label obtained binding';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_PRIMARY_BINDING_REQUIRED' then raise;end if;end;
+ begin perform private.tux_ops_prepare_primary_open_v1(a2,d,w,credential,activation);raise exception 'Stolen device ID opened';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_DEVICE_NOT_AUTHORIZED' then raise;end if;end;
+ begin perform private.tux_ops_prepare_primary_open_v1(a,d,w,credential,activation);raise exception 'Missing config opened';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_OPEN_CONFIGURATION_REQUIRED' then raise;end if;end;
+ if exists(select 1 from public.business_days where shop_id=s) or exists(select 1 from private.operations_multidevice_writer_epochs where shop_id=s) then raise exception 'Opening failure leaked canonical day';end if;
+ insert into public.payment_methods(id,shop_id,display_name,logic_type,requires_reconciliation,active,sort_order) values(method,s,'Cash','CASH',true,true,0);
+ cfg:=jsonb_build_object('snapshot',jsonb_build_object('paymentMethods',jsonb_build_array(jsonb_build_object('id',method,'logicType','CASH','active',true,'requiresReconciliation',true))));
+ insert into public.operations_configuration_snapshots(shop_id,version,bundle_json) values(s,1,cfg);
+ -- Existing legacy day, including overdue, is never assigned a fresh epoch.
+ day_id:=gen_random_uuid();insert into public.business_days(id,shop_id,status,started_at,started_by_worker_id,last_allocated_display_order_no) values(day_id,s,'OPEN',clock_timestamp()-interval '2 days',w,0);
+ result:=private.tux_ops_prepare_primary_open_v1(a,d,w,credential,activation);if result->>'state'<>'RECOVERY_REQUIRED' or result->>'requiresPreviousDayClose'<>'true' or result->>'businessDayId' is distinct from day_id::text or exists(select 1 from private.operations_multidevice_writer_epochs where shop_id=s) then raise exception 'Old day adopted or silently closed';end if;
+ -- Fixture-only reset: close prior row explicitly to test fresh preparation.
+ update public.business_days set status='CLOSED',ended_at=clock_timestamp(),ended_by_worker_id=w where id=day_id;
+ prepared:=private.tux_ops_prepare_primary_open_v1(a,d,w,credential,activation);replay:=private.tux_ops_prepare_primary_open_v1(a,d,w,credential,activation);
+ if prepared->>'state'<>'SERVER_PREPARED' or prepared-'serverNow' is distinct from replay-'serverNow' then raise exception 'Atomic lost opening reply did not replay identity';end if;
+ day_id:=(prepared->>'businessDayId')::uuid;epoch:=(prepared->>'writerEpoch')::bigint;
+ if (select count(*) from public.business_days where shop_id=s and status='OPEN')<>1 or (select count(*) from private.operations_multidevice_writer_epochs where shop_id=s)<>1 or exists(select 1 from private.operations_multidevice_gateway_capabilities where shop_id=s) or exists(select 1 from public.worker_sessions where shop_id=s and business_day_id=day_id) then raise exception 'Preparation activated attendance/capability or opened duplicate';end if;
+ if private.tux_ops_prepare_primary_open_v1(a,d,w,credential,gen_random_uuid())->>'state'<>'RECOVERY_REQUIRED' then raise exception 'Second open bypassed prepared day';end if;
+ begin perform private.tux_ops_prepare_primary_open_v1(a,d,w,repeat('a',64),activation);raise exception 'Invalid credential replay';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CREDENTIAL_CHANGED' then raise;end if;end;
+ begin insert into public.worker_sessions(id,shop_id,business_day_id,worker_id,device_id,started_at) values(gen_random_uuid(),s,day_id,w,d,clock_timestamp());raise exception 'Prepared attendance bypass';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_PREPARED_DAY_FENCED' then raise;end if;end;
+ digest:=private.tux_ops_protocol_journal_digest_v1(s,day_id,epoch,0);
+ begin perform private.tux_ops_ack_primary_hydration_v1(a,d,activation,hydration,repeat('a',64));raise exception 'Forged genesis accepted';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_OPEN_HYDRATION_INVALID' then raise;end if;end;
+ result:=private.tux_ops_ack_primary_hydration_v1(a,d,activation,hydration,digest);if result->>'state'<>'LOCAL_HYDRATION_RECORDED' or private.tux_ops_ack_primary_hydration_v1(a,d,activation,hydration,digest) is distinct from result then raise exception 'Hydration ACK not idempotent';end if;
+ begin perform private.tux_ops_ack_primary_hydration_v1(a,d,activation,gen_random_uuid(),digest);raise exception 'Hydration identity changed';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_OPEN_HYDRATION_CONFLICT' then raise;end if;end;
+ if exists(select 1 from private.operations_multidevice_gateway_capabilities where shop_id=s) or has_function_privilege('authenticated','private.tux_ops_prepare_primary_open_v1(uuid,uuid,uuid,text,uuid)','execute') then raise exception 'Prepared day activated';end if;
+end $opening$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';
 rollback;

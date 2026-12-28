@@ -179,3 +179,18 @@ CREATE TABLE operations_writer_local_intents (
 );
 ${immutable('operations_writer_local_intents')}
 `;
+
+/** A prepared opening has no runtime authority. Its exact durable request can
+ * recover a lost server response, but cannot enable normal local mutations. */
+export const PRIMARY_OPEN_PREPARATION_SCHEMA = `
+CREATE TABLE operations_writer_open_intents (
+ shop_id TEXT PRIMARY KEY,device_id TEXT NOT NULL,worker_id TEXT NOT NULL,activation_id TEXT NOT NULL UNIQUE,hydration_id TEXT NOT NULL UNIQUE
+);
+CREATE TABLE operations_writer_open_hydrations (
+ shop_id TEXT PRIMARY KEY,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL UNIQUE,hydration_id TEXT NOT NULL UNIQUE,
+ worker_id TEXT NOT NULL,configuration_version INTEGER NOT NULL,started_at TEXT NOT NULL,genesis_digest TEXT NOT NULL CHECK(length(genesis_digest)=64 AND genesis_digest NOT GLOB '*[^0-9a-f]*'),
+ FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+${immutable('operations_writer_open_intents')}
+${immutable('operations_writer_open_hydrations')}
+`;

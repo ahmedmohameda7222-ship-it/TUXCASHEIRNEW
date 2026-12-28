@@ -4,6 +4,7 @@ import {
   REMOTE_CLOSE_PROOF_SCHEMA,
   PRIMARY_REJECTION_SCHEMA,
   PRIMARY_LOCAL_INTENT_SCHEMA,
+  PRIMARY_OPEN_PREPARATION_SCHEMA,
 } from './primaryWriterJournalSchema';
 
 export interface SqliteMigration {
@@ -686,6 +687,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
   { version: 24, name: 'strict_remote_close_proof', sql: REMOTE_CLOSE_PROOF_SCHEMA },
   { version: 25, name: 'durable_primary_negative_receipts', sql: PRIMARY_REJECTION_SCHEMA },
   { version: 26, name: 'durable_local_intents', sql: PRIMARY_LOCAL_INTENT_SCHEMA },
+  { version: 27, name: 'prepared_primary_opening', sql: PRIMARY_OPEN_PREPARATION_SCHEMA },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

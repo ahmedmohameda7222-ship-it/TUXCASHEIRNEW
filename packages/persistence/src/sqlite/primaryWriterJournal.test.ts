@@ -821,3 +821,105 @@ it('durable negative POS receipt blocks close and execution until exact ACK, sur
     }
   });
 });
+
+it('atomic prepared opening persists original request, survives crash/rollback and never activates economic writes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tux-open-preparation-')),
+    file = join(dir, 'pos.sqlite');
+  const db = new SqliteOperationsDatabase(file);
+  const intent = {
+    shopId,
+    deviceId: writerDeviceId,
+    workerId,
+    activationId: authority.activationId,
+    hydrationId: randomUUID(),
+  };
+  const server = {
+    ...authority,
+    state: 'SERVER_PREPARED' as const,
+    workerId,
+    configurationVersion: 1,
+    startedAt: at,
+    serverNow: at,
+    requiresPreviousDayClose: false,
+  };
+  try {
+    await db.initialize();
+    await db.transaction(async (tx) => {
+      await tx.shops.put({ id: shopId, name: 'TUX isolated', active: true });
+      await tx.devices.put({
+        id: writerDeviceId,
+        shopId,
+        label: 'Verified primary fixture',
+        active: true,
+      });
+      await tx.workers.put({
+        id: workerId,
+        shopId,
+        displayName: 'Worker',
+        pinHash: 'fixture',
+        active: true,
+      });
+      await tx.configuration.put({
+        shopId,
+        version: 1,
+        updatedAt: at,
+        categories: [],
+        products: [],
+        modifiers: [],
+        productModifierLinks: [],
+        comboBeverageOptions: [],
+        recipeLines: [],
+        orderTypes: [],
+        paymentMethods: [],
+        deliveryZones: [],
+      });
+    });
+    expect(await db.prepareLocalPrimaryOpen(intent)).toEqual(intent);
+    expect(
+      await db.prepareLocalPrimaryOpen({
+        ...intent,
+        activationId: randomUUID(),
+        hydrationId: randomUUID(),
+      }),
+    ).toEqual(intent);
+    await expect(
+      db.prepareLocalPrimaryOpen({ ...intent, workerId: secondWorkerId }),
+    ).rejects.toThrow(/original authenticated worker/);
+    const raw = new DatabaseSync(file);
+    raw.exec(
+      "CREATE TRIGGER fixture_fail_hydration BEFORE INSERT ON operations_writer_open_hydrations BEGIN SELECT RAISE(ABORT,'simulated crash before hydration commit'); END;",
+    );
+    await expect(db.hydratePreparedPrimaryOpen(server)).rejects.toThrow(/simulated crash/);
+    expect(await db.transaction((tx) => tx.businessDays.getOpenForShop(shopId))).toBeNull();
+    expect(raw.prepare('SELECT count(*) AS n FROM operations_writer_state').get()?.n).toBe(0);
+    raw.exec('DROP TRIGGER fixture_fail_hydration');
+    raw.close();
+    const proof = await db.hydratePreparedPrimaryOpen(server);
+    expect(proof).toMatchObject({
+      state: 'LOCAL_PREPARED',
+      activationId: intent.activationId,
+      hydrationId: intent.hydrationId,
+      genesisDigest: primaryJournalGenesis(server),
+    });
+    await db.close();
+    const recovered = new SqliteOperationsDatabase(file);
+    try {
+      await recovered.initialize();
+      expect(await recovered.prepareLocalPrimaryOpen(intent)).toEqual(intent);
+      expect(await recovered.hydratePreparedPrimaryOpen(server)).toEqual(proof);
+      await expect(
+        recovered.hydratePreparedPrimaryOpen({
+          ...server,
+          startedAt: instant('2026-12-28T13:00:01Z'),
+          serverNow: instant('2026-12-28T13:00:02Z'),
+        }),
+      ).rejects.toThrow(/identity conflict/);
+      await expect(commit(recovered, expenseFixture())).rejects.toThrow(/not active/);
+    } finally {
+      await recovered.close();
+    }
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
