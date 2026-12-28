@@ -49,6 +49,7 @@ import type {
 import { ApplicationCommandCoordinator } from './commandCoordinator';
 import type { ApplicationError } from './errors';
 import { err, ok, type Result } from './result';
+import { parseManagedLocalOrderInput, type ManagedLocalOrderCommand } from './managedLocalOrders';
 import {
   assertManagedWriterIdentity,
   parseManagedDeliveryInput,
@@ -149,7 +150,8 @@ interface PrimaryReadyExecutor {
       | VerifiedPrimaryReadyCommand
       | VerifiedPrimaryDoneCommand
       | VerifiedPrimaryLocalPosDoneCommand
-      | ManagedDeliveryCommand,
+      | ManagedDeliveryCommand
+      | ManagedLocalOrderCommand,
     work: (transaction: OperationsTransaction) => Promise<JsonValue>,
   ): Promise<PrimaryReadyCommandOutcome>;
 }
@@ -460,6 +462,120 @@ export class OperationsOrdersBoardService {
     });
   }
 
+  /** Authenticated primary-only ordinary order transitions, with the
+   * same existing domain transactions, not a second payment/stock implementation. */
+  async executeVerifiedPrimaryLocalOrderTransition(
+    command: ManagedLocalOrderCommand,
+  ): Promise<PrimaryReadyCommandOutcome> {
+    const c = structuredClone(command);
+    return this.#coordinator.runExclusive(async () => {
+      if (
+        c.source !== 'LOCAL' ||
+        c.requesterDeviceId !== c.writerDeviceId ||
+        c.serverInputDigest !== null ||
+        !Number.isSafeInteger(c.expectedOrderRevision) ||
+        c.expectedOrderRevision < 0 ||
+        (c.kind === 'READY_FOR_PICKUP'
+          ? c.expectedConfigurationVersion !== null
+          : typeof c.expectedConfigurationVersion !== 'number' ||
+            !Number.isSafeInteger(c.expectedConfigurationVersion) ||
+            c.expectedConfigurationVersion < 1)
+      )
+        throw new DomainInvariantError(
+          'Invalid verified primary local order identity, revision or configuration.',
+        );
+      const input = parseManagedLocalOrderInput(c.kind, c.input);
+      const executor = this.#database as OperationsDatabase & Partial<PrimaryReadyExecutor>;
+      if (typeof executor.executePrimaryCommand !== 'function')
+        throw Error('Durable primary writer is required.');
+      return executor.executePrimaryCommand(c, async (transaction) => {
+        const shop = await transaction.shops.getById(c.shopId);
+        const actor = await transaction.workers.getById(c.workerId);
+        const verification = await transaction.businessDays.getCanonicalVerification(
+          c.businessDayId,
+        );
+        if (
+          !shop?.active ||
+          !actor?.active ||
+          actor.shopId !== c.shopId ||
+          verification?.match(/^(CONFLICT|RECOVERY_ONLY)/)
+        )
+          throw new DomainInvariantError('Verified order worker or Business Day unavailable.');
+        if (
+          !(await transaction.workerSessions.listByBusinessDay(c.businessDayId)).some(
+            (x) => x.workerId === c.workerId && x.endedAt === null,
+          )
+        )
+          throw new DomainInvariantError('Local worker attendance unavailable.');
+        if (c.kind !== 'READY_FOR_PICKUP') {
+          const config = await transaction.configuration.getForShop(c.shopId);
+          if (config?.version !== c.expectedConfigurationVersion)
+            throw new DomainInvariantError('Stale order configuration.');
+        }
+        const context = { shopId: c.shopId, businessDayId: c.businessDayId, operator: actor };
+        const order = await this.#currentOrder(transaction, context, input.orderId);
+        const life = orderLifecycle(order);
+        if (life.revision !== c.expectedOrderRevision)
+          throw new DomainInvariantError('Stale order revision.');
+        const onlinePickup =
+          order.source === 'ONLINE' &&
+          order.fulfillment.behavior === 'TAKE_AWAY' &&
+          order.onlinePaymentIntent !== undefined &&
+          order.onlinePaymentSettlement === undefined &&
+          order.payments.length === 0;
+        const paidPos =
+          order.source === 'POS' &&
+          ['TAKE_AWAY', 'DINE_IN'].includes(order.fulfillment.behavior) &&
+          order.onlinePaymentIntent === undefined &&
+          order.onlinePaymentSettlement === undefined &&
+          order.payments.length > 0 &&
+          order.payments.reduce((sum, p) => sum + p.allocatedMinor, 0) === order.totalMinor;
+        const now = this.#runtime.now();
+        let updated: OrderSnapshot;
+        switch (c.kind) {
+          case 'READY_FOR_PICKUP':
+            if (!onlinePickup || order.status !== 'ACTIVE')
+              throw new DomainInvariantError('Only a modern unpaid online pickup supports Ready.');
+            updated = await this.#readyForPickupInTransaction(
+              transaction,
+              context,
+              now,
+              input.orderId,
+            );
+            break;
+          case 'MARK_DONE':
+            if (!onlinePickup || order.status !== 'ACTIVE' || life.readyForPickupAt == null)
+              throw new DomainInvariantError(
+                'Only an unpaid ready online pickup supports collection.',
+              );
+            updated = await this.#markDoneInTransaction(transaction, context, now, input.orderId);
+            break;
+          case 'CANCEL_ORDER': {
+            if (order.status !== 'ACTIVE' || (!paidPos && !onlinePickup))
+              throw new DomainInvariantError(
+                'Only an active paid POS or unpaid online pickup supports cancellation.',
+              );
+            const v = parseManagedDeliveryInput('CANCEL_ORDER', c.input);
+            updated = await this.#cancelOrderInTransaction(transaction, context, now, {
+              orderId: v.orderId,
+              reasonCodeId: v.reasonCodeId,
+              reason: '',
+              foodPrepared: v.foodPrepared,
+              ...(v.note === null ? {} : { note: v.note }),
+            });
+            break;
+          }
+          case 'UNDO_DONE':
+            if (!paidPos || order.status !== 'DONE')
+              throw new DomainInvariantError('Only a paid POS order supports this Done undo.');
+            updated = await this.#undoDoneInTransaction(transaction, context, now, input.orderId);
+            break;
+        }
+        return { orderId: updated.id, revision: orderLifecycle(updated).revision };
+      });
+    });
+  }
+
   async #executeVerifiedSecondary(
     command:
       VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand | VerifiedPrimaryLocalPosDoneCommand,
@@ -718,79 +834,80 @@ export class OperationsOrdersBoardService {
   }
 
   async undoDone(orderId: OrderId): Promise<OrderTransitionResult> {
-    return this.#mutate(async (transaction, context, now) => {
-      const order = await this.#currentOrder(transaction, context, orderId);
-      if (!canUndoOrderDone(order, now)) {
-        throw new DomainInvariantError('The Done undo window has expired.');
-      }
+    return this.#mutate((transaction, context, now) =>
+      this.#undoDoneInTransaction(transaction, context, now, orderId),
+    );
+  }
 
-      const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
-      const ownerCompensatedIds = ownerReviewCompensatedMovementIds(existingMovements);
-      const reversedConsumptionIds = new Set(ownerCompensatedIds);
-      for (const reversedId of new Set(
-        existingMovements
-          .filter(
-            (movement) =>
-              movement.movementType === 'ORDER_CONSUMPTION_REVERSAL' &&
-              !ownerCompensatedIds.has(movement.id),
-          )
-          .map((movement) => movement.compensatesMovementId)
-          .filter((movementId): movementId is InventoryMovementId => movementId !== null),
-      ))
-        reversedConsumptionIds.add(reversedId);
-      const inventoryMovements: InventoryMovement[] = [];
-      for (const movement of existingMovements) {
-        if (
-          movement.movementType !== 'ORDER_CONSUMPTION' ||
-          (movement.reservedDeltaMicros ?? 0) >= 0 ||
-          reversedConsumptionIds.has(movement.id)
-        ) {
-          continue;
-        }
-        const reversedQuantity = -movement.quantityDeltaMicros;
-        const restoredReservation = -(movement.reservedDeltaMicros ?? 0);
-        const reversal: InventoryMovement = {
-          id: this.#id<InventoryMovementId>(),
-          shopId: order.shopId,
-          businessDayId: order.businessDayId,
-          itemId: movement.itemId,
-          movementType: 'ORDER_CONSUMPTION_REVERSAL',
-          quantityDeltaMicros: stockQuantityMicros(reversedQuantity),
-          reservedDeltaMicros: stockQuantityMicros(restoredReservation),
-          idempotencyKey: reviewKey(order, `order-consumption-reversal:${order.id}:${movement.id}`),
-          workerId: context.operator.id,
-          ...(movement.unitCostMinor === undefined
-            ? {}
-            : { unitCostMinor: movement.unitCostMinor }),
-          orderId: order.id,
-          createdAt: now,
-          compensatesMovementId: movement.id,
-        };
-        inventoryMovements.push(reversal);
-        await transaction.inventory.appendMovement(reversal);
-      }
+  async #undoDoneInTransaction(
+    transaction: OperationsTransaction,
+    context: MutationContext,
+    now: Instant,
+    orderId: OrderId,
+  ): Promise<OrderSnapshot> {
+    const order = await this.#currentOrder(transaction, context, orderId);
+    if (!canUndoOrderDone(order, now)) {
+      throw new DomainInvariantError('The Done undo window has expired.');
+    }
 
-      const updated = undoOrderDone(order);
-      const transition = this.#transition(
-        'ORDER_DONE_UNDONE',
-        order,
-        updated,
-        context.operator,
-        now,
-      );
-      await transaction.orders.updateOperationalState(updated);
-      await transaction.audit.append(
-        this.#audit(updated, context.operator, now, 'ORDER_DONE_UNDONE', {
-          fromStatus: 'DONE',
-          toStatus: 'ACTIVE',
-          operationalRevision: transition.revision,
-        }),
-      );
-      await transaction.outbox.append(
-        this.#outbox(updated, now, 'ORDER_DONE_UNDONE', transition, inventoryMovements, null),
-      );
-      return updated;
-    });
+    const existingMovements = await transaction.inventory.listMovementsForOrder(order.id);
+    const ownerCompensatedIds = ownerReviewCompensatedMovementIds(existingMovements);
+    const reversedConsumptionIds = new Set(ownerCompensatedIds);
+    for (const reversedId of new Set(
+      existingMovements
+        .filter(
+          (movement) =>
+            movement.movementType === 'ORDER_CONSUMPTION_REVERSAL' &&
+            !ownerCompensatedIds.has(movement.id),
+        )
+        .map((movement) => movement.compensatesMovementId)
+        .filter((movementId): movementId is InventoryMovementId => movementId !== null),
+    ))
+      reversedConsumptionIds.add(reversedId);
+    const inventoryMovements: InventoryMovement[] = [];
+    for (const movement of existingMovements) {
+      if (
+        movement.movementType !== 'ORDER_CONSUMPTION' ||
+        (movement.reservedDeltaMicros ?? 0) >= 0 ||
+        reversedConsumptionIds.has(movement.id)
+      ) {
+        continue;
+      }
+      const reversedQuantity = -movement.quantityDeltaMicros;
+      const restoredReservation = -(movement.reservedDeltaMicros ?? 0);
+      const reversal: InventoryMovement = {
+        id: this.#id<InventoryMovementId>(),
+        shopId: order.shopId,
+        businessDayId: order.businessDayId,
+        itemId: movement.itemId,
+        movementType: 'ORDER_CONSUMPTION_REVERSAL',
+        quantityDeltaMicros: stockQuantityMicros(reversedQuantity),
+        reservedDeltaMicros: stockQuantityMicros(restoredReservation),
+        idempotencyKey: reviewKey(order, `order-consumption-reversal:${order.id}:${movement.id}`),
+        workerId: context.operator.id,
+        ...(movement.unitCostMinor === undefined ? {} : { unitCostMinor: movement.unitCostMinor }),
+        orderId: order.id,
+        createdAt: now,
+        compensatesMovementId: movement.id,
+      };
+      inventoryMovements.push(reversal);
+      await transaction.inventory.appendMovement(reversal);
+    }
+
+    const updated = undoOrderDone(order);
+    const transition = this.#transition('ORDER_DONE_UNDONE', order, updated, context.operator, now);
+    await transaction.orders.updateOperationalState(updated);
+    await transaction.audit.append(
+      this.#audit(updated, context.operator, now, 'ORDER_DONE_UNDONE', {
+        fromStatus: 'DONE',
+        toStatus: 'ACTIVE',
+        operationalRevision: transition.revision,
+      }),
+    );
+    await transaction.outbox.append(
+      this.#outbox(updated, now, 'ORDER_DONE_UNDONE', transition, inventoryMovements, null),
+    );
+    return updated;
   }
 
   async cancelOrder(input: CancelOrderInput): Promise<OrderTransitionResult> {
