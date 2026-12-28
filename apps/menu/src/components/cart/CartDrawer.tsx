@@ -1046,8 +1046,9 @@ export function CartDrawer() {
             )}
             {completionBlocked && (
               <p role="status" className="v14-cart-alert">
-                The order was received, but checkout could not finish saving. Restore the original
-                checkout account and verify the order before starting another.
+                {canViewSuccess
+                  ? 'Your order was received, but checkout could not finish saving. Track your order or refresh and retry the previous order before starting another.'
+                  : 'The order was received, but checkout could not finish saving. Restore the original checkout account and verify the order before starting another.'}
               </p>
             )}
             <button
