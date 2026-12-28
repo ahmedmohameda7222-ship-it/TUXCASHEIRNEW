@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 // Real service-worker installation/activation on a disposable local origin.
-// Each deployment removes the other version's assets from the network.
+// The fixture-specific immutable chunk is removed from the network on deployment.
 const root = resolve('apps/admin/dist');
 let server: Server;
 let origin: string;
@@ -178,6 +178,11 @@ test('safe explicit PWA update leaves other editor intact, old static assets usa
   expect(await other.evaluate(async () => Boolean(await caches.match('/api/admin/session')))).toBe(
     false,
   );
+  const offline = await context.newPage();
+  await offline.goto(origin);
+  await expect(offline.locator('meta[name=fixture-release]')).toHaveAttribute('content', 'two');
+  await expect(offline.getByRole('heading', { name: 'Connection unavailable' })).toBeVisible();
+  await offline.close();
   await context.setOffline(false);
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Reload this window' }).click();
@@ -219,6 +224,10 @@ test('authenticated mobile delivery draft and pending save survive another windo
   await expect(other.getByText('Finish your current work before updating.')).toBeVisible();
   await expect(other.getByLabel('Zone name')).toHaveValue('Unsaved zone');
   await expect(other.getByLabel('Delivery fee (EGP)')).toHaveValue('27.50');
+  expect(await other.evaluate(async () => Boolean(await caches.match('/api/admin/session')))).toBe(
+    false,
+  );
+  await other.screenshot({ path: test.info().outputPath('mobile-dirty-update-preserved.png') });
   holdSave = true;
   await other.getByRole('button', { name: 'Save zone' }).click();
   await expect.poll(() => Boolean(releaseSave)).toBe(true);
@@ -232,5 +241,6 @@ test('authenticated mobile delivery draft and pending save survive another windo
   await expect(other.locator('meta[name=fixture-release]')).toHaveAttribute('content', 'two');
   await expect(other.getByRole('button', { name: /Unsaved zone/ })).toBeVisible();
   await expect(other.getByText('27.50 EGP')).toBeVisible();
+  await other.screenshot({ path: test.info().outputPath('mobile-saved-after-update.png') });
   await expect(page.locator('meta[name=fixture-release]')).toHaveAttribute('content', 'one');
 });

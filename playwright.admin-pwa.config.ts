@@ -7,6 +7,8 @@ export default defineConfig({
   workers: 1,
   use: {
     browserName: 'chromium',
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
     ...(process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH']
       ? { launchOptions: { executablePath: process.env['PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH'] } }
       : {}),

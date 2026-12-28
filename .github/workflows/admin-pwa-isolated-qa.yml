@@ -16,3 +16,9 @@ jobs:
       - run: npm run build:admin
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test -c playwright.admin-pwa.config.ts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: admin-pwa-update-evidence
+          path: test-results/
+          if-no-files-found: warn

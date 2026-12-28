@@ -15,7 +15,7 @@ export function registerAdminPwaDraftGuard(guard: () => boolean) {
 
 function mayUpdateWindow() {
   if (navigator.onLine === false) {
-    toast.warning('Reconnect to update TUX Admin.');
+    toast.warning('Reconnect to update TUX Admin.', { id: 'admin-pwa-update-blocked' });
     return false;
   }
   // Existing editors also expose beforeunload guards. Check those without
@@ -36,9 +36,10 @@ function mayUpdateWindow() {
     openDialog ||
     typedPin
   ) {
-    toast.warning('Finish your current work before updating.');
+    toast.warning('Finish your current work before updating.', { id: 'admin-pwa-update-blocked' });
     return false;
   }
+  toast.dismiss('admin-pwa-update-blocked');
   return true;
 }
 
