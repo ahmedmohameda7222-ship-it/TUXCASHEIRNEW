@@ -224,3 +224,31 @@ it('actual rewritten browser route uses only HttpOnly session cookie, rejects mi
     vi.unstubAllGlobals();
   }
 });
+
+it('reads closed day only through separate authenticated primary service RPC', async () => {
+  const authUserId = randomUUID(),
+    deviceId = randomUUID(),
+    dayId = randomUUID(),
+    calls: unknown[] = [];
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    if (String(url).endsWith('/auth/v1/user'))
+      return new Headers(init?.headers).get('authorization') === 'Bearer valid'
+        ? Response.json({ id: authUserId })
+        : Response.json({}, { status: 401 });
+    expect(String(url)).toMatch(/tux_ops_managed_primary_close_readback_v1$/);
+    calls.push(JSON.parse(String(init?.body)));
+    return Response.json(null);
+  });
+  const h = createManagedStageHandlers(
+    { projectUrl: 'https://fixture.supabase.co', publishableKey: 'fixture' },
+    'service',
+    fetcher,
+  );
+  expect(await h.readFinalClose('invalid', deviceId, dayId, 1)).toEqual({ authorized: false });
+  expect(calls).toHaveLength(0);
+  expect(await h.readFinalClose('valid', deviceId, dayId, 1)).toEqual({
+    authorized: true,
+    outcome: null,
+  });
+  expect(calls).toEqual([{ p_auth: authUserId, p_device: deviceId, p_day: dayId, p_epoch: 1 }]);
+});

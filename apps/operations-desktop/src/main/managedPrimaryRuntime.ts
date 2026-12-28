@@ -79,6 +79,22 @@ export async function createVerifiedManagedPrimaryRuntime(input: {
   };
 }
 
+/** Recover a durable local fenced day even if no canonical OPEN day exists
+ * anymore. Do not infer completion from an absent discovery result. */
+export async function recoverPendingManagedClose(input: {
+  database: Pick<
+    SqliteOperationsDatabase,
+    'readPendingCanonicalCloseScope' | 'importCanonicalManagedClose'
+  >;
+  gateway: Pick<PrimaryReadyHttpGateway, 'readFinalClose'>;
+}) {
+  const scope = await input.database.readPendingCanonicalCloseScope();
+  if (!scope) return 'IDLE' as const;
+  const outcome = await input.gateway.readFinalClose(scope);
+  if (!outcome) return 'WAITING_FOR_CANONICAL_CLOSE' as const;
+  await input.database.importCanonicalManagedClose(scope, outcome);
+  return 'CLOSED' as const;
+}
 // Managed POS/Ready/Done composition, also deliberately not a startup caller.
 // The legacy offline primary POS transport and financial commands are not
 // yet versioned. No staging authority is created by this factory.
@@ -91,17 +107,28 @@ export async function createVerifiedManagedPosRuntime(input: {
       | 'readPendingLocalPosWork'
       | 'recordPrimaryPosRejection'
       | 'acknowledgePrimaryRejection'
+      | 'readPendingCanonicalCloseScope'
+      | 'importCanonicalManagedClose'
     >;
   board: Board;
   orders: Pick<OperationsOrdersService, 'executeVerifiedPrimaryPosPlacement'>;
   gateway: Gateway &
     Pick<
       PrimaryReadyHttpGateway,
-      'claimManaged' | 'materializeManaged' | 'rejectManagedPos' | 'materializeLocalPos'
+      | 'claimManaged'
+      | 'materializeManaged'
+      | 'rejectManagedPos'
+      | 'materializeLocalPos'
+      | 'readFinalClose'
     >;
 }) {
+  const recovery = await recoverPendingManagedClose(input);
   const scope = await input.gateway.discoverPrimary();
-  if (scope === null) return null;
+  if (scope === null) {
+    if (recovery === 'WAITING_FOR_CANONICAL_CLOSE')
+      throw Error('Previous Business Day is awaiting canonical close. Preserve local events.');
+    return null;
+  }
   await input.database.verifyPersistedPrimaryWriter(scope);
   const work = new PrimaryManagedWorkConsumer({
     scope,
@@ -130,15 +157,24 @@ export async function createVerifiedManagedPosRuntime(input: {
       ),
   });
   const close = new PrimaryRemoteCloseConsumer(scope, input.gateway, input.database);
+  let isClosed = false;
   let inFlight: Promise<{
     settlement: 'IDLE' | 'ACKNOWLEDGED' | 'REJECTED';
-    close: 'IDLE' | 'WAITING_FOR_WORK' | 'JOURNAL_VERIFIED';
+    close: 'IDLE' | 'WAITING_FOR_WORK' | 'JOURNAL_VERIFIED' | 'CLOSED';
   }> | null = null;
   return {
     scope,
     tick() {
       if (inFlight) return inFlight;
       inFlight = (async () => {
+        if (isClosed) return { settlement: 'IDLE' as const, close: 'CLOSED' as const };
+        const closeRecovery = await recoverPendingManagedClose(input);
+        if (closeRecovery === 'CLOSED') {
+          isClosed = true;
+          return { settlement: 'IDLE' as const, close: 'CLOSED' as const };
+        }
+        if (closeRecovery === 'WAITING_FOR_CANONICAL_CLOSE')
+          return { settlement: 'IDLE' as const, close: await close.tick() };
         await input.database.verifyPersistedPrimaryWriter(scope);
         const applied = await work.runOnce();
         const remote = await input.gateway.primaryCloseStatus(scope);

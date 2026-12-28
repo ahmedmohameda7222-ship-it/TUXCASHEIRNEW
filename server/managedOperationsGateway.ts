@@ -63,17 +63,19 @@ class ManagedRpc {
     return typeof id === 'string' && uuidPattern.test(id) ? id : null;
   }
   async call(
-    lane: 'primary' | 'secondary' | 'open',
+    lane: 'primary' | 'secondary' | 'open' | 'close-readback',
     action: string,
     input: Scope & object,
   ): Promise<unknown> {
     const { authUserId, deviceId, ...payload } = input;
     const path =
-      lane === 'primary'
-        ? 'tux_ops_managed_primary_gateway_v1'
-        : lane === 'open'
-          ? 'tux_ops_managed_primary_open_gateway_v1'
-          : 'tux_ops_managed_secondary_gateway_v1';
+      lane === 'close-readback'
+        ? 'tux_ops_managed_primary_close_readback_v1'
+        : lane === 'primary'
+          ? 'tux_ops_managed_primary_gateway_v1'
+          : lane === 'open'
+            ? 'tux_ops_managed_primary_open_gateway_v1'
+            : 'tux_ops_managed_secondary_gateway_v1';
     const r = await this.fetcher(this.config.projectUrl + '/rest/v1/rpc/' + path, {
       method: 'POST',
       headers: {
@@ -82,12 +84,16 @@ class ManagedRpc {
         'content-type': 'application/json',
         accept: 'application/json',
       },
-      body: JSON.stringify({
-        p_auth: authUserId,
-        p_device: deviceId,
-        p_action: action,
-        p_input: payload,
-      }),
+      body: JSON.stringify(
+        lane === 'close-readback'
+          ? {
+              p_auth: authUserId,
+              p_device: deviceId,
+              p_day: (payload as { dayId?: unknown }).dayId,
+              p_epoch: (payload as { epoch?: unknown }).epoch,
+            }
+          : { p_auth: authUserId, p_device: deviceId, p_action: action, p_input: payload },
+      ),
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(10000),
@@ -317,6 +323,19 @@ export function createManagedStageHandlers(
       const input = { authUserId: user, deviceId, activationId, workerSessionId, digest };
       return rpc.call('open', 'ACK_INITIAL_ATTENDANCE', input);
     },
+    readFinalClose: async (token: string, deviceId: string, dayId: string, epoch: number) => {
+      const user = await authenticate(token);
+      if (!user) return { authorized: false as const };
+      return {
+        authorized: true as const,
+        outcome: await rpc.call('close-readback', 'READ_FINAL_CLOSE', {
+          authUserId: user,
+          deviceId,
+          dayId,
+          epoch,
+        }),
+      };
+    },
     readPrimaryClock: async (
       token: string,
       deviceId: string,
@@ -400,6 +419,28 @@ export async function managedOperationsGateway(
     return;
   }
   try {
+    if (lane === 'primary' && body['action'] === 'READ_FINAL_CLOSE') {
+      const dayId = body['dayId'],
+        epoch = body['epoch'];
+      if (
+        Object.keys(body).length !== 3 ||
+        typeof dayId !== 'string' ||
+        !uuidPattern.test(dayId) ||
+        typeof epoch !== 'number' ||
+        !Number.isSafeInteger(epoch) ||
+        epoch < 1
+      ) {
+        sendJson(response, 400, { error: 'invalid_managed_request' });
+        return;
+      }
+      const closed = await handlers.readFinalClose(token, deviceId, dayId, epoch);
+      if (!closed.authorized) {
+        sendJson(response, 401, { error: 'device_authentication_required' });
+        return;
+      }
+      await forwardResult(response, Response.json(closed.outcome));
+      return;
+    }
     if (
       lane === 'primary' &&
       (body['action'] === 'PREPARE_PRIMARY_OPEN' ||

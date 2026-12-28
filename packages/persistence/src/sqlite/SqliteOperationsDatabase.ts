@@ -25,7 +25,7 @@ import type {
   WorkerId,
   WorkerSession,
 } from '@tux/domain';
-import { moneyMinor, toExpenseLedgerRecord, type Instant } from '@tux/domain';
+import { moneyMinor, parseEntityId, toExpenseLedgerRecord, type Instant } from '@tux/domain';
 import {
   OUTBOX_MAX_RETRY_DELAY_MS,
   type OperationsDatabase,
@@ -1262,6 +1262,27 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async readPendingCanonicalCloseScope(): Promise<VerifiedWriterEpoch | null> {
+    return this.transaction(async () => {
+      const rows = this.#database
+        .prepare(
+          "SELECT w.* FROM operations_writer_state w JOIN business_days d ON d.id=w.business_day_id AND d.shop_id=w.shop_id JOIN operations_writer_remote_close_proofs p ON p.shop_id=w.shop_id AND p.business_day_id=w.business_day_id AND p.epoch=w.epoch WHERE d.status='OPEN' AND w.state='FENCED' LIMIT 2",
+        )
+        .all();
+      if (rows.length > 1)
+        throw Error('Multiple pending canonical close scopes. Preserve local evidence.');
+      const r = rows[0];
+      return r
+        ? {
+            shopId: parseEntityId<ShopId>(String(r.shop_id)),
+            businessDayId: parseEntityId<BusinessDayId>(String(r.business_day_id)),
+            writerDeviceId: parseEntityId<DeviceId>(String(r.writer_device_id)),
+            writerEpoch: Number(r.epoch),
+            activationId: String(r.activation_id),
+          }
+        : null;
+    });
+  }
   async importCanonicalManagedClose(scope: VerifiedWriterEpoch, outcome: CanonicalManagedClose) {
     return this.transaction((tx) =>
       importCanonicalManagedClose(this.#database, tx, scope, outcome),

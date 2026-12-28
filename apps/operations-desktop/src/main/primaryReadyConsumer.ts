@@ -33,6 +33,7 @@ import type {
   InitialAttendanceRequest,
   PreparedInitialAttendance,
   InitialAttendanceProof,
+  CanonicalManagedClose,
 } from '@tux/persistence/sqlite';
 import type { SupabaseDeviceSessionRecord } from '@tux/sync';
 import { closeStatus, closeDigest, closeInteger, type CloseStatus } from '@tux/sync';
@@ -397,6 +398,27 @@ export class PrimaryReadyHttpGateway {
       writerEpoch: epoch,
       activationId: uuid(data['activationId']),
     };
+  }
+  async readFinalClose(scope: WriterScope): Promise<CanonicalManagedClose | null> {
+    const raw = await this.#request(scope, { action: 'READ_FINAL_CLOSE' });
+    if (raw === null) return null;
+    const c = record(raw);
+    if (
+      c['state'] !== 'CLOSED' ||
+      c['shopId'] !== scope.shopId ||
+      c['businessDayId'] !== scope.businessDayId ||
+      c['writerDeviceId'] !== scope.writerDeviceId ||
+      c['writerEpoch'] !== scope.writerEpoch ||
+      c['activationId'] !== scope.activationId
+    )
+      throw Error('Canonical final close scope mismatch. Preserve local evidence.');
+    uuid(c['sealId']);
+    uuid(c['localFenceId']);
+    closeDigest(c['journalDigest']);
+    closeInteger(c['highwater'], 0, 1000000);
+    closeInteger(c['lastAllocatedDisplayOrderNo'], 0, Number.MAX_SAFE_INTEGER);
+    // SQLite independently validates every reconciliation/session and exact seal.
+    return c as unknown as CanonicalManagedClose;
   }
   async primaryCloseStatus(scope: WriterScope): Promise<CloseStatus | null> {
     const value = await this.#request(scope, { action: 'PRIMARY_CLOSE_STATUS' });
