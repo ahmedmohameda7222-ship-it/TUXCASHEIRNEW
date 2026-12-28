@@ -18,6 +18,13 @@ import {
   type HistoryPage,
 } from './accountContract';
 
+import {
+  parseSavedAddress,
+  validateSavedAddress,
+  type SavedAddress,
+  type SavedAddressDraft,
+} from './savedAddressContract';
+
 type Identity = { token: string; user: User; verified: boolean; profile: AccountProfile | null };
 type AccountState = {
   configured: boolean;
@@ -30,7 +37,16 @@ type AccountState = {
   recovery: boolean;
   emailConfirmationPending: boolean;
   signIn(email: string, password: string): Promise<void>;
-  signUp(email: string, password: string): Promise<void>;
+  signUp(email: string, password: string, name: string, contactNumber: string): Promise<void>;
+  changePassword(currentPassword: string, password: string): Promise<void>;
+  getSavedAddresses(expectedUserId: string): Promise<SavedAddress[]>;
+  saveAddress(
+    expectedUserId: string,
+    id: string,
+    expectedRevision: number,
+    draft: SavedAddressDraft,
+  ): Promise<SavedAddress>;
+  removeAddress(expectedUserId: string, id: string, revision: number): Promise<void>;
   signOut(): Promise<void>;
   saveProfile(name: string, contactNumber: string): Promise<void>;
   requestPasswordReset(email: string): Promise<void>;
@@ -55,6 +71,10 @@ const disabled: AccountState = {
   emailConfirmationPending: false,
   signIn: notAvailable,
   signUp: notAvailable,
+  changePassword: notAvailable,
+  getSavedAddresses: notAvailable,
+  saveAddress: notAvailable,
+  removeAddress: notAvailable,
   signOut: notAvailable,
   saveProfile: notAvailable,
   requestPasswordReset: notAvailable,
@@ -196,7 +216,48 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       try {
         const user = await verifiedUser(client, expected);
         const verified = isVerified(user);
-        const profile = verified ? await readProfile(client, user.id) : null;
+        let profile = verified ? await readProfile(client, user.id) : null;
+        if (
+          verified &&
+          !profile &&
+          trustedConfig &&
+          typeof user.user_metadata?.tux_name === 'string' &&
+          typeof user.user_metadata?.tux_contact_number === 'string'
+        ) {
+          // Editable signup metadata is only an optional prefill, never identity or authorization.
+          // Invalid metadata from a legacy or malicious account must not block profile completion.
+          let initial: AccountProfile | null = null;
+          try {
+            initial = validatedProfile(
+              user.user_metadata.tux_name,
+              user.user_metadata.tux_contact_number,
+            );
+          } catch {
+            /* fall back to manual profile */
+          }
+          if (initial) {
+            const response = await fetch(
+              trustedConfig.url + '/rest/v1/menu_customer_profiles?select=' + profileColumns,
+              {
+                method: 'POST',
+                headers: {
+                  apikey: trustedConfig.key,
+                  Authorization: 'Bearer ' + expected.access_token,
+                  'Content-Type': 'application/json',
+                  Prefer: 'return=representation',
+                },
+                cache: 'no-store',
+                body: JSON.stringify({ name: initial.name, contact_number: initial.contactNumber }),
+              },
+            );
+            if (response.status === 409) profile = await readProfile(client, user.id);
+            else if (response.ok) {
+              const rows: unknown = await response.json();
+              if (Array.isArray(rows) && rows.length === 1)
+                profile = parseProfile(rows[0], user.id);
+            }
+          }
+        }
         if (active) {
           setIdentity({ token: expected.access_token, user, verified, profile });
           if (verified) setEmailConfirmationPending(false);
@@ -242,12 +303,16 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   );
 
   const signUp = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, name: string, contactNumber: string) => {
+      const profile = validatedProfile(name, contactNumber);
       requirePassword(password);
       const result = await requireClient().auth.signUp({
         email: email.trim(),
         password,
-        options: { emailRedirectTo: redirectTo('/account/confirm') },
+        options: {
+          emailRedirectTo: redirectTo('/account/confirm'),
+          data: { tux_name: profile.name, tux_contact_number: profile.contactNumber },
+        },
       });
       if (result.error) throw new Error('Could not start account registration. Please try later.');
       setEmailConfirmationPending(true);
@@ -381,6 +446,103 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     [getVerifiedAccessToken, requireClient],
   );
 
+  const addressRequest = useCallback(
+    async (subject: string, path: string, body?: Record<string, unknown>) => {
+      const token = await getVerifiedAccessToken(subject);
+      if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
+      const response = await fetch(trustedConfig.url + path, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          apikey: trustedConfig.key,
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+        },
+        cache: 'no-store',
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const latest = await requireClient().auth.getSession();
+      if (latest.error || latest.data.session?.user.id !== subject)
+        throw new Error('The selected account changed.');
+      if (!response.ok)
+        throw new Error(
+          response.status === 409
+            ? 'Address changed. Refresh your saved addresses and try again.'
+            : 'Could not save or load your address. Please retry.',
+        );
+      return response;
+    },
+    [getVerifiedAccessToken, requireClient],
+  );
+  const getSavedAddresses = useCallback(
+    async (subject: string) => {
+      const response = await addressRequest(
+        subject,
+        '/rest/v1/menu_customer_saved_addresses?select=id,auth_user_id,address,building_number,apartment_number,landmark,latitude,longitude,revision&auth_user_id=eq.' +
+          encodeURIComponent(subject) +
+          '&order=created_at.desc,id&limit=20',
+      );
+      const rows: unknown = await response.json();
+      if (!Array.isArray(rows) || rows.length > 20) throw new Error('Invalid saved addresses.');
+      return rows.map((row) => parseSavedAddress(row, subject));
+    },
+    [addressRequest],
+  );
+  const saveAddress = useCallback(
+    async (subject: string, id: string, expectedRevision: number, draft: SavedAddressDraft) => {
+      const a = validateSavedAddress(draft);
+      const response = await addressRequest(
+        subject,
+        '/rest/v1/rpc/save_tux_menu_customer_address_v1',
+        {
+          p_id: id,
+          p_expected_revision: expectedRevision,
+          p_address: a.address,
+          p_building_number: a.buildingNumber,
+          p_apartment_number: a.apartmentNumber,
+          p_landmark: a.landmark,
+          p_latitude: a.latitude,
+          p_longitude: a.longitude,
+        },
+      );
+      return parseSavedAddress(await response.json(), subject);
+    },
+    [addressRequest],
+  );
+  const removeAddress = useCallback(
+    async (subject: string, id: string, revision: number) => {
+      await addressRequest(subject, '/rest/v1/rpc/remove_tux_menu_customer_address_v1', {
+        p_id: id,
+        p_expected_revision: revision,
+      });
+    },
+    [addressRequest],
+  );
+  const changePassword = useCallback(
+    async (currentPassword: string, password: string) => {
+      if (!current?.verified || !currentPassword) throw new Error('Enter your current password.');
+      requirePassword(password);
+      const { localClient, expected } = await verifiedSession(current.user.id);
+      const latest = await localClient.auth.getSession();
+      if (latest.error || latest.data.session?.access_token !== expected.access_token)
+        throw new Error('The selected account changed.');
+      if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
+      // Pin the verified bearer explicitly; GoTrue validates current_password on the same account.
+      const response = await fetch(trustedConfig.url + '/auth/v1/user', {
+        method: 'PUT',
+        headers: {
+          apikey: trustedConfig.key,
+          Authorization: 'Bearer ' + expected.access_token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ current_password: currentPassword, password }),
+        cache: 'no-store',
+      });
+      if (!response.ok)
+        throw new Error('Could not change your password. Check your current password.');
+    },
+    [current, verifiedSession],
+  );
+
   const requestPasswordReset = useCallback(
     async (email: string) => {
       const result = await requireClient().auth.resetPasswordForEmail(email.trim(), {
@@ -423,6 +585,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             emailConfirmationPending,
             signIn,
             signUp,
+            changePassword,
+            getSavedAddresses,
+            saveAddress,
+            removeAddress,
             signOut,
             saveProfile,
             requestPasswordReset,
@@ -441,6 +607,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       emailConfirmationPending,
       signIn,
       signUp,
+      changePassword,
+      getSavedAddresses,
+      saveAddress,
+      removeAddress,
       signOut,
       saveProfile,
       requestPasswordReset,

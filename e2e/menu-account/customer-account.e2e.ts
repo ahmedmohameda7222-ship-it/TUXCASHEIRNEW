@@ -51,6 +51,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   let profile: { user_id: string; name: string; contact_number: string } | null = null;
   let historyRequests = 0;
   let profileWrites = 0;
+  let signupMetadata: Record<string, unknown> = {};
+  let saved: Record<string, unknown>[] = [];
+  let passwordChanges = 0;
+  let resetRequests = 0;
   let signedOut = false;
   const accountOrders: unknown[] = [];
   const unexpected: string[] = [];
@@ -62,16 +66,57 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-headers': '*',
-        'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
+        'access-control-allow-methods': 'GET, POST, PUT, PATCH, OPTIONS',
       },
     });
+  await page.route('https://tiles.test/**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e7e6da"/></svg>',
+    }),
+  );
   await page.route('https://customer-auth.test/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const method = request.method();
     if (method === 'OPTIONS') return respond(route, {});
-    if (url.pathname === '/auth/v1/signup')
+    if (url.pathname === '/auth/v1/signup') {
+      signupMetadata = request.postDataJSON().data;
+      expect(signupMetadata).toEqual({
+        tux_name: 'Test Customer',
+        tux_contact_number: '01012345678',
+      });
       return respond(route, { ...user, email_confirmed_at: null });
+    }
+    if (url.pathname === '/auth/v1/recover') {
+      resetRequests++;
+      return respond(route, {});
+    }
+    if (url.pathname === '/rest/v1/menu_customer_saved_addresses')
+      return respond(route, request.headers()['authorization'] === 'Bearer ' + jwt ? saved : []);
+    if (url.pathname === '/rest/v1/rpc/save_tux_menu_customer_address_v1') {
+      expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
+      const p = request.postDataJSON();
+      const row = {
+        id: p.p_id,
+        auth_user_id: uid,
+        revision: p.p_expected_revision + 1,
+        address: p.p_address,
+        building_number: p.p_building_number,
+        apartment_number: p.p_apartment_number,
+        landmark: p.p_landmark,
+        latitude: p.p_latitude,
+        longitude: p.p_longitude,
+      };
+      saved = [row, ...saved.filter((r) => r.id !== row.id)];
+      return respond(route, row);
+    }
+    if (url.pathname === '/rest/v1/rpc/remove_tux_menu_customer_address_v1') {
+      expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
+      saved = saved.filter((r) => r.id !== request.postDataJSON().p_id);
+      return respond(route, null);
+    }
     if (
       url.pathname === '/auth/v1/token' &&
       url.searchParams.get('grant_type') === 'password' &&
@@ -104,8 +149,15 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       });
     }
     if (url.pathname === '/auth/v1/user') {
+      if (method === 'PUT') {
+        const p = request.postDataJSON();
+        if (p.current_password !== 'example-fixture-password')
+          return respond(route, { message: 'Invalid current password' }, 400);
+        expect(p.password).toBe('new-fixture-password');
+        passwordChanges++;
+      }
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
-      return respond(route, user);
+      return respond(route, { ...user, user_metadata: signupMetadata });
     }
     if (url.pathname === '/auth/v1/logout') {
       signedOut = true;
@@ -185,7 +237,17 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   const account = page.getByRole('region', { name: 'Customer account' });
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('account-sign-in.png') });
+  await account.getByRole('button', { name: 'Forgot password?' }).click();
+  await account.getByLabel('Email', { exact: true }).fill(email);
+  await account.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(
+    account.getByText('If the email belongs to an account', { exact: false }),
+  ).toBeVisible();
+  expect(resetRequests).toBe(1);
+  await account.getByRole('button', { name: 'Already have an account? Sign in' }).click();
   await account.getByRole('button', { name: 'Create account' }).click();
+  await account.getByLabel('Your name').fill('Test Customer');
+  await account.getByLabel('Contact number').fill('+20 1012345678');
   await account.getByLabel('Email', { exact: true }).fill(email);
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByLabel('Confirm password', { exact: true }).fill('example-fixture-password');
@@ -199,10 +261,6 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByLabel('Email', { exact: true }).fill(email);
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(account.getByRole('heading', { name: 'Your contact details' })).toBeVisible();
-  await account.getByLabel('Your name').fill('Test Customer');
-  await account.getByLabel('Contact number').fill('+20 1012345678');
-  await account.getByRole('button', { name: 'Save profile' }).click();
   await expect(account.getByRole('heading', { name: 'My account' })).toBeVisible();
   await expect(account.getByText('Ready for pickup')).toBeVisible();
   await expect(account.getByText('ON-4')).toBeVisible();
@@ -216,6 +274,42 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByRole('button', { name: 'Save profile' }).click();
   await expect(account.getByText('Changed name')).toBeVisible();
   expect(profileWrites).toBe(2);
+  await account.getByRole('button', { name: 'Change password' }).click();
+  await account.getByLabel('Current password').fill('wrong-password');
+  await account.getByLabel('New password').fill('new-fixture-password');
+  await account.getByLabel('Confirm password').fill('new-fixture-password');
+  await account.getByRole('button', { name: 'Update password' }).click();
+  await expect(
+    account.getByText('Could not change your password.', { exact: false }),
+  ).toBeVisible();
+  await account.getByLabel('Current password').fill('example-fixture-password');
+  await account.getByRole('button', { name: 'Update password' }).click();
+  await expect(account.getByText('Your password has been updated.')).toBeVisible();
+  expect(passwordChanges).toBe(1);
+  await page.context().grantPermissions(['geolocation']);
+  await page.context().setGeolocation({ latitude: 29.95, longitude: 31.25 });
+  await account.getByRole('button', { name: 'Create new address' }).click();
+  await account.getByLabel('Address', { exact: true }).fill('Test Street');
+  await account.getByLabel('Building number').fill('12');
+  await account.getByRole('button', { name: 'Detect my location' }).click();
+  await expect(account.getByText('Delivery location detected.', { exact: false })).toBeVisible();
+  await account.getByRole('button', { name: 'Choose location on map' }).click();
+  await account.getByRole('button', { name: 'Use map centre' }).click();
+  await page.screenshot({ path: info.outputPath('account-address-editor.png'), fullPage: true });
+  await expect(account.getByText('Delivery location selected.', { exact: false })).toBeVisible();
+  await account.getByRole('button', { name: 'Save address' }).click();
+  await expect(account.getByText('Test Street')).toBeVisible();
+  expect(saved[0].latitude).toBeCloseTo(29.95, 5);
+  expect(saved[0].longitude).toBeCloseTo(31.25, 5);
+  await account.getByRole('button', { name: 'Edit address' }).click();
+  await account.getByLabel('Apartment number (optional)').fill('3');
+  await account.getByRole('button', { name: 'Save address' }).click();
+  await expect(account.getByText('Building 12, apartment 3')).toBeVisible();
+  await account.getByRole('heading', { name: 'Saved addresses' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('account-saved-address.png'), fullPage: true });
+  await account.getByRole('button', { name: 'Remove address' }).click();
+  await account.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(account.getByText('No saved addresses yet.', { exact: false })).toBeVisible();
   await page.getByRole('link', { name: 'Menu', exact: true }).click();
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();

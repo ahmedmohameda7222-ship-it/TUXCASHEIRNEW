@@ -3,6 +3,8 @@ import { Link } from 'wouter';
 import { useCustomerAccount } from './CustomerAccount';
 import type { HistoryPage, HistoryStatus } from './accountContract';
 import './account.css';
+import { ChangePasswordCard } from './ChangePasswordCard';
+import { SavedAddresses } from './SavedAddresses';
 
 type Mode = 'signin' | 'signup' | 'reset';
 const statusLabels: Record<HistoryStatus, string> = {
@@ -110,10 +112,8 @@ export function CustomerAccountPanel() {
         setMessage('Your profile is saved.');
       } else if (mode === 'signup') {
         if (password !== confirmPassword) throw new Error('Passwords do not match.');
-        await account.signUp(email, password);
-        setMessage(
-          'Check your email for a confirmation link. After confirming, sign in and complete your profile.',
-        );
+        await account.signUp(email, password, name, phone);
+        setMessage('Check your email for a confirmation link. After confirming, sign in.');
       } else if (mode === 'reset') {
         await account.requestPasswordReset(email);
         setMessage(
@@ -283,6 +283,31 @@ export function CustomerAccountPanel() {
                 </>
               ) : (
                 <>
+                  {!account.recovery && mode === 'signup' && (
+                    <>
+                      <label>
+                        Your name
+                        <input
+                          autoComplete="name"
+                          required
+                          maxLength={100}
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        Contact number
+                        <input
+                          autoComplete="tel"
+                          type="tel"
+                          inputMode="tel"
+                          required
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                        />
+                      </label>
+                    </>
+                  )}
                   {!account.recovery && (
                     <label>
                       Email
@@ -411,6 +436,12 @@ export function CustomerAccountPanel() {
                     Sign out
                   </button>
                 </div>
+                {subject && (
+                  <>
+                    <ChangePasswordCard key={subject} />
+                    <SavedAddresses key={subject} subject={subject} />
+                  </>
+                )}
                 <div className="tux-account-card">
                   <div className="tux-account-card-head">
                     <h2>Order history</h2>
