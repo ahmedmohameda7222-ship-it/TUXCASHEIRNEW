@@ -9,11 +9,26 @@ const root = resolve('apps/admin/dist');
 let server: Server;
 let origin: string;
 let version = 'one';
+const shopId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+let savedZone: Record<string, unknown> | undefined;
+let holdSave = false;
+let releaseSave: (() => void) | undefined;
+const session = {
+  principal: {
+    employeeId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    businessId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    role: 'OWNER',
+    permissions: ['delivery.view', 'delivery.manage'],
+    shopIds: [shopId],
+    shopSummaries: [{ id: shopId, name: 'TUX', active: true, temporaryClosed: false }],
+  },
+  csrfToken: 'd'.repeat(64),
+};
+
 const shell = (v: string, original: string) =>
   original.replace('</head>', `<meta name="fixture-release" content="${v}"></head>`);
 const worker = (v: string, original: string) =>
   original
-    .replace(/tux-admin-static-/, 'tux-admin-static-')
     .replace(/([a-f0-9]{64})/, `${v}-build`)
     .replace(
       /const ASSETS = (\[.*\]);/,
@@ -31,6 +46,42 @@ test.beforeAll(async () => {
       res.setHeader('Content-Type', 'text/javascript');
       res.end(worker(version, sw));
       return;
+    }
+    if (req.headers.cookie?.includes('fixture-owner=1')) {
+      if (
+        path === '/api/admin/session' &&
+        req.url === '/api/admin/session' &&
+        req.method === 'GET'
+      ) {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(session));
+        return;
+      }
+      if (path === '/api/admin/delivery') {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method === 'POST') {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(Buffer.from(chunk));
+          const command = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+          if (holdSave)
+            await new Promise<void>((done) => {
+              releaseSave = done;
+            });
+          savedZone = {
+            id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+            shopId,
+            name: command.name,
+            feeMinor: command.feeMinor,
+            active: command.active,
+            version: 1,
+            boundary: null,
+          };
+          res.end(JSON.stringify({ ok: true, version: 1, zoneId: savedZone.id }));
+          return;
+        }
+        res.end(JSON.stringify({ shopId, zones: savedZone ? [savedZone] : [] }));
+        return;
+      }
     }
     if (path.startsWith('/api/')) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
@@ -74,6 +125,15 @@ test.beforeAll(async () => {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('test server unavailable');
   origin = `http://127.0.0.1:${address.port}`;
+});
+test.beforeEach(() => {
+  version = 'one';
+  savedZone = undefined;
+  holdSave = false;
+  releaseSave = undefined;
+});
+test.afterEach(() => {
+  releaseSave?.();
 });
 test.afterAll(async () => {
   await new Promise<void>((done) => server.close(() => done()));
@@ -130,4 +190,47 @@ test('safe explicit PWA update leaves other editor intact, old static assets usa
   other.once('dialog', (dialog) => dialog.accept());
   await other.getByRole('button', { name: 'Reload this window' }).click();
   await expect(other.locator('meta[name=fixture-release]')).toHaveAttribute('content', 'two');
+});
+
+test('authenticated mobile delivery draft and pending save survive another window activation', async ({
+  context,
+  page,
+}) => {
+  await context.addCookies([{ name: 'fixture-owner', value: '1', url: origin }]);
+  await page.goto(`${origin}/delivery`);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeVisible();
+  const other = await context.newPage();
+  await other.setViewportSize({ width: 390, height: 844 });
+  await other.goto(`${origin}/delivery`);
+  await other.getByRole('button', { name: 'Add zone' }).click();
+  await other.getByLabel('Zone name').fill('Unsaved zone');
+  await other.getByLabel('Delivery fee (EGP)').fill('27.50');
+  version = 'two';
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.update());
+  await expect(page.getByRole('button', { name: 'Update now' })).toBeVisible();
+  await expect(other.getByRole('button', { name: 'Update now' })).toBeVisible();
+  // The previous notification expired after 12 seconds; verify persistence.
+  await page.waitForTimeout(13_000);
+  await page.getByRole('button', { name: 'Update now' }).click();
+  await expect(other.getByRole('button', { name: 'Reload this window' })).toBeVisible();
+  await other.getByRole('button', { name: 'Reload this window' }).click();
+  await expect(other.getByText('Finish your current work before updating.')).toBeVisible();
+  await expect(other.getByLabel('Zone name')).toHaveValue('Unsaved zone');
+  await expect(other.getByLabel('Delivery fee (EGP)')).toHaveValue('27.50');
+  holdSave = true;
+  await other.getByRole('button', { name: 'Save zone' }).click();
+  await expect.poll(() => Boolean(releaseSave)).toBe(true);
+  await other.getByRole('button', { name: 'Reload this window' }).click();
+  await expect(other.getByText('Finish your current work before updating.')).toBeVisible();
+  expect(savedZone).toBeUndefined();
+  releaseSave?.();
+  await expect(other.getByRole('button', { name: /Unsaved zone/ })).toBeVisible();
+  other.once('dialog', (dialog) => dialog.accept());
+  await other.getByRole('button', { name: 'Reload this window' }).click();
+  await expect(other.locator('meta[name=fixture-release]')).toHaveAttribute('content', 'two');
+  await expect(other.getByRole('button', { name: /Unsaved zone/ })).toBeVisible();
+  await expect(other.getByText('27.50 EGP')).toBeVisible();
+  await expect(page.locator('meta[name=fixture-release]')).toHaveAttribute('content', 'one');
 });
