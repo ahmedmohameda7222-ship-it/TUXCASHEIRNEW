@@ -64,26 +64,31 @@ class NativeAdminUiTest {
         compose.onNodeWithText(text).assertIsDisplayed()
     }
     /** Observe the actual OS input-method window rather than assuming text injection opens it. */
-    private fun awaitVisibleIme(label:String):Rect{
+    private fun awaitVisibleIme(label:String,previousLayout:Rect?=null):Rect{
         val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
         val info=requireNotNull(automation.serviceInfo)
         info.flags=info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         automation.serviceInfo=info
-        var visible:Rect?=null
+        fun currentImeBounds():Rect?=automation.windows.firstOrNull{
+            it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD
+        }?.let{window->Rect().also(window::getBoundsInScreen)}
+            ?.takeIf{!it.isEmpty&&it.height()>40}
+
+        // For this fixture's explicit Gboard text → number transition, an already
+        // visible IME may still be the old text window. Wait for fresh geometry
+        // from the OS, not the app's footer position or a fixed sleep.
         compose.waitUntil(12000){
-            visible=automation.windows.firstOrNull{window->
-                if(window.type!=AccessibilityWindowInfo.TYPE_INPUT_METHOD)false
-                else Rect().also(window::getBoundsInScreen).let{!it.isEmpty&&it.height()>40}
-            }?.let{window->Rect().also(window::getBoundsInScreen)}
-            visible!=null
+            val observed=currentImeBounds()
+            observed!=null&&(previousLayout==null||observed!=previousLayout)
         }
-        // Compose idleness cannot observe an IME layout transition. Wait for the OS
-        // accessibility event stream to settle, then re-read the real IME rectangle.
+        // Once the new layout exists, preserve the original OS-event and Compose
+        // synchronization before the strict bounds, pixel, and physical-tap checks.
         automation.waitForIdle(400,8000)
         compose.waitForIdle()
-        val bounds=automation.windows.firstOrNull{it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD}
-            ?.let{window->Rect().also(window::getBoundsInScreen)}
-        check(bounds!=null&&!bounds.isEmpty&&bounds.height()>40){"Actual software keyboard disappeared for $label"}
+        val bounds=currentImeBounds()
+        check(bounds!=null){"Actual software keyboard disappeared for $label"}
+        check(previousLayout==null||bounds!=previousLayout){"IME did not transition from the old text layout for $label: $previousLayout"}
+        if(previousLayout!=null)android.util.Log.i("TUX_NATIVE_QA","real IME geometry transition: $previousLayout -> $bounds")
         android.util.Log.i("TUX_NATIVE_QA","real IME visible: $label $bounds")
         return bounds
     }
@@ -228,14 +233,14 @@ class NativeAdminUiTest {
         // Scroll the real dialog while the software keyboard is shown; test lower input and footer.
         compose.onNodeWithText("Unit cost (optional)").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Unit cost (optional)").performTouchInput{click()}
-        val lowerIme=awaitVisibleIme("inventory unit cost")
+        val lowerIme=awaitVisibleIme("inventory unit cost",previousLayout=draftIme)
         compose.onNodeWithText("Unit cost (optional)").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsDisplayed()
         val cancelBounds=footerBoundsAboveIme("Cancel",lowerIme)
         val saveBounds=footerBoundsAboveIme("Save",lowerIme)
         captureImeFooter("05-inventory-keyboard-lower",cancelBounds,saveBounds)
-        val beforeTapIme=awaitVisibleIme("inventory cancel tap")
+        val beforeTapIme=awaitVisibleIme("inventory cancel tap",previousLayout=draftIme)
         val physicalCancel=footerBoundsAboveIme("Cancel",beforeTapIme)
         tapScreen(physicalCancel)
         // UiAutomation injection returns before the Compose dialog has necessarily left composition.
