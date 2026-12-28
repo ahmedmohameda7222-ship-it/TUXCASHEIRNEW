@@ -332,6 +332,10 @@ begin
  result:=private.tux_ops_ack_initial_attendance_v1(a,d,activation,initial_session,attendance_digest);if result->>'state'<>'ATTENDANCE_RECORDED' or private.tux_ops_ack_initial_attendance_v1(a,d,activation,initial_session,attendance_digest) is distinct from result then raise exception 'Attendance ACK replay mismatch';end if;
  if exists(select 1 from private.operations_multidevice_gateway_capabilities where shop_id=s) then raise exception 'Prepared attendance enabled sale gateway';end if;
 
+ result:=private.tux_ops_primary_clock_v1(a,d,activation,day_id);
+ if result->>'businessDayId' is distinct from day_id::text or result->>'activationId' is distinct from activation::text or result->>'writerEpoch' is distinct from epoch::text or result->>'requiresPreviousDayClose' is distinct from 'false' then raise exception 'Canonical clock scope mismatch: %',result;end if;
+ begin perform private.tux_ops_primary_clock_v1(a2,d2,activation,day_id);raise exception 'Unbound phone obtained clock';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_PRIMARY_BINDING_REQUIRED' then raise;end if;end;
+ begin perform private.tux_ops_primary_clock_v1(a,d,activation,gen_random_uuid());raise exception 'Unscoped clock obtained';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_OPEN_CONFLICT' then raise;end if;end;
 end $opening$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';
 rollback;

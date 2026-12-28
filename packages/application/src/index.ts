@@ -205,3 +205,11 @@ export {
   type CanonicalBusinessDayRecoveryState,
   type CanonicalDayRecoverySnapshot,
 } from './canonicalDayRecovery';
+
+export {
+  createManagedClockAnchor,
+  managedClockDecision,
+  type NativeClockSample,
+  type ManagedClockAnchor,
+  type ManagedClockDecision,
+} from './managedPrimaryClock';

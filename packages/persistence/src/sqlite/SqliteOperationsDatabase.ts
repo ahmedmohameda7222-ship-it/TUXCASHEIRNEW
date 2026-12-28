@@ -76,6 +76,11 @@ import {
   type InitialAttendanceRequest,
   type PreparedInitialAttendance,
 } from './primaryInitialAttendance';
+import {
+  persistPrimaryClockAnchor,
+  readPrimaryClockAnchor,
+  type DurablePrimaryClockAnchor,
+} from './primaryClockAnchor';
 import { createSqliteWorkerUiPreferencesRepository } from './SqliteWorkerUiPreferencesStore';
 
 function sqliteFileExists(file: string): boolean {
@@ -1255,6 +1260,14 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   }
 
   /** Internal v2 protocol primitives. No production IPC, worker, or sync route uses these until all phases are integrated. */
+  async persistPrimaryClockAnchor(intent: LocalOpeningIntent, anchor: DurablePrimaryClockAnchor) {
+    return this.transaction(async () => persistPrimaryClockAnchor(this.#database, intent, anchor));
+  }
+  async readPrimaryClockAnchor(intent: LocalOpeningIntent, bootIdentity: string) {
+    return this.transaction(async () =>
+      readPrimaryClockAnchor(this.#database, intent, bootIdentity),
+    );
+  }
   async prepareInitialAttendanceRequest(
     intent: LocalOpeningIntent,
     proof: LocalStockBaselineProof,

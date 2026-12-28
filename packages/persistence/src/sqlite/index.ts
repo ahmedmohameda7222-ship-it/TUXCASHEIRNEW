@@ -26,3 +26,5 @@ export type {
   PreparedInitialAttendance,
   InitialAttendanceProof,
 } from './primaryInitialAttendance';
+
+export type { DurablePrimaryClockAnchor } from './primaryClockAnchor';

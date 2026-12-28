@@ -11,6 +11,7 @@ import {
   parseEntityId,
   parseOrderDraft,
   instant,
+  businessDayRequiresRecovery,
   type JsonValue,
   type ShopId,
   type BusinessDayId,
@@ -338,6 +339,29 @@ export class PrimaryReadyHttpGateway {
       response['digest'] !== proof.digest
     )
       throw Error('Attendance acknowledgment mismatch. Preserve local evidence.');
+  }
+  async readPrimaryClock(intent: LocalOpeningIntent, businessDayId: BusinessDayId) {
+    const response = record(
+      await this.#openingRequest(intent, {
+        action: 'READ_PRIMARY_CLOCK',
+        activationId: intent.activationId,
+        businessDayId,
+      }),
+    );
+    if (
+      response['shopId'] !== intent.shopId ||
+      response['businessDayId'] !== businessDayId ||
+      response['activationId'] !== intent.activationId ||
+      typeof response['startedAt'] !== 'string' ||
+      typeof response['serverNow'] !== 'string' ||
+      typeof response['requiresPreviousDayClose'] !== 'boolean'
+    )
+      throw Error('Canonical clock identity mismatch.');
+    const startedAt = instant(response['startedAt']),
+      serverNow = instant(response['serverNow']);
+    if (businessDayRequiresRecovery(startedAt, serverNow) !== response['requiresPreviousDayClose'])
+      throw Error('Canonical cutoff disagrees. Refresh connection.');
+    return { businessDayId, startedAt, serverNow };
   }
   async discoverPrimary(): Promise<WriterScope | null> {
     const session = await this.#sessionManager.requiredSession();

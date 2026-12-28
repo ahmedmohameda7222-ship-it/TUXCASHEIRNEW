@@ -317,6 +317,17 @@ export function createManagedStageHandlers(
       const input = { authUserId: user, deviceId, activationId, workerSessionId, digest };
       return rpc.call('open', 'ACK_INITIAL_ATTENDANCE', input);
     },
+    readPrimaryClock: async (
+      token: string,
+      deviceId: string,
+      activationId: string,
+      businessDayId: string,
+    ) => {
+      const user = await authenticate(token);
+      if (!user) return null;
+      const input = { authUserId: user, deviceId, activationId, businessDayId };
+      return rpc.call('open', 'READ_CLOCK', input);
+    },
     discover: async (token: string, deviceId: string) => {
       const user = await authenticate(token);
       if (!user) return null;
@@ -395,7 +406,8 @@ export async function managedOperationsGateway(
         body['action'] === 'ACK_PRIMARY_HYDRATION' ||
         body['action'] === 'ACK_PRIMARY_STOCK_BASELINE' ||
         body['action'] === 'PREPARE_INITIAL_ATTENDANCE' ||
-        body['action'] === 'ACK_INITIAL_ATTENDANCE')
+        body['action'] === 'ACK_INITIAL_ATTENDANCE' ||
+        body['action'] === 'READ_PRIMARY_CLOCK')
     ) {
       const action = body['action'],
         activationId = body['activationId'];
@@ -411,6 +423,17 @@ export async function managedOperationsGateway(
           return;
         }
         result = await handlers.preparePrimaryOpen(token, deviceId, pin, activationId);
+      } else if (action === 'READ_PRIMARY_CLOCK') {
+        const businessDayId = body['businessDayId'];
+        if (
+          Object.keys(body).length !== 3 ||
+          typeof businessDayId !== 'string' ||
+          !uuidPattern.test(businessDayId)
+        ) {
+          sendJson(response, 400, { error: 'invalid_primary_open' });
+          return;
+        }
+        result = await handlers.readPrimaryClock(token, deviceId, activationId, businessDayId);
       } else if (action === 'PREPARE_INITIAL_ATTENDANCE') {
         const pin = body['pin'],
           stockProofId = body['stockProofId'],

@@ -228,3 +228,12 @@ WHEN NOT ((NOT EXISTS(SELECT 1 FROM operations_writer_state w WHERE w.shop_id=NE
  AND NOT (EXISTS(SELECT 1 FROM operations_writer_initial_attendance_scope a JOIN operations_writer_open_hydrations h ON a.shop_id=h.shop_id AND a.business_day_id=h.business_day_id WHERE a.shop_id=NEW.shop_id AND a.business_day_id=NEW.business_day_id AND a.worker_id=NEW.worker_id AND a.worker_session_id=NEW.id AND a.started_at=NEW.started_at AND NEW.ended_at IS NULL))
 BEGIN SELECT RAISE(ABORT,'Primary writer command required for managed Business Day.');END;
 `;
+
+export const PRIMARY_CLOCK_ANCHOR_SCHEMA = `
+CREATE TABLE operations_writer_clock_anchors (
+ shop_id TEXT NOT NULL,business_day_id TEXT NOT NULL,epoch INTEGER NOT NULL,activation_id TEXT NOT NULL,boot_identity TEXT NOT NULL,
+ server_now TEXT NOT NULL,started_at TEXT NOT NULL,sent_monotonic_ms INTEGER NOT NULL,received_monotonic_ms INTEGER NOT NULL,
+ PRIMARY KEY(shop_id,business_day_id,epoch,boot_identity,received_monotonic_ms,server_now),FOREIGN KEY(shop_id,business_day_id,epoch) REFERENCES operations_writer_state(shop_id,business_day_id,epoch)
+);
+${immutable('operations_writer_clock_anchors')}
+`;

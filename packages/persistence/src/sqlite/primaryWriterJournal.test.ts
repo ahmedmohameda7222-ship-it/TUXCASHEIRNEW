@@ -1018,6 +1018,24 @@ it('atomic prepared opening persists original request, survives crash/rollback a
       await expect(
         recovered.markInitialAttendanceRequestStale(intent, attendanceRequest),
       ).rejects.toThrow(/stale attendance response/);
+      const anchor = {
+        businessDayId,
+        startedAt: at,
+        serverNow: at,
+        bootIdentity: 'trusted-windows-boot-A',
+        sentMonotonicMs: 1000,
+        receivedMonotonicMs: 2000,
+      };
+      await recovered.persistPrimaryClockAnchor(intent, anchor);
+      await recovered.persistPrimaryClockAnchor(intent, anchor);
+      expect(await recovered.readPrimaryClockAnchor(intent, anchor.bootIdentity)).toEqual(anchor);
+      expect(await recovered.readPrimaryClockAnchor(intent, 'trusted-windows-boot-B')).toBeNull();
+      await expect(
+        recovered.persistPrimaryClockAnchor(intent, { ...anchor, receivedMonotonicMs: 1500 }),
+      ).rejects.toThrow(/Stale monotonic anchor/);
+      await expect(
+        recovered.persistPrimaryClockAnchor(intent, { ...anchor, sentMonotonicMs: 1500 }),
+      ).rejects.toThrow(/Clock anchor identity conflict/);
       await expect(commit(recovered, expenseFixture())).rejects.toThrow(/not active/);
     } finally {
       await recovered.close();
