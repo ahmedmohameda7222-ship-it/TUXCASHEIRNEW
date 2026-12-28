@@ -56,7 +56,7 @@ export function DeliveryBoundaryEditor({
       <legend>Zone coverage</legend>
       <label>
         <input type="radio" name="zone-coverage" checked={!value} onChange={() => onChange(null)} />{' '}
-        Manual fee zone (POS only)
+        Manual zone (Operations only)
       </label>
       <label>
         <input
@@ -65,14 +65,11 @@ export function DeliveryBoundaryEditor({
           checked={!!value}
           onChange={() => onChange({ kind: 'POLYGON', points: [] })}
         />{' '}
-        Geographic delivery area
+        Map delivery area
       </label>
       {value && (
         <>
-          <p>
-            At least three points form a boundary. Use the verified street map or enter exact
-            coordinates.
-          </p>
+          <p>Mark at least three points around the delivery area.</p>
           {mapUrl && (
             <div className="delivery-map-controls">
               <button type="button" onClick={() => setZoom((z) => Math.max(3, z - 1))}>
@@ -146,28 +143,26 @@ export function DeliveryBoundaryEditor({
               {!mapReady && (
                 <div className="delivery-map-status" role={mapFailed ? 'alert' : 'status'}>
                   {mapFailed
-                    ? 'Street map unavailable. Drawing is disabled. Enter exact verified coordinates below.'
+                    ? 'Map unavailable. Enter verified coordinates below or use a manual zone.'
                     : 'Loading street map…'}
                 </div>
               )}
             </div>
           ) : (
-            <p>
-              The street map requires a configured map key. Drawing is disabled. Enter exact
-              verified coordinates below.
-            </p>
+            <p>Map not connected. Enter verified coordinates below or use a manual zone.</p>
           )}
           <div className="delivery-coordinate-fields">
-            <label>
+            <label className="admin-field">
               Latitude
               <input value={lat} inputMode="decimal" onChange={(e) => setLat(e.target.value)} />
             </label>
-            <label>
+            <label className="admin-field">
               Longitude
               <input value={lng} inputMode="decimal" onChange={(e) => setLng(e.target.value)} />
             </label>
             <button
               type="button"
+              className="admin-secondary-button"
               disabled={
                 !lat.trim() ||
                 !lng.trim() ||
@@ -205,8 +200,10 @@ export function DeliveryBoundaryEditor({
           </ol>
           <p role="status">
             {validDeliveryPolygon(value)
-              ? 'Valid boundary'
-              : `${points.length} points — boundary must not cross itself`}
+              ? 'Boundary ready'
+              : points.length < 3
+                ? `${points.length} of 3 points needed`
+                : 'Boundary must not cross itself'}
           </p>
         </>
       )}

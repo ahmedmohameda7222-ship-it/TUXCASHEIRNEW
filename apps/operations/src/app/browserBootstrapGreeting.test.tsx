@@ -90,7 +90,7 @@ describe('fresh browser bootstrap greeting handoff', () => {
       <App initialAuthenticatedSession={{ ...activeSession, existingDay: true }} />,
     );
     for (const html of [resumed, authenticated]) {
-      expect(html).toContain('Business Day is open');
+      expect(html).toContain('Previous day is still open');
       expect(html).toContain('End previous day &amp; start new day');
       expect(html).not.toContain('Review existing day');
       expect(html).not.toContain('Continue existing day');

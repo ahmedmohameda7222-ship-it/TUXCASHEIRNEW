@@ -89,7 +89,10 @@ export function ZoneEditor({
         <label className="delivery-zone-toggle">
           <span>
             <strong>Available for delivery</strong>
-            <small>Cashiers can select this zone in Operations.</small>
+            <small>
+              Available in Operations. Mapped areas can also be used for online delivery when
+              enabled.
+            </small>
           </span>
           <input
             type="checkbox"

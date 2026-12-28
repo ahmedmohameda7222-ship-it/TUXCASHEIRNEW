@@ -399,7 +399,6 @@
   overflow-wrap: anywhere;
 }
 .admin-online-accounts__detail {
-  border-top: 1px solid var(--tux-border-subtle);
   display: grid;
   gap: 12px;
   overflow-wrap: anywhere;
@@ -420,20 +419,17 @@
 .admin-online-accounts__detail li p {
   margin: 4px 0;
 }
-/* Keep the account list and inspector visually distinct at desktop widths. */
+/* Use the common docked/compact account inspector; list remains mounted. */
 .admin-online-accounts__tabs {
   margin-bottom: 16px;
 }
 .admin-online-accounts {
-  display: grid;
-  align-items: start;
-  gap: 16px;
+  display: block;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
-.admin-online-accounts__list,
-.admin-online-accounts__detail {
+.admin-online-accounts__list {
   background: var(--tux-surface-panel);
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-lg);
@@ -472,8 +468,9 @@
 .admin-online-accounts__detail .admin-online-accounts__pagination {
   padding: 0;
 }
-@media (min-width: 1100px) {
-  .admin-online-accounts.has-detail {
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  }
+
+/* The compact account view is a dedicated detail screen, not a second list tab. */
+.admin-page:has(.admin-online-accounts[data-detail-active='true'][data-panel-mode='compact'])
+  .admin-online-accounts__tabs {
+  display: none;
 }
