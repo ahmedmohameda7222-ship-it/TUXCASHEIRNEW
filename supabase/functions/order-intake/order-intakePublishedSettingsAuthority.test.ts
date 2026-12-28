@@ -292,6 +292,65 @@ describe('order-intake published checkout settings authority', () => {
     ).toBe(false);
   });
 
+  it.each([
+    [
+      'winter',
+      '2026-01-05T12:59:59Z',
+      '2026-01-05T13:00:00Z',
+      '2026-01-06T00:59:59Z',
+      '2026-01-06T01:00:00Z',
+    ],
+    [
+      'summer',
+      '2026-07-06T11:59:59Z',
+      '2026-07-06T12:00:00Z',
+      '2026-07-06T23:59:59Z',
+      '2026-07-07T00:00:00Z',
+    ],
+  ])(
+    'enforces 15:00–03:00 Cairo pickup and online hours in %s, then rejects fresh orders at close',
+    async (_season, beforeOpen, open, beforeClose, close) => {
+      const authority = publishedAuthority({
+        weeklyHours: (['OPEN', 'ONLINE'] as const).map((serviceKind) => ({
+          serviceKind,
+          dayOfWeek: 1,
+          timezone: 'Africa/Cairo',
+          opensLocal: '15:00',
+          closesLocal: '03:00',
+          active: true,
+        })),
+      });
+      vi.useFakeTimers();
+      try {
+        for (const [timestamp, expected] of [
+          [beforeOpen, false],
+          [open, true],
+          [beforeClose, true],
+          [close, false],
+        ] as const) {
+          vi.setSystemTime(new Date(timestamp));
+          expect(isPublishedOnlineOrderingOpenAt(authority, new Date())).toBe(expected);
+          const store = new MemoryStore(authority);
+          const response = await handleOrderIntakeRequest(request(), store);
+          expect(response.status).toBe(expected ? 202 : 409);
+          if (!expected)
+            await expect(errorCode(response)).resolves.toBe('online_ordering_outside_hours');
+          expect(store.inserted).toHaveLength(expected ? 1 : 0);
+        }
+        // Minimum applies to the server-calculated cost during valid hours, not
+        // the customer's locally displayed value; closed-hours handling remains separate.
+        vi.setSystemTime(new Date(open));
+        const minimumStore = new MemoryStore({ ...authority, minimumOrderMinor: 20_000 });
+        const minimumResponse = await handleOrderIntakeRequest(request(), minimumStore);
+        expect(minimumResponse.status).toBe(409);
+        await expect(errorCode(minimumResponse)).resolves.toBe('minimum_order_not_met');
+        expect(minimumStore.inserted).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('enforces the published minimum order against the server-computed trusted subtotal', async () => {
     const store = new MemoryStore(publishedAuthority({ minimumOrderMinor: 20_000 }));
 

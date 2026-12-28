@@ -1,3 +1,4 @@
+import { withSqliteFileWrite } from './sqliteWriteQueue';
 import { DatabaseSync } from 'node:sqlite';
 import {
   assertParkedOrderDraftInvariant,
@@ -124,34 +125,38 @@ CREATE INDEX IF NOT EXISTS idx_parked_order_drafts_authority_scope ON parked_ord
     );
   }
   async put(draft: OrderDraft): Promise<void> {
-    this.#assertInitialized();
-    const validated = parseOrderDraft(draft);
-    if (!Number.isSafeInteger(validated.revision) || validated.revision < 0)
-      throw new RangeError('Draft revision must be a non-negative safe integer.');
-    if (
-      validated.draftScopeId.trim().length === 0 ||
-      validated.checkoutIntentKey.trim().length === 0
-    )
-      throw new Error('Draft scope and checkout intent keys are required.');
-    this.#transaction(() => {
-      const existing = this.#database
-        .prepare(
-          `SELECT revision FROM order_drafts WHERE shop_id = ? AND business_day_id = ? AND draft_scope_id = ?`,
-        )
-        .get(validated.shopId, validated.businessDayId, validated.draftScopeId) as
-        { revision?: unknown } | undefined;
-      if (existing !== undefined && Number(existing.revision) > validated.revision)
-        throw new Error('Refusing to overwrite a newer durable order draft revision.');
-      this.#writeDraft(validated);
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      const validated = parseOrderDraft(draft);
+      if (!Number.isSafeInteger(validated.revision) || validated.revision < 0)
+        throw new RangeError('Draft revision must be a non-negative safe integer.');
+      if (
+        validated.draftScopeId.trim().length === 0 ||
+        validated.checkoutIntentKey.trim().length === 0
+      )
+        throw new Error('Draft scope and checkout intent keys are required.');
+      this.#transaction(() => {
+        const existing = this.#database
+          .prepare(
+            `SELECT revision FROM order_drafts WHERE shop_id = ? AND business_day_id = ? AND draft_scope_id = ?`,
+          )
+          .get(validated.shopId, validated.businessDayId, validated.draftScopeId) as
+          { revision?: unknown } | undefined;
+        if (existing !== undefined && Number(existing.revision) > validated.revision)
+          throw new Error('Refusing to overwrite a newer durable order draft revision.');
+        this.#writeDraft(validated);
+      });
     });
   }
   async delete(key: OrderDraftKey): Promise<void> {
-    this.#assertInitialized();
-    this.#database
-      .prepare(
-        `DELETE FROM order_drafts WHERE shop_id = ? AND business_day_id = ? AND draft_scope_id = ?`,
-      )
-      .run(key.shopId, key.businessDayId, key.draftScopeId);
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      this.#database
+        .prepare(
+          `DELETE FROM order_drafts WHERE shop_id = ? AND business_day_id = ? AND draft_scope_id = ?`,
+        )
+        .run(key.shopId, key.businessDayId, key.draftScopeId);
+    });
   }
   async listParked(
     shopId: ShopId,
@@ -170,85 +175,93 @@ CREATE INDEX IF NOT EXISTS idx_parked_order_drafts_authority_scope ON parked_ord
     });
   }
   async parkAndReplace(input: ParkAndReplaceOrderDraftInput): Promise<ParkedOrderDraft> {
-    this.#assertInitialized();
-    const replacement = assertReplacement(input.replacement, input.activeKey);
-    return this.#transaction(() => {
-      const active = this.#activeDraft(input.activeKey);
-      if (active === null) throw new Error('Active order draft was not found.');
-      if (active.revision !== input.expectedActiveRevision)
-        throw new Error('Active order draft revision changed.');
-      assertParkSnapshot(input.parked, active, input.activeKey);
-      if (this.#parkedById(input.parked.id) !== null)
-        throw new Error('Parked order draft id already exists.');
-      this.#writeParked(input.parked);
-      this.#writeDraft(replacement);
-      return input.parked;
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      const replacement = assertReplacement(input.replacement, input.activeKey);
+      return this.#transaction(() => {
+        const active = this.#activeDraft(input.activeKey);
+        if (active === null) throw new Error('Active order draft was not found.');
+        if (active.revision !== input.expectedActiveRevision)
+          throw new Error('Active order draft revision changed.');
+        assertParkSnapshot(input.parked, active, input.activeKey);
+        if (this.#parkedById(input.parked.id) !== null)
+          throw new Error('Parked order draft id already exists.');
+        this.#writeParked(input.parked);
+        this.#writeDraft(replacement);
+        return input.parked;
+      });
     });
   }
   async restoreParked(input: RestoreParkedOrderDraftInput): Promise<{
     readonly restoredDraft: OrderDraft;
     readonly parkedActive: ParkedOrderDraft | null;
   }> {
-    this.#assertInitialized();
-    return this.#transaction(() => {
-      const selected = this.#parkedById(input.parkedId);
-      if (selected === null) throw new Error('Parked order draft was not found.');
-      if (
-        selected.shopId !== input.activeKey.shopId ||
-        selected.businessDayId !== input.activeKey.businessDayId ||
-        selected.draftScopeId !== input.activeKey.draftScopeId ||
-        selected.state !== 'PARKED'
-      )
-        throw new Error('Parked order draft does not belong to the active authority.');
-      const active = this.#activeDraft(input.activeKey);
-      if (active === null) throw new Error('Active order draft was not found.');
-      if (active.revision !== input.expectedActiveRevision)
-        throw new Error('Active order draft revision changed.');
-      let parkedActive: ParkedOrderDraft | null = null;
-      if (input.parkActiveAs !== null) {
-        assertParkSnapshot(input.parkActiveAs, active, input.activeKey);
-        if (this.#parkedById(input.parkActiveAs.id) !== null)
-          throw new Error('Parked active draft id already exists.');
-        parkedActive = input.parkActiveAs;
-        this.#writeParked(parkedActive);
-      }
-      const resolved: ParkedOrderDraft = {
-        ...selected,
-        state: 'RESTORED',
-        resolvedAt: input.restoredAt,
-        resolvedByWorkerId: input.restoredByWorkerId,
-      };
-      assertParkedOrderDraftInvariant(resolved);
-      this.#writeParked(resolved);
-      this.#writeDraft(selected.draft);
-      return { restoredDraft: selected.draft, parkedActive };
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      return this.#transaction(() => {
+        const selected = this.#parkedById(input.parkedId);
+        if (selected === null) throw new Error('Parked order draft was not found.');
+        if (
+          selected.shopId !== input.activeKey.shopId ||
+          selected.businessDayId !== input.activeKey.businessDayId ||
+          selected.draftScopeId !== input.activeKey.draftScopeId ||
+          selected.state !== 'PARKED'
+        )
+          throw new Error('Parked order draft does not belong to the active authority.');
+        const active = this.#activeDraft(input.activeKey);
+        if (active === null) throw new Error('Active order draft was not found.');
+        if (active.revision !== input.expectedActiveRevision)
+          throw new Error('Active order draft revision changed.');
+        let parkedActive: ParkedOrderDraft | null = null;
+        if (input.parkActiveAs !== null) {
+          assertParkSnapshot(input.parkActiveAs, active, input.activeKey);
+          if (this.#parkedById(input.parkActiveAs.id) !== null)
+            throw new Error('Parked active draft id already exists.');
+          parkedActive = input.parkActiveAs;
+          this.#writeParked(parkedActive);
+        }
+        const resolved: ParkedOrderDraft = {
+          ...selected,
+          state: 'RESTORED',
+          resolvedAt: input.restoredAt,
+          resolvedByWorkerId: input.restoredByWorkerId,
+        };
+        assertParkedOrderDraftInvariant(resolved);
+        this.#writeParked(resolved);
+        this.#writeDraft(selected.draft);
+        return { restoredDraft: selected.draft, parkedActive };
+      });
     });
   }
   async discardParked(input: ResolveParkedOrderDraftInput): Promise<ParkedOrderDraft> {
-    this.#assertInitialized();
-    return this.#transaction(() => {
-      const selected = this.#parkedById(input.parkedId);
-      if (selected === null) throw new Error('Parked order draft was not found.');
-      if (
-        selected.shopId !== input.shopId ||
-        selected.businessDayId !== input.businessDayId ||
-        selected.state !== 'PARKED'
-      )
-        throw new Error('Parked order draft does not belong to the requested authority.');
-      const resolved: ParkedOrderDraft = {
-        ...selected,
-        state: 'DISCARDED',
-        resolvedAt: input.resolvedAt,
-        resolvedByWorkerId: input.resolvedByWorkerId,
-      };
-      assertParkedOrderDraftInvariant(resolved);
-      this.#writeParked(resolved);
-      return resolved;
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      return this.#transaction(() => {
+        const selected = this.#parkedById(input.parkedId);
+        if (selected === null) throw new Error('Parked order draft was not found.');
+        if (
+          selected.shopId !== input.shopId ||
+          selected.businessDayId !== input.businessDayId ||
+          selected.state !== 'PARKED'
+        )
+          throw new Error('Parked order draft does not belong to the requested authority.');
+        const resolved: ParkedOrderDraft = {
+          ...selected,
+          state: 'DISCARDED',
+          resolvedAt: input.resolvedAt,
+          resolvedByWorkerId: input.resolvedByWorkerId,
+        };
+        assertParkedOrderDraftInvariant(resolved);
+        this.#writeParked(resolved);
+        return resolved;
+      });
     });
   }
   async close(): Promise<void> {
-    this.#database.close();
-    this.#initialized = false;
+    await withSqliteFileWrite(this.#database, () => {
+      this.#database.close();
+      this.#initialized = false;
+    });
   }
   #applyMigration(version: number, name: string, sql: string): void {
     if (

@@ -1,3 +1,4 @@
+import { withSqliteFileWrite } from './sqliteWriteQueue';
 import { DatabaseSync } from 'node:sqlite';
 import {
   parseWorkerMenuLayout,
@@ -64,10 +65,11 @@ export class SqliteWorkerMenuLayoutStore implements WorkerMenuLayoutRepository {
   }
 
   async put(layout: WorkerMenuLayout): Promise<void> {
-    const parsed = parseWorkerMenuLayout(layout);
-    this.#requiredDatabase()
-      .prepare(
-        `INSERT INTO worker_menu_layouts(
+    return withSqliteFileWrite(this.#requiredDatabase(), () => {
+      const parsed = parseWorkerMenuLayout(layout);
+      this.#requiredDatabase()
+        .prepare(
+          `INSERT INTO worker_menu_layouts(
           shop_id, worker_id, category_order_json, category_alignment,
           product_order_by_category_json, layout_version, updated_at, sync_state
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -78,23 +80,26 @@ export class SqliteWorkerMenuLayoutStore implements WorkerMenuLayoutRepository {
           layout_version = excluded.layout_version,
           updated_at = excluded.updated_at,
           sync_state = excluded.sync_state`,
-      )
-      .run(
-        parsed.shopId,
-        parsed.workerId,
-        JSON.stringify(parsed.categoryOrder),
-        parsed.categoryAlignment,
-        JSON.stringify(parsed.productOrderByCategory),
-        parsed.layoutVersion,
-        parsed.updatedAt,
-        parsed.syncState,
-      );
+        )
+        .run(
+          parsed.shopId,
+          parsed.workerId,
+          JSON.stringify(parsed.categoryOrder),
+          parsed.categoryAlignment,
+          JSON.stringify(parsed.productOrderByCategory),
+          parsed.layoutVersion,
+          parsed.updatedAt,
+          parsed.syncState,
+        );
+    });
   }
 
   async delete(shopId: ShopId, workerId: WorkerId): Promise<void> {
-    this.#requiredDatabase()
-      .prepare('DELETE FROM worker_menu_layouts WHERE shop_id = ? AND worker_id = ?')
-      .run(shopId, workerId);
+    return withSqliteFileWrite(this.#requiredDatabase(), () => {
+      this.#requiredDatabase()
+        .prepare('DELETE FROM worker_menu_layouts WHERE shop_id = ? AND worker_id = ?')
+        .run(shopId, workerId);
+    });
   }
 
   async getCatalog(shopId: ShopId): Promise<WorkerMenuLayoutCatalog> {
@@ -111,7 +116,12 @@ export class SqliteWorkerMenuLayoutStore implements WorkerMenuLayoutRepository {
   }
 
   async close(): Promise<void> {
-    this.#database?.close();
-    this.#database = null;
+    const database = this.#database;
+    if (database === null) return;
+    await withSqliteFileWrite(database, () => {
+      if (this.#database !== database) return;
+      database.close();
+      this.#database = null;
+    });
   }
 }

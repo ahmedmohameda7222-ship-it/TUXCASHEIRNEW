@@ -14,6 +14,7 @@ export {
 export {
   allocateDisplayOrderNo,
   businessDayRequiresRecovery,
+  businessDayActivityBlockMessage,
   BUSINESS_DAY_RECOVERY_MESSAGE,
   closeBusinessDay,
   createOpenBusinessDay,

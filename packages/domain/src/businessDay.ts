@@ -95,11 +95,21 @@ function cairoDayAndHour(value: number) {
 export function businessDayRequiresRecovery(startedAt: string, now: string): boolean {
   const start = Date.parse(startedAt),
     current = Date.parse(now);
-  if (!Number.isFinite(start) || !Number.isFinite(current) || current - start < 12 * 60 * 60 * 1000)
-    return false;
+  if (!Number.isFinite(start) || !Number.isFinite(current)) return false;
+  // A backwards workstation clock cannot generate new activity predating its
+  // own Business Day. Exact previously committed receipt recovery runs first.
+  if (current < start) return true;
+  if (current - start < 12 * 60 * 60 * 1000) return false;
   const began = cairoDayAndHour(start),
     clock = cairoDayAndHour(current);
   return current - start >= 24 * 60 * 60 * 1000 || (clock.day > began.day && clock.hour >= 6);
 }
 export const BUSINESS_DAY_RECOVERY_MESSAGE =
   'Previous Business Day is still open. Complete End Day before recording new activity.';
+
+export function businessDayActivityBlockMessage(startedAt: string, now: string): string | null {
+  if (Date.parse(now) < Date.parse(startedAt)) {
+    return 'Device clock precedes this Business Day. Correct the device date and time before retrying. Do not close or reset the day.';
+  }
+  return businessDayRequiresRecovery(startedAt, now) ? BUSINESS_DAY_RECOVERY_MESSAGE : null;
+}

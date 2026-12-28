@@ -1,3 +1,4 @@
+import { withSqliteFileWrite } from './sqliteWriteQueue';
 import { DatabaseSync } from 'node:sqlite';
 import { instant } from '@tux/domain';
 import type {
@@ -118,15 +119,18 @@ export class SqliteWhatsAppStore implements WhatsAppStore {
   }
 
   async upsertRemoteSnapshot(snapshot: CachedWhatsAppInboxSnapshot): Promise<void> {
-    const database = this.#requireDatabase();
-    const conversationShops = new Map(
-      snapshot.conversations.map((conversation) => [conversation.id, conversation.shopId] as const),
-    );
-    const safeMessages = snapshot.messages.map(sanitizeWhatsAppMessageForCache);
+    return withSqliteFileWrite(this.#requireDatabase(), () => {
+      const database = this.#requireDatabase();
+      const conversationShops = new Map(
+        snapshot.conversations.map(
+          (conversation) => [conversation.id, conversation.shopId] as const,
+        ),
+      );
+      const safeMessages = snapshot.messages.map(sanitizeWhatsAppMessageForCache);
 
-    database.exec('BEGIN IMMEDIATE');
-    try {
-      const upsertConversation = database.prepare(`
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const upsertConversation = database.prepare(`
 INSERT INTO whatsapp_cache_conversations(id, shop_id, last_message_at, payload_json)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
@@ -134,16 +138,16 @@ ON CONFLICT(id) DO UPDATE SET
   last_message_at = excluded.last_message_at,
   payload_json = excluded.payload_json
 `);
-      for (const conversation of snapshot.conversations) {
-        upsertConversation.run(
-          conversation.id,
-          conversation.shopId,
-          conversation.lastMessageAt,
-          JSON.stringify(conversation),
-        );
-      }
+        for (const conversation of snapshot.conversations) {
+          upsertConversation.run(
+            conversation.id,
+            conversation.shopId,
+            conversation.lastMessageAt,
+            JSON.stringify(conversation),
+          );
+        }
 
-      const upsertMessage = database.prepare(`
+        const upsertMessage = database.prepare(`
 INSERT INTO whatsapp_cache_messages(id, shop_id, conversation_id, created_at, payload_json)
 VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
@@ -152,71 +156,73 @@ ON CONFLICT(id) DO UPDATE SET
   created_at = excluded.created_at,
   payload_json = excluded.payload_json
 `);
-      for (const message of safeMessages) {
-        upsertMessage.run(
-          message.id,
-          message.shopId,
-          message.conversationId,
-          message.createdAt,
-          JSON.stringify(message),
-        );
-      }
+        for (const message of safeMessages) {
+          upsertMessage.run(
+            message.id,
+            message.shopId,
+            message.conversationId,
+            message.createdAt,
+            JSON.stringify(message),
+          );
+        }
 
-      const upsertQuickReply = database.prepare(`
+        const upsertQuickReply = database.prepare(`
 INSERT INTO whatsapp_cache_quick_replies(id, shop_id, payload_json)
 VALUES (?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   shop_id = excluded.shop_id,
   payload_json = excluded.payload_json
 `);
-      for (const quickReply of snapshot.quickReplies) {
-        upsertQuickReply.run(quickReply.id, quickReply.shopId, JSON.stringify(quickReply));
-      }
+        for (const quickReply of snapshot.quickReplies) {
+          upsertQuickReply.run(quickReply.id, quickReply.shopId, JSON.stringify(quickReply));
+        }
 
-      const findConversationShop = database.prepare(
-        'SELECT shop_id FROM whatsapp_cache_conversations WHERE id = ?',
-      );
-      const upsertOrderLink = database.prepare(`
+        const findConversationShop = database.prepare(
+          'SELECT shop_id FROM whatsapp_cache_conversations WHERE id = ?',
+        );
+        const upsertOrderLink = database.prepare(`
 INSERT INTO whatsapp_cache_order_links(shop_id, conversation_id, order_id, linked_at, payload_json)
 VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(shop_id, conversation_id, order_id) DO UPDATE SET
   linked_at = excluded.linked_at,
   payload_json = excluded.payload_json
 `);
-      for (const orderLink of snapshot.orderLinks) {
-        const cachedShop = conversationShops.get(orderLink.conversationId);
-        const row = cachedShop
-          ? null
-          : (findConversationShop.get(orderLink.conversationId) as
-              { shop_id?: unknown } | undefined);
-        const shopId = cachedShop ?? (typeof row?.shop_id === 'string' ? row.shop_id : null);
-        if (shopId === null) {
-          throw new Error(
-            `Cannot cache WhatsApp order link without a tenant-fenced conversation: ${orderLink.conversationId}`,
+        for (const orderLink of snapshot.orderLinks) {
+          const cachedShop = conversationShops.get(orderLink.conversationId);
+          const row = cachedShop
+            ? null
+            : (findConversationShop.get(orderLink.conversationId) as
+                { shop_id?: unknown } | undefined);
+          const shopId = cachedShop ?? (typeof row?.shop_id === 'string' ? row.shop_id : null);
+          if (shopId === null) {
+            throw new Error(
+              `Cannot cache WhatsApp order link without a tenant-fenced conversation: ${orderLink.conversationId}`,
+            );
+          }
+          upsertOrderLink.run(
+            shopId,
+            orderLink.conversationId,
+            orderLink.orderId,
+            orderLink.linkedAt,
+            JSON.stringify(orderLink),
           );
         }
-        upsertOrderLink.run(
-          shopId,
-          orderLink.conversationId,
-          orderLink.orderId,
-          orderLink.linkedAt,
-          JSON.stringify(orderLink),
-        );
-      }
 
-      database.exec('COMMIT');
-    } catch (error) {
-      if (database.isTransaction) database.exec('ROLLBACK');
-      throw error;
-    }
+        database.exec('COMMIT');
+      } catch (error) {
+        if (database.isTransaction) database.exec('ROLLBACK');
+        throw error;
+      }
+    });
   }
 
   async upsertMessage(message: WhatsAppMessage): Promise<void> {
-    const safeMessage = sanitizeWhatsAppMessageForCache(message);
-    const database = this.#requireDatabase();
-    database
-      .prepare(
-        `
+    return withSqliteFileWrite(this.#requireDatabase(), () => {
+      const safeMessage = sanitizeWhatsAppMessageForCache(message);
+      const database = this.#requireDatabase();
+      database
+        .prepare(
+          `
 INSERT INTO whatsapp_cache_messages(id, shop_id, conversation_id, created_at, payload_json)
 VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
@@ -225,14 +231,15 @@ ON CONFLICT(id) DO UPDATE SET
   created_at = excluded.created_at,
   payload_json = excluded.payload_json
 `,
-      )
-      .run(
-        safeMessage.id,
-        safeMessage.shopId,
-        safeMessage.conversationId,
-        safeMessage.createdAt,
-        JSON.stringify(safeMessage),
-      );
+        )
+        .run(
+          safeMessage.id,
+          safeMessage.shopId,
+          safeMessage.conversationId,
+          safeMessage.createdAt,
+          JSON.stringify(safeMessage),
+        );
+    });
   }
 
   async loadInbox(shopId: ShopId): Promise<CachedWhatsAppInboxSnapshot> {
@@ -307,18 +314,20 @@ ORDER BY created_at ASC, id ASC
   }
 
   async saveDraft(draft: WhatsAppDraft): Promise<void> {
-    const database = this.#requireDatabase();
-    database
-      .prepare(
-        `
+    return withSqliteFileWrite(this.#requireDatabase(), () => {
+      const database = this.#requireDatabase();
+      database
+        .prepare(
+          `
 INSERT INTO whatsapp_drafts(shop_id, conversation_id, text, updated_at)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(shop_id, conversation_id) DO UPDATE SET
   text = excluded.text,
   updated_at = excluded.updated_at
 `,
-      )
-      .run(draft.shopId, draft.conversationId, draft.text, draft.updatedAt);
+        )
+        .run(draft.shopId, draft.conversationId, draft.text, draft.updatedAt);
+    });
   }
 
   async getDraft(shopId: ShopId, conversationId: string): Promise<WhatsAppDraft | null> {
@@ -346,8 +355,12 @@ WHERE shop_id = ? AND conversation_id = ?
 
   async close(): Promise<void> {
     const database = this.#database;
-    this.#database = null;
-    database?.close();
+    if (database === null) return;
+    await withSqliteFileWrite(database, () => {
+      if (this.#database !== database) return;
+      database.close();
+      this.#database = null;
+    });
   }
 
   #requireDatabase(): DatabaseSync {

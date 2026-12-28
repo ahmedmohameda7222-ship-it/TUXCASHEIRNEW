@@ -1,8 +1,7 @@
 import {
   BULK_STOCK_UNDO_WINDOW_MS,
   DomainInvariantError,
-  businessDayRequiresRecovery,
-  BUSINESS_DAY_RECOVERY_MESSAGE,
+  businessDayActivityBlockMessage,
   STOCK_QUANTITY_SCALE,
   stockQuantityMicros,
   canUndoBulkMovement,
@@ -225,8 +224,9 @@ export class OperationsBulkStockService {
         }
         await this.#requireCurrentItem(context.shopId, input.itemId);
         const now = this.#runtime.now();
-        if (businessDayRequiresRecovery(context.businessDayStartedAt, now))
-          return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
+        const blockedActivity = businessDayActivityBlockMessage(context.businessDayStartedAt, now);
+        if (blockedActivity !== null)
+          return err({ code: 'CONFLICT_ERROR', message: blockedActivity });
         const movement: InventoryMovement = {
           id: movementId,
           shopId: context.shopId,
@@ -264,8 +264,9 @@ export class OperationsBulkStockService {
         }
         await this.#requireCurrentItem(context.shopId, input.itemId);
         const now = this.#runtime.now();
-        if (businessDayRequiresRecovery(context.businessDayStartedAt, now))
-          return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
+        const blockedActivity = businessDayActivityBlockMessage(context.businessDayStartedAt, now);
+        if (blockedActivity !== null)
+          return err({ code: 'CONFLICT_ERROR', message: blockedActivity });
         const movement: InventoryMovement = {
           id: movementId,
           shopId: context.shopId,

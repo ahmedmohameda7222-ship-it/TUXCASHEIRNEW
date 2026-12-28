@@ -39,6 +39,21 @@ begin
    'mutations',jsonb_build_array(jsonb_build_object('table',p_table,'mode',p_mode,
      'conflictColumns',jsonb_build_array('id'),'row',p_row,'guard',
      case when p_mode='UPDATE' then '{"kind":"STATE_RANK","column":"status","incomingStatus":"CLOSED","rank":{"OPEN":0,"CLOSED":1}}'::jsonb else null end)));
+ -- The business-day fixture historically supplied only the header, although
+ -- its envelope described an item. Materialize the immutable item as well:
+ -- the new subtotal fence must not accept synthetic missing line facts.
+ if p_type='ORDER_PLACED' then
+   plan:=jsonb_set(plan,'{mutations}',(plan->'mutations')||jsonb_build_array(
+     jsonb_build_object('table','order_items','mode','UPSERT','conflictColumns','["id"]'::jsonb,
+       'row',jsonb_build_object('id',p_event,'shop_id',s,'order_id',p_row->>'id',
+         'product_id','58000000-0000-4000-8000-000000000010','product_name_snapshot','Fixture product',
+         'unit_price_minor',(p_row->>'items_subtotal_minor')::bigint,'quantity',1,'line_position',0)),
+     jsonb_build_object('table','payments','mode','UPSERT','conflictColumns','["id"]'::jsonb,
+       'row',jsonb_build_object('id',p_event,'shop_id',s,'order_id',p_row->>'id','part_index',1,
+         'payment_method_id','58000000-0000-4000-8000-000000000012','payment_method_label_snapshot','Fixture payment',
+         'logic_type_snapshot','DIGITAL','allocated_minor',(p_row->>'total_minor')::bigint,
+         'received_minor',null,'change_minor',null,'created_at',p_row->>'created_at'))));
+ end if;
  return public.ingest_tux_operations_materialization_v1(
   case when p_other_device then '54000000-0000-4000-8000-000000000002'::uuid
        else '54000000-0000-4000-8000-000000000001'::uuid end,
@@ -94,6 +109,13 @@ values (
 insert into public.order_types(id,shop_id,name,behavior,sort_order)
 values ('57000000-0000-4000-8000-000000000001','52000000-0000-4000-8000-000000000001',
         'Take Away','TAKE_AWAY',0);
+insert into public.menu_categories(id,shop_id,slug,name,sort_order,active)
+values ('58000000-0000-4000-8000-000000000011','52000000-0000-4000-8000-000000000001','day-fixture','Day fixture',0,true);
+insert into public.products(id,shop_id,category_id,slug,name,price_minor,family,active,sold_out,is_combo,sort_order,best_seller)
+values ('58000000-0000-4000-8000-000000000010','52000000-0000-4000-8000-000000000001','58000000-0000-4000-8000-000000000011',
+ 'day-fixture-product','Fixture product',100,'TUX',true,false,false,0,false);
+insert into public.payment_methods(id,shop_id,display_name,logic_type,requires_reconciliation,active,sort_order)
+values ('58000000-0000-4000-8000-000000000012','52000000-0000-4000-8000-000000000001','Fixture payment','DIGITAL',true,true,0);
 
 do $body$
 declare

@@ -1,3 +1,5 @@
+import { parseOnlineOrderRequestV1, type OnlineOrderRequestV1 } from '@tux/order-intake-contracts';
+
 export interface PendingCheckoutAttempt {
   readonly fingerprint: string;
   readonly idempotencyKey: string;
@@ -77,4 +79,47 @@ export function clearPendingCheckoutAttempt(): void {
   } catch {
     /* best effort */
   }
+}
+
+const GENERATION_KEY = 'tux:menu:checkout-generation:v1';
+const LOCK_NAME = 'tux-menu-checkout-v1';
+
+// Serialize the read/claim/send/receipt transaction across same-origin tabs.
+// Never emulate a mutex with localStorage: read/write pairs are not atomic.
+export async function withCheckoutLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks) throw new Error('checkout_lock_unavailable');
+  return locks.request(LOCK_NAME, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+    if (!lock) throw new Error('checkout_lock_busy');
+    return task();
+  });
+}
+
+export function checkoutGeneration(): string | null {
+  return browserStorage().getItem(GENERATION_KEY);
+}
+
+export function retirePendingCheckoutAttempt(): string {
+  const generation = crypto.randomUUID();
+  // Write the generation BEFORE removing pending intent: an interrupted write
+  // is fail-closed and another tab cannot accidentally start a new order.
+  browserStorage().setItem(GENERATION_KEY, generation);
+  browserStorage().removeItem(STORAGE_KEY);
+  return generation;
+}
+
+/** Retire an accepted/reset checkout only after the cart is durably empty.
+ * If either local write fails, preserve the original retry intent. The caller
+ * must hold the checkout lock and keep any authoritative receipt visible. */
+export function finishDurableCheckout(clearPersistedCart: () => void): string {
+  clearPersistedCart();
+  return retirePendingCheckoutAttempt();
+}
+
+export function originalCheckoutRequest(attempt: PendingCheckoutAttempt): OnlineOrderRequestV1 {
+  const value: unknown = JSON.parse(attempt.fingerprint);
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('checkout_attempt_invalid_request');
+  // Parse all fields through the same authoritative contract as fresh checkout.
+  return parseOnlineOrderRequestV1({ ...value, idempotencyKey: attempt.idempotencyKey });
 }

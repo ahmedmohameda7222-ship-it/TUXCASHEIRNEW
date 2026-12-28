@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ReceiptText, Check } from 'lucide-react';
 import { NavLink } from '@/components/NavLink';
+import { useCustomerAccount } from '@/account/CustomerAccount';
 import {
   trackedOrders,
   trackOnlineOrder,
   type OrderTrackingResult,
   type TrackedOrder,
-  type TrackingStatus,
 } from '@/lib/order-tracking';
 const stages = [
   { id: 'SUBMITTED', label: 'Submitted', description: 'TUX has received your order.' },
@@ -23,52 +23,145 @@ const stages = [
   { id: 'COLLECTED', label: 'Collected', description: 'Thank you for ordering at TUX.' },
 ] as const;
 export default function TrackOrder() {
-  const [orders] = useState(() => trackedOrders());
+  const account = useCustomerAccount();
+  const verifiedAccountId =
+    account.configured && !account.loading && account.verified ? account.userId : null;
+  // Changing identity unmounts the prior selection and aborts its read before
+  // any result can be rendered under a different customer account.
+  return <TrackingPane key={verifiedAccountId ?? 'guest'} customerAuthUserId={verifiedAccountId} />;
+}
+function TrackingPane({ customerAuthUserId }: { customerAuthUserId: string | null }) {
+  const [orders] = useState(() => trackedOrders(customerAuthUserId));
   const [selected, setSelected] = useState<TrackedOrder | undefined>(orders[0]);
-  const [result, setResult] = useState<OrderTrackingResult | null>(null);
+  const [receivedResult, setResult] = useState<OrderTrackingResult | null>(null);
+  const result = receivedResult?.orderNumber === selected?.orderNumber ? receivedResult : null;
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const [rateLimited, setRateLimited] = useState(false);
+  const refreshNow = useRef<() => void>(() => undefined);
+  const cooldownUntil = useRef(0);
   useEffect(() => {
     setResult(null);
-    setError('');
+    const coolingDown = Date.now() < cooldownUntil.current;
+    setError(coolingDown ? 'Too many checks. Try again shortly.' : '');
+    setRateLimited(coolingDown);
+    setLoading(false);
     if (!selected) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    const interval = 10_000;
+    const backoff = 30_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
-    const refresh = async () => {
-      if (!active) return;
-      if (document.hidden) {
-        timer = setTimeout(refresh, 10000);
+    let terminal = false;
+    let queuedWake = false;
+    let mustCatchUp = false;
+    let lastReadStartedAt = Number.NEGATIVE_INFINITY;
+    let request: { controller: AbortController; suppressed: boolean } | null = null;
+    const available = () => !document.hidden && navigator.onLine !== false;
+    const clearTimer = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    };
+    const schedule = (delay: number) => {
+      clearTimer();
+      if (active && available() && !terminal) timer = setTimeout(() => wake(), delay);
+    };
+    function wake(force = false) {
+      if (!active || !available()) return;
+      if (request) {
+        // Visibility/reconnect events can arrive together. Only retry after a
+        // cancelled old read; never overlap an already-current request.
+        if (request.suppressed) queuedWake = true;
         return;
       }
+      if (Date.now() < cooldownUntil.current) {
+        schedule(cooldownUntil.current - Date.now());
+        return;
+      }
+      // Visibility, focus and online often fire on successive browser tasks.
+      // Coalesce the burst even if a fast request finished between them.
+      if (!force && !mustCatchUp && Date.now() - lastReadStartedAt < 500) return;
+      mustCatchUp = false;
+      void refresh();
+    }
+    async function refresh() {
+      if (!active || !available() || request) return;
+      clearTimer();
+      lastReadStartedAt = Date.now();
+      const currentRequest = { controller: new AbortController(), suppressed: false };
+      request = currentRequest;
+      const timeout = setTimeout(() => currentRequest.controller.abort(), interval);
       setLoading(true);
+      setRateLimited(false);
+      terminal = false;
+      let delay = interval;
       try {
-        const next = await trackOnlineOrder(selected, controller.signal);
-        if (!active) return;
+        const next = await trackOnlineOrder(selected!, currentRequest.controller.signal);
+        if (!active || currentRequest.suppressed) return;
         setResult(next);
         setError('');
-        if (!['COLLECTED', 'REJECTED', 'CANCELLED'].includes(next.status))
-          timer = setTimeout(refresh, 10000);
+        // Done can be undone by the cashier (or synced later after an outage),
+        // so Collected is still refreshable while this screen is visible.
+        terminal = ['REJECTED', 'CANCELLED'].includes(next.status);
       } catch (e) {
-        if (!active) return;
+        if (!active || currentRequest.suppressed) return;
+        const limited = e instanceof Error && e.message === 'tracking_rate_limited';
+        if (limited) {
+          cooldownUntil.current = Date.now() + backoff;
+          setRateLimited(true);
+        }
         setError(
-          e instanceof Error && e.message === 'tracking_rate_limited'
+          limited
             ? 'Too many checks. Try again shortly.'
             : 'Could not refresh order status. Try again.',
         );
-        timer = setTimeout(refresh, 30000);
+        delay = backoff;
       } finally {
-        if (active) setLoading(false);
+        clearTimeout(timeout);
+        request = null;
+        if (active) {
+          setLoading(false);
+          if (queuedWake) {
+            queuedWake = false;
+            wake();
+          } else schedule(delay);
+        }
       }
-    };
-    void refresh();
+    }
+    function pause() {
+      clearTimer();
+      queuedWake = false;
+      mustCatchUp = true;
+      if (request) {
+        request.suppressed = true;
+        request.controller.abort();
+      }
+    }
+    function visibility() {
+      if (available()) wake();
+      else pause();
+    }
+    function offline() {
+      pause();
+      setError('Could not refresh order status. Reconnect and try again.');
+    }
+    const wakeFromEvent = () => wake();
+    refreshNow.current = () => wake(true);
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('focus', wakeFromEvent);
+    window.addEventListener('online', wakeFromEvent);
+    window.addEventListener('offline', offline);
+    if (available()) wake();
+    else if (navigator.onLine === false) offline();
     return () => {
       active = false;
-      controller.abort();
-      clearTimeout(timer);
+      pause();
+      refreshNow.current = () => undefined;
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('focus', wakeFromEvent);
+      window.removeEventListener('online', wakeFromEvent);
+      window.removeEventListener('offline', offline);
     };
-  }, [selected, attempt]);
+  }, [selected]);
   const current = result ? stages.findIndex((stage) => stage.id === result.status) : -1;
   const terminal = result && ['REJECTED', 'CANCELLED'].includes(result.status);
   return (
@@ -113,6 +206,7 @@ export default function TrackOrder() {
             {error && (
               <p role="alert" className="error">
                 {error}
+                {result && ' Showing the last confirmed status.'}
               </p>
             )}
             {result && (
@@ -144,16 +238,12 @@ export default function TrackOrder() {
                 )}
               </>
             )}
-            {(error ||
-              !result ||
-              !['COLLECTED', 'REJECTED', 'CANCELLED'].includes(
-                result.status as TrackingStatus,
-              )) && (
+            {(error || !result || !['REJECTED', 'CANCELLED'].includes(result.status)) && (
               <button
                 type="button"
                 className="outline"
-                disabled={loading}
-                onClick={() => setAttempt((a) => a + 1)}
+                disabled={loading || rateLimited}
+                onClick={() => refreshNow.current()}
               >
                 {loading ? 'Checking…' : 'Refresh status'}
               </button>

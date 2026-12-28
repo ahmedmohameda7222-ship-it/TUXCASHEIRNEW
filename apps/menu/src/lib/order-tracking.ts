@@ -19,6 +19,7 @@ export interface OrderTrackingResult {
 }
 const STORAGE_KEY = 'tux-tracked-orders-v1';
 let remembered: TrackedOrder[] = [];
+let accountRemembered: { customerAuthUserId: string; order: TrackedOrder }[] = [];
 const isTracked = (value: unknown): value is TrackedOrder =>
   !!value &&
   typeof value === 'object' &&
@@ -28,7 +29,7 @@ const isTracked = (value: unknown): value is TrackedOrder =>
   'trackingToken' in value &&
   typeof value.trackingToken === 'string' &&
   /^[0-9a-f]{64}$/.test(value.trackingToken);
-export function trackedOrders(): TrackedOrder[] {
+function guestTrackedOrders(): TrackedOrder[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
     if (Array.isArray(saved)) {
@@ -45,16 +46,42 @@ export function trackedOrders(): TrackedOrder[] {
   }
   return [...remembered];
 }
-export function rememberTrackedOrder(order: TrackedOrder): void {
-  if (!isTracked(order)) return;
+export function trackedOrders(customerAuthUserId: string | null = null): TrackedOrder[] {
+  const guest = guestTrackedOrders();
+  if (customerAuthUserId === null) return guest;
+  return [
+    ...accountRemembered
+      .filter((entry) => entry.customerAuthUserId === customerAuthUserId)
+      .map((entry) => entry.order),
+    ...guest,
+  ].slice(0, 20);
+}
+export function rememberTrackedOrder(
+  order: TrackedOrder,
+  customerAuthUserId: string | null = null,
+): boolean {
+  if (!isTracked(order)) return false;
+  // Account history is owner-authorized on the server. Keep immediate tracking
+  // capabilities in memory only, never on a shared browser's guest list.
+  if (customerAuthUserId !== null) {
+    accountRemembered = [
+      { customerAuthUserId, order },
+      ...accountRemembered.filter((entry) => entry.order.trackingToken !== order.trackingToken),
+    ].slice(0, 20);
+    // Account receipt/history is persisted by the authenticated server; never
+    // persist the tracking capability in shared-browser guest storage.
+    return true;
+  }
   remembered = [
     order,
     ...trackedOrders().filter((item) => item.trackingToken !== order.trackingToken),
   ].slice(0, 20);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(remembered));
+    return true;
   } catch {
-    /* authoritative order success remains successful */
+    // Keep authoritative receipt in memory, but do not retire retry evidence.
+    return false;
   }
 }
 export async function trackOnlineOrder(

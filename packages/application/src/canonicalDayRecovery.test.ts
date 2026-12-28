@@ -157,7 +157,9 @@ describe('canonical business day recovery', () => {
           },
         }),
       }),
-    ).rejects.toThrow(/history differs/);
+    ).rejects.toThrow(
+      /history differs.*Day 33333333-3333-4333-8333-333333333333.*missing local order: 940-order.*Do not reset/,
+    );
     expect(tx.businessDays.put).not.toHaveBeenCalled();
   });
   it('will not start a new day offline with no local day', async () => {

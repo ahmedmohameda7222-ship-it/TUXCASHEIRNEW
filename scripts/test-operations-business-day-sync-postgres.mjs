@@ -72,3 +72,12 @@ console.log(sql(readFileSync(resolve("scripts/menu-guest-tracking-postgres.sql")
 console.log(sql(readFileSync(resolve('scripts/operations-ready-for-pickup-postgres.sql'),'utf8'),'Online pickup Ready acceptance'));
 console.log(sql(readFileSync(resolve('scripts/menu-customer-accounts-postgres.sql'),'utf8'),'Menu account ownership acceptance'));
 console.log(sql(readFileSync(resolve('scripts/operations-online-order-reference-postgres.sql'),'utf8'),'Online order reference acceptance'));
+console.log(sql(readFileSync(resolve('scripts/menu-unreviewed-expiry-postgres.sql'),'utf8'),'Menu unreviewed expiry acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-immutable-order-snapshot-postgres.sql'),'utf8'),'immutable lifecycle snapshot conflict acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-order-line-subtotal-postgres.sql'),'utf8'),'immutable order line subtotal acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-clock-before-day-postgres.sql'),'utf8'),'backward device clock receipt acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-duplicate-payment-postgres.sql'),'utf8'),'immutable receipt part identity acceptance'));

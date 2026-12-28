@@ -58,7 +58,7 @@ import {
   SupabaseWorkerAuthenticator,
   type OutboxSyncSummary,
 } from '@tux/sync';
-import { app, BrowserWindow, ipcMain, Notification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Notification } from 'electron';
 import {
   createDesktopSupabaseDeviceSessionManager,
   desktopDeviceSessionStore,
@@ -1266,7 +1266,18 @@ else {
       app.quit();
       return;
     }
-    await initializeOperationsServices();
+    try {
+      await initializeOperationsServices();
+    } catch (error) {
+      // Fail closed on local opening/migration failures; never reset local orders.
+      console.error('TUX Operations startup could not open local storage.', error);
+      dialog.showErrorBox(
+        'TUX Operations could not start',
+        'Local storage could not be opened safely. Do not delete the database or reinstall to reset data. Contact the owner for recovery.\n\nتعذر فتح البيانات المحلية بأمان. لا تحذف البيانات أو تعيد تثبيت التطبيق لمسحها. تواصل مع المسؤول لاستعادة البيانات.',
+      );
+      app.quit();
+      return;
+    }
     if (
       app.isPackaged &&
       process.platform === 'win32' &&

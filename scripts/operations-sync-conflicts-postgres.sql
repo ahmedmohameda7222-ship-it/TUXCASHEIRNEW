@@ -3,6 +3,7 @@
 begin;
 do $test$
 declare
+ pm uuid:=gen_random_uuid(); pay uuid:=gen_random_uuid();
  b uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); e uuid:=gen_random_uuid();
  a uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); w uuid:=gen_random_uuid();
  bd uuid:=gen_random_uuid(); ot uuid:=gen_random_uuid(); cat uuid:=gen_random_uuid();
@@ -21,6 +22,7 @@ begin
  insert into public.devices(id,shop_id,label,auth_user_id,active) values(d,s,'Windows QA',a,true);
  insert into public.workers(id,shop_id,display_name,pin_hash,active) values(w,s,'Worker','fake',true);
  insert into public.business_days(id,shop_id,status,started_at,started_by_worker_id) values(bd,s,'OPEN',stamp-interval '5 minutes',w);
+ insert into public.payment_methods(id,shop_id,display_name,logic_type,requires_reconciliation,active,sort_order) values(pm,s,'Fixture payment','DIGITAL',true,true,0);
  insert into public.order_types(id,shop_id,name,behavior,sort_order) values(ot,s,'Take away','TAKE_AWAY',0);
  r:=public.manage_inventory_definition_v1(e,s,'item.create',null,null,'{"name":"Sync sauce","unitLabel":"KG","trackingMode":"RECIPE_TRACKED","lowStockThresholdMicros":0}'::jsonb,'sync-item');
  if r->>'ok' is distinct from 'true' then raise exception 'item %',r; end if;
@@ -56,6 +58,11 @@ begin
  env:=jsonb_build_object('eventId',ev,'shopId',s,'businessDayId',bd,'idempotencyKey','sync-placement','eventType','ORDER_PLACED','payloadVersion',1,'aggregateType','ORDER','aggregateId',o,'createdAt',stamp,
  'payload',jsonb_build_object('configurationVersion',ver,'order',jsonb_build_object('id',o,'source','POS','items',jsonb_build_array(jsonb_build_object('productId',product,'unitPriceMinor',10000,'quantity',1,'modifiers','[]'::jsonb,'comboBeverages','[]'::jsonb))),
  'inventoryMovements',jsonb_build_array(jsonb_build_object('id',mid,'itemId',item,'movementType','ORDER_CONSUMPTION','quantityDeltaMicros',-1000000,'reservedDeltaMicros',0))));
+ -- Include the immutable tender row in this historical price/recipe fixture.
+ mut:=mut||jsonb_build_array(jsonb_build_object('table','payments','mode','UPSERT','conflictColumns','["id"]'::jsonb,
+  'row',jsonb_build_object('id',pay,'shop_id',s,'order_id',o,'part_index',1,'payment_method_id',pm,
+    'payment_method_label_snapshot','Fixture payment','logic_type_snapshot','DIGITAL','allocated_minor',10000,
+    'received_minor',null,'change_minor',null,'created_at',stamp)));
  plan:=jsonb_build_object('eventId',ev,'shopId',s,'eventType','ORDER_PLACED','idempotencyKey','sync-placement','mutations',mut);
  if public.ingest_tux_operations_materialization_v1(a,d,env,repeat('a',64),plan)<>'APPLIED' then raise exception 'historical placement failed';end if;
  if public.ingest_tux_operations_materialization_v1(a,d,env,repeat('a',64),plan)<>'REPLAY' then raise exception 'identical replay failed';end if;
@@ -117,6 +124,7 @@ begin
  mut:=jsonb_set(mut,'{0,row}',rowdata||jsonb_build_object('id',o2,'display_order_no',2,'idempotency_key','new-offline-order'));
  mut:=jsonb_set(mut,'{1,row}',(mut#>'{1,row}')||jsonb_build_object('id',line2,'order_id',o2));
  mut:=jsonb_set(mut,'{2,row}',(mut#>'{2,row}')||jsonb_build_object('id',mid2,'order_id',o2,'idempotency_key','new-offline-stock'));
+ mut:=jsonb_set(mut,'{3,row}',(mut#>'{3,row}')||jsonb_build_object('id',gen_random_uuid(),'order_id',o2));
  plan:=plan||jsonb_build_object('eventId',ev2,'idempotencyKey','new-offline-placement','mutations',mut);
  begin
  perform public.ingest_tux_operations_materialization_v1(a,d,env,repeat('d',64),plan);

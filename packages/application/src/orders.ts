@@ -1,7 +1,6 @@
 import {
   DomainInvariantError,
-  businessDayRequiresRecovery,
-  BUSINESS_DAY_RECOVERY_MESSAGE,
+  businessDayActivityBlockMessage,
   addMoney,
   allocateDisplayOrderNo,
   hasMeaningfulOrderDraft,
@@ -617,8 +616,12 @@ export class OperationsOrdersService {
           const contextResult = await this.#resolveContext();
           if (!contextResult.ok) return contextResult;
           const context = contextResult.value;
-          if (businessDayRequiresRecovery(context.day.startedAt, this.#runtime.now())) {
-            return err({ code: 'CONFLICT_ERROR', message: BUSINESS_DAY_RECOVERY_MESSAGE });
+          const blockedActivity = businessDayActivityBlockMessage(
+            context.day.startedAt,
+            this.#runtime.now(),
+          );
+          if (blockedActivity !== null) {
+            return err({ code: 'CONFLICT_ERROR', message: blockedActivity });
           }
           if (
             draft.shopId !== context.shopId ||
@@ -799,8 +802,12 @@ export class OperationsOrdersService {
             ) {
               throw new Error('The Business Day changed before checkout could commit.');
             }
-            if (businessDayRequiresRecovery(currentDay.startedAt, committedAt)) {
-              throw new DomainInvariantError(BUSINESS_DAY_RECOVERY_MESSAGE);
+            const blockedCommit = businessDayActivityBlockMessage(
+              currentDay.startedAt,
+              committedAt,
+            );
+            if (blockedCommit !== null) {
+              throw new DomainInvariantError(blockedCommit);
             }
             const currentConfiguration = await transaction.configuration.getForShop(context.shopId);
             if (

@@ -609,6 +609,64 @@ CREATE TABLE inventory_cost_revisions (
     name: 'canonical_day_purchase_projection',
     sql: 'ALTER TABLE canonical_day_verifications ADD COLUMN purchase_total_minor INTEGER; ALTER TABLE canonical_day_verifications ADD COLUMN purchase_cash_minor INTEGER;',
   },
+  {
+    version: 21,
+    name: 'repair_order_recovery_scheduling_metadata',
+    sql: `
+-- The old order-recovery UPDATE bound the scheduling rowid to created_at.
+-- Only repair its exact numeric signature and identity-fenced immutable envelope.
+-- Never alter payload_json, authoritative timestamps or existing delivery decisions.
+-- Unproven pending numeric rows retain evidence and require manual recovery.
+WITH candidates AS (
+  SELECT id, shop_id, aggregate_id, rowid,
+    CAST(created_at AS INTEGER) AS position,
+    CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END AS envelope
+  FROM outbox_events
+  WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
+    AND recovery_before_rowid IS NULL
+    AND created_at IN (
+      CAST(CAST(created_at AS INTEGER) AS TEXT),
+      CAST(CAST(created_at AS INTEGER) AS TEXT)||'.0'
+    )
+    AND CAST(created_at AS INTEGER)>0 AND CAST(created_at AS INTEGER)<rowid
+),
+proven AS (
+  SELECT id,position,json_extract(envelope,'$.createdAt') AS original_created_at
+  FROM candidates AS c
+  WHERE json_extract(envelope,'$.id')=c.id
+    AND json_extract(envelope,'$.shopId')=c.shop_id
+    AND json_extract(envelope,'$.aggregateType')='ORDER'
+    AND json_extract(envelope,'$.aggregateId')=c.aggregate_id
+    AND json_extract(envelope,'$.eventType')='ORDER_PLACED'
+    AND json_extract(envelope,'$.idempotencyKey')=(SELECT idempotency_key FROM outbox_events WHERE id=c.id)
+    AND strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(envelope,'$.createdAt'))=json_extract(envelope,'$.createdAt')
+    AND EXISTS (
+      SELECT 1 FROM outbox_events AS dependent
+      WHERE dependent.id<>c.id AND dependent.shop_id=c.shop_id
+        AND dependent.aggregate_type='ORDER' AND dependent.aggregate_id=c.aggregate_id
+        AND COALESCE(dependent.recovery_before_rowid,dependent.rowid)=c.position
+    )
+)
+UPDATE outbox_events
+SET created_at=(SELECT original_created_at FROM proven WHERE proven.id=outbox_events.id),
+    recovery_before_rowid=(SELECT position FROM proven WHERE proven.id=outbox_events.id)
+WHERE id IN (SELECT id FROM proven);
+-- Unproven numeric rows must not replay behind dependents. Retain all original
+-- bytes and existing terminal decisions; sticky recovery diagnostics block
+-- automatic delivery until the exact local evidence can be reviewed.
+UPDATE outbox_events
+SET quarantined_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+    permanent_failure_reason='Local outbox recovery evidence conflict. Preserve the SQLite database for review.',
+    last_error='Local outbox recovery evidence conflict. Preserve the SQLite database for review.'
+WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
+  AND delivered_at IS NULL AND quarantined_at IS NULL
+  AND owner_review_resolved_at IS NULL
+  AND created_at IN (
+    CAST(CAST(created_at AS INTEGER) AS TEXT),
+    CAST(CAST(created_at AS INTEGER) AS TEXT)||'.0'
+  );
+`,
+  },
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

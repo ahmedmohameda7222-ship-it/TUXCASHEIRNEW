@@ -178,11 +178,68 @@ function historicalWorkerSession(session: WorkerSession): WorkerSession {
     endedAt: session.endedAt,
   };
 }
-function sameRecords<T extends { id: string }>(local: readonly T[], remote: readonly T[]): boolean {
-  return (
-    stable([...local].sort((a, b) => a.id.localeCompare(b.id))) ===
-    stable([...remote].sort((a, b) => a.id.localeCompare(b.id)))
-  );
+function mismatchGroups<T extends { id: string }>(
+  kind: string,
+  local: readonly T[],
+  remote: readonly T[],
+  classify: (left: T, right: T) => string = () => kind + ' facts',
+): string[] {
+  const localById = new Map(local.map((record) => [record.id, record]));
+  const remoteById = new Map(remote.map((record) => [record.id, record]));
+  const result: string[] = [];
+  for (const id of [...new Set([...localById.keys(), ...remoteById.keys()])].sort()) {
+    const left = localById.get(id);
+    const right = remoteById.get(id);
+    if (!left) result.push('missing local ' + kind + ': ' + id);
+    else if (!right) result.push('local-only ' + kind + ': ' + id);
+    else if (stable(left) !== stable(right)) result.push(classify(left, right) + ': ' + id);
+  }
+  if (localById.size !== local.length || remoteById.size !== remote.length)
+    result.push('duplicate ' + kind + ' identities');
+  return result;
+}
+function classifyOrderMismatch(left: OrderSnapshot, right: OrderSnapshot): string {
+  const categories: string[] = [];
+  const groups = (order: OrderSnapshot) => {
+    const {
+      payments,
+      items,
+      itemsSubtotalMinor,
+      discountMinor,
+      deliveryFeeMinor,
+      serviceChargeMinor,
+      taxMinor,
+      totalMinor,
+      checkoutSnapshot,
+      rewardReservationId,
+      appliedRewardSnapshot,
+      status,
+      lifecycle,
+      ...metadata
+    } = order;
+    return {
+      'order payments': payments,
+      'order items': items,
+      'order totals/checkout': {
+        itemsSubtotalMinor,
+        discountMinor,
+        deliveryFeeMinor,
+        serviceChargeMinor,
+        taxMinor,
+        totalMinor,
+        checkoutSnapshot,
+        rewardReservationId,
+        appliedRewardSnapshot,
+      },
+      'order lifecycle': { status, lifecycle },
+      'order metadata': metadata,
+    };
+  };
+  const lhs = groups(left),
+    rhs = groups(right);
+  for (const key of Object.keys(lhs) as (keyof typeof lhs)[])
+    if (stable(lhs[key]) !== stable(rhs[key])) categories.push(key);
+  return categories.join(', ') || 'order facts';
 }
 const FAR_FUTURE = instant('9999-12-31T23:59:59Z');
 export async function assertSafeOfflineDay(
@@ -258,18 +315,33 @@ export async function reconcileCanonicalDayRecovery(input: {
           })),
           reconciliation: null,
         });
-        if (
-          remote.lastAllocatedDisplayOrderNo !== current.lastAllocatedDisplayOrderNo ||
-          !sameRecords(parsedLocal.orders, snapshot.orders) ||
-          !sameRecords(parsedLocal.expenses, snapshot.expenses) ||
-          !sameRecords(
+        const mismatches = [
+          ...(remote.lastAllocatedDisplayOrderNo !== current.lastAllocatedDisplayOrderNo
+            ? ['receipt sequence']
+            : []),
+          ...mismatchGroups('order', parsedLocal.orders, snapshot.orders, classifyOrderMismatch),
+          ...mismatchGroups('expense', parsedLocal.expenses, snapshot.expenses),
+          ...mismatchGroups(
+            'worker session',
             parsedLocal.sessions.map(historicalWorkerSession),
             snapshot.sessions.map(historicalWorkerSession),
-          )
-        )
+          ),
+        ];
+        if (mismatches.length > 0) {
+          // Diagnostic contains internal record identifiers and categories only, never raw
+          // customer/operator details, credentials, notes or monetary values.
+          const detail =
+            mismatches.slice(0, 5).join('; ') +
+            (mismatches.length > 5 ? '; plus ' + (mismatches.length - 5) + ' more' : '');
           throw new Error(
-            'Local Business Day history differs from the canonical snapshot. Reconnect the original device or contact an owner. Do not reconcile incomplete totals.',
+            'Local Business Day history differs from the canonical snapshot. Day ' +
+              remote.id +
+              '; ' +
+              detail +
+              '. Contact an owner with these identifiers for review. ' +
+              'Keep all local records and pending events. Do not reset or reconcile incomplete totals.',
           );
+        }
         const prior = await tx.businessDays.getCanonicalVerification(remote.id);
         await tx.businessDays.putCanonicalVerification(
           remote.id,

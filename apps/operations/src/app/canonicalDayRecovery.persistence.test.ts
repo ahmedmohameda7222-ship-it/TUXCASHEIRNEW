@@ -22,11 +22,15 @@ import {
   createOpenBusinessDay,
   instant,
   parseEntityId,
+  operationsSyncPayloadJson,
+  type OutboxEvent,
+  type OutboxEventId,
   type ShopId,
   type BusinessDayId,
   type WorkerId,
   type WorkerSessionId,
 } from '@tux/domain';
+import { HttpOutboxTransport, OutboxSyncService } from '@tux/sync';
 import {
   parseCanonicalDayState,
   cacheVerifiedPurchaseProjection,
@@ -206,6 +210,201 @@ describe.each(['sqlite', 'indexeddb'] as const)(
         await rm(temp, { recursive: true, force: true });
       }
     });
+  },
+);
+
+describe.each(['sqlite', 'indexeddb'] as const)(
+  'owner-reviewed stale order snapshot through %s',
+  (kind) => {
+    it.each([false, true])(
+      'preserves the local evidence and reconciles only lifecycle (stored immutable drift: %s)',
+      async (storedDrift) => {
+        const temp = await mkdtemp(join(tmpdir(), 'tux-stale-snapshot-'));
+        const name = 'tux-stale-snapshot-' + id();
+        const open = () =>
+          kind === 'sqlite'
+            ? new SqliteOperationsDatabase(join(temp, 'local.sqlite'))
+            : new IndexedDbOperationsDatabase(name);
+        let db = open();
+        await db.initialize();
+        try {
+          const state = canonical();
+          const completed = state.snapshot!.orders[0]!;
+          const stale = {
+            ...completed,
+            orderNote: 'Stale local receipt note',
+            items: completed.items.map((item) => ({
+              ...item,
+              productName: 'Private fixture item',
+            })),
+            payments: completed.payments.map((payment) =>
+              payment.receivedMinor === null
+                ? payment
+                : {
+                    ...payment,
+                    receivedMinor: moneyMinor(110000),
+                    changeMinor: moneyMinor(16000),
+                  },
+            ),
+          };
+          const stored = storedDrift ? stale : completed;
+          const canonicalActive = {
+            ...completed,
+            status: 'ACTIVE' as const,
+            lifecycle: { revision: 0, doneAt: null, cancellation: null, returned: null },
+          };
+          const remote = { ...state, snapshot: { ...state.snapshot!, orders: [canonicalActive] } };
+          const event: OutboxEvent = {
+            id: parseEntityId<OutboxEventId>(id()),
+            shopId,
+            businessDayId: day.id,
+            aggregateType: 'ORDER',
+            aggregateId: completed.id,
+            aggregateRevision: 1,
+            eventType: 'ORDER_MARKED_DONE',
+            idempotencyKey: 'stale-event-only',
+            payloadVersion: 1,
+            payload: operationsSyncPayloadJson({
+              eventType: 'ORDER_MARKED_DONE',
+              version: 1,
+              order: stale,
+              transition: {
+                eventType: 'ORDER_MARKED_DONE',
+                revision: 1,
+                fromStatus: 'ACTIVE',
+                toStatus: 'DONE',
+                at: completed.lifecycle!.doneAt!,
+                workerId,
+                workerName: 'Worker QA',
+                reason: null,
+                foodPrepared: null,
+                stockRestored: null,
+              },
+              inventoryMovements: [],
+              deliveryFailedExpense: null,
+            }),
+            createdAt: completed.lifecycle!.doneAt!,
+            attemptCount: 0,
+            nextAttemptAt: null,
+            lastError: null,
+            deliveredAt: null,
+          };
+          await db.transaction(async (tx) => {
+            await tx.shops.put({ id: shopId, name: 'Stale fixture shop', active: true });
+            await tx.workers.put({
+              id: workerId,
+              shopId,
+              displayName: 'Worker QA',
+              active: true,
+              pinHash: 'fixture',
+            });
+            await tx.businessDays.put(day);
+            await tx.orders.insert(stored);
+            await tx.outbox.append(event);
+            await tx.businessDays.putCanonicalVerification(day.id, 'a'.repeat(64));
+          });
+          const transport = new HttpOutboxTransport({
+            endpoint: 'https://sync.example.test/operations-sync',
+            fetcher: async () =>
+              new Response(
+                JSON.stringify({
+                  error: 'stale_operational_revision',
+                  canonicalStatus: 'ACTIVE',
+                  canonicalOperationalRevision: 0,
+                  conflictId: event.id,
+                }),
+                { status: 409 },
+              ),
+          });
+          let confirmed = false;
+          const runtime = { now: () => instant('2026-12-27T13:05:00Z') };
+          const run = () =>
+            new OutboxSyncService(
+              db,
+              {
+                deliver: (e) => transport.deliver(e),
+                reportOfflineConflict: async () =>
+                  confirmed
+                    ? {
+                        resolved: true,
+                        acceptedEventIds: [],
+                        decision: 'CONFIRM_CANONICAL',
+                        resolvedAt: runtime.now(),
+                        ownerEmployeeId: id(),
+                        canonicalResolution: {
+                          status: 'ACTIVE',
+                          lifecycle: canonicalActive.lifecycle,
+                        },
+                        canonicalMovementIds: {},
+                      }
+                    : { resolved: false, acceptedEventIds: [], decision: null },
+              },
+              runtime,
+              shopId,
+            ).syncOnce();
+          expect((await run()).quarantinedCount).toBe(1);
+          expect(
+            await db.transaction((tx) => tx.outbox.hasUnresolvedOwnerReview!(shopId, completed.id)),
+          ).toBe(true);
+          expect(
+            (await db.transaction((tx) => tx.outbox.listOfflineConflictReviews!(shopId)))[0]
+              ?.events[0]?.payload,
+          ).toEqual(event.payload);
+          expect((await db.transaction((tx) => tx.orders.getById(completed.id)))?.status).toBe(
+            'DONE',
+          );
+          await db.close();
+          db = open();
+          await db.initialize();
+          expect(
+            (await db.transaction((tx) => tx.outbox.listOfflineConflictReviews!(shopId)))[0]
+              ?.events[0]?.payload,
+          ).toEqual(event.payload);
+          confirmed = true;
+          expect((await run()).quarantinedCount).toBe(0);
+          expect(await db.transaction((tx) => tx.orders.getById(completed.id))).toMatchObject({
+            status: 'ACTIVE',
+            orderNote: stored.orderNote,
+            payments: stored.payments,
+          });
+          const check = () =>
+            reconcileCanonicalDayRecovery({
+              database: db,
+              shopId,
+              drainLocalOutbox: async () => {},
+              readCanonicalState: async () => remote,
+            });
+          if (storedDrift) {
+            await expect(check()).rejects.toThrow(
+              /history differs.*order payments, order items, order metadata.*Do not reset/,
+            );
+            await expect(check()).rejects.toThrow(
+              /history differs.*order payments, order items, order metadata.*Do not reset/,
+            );
+            expect(
+              await db.transaction((tx) => tx.businessDays.getCanonicalVerification(day.id)),
+            ).toBe('CONFLICT');
+            await check().catch((cause: Error) => {
+              expect(cause.message).toContain(day.id);
+              expect(cause.message).toContain(completed.id);
+              expect(cause.message).not.toContain('Private fixture item');
+              expect(cause.message).not.toContain(stale.orderNote);
+              expect(cause.message).not.toContain('110000');
+            });
+            expect(await db.transaction((tx) => tx.orders.getById(completed.id))).toMatchObject({
+              orderNote: stale.orderNote,
+              items: stale.items,
+              payments: stale.payments,
+            });
+          } else {
+            await expect(check()).resolves.toEqual({ existingDay: true });
+          }
+        } finally {
+          await db.close();
+          await rm(temp, { recursive: true, force: true });
+        }
+      },
+    );
   },
 );
 

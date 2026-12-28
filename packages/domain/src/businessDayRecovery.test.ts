@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { businessDayRequiresRecovery } from './businessDay';
+import { businessDayActivityBlockMessage, businessDayRequiresRecovery } from './businessDay';
 
 describe('forgotten business day recovery boundary (Cairo)', () => {
   it('permits a genuine overnight service and same-day service', () => {
@@ -21,4 +21,12 @@ it('keeps 15:00 to 03:00 Cairo shift valid; prevents forgotten close at 06:00 or
   expect(businessDayRequiresRecovery('2026-12-27T13:00:00Z', '2026-12-28T01:00:00Z')).toBe(false);
   expect(businessDayRequiresRecovery('2026-12-27T13:00:00Z', '2026-12-28T04:00:00Z')).toBe(true);
   expect(businessDayRequiresRecovery('2026-12-27T13:00:00Z', '2026-12-28T13:00:00Z')).toBe(true);
+});
+
+it('rejects a backwards workstation clock before the active day opened', () => {
+  expect(businessDayRequiresRecovery('2026-12-27T13:00:00Z', '2026-12-27T12:59:59Z')).toBe(true);
+  expect(businessDayRequiresRecovery('2026-12-27T13:00:00Z', '2026-12-27T13:00:00Z')).toBe(false);
+  expect(businessDayActivityBlockMessage('2026-12-27T13:00:00Z', '2026-12-27T12:59:59Z')).toMatch(
+    /Correct the device date and time.*Do not close or reset/,
+  );
 });

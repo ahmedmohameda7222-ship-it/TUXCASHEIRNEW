@@ -56,7 +56,7 @@ Mailpit addresses. Do not copy production keys into the test.
    TEST_MAILPIT_URL=http://127.0.0.1:54324 \
    TEST_MENU_ORIGIN=http://127.0.0.1:5173 \
    TEST_SUPABASE_PUBLISHABLE_KEY="$LOCAL_ANON_OR_PUBLISHABLE_KEY" \
-   node apps/menu/scripts/test-local-customer-auth.mjs
+   node scripts/test-local-customer-auth.mjs
    ```
    It performs real local sign-up, verifies email using captured Mailpit links and
    PKCE exchange, creates two profiles sharing a contact number, denies anonymous

@@ -1,6 +1,7 @@
 import { DomainInvariantError } from './errors';
 import type { OrderSnapshot } from './models';
 import { addMoney, assertNonNegativeMoney, subtractMoney, ZERO_MONEY } from './money';
+import { calculateDraftLineTotal } from './pricing';
 
 export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
   if (!Number.isSafeInteger(order.displayOrderNo) || order.displayOrderNo <= 0) {
@@ -17,6 +18,15 @@ export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
   if (order.items.length === 0) {
     throw new DomainInvariantError('A placed order must contain at least one item.');
   }
+  if (new Set(order.items.map((item) => item.id)).size !== order.items.length) {
+    throw new DomainInvariantError('Order snapshot contains a duplicate item identity.');
+  }
+  if (new Set(order.payments.map((payment) => payment.id)).size !== order.payments.length) {
+    throw new DomainInvariantError('Order snapshot contains a duplicate payment identity.');
+  }
+  if (new Set(order.payments.map((payment) => payment.method.id)).size !== order.payments.length) {
+    throw new DomainInvariantError('Order snapshot contains a duplicate payment method.');
+  }
 
   const serviceChargeMinor = order.serviceChargeMinor ?? ZERO_MONEY;
   const taxMinor = order.taxMinor ?? ZERO_MONEY;
@@ -27,6 +37,13 @@ export function assertOrderSnapshotIntegrity(order: OrderSnapshot): void {
   assertNonNegativeMoney(serviceChargeMinor, 'Service charge');
   assertNonNegativeMoney(taxMinor, 'Tax');
   assertNonNegativeMoney(order.totalMinor, 'Order total');
+
+  // Validate immutable item + modifier facts, not merely a total and
+  // payment allocation that happen to agree after stale local data.
+  const lineSubtotal = addMoney(...order.items.map(calculateDraftLineTotal));
+  if (lineSubtotal !== order.itemsSubtotalMinor) {
+    throw new DomainInvariantError('Order subtotal does not match item line totals.');
+  }
 
   if (order.discountMinor > order.itemsSubtotalMinor) {
     throw new DomainInvariantError('Discount cannot exceed items subtotal.');
