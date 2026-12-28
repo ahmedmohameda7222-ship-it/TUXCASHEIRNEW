@@ -810,84 +810,315 @@ describe.each([false, true])('7 days, SQLite, normal=%s', (normalSingleTerminal)
 
 /** Real SQLite + actual sender/plan/parser, isolated simulated receiver. This
  * exercises the same-device guard across restart, cutoff, lost ACK and close. */
-it('same laptop preserves original day and all receipts across disconnect, 06:00, explained 409, close and next day',async()=>{
- const folder=await mkdtemp(join(tmpdir(),'tux-same-device-recovery-')),file=join(folder,'operations.sqlite');
- let db=new SqliteOperationsDatabase(file),reader=new SqliteOperatorSessionReadModel(file),drafts=new SqliteOrderDraftStore(file),expense=new SqliteExpenseLedgerStore(file);
- let now=instant('2026-12-28T00:46:03Z'),offline=false,lostPlacement=false,lostClose=false,explainConflict=false;
- const runtime={now:()=>now,createUuid:randomUUID},deviceId=randomUUID();
- const receipts=new Map<string,string>(),attempts=new Map<string,number>(),remoteOrders=new Map<string,OrderSnapshot>(),remoteSessions=new Map<string,WorkerSession>();
- let remoteDay:OpenBusinessDay|null=null,closedDay:string|null=null;
- const transport=new HttpOutboxTransport({endpoint:'https://fixture.invalid/events',fetcher:(async(_url,init)=>{
-  if(offline)throw new TypeError('Fixture connection unavailable');
-  const body=String(init?.body),envelope=JSON.parse(body) as ReturnType<typeof toOperationsSyncEnvelopeV1>,plan=buildRemoteMaterializationPlanV1(envelope),payload=envelope.payload;
-  attempts.set(plan.eventId,(attempts.get(plan.eventId)??0)+1);
-  if(receipts.has(plan.eventId)){expect(receipts.get(plan.eventId)).toBe(body);return new Response(JSON.stringify({status:'REPLAY'}));}
-  switch(payload.eventType){
-   case 'BUSINESS_DAY_STARTED': remoteDay=payload.businessDay as OpenBusinessDay;break;
-   case 'WORKER_SIGNED_IN':case 'WORKER_SWITCHED':case 'WORKER_SIGNED_OUT':remoteSessions.set(payload.session.id,payload.session);if(payload.previousSession)remoteSessions.set(payload.previousSession.id,payload.previousSession);break;
-   case 'ORDER_PLACED':if(!remoteDay)throw Error('Missing canonical day');remoteOrders.set(payload.order.id,payload.order);remoteDay={...remoteDay,lastAllocatedDisplayOrderNo:payload.order.displayOrderNo};break;
-   case 'ORDER_MARKED_DONE':remoteOrders.set(payload.order.id,payload.order);break;
-   case 'BUSINESS_DAY_CLOSED':closedDay=envelope.businessDayId;remoteDay=null;break;
-  }
-  receipts.set(plan.eventId,body);
-  if(payload.eventType==='ORDER_PLACED'&&!lostPlacement){lostPlacement=true;throw new TypeError('Fixture lost ACK after commit');}
-  if(payload.eventType==='BUSINESS_DAY_CLOSED'&&!lostClose){lostClose=true;throw new TypeError('Fixture lost close ACK after commit');}
-  return new Response(JSON.stringify({status:'APPLIED'}));
- }) as typeof fetch});
- const drain=async()=>{await new OutboxSyncService(db,transport,runtime,shopId).syncOnce(1000);};
- const readCanonical=async(localDayId:string|null)=>{
-  const response=await fetchCanonicalResponse(async()=>{
-   if(offline)throw new TypeError('Fixture snapshot unavailable');
-   if(explainConflict)return new Response(JSON.stringify({error:'canonical_snapshot_incomplete',reason:'missing_or_stale_canonical_records'}),{status:409});
-   const day=remoteDay;
-   if(day&&localDayId!==day.id)throw Error('Same device must present its original local day identity');
-   const sessions=[...remoteSessions.values()].filter(x=>x.businessDayId===day?.id).map(x=>({...x,deviceId})),orders=[...remoteOrders.values()].filter(x=>x.businessDayId===day?.id);
-   const facts={orders,expenses:[],sessions,workers:[{id:workerId,shopId,displayName:'Fixture cashier',active:true}],reconciliation:null};
-   return new Response(JSON.stringify({shopId,openDayId:day?.id??null,openDay:day,openWorkerCount:day?sessions.filter(x=>x.endedAt===null).length:0,localDayStatus:localDayId===closedDay?'CLOSED':day?'OPEN':null,openingConfigurationAuthority:day?'CAPTURED':'NONE',openingConfigurationVersion:day?1:null,snapshot:day?{version:1,dayId:day.id,revision:String(receipts.size),fingerprint:createHash('sha256').update(JSON.stringify(facts)).digest('hex'),...facts}:null}));
+it('same laptop preserves original day and all receipts across disconnect, 06:00, explained 409, close and next day', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'tux-same-device-recovery-')),
+    file = join(folder, 'operations.sqlite');
+  let db = new SqliteOperationsDatabase(file),
+    reader = new SqliteOperatorSessionReadModel(file),
+    drafts = new SqliteOrderDraftStore(file),
+    expense = new SqliteExpenseLedgerStore(file);
+  let now = instant('2026-12-28T00:46:03Z'),
+    offline = false,
+    lostPlacement = false,
+    lostClose = false,
+    explainConflict = false;
+  const runtime = { now: () => now, createUuid: randomUUID },
+    deviceId = randomUUID();
+  const receipts = new Map<string, string>(),
+    attempts = new Map<string, number>(),
+    remoteOrders = new Map<string, OrderSnapshot>(),
+    remoteSessions = new Map<string, WorkerSession>();
+  let remoteDay: OpenBusinessDay | null = null,
+    closedDay: string | null = null;
+  const transport = new HttpOutboxTransport({
+    endpoint: 'https://fixture.invalid/events',
+    fetcher: (async (_url, init) => {
+      if (offline) throw new TypeError('Fixture connection unavailable');
+      const body = String(init?.body),
+        envelope = JSON.parse(body) as ReturnType<typeof toOperationsSyncEnvelopeV1>,
+        plan = buildRemoteMaterializationPlanV1(envelope),
+        payload = envelope.payload;
+      attempts.set(plan.eventId, (attempts.get(plan.eventId) ?? 0) + 1);
+      if (receipts.has(plan.eventId)) {
+        expect(receipts.get(plan.eventId)).toBe(body);
+        return new Response(JSON.stringify({ status: 'REPLAY' }));
+      }
+      switch (payload.eventType) {
+        case 'BUSINESS_DAY_STARTED':
+          remoteDay = payload.businessDay as OpenBusinessDay;
+          break;
+        case 'WORKER_SIGNED_IN':
+        case 'WORKER_SWITCHED':
+        case 'WORKER_SIGNED_OUT':
+          remoteSessions.set(payload.session.id, payload.session);
+          if (payload.previousSession)
+            remoteSessions.set(payload.previousSession.id, payload.previousSession);
+          break;
+        case 'ORDER_PLACED':
+          if (!remoteDay) throw Error('Missing canonical day');
+          remoteOrders.set(payload.order.id, payload.order);
+          remoteDay = { ...remoteDay, lastAllocatedDisplayOrderNo: payload.order.displayOrderNo };
+          break;
+        case 'ORDER_MARKED_DONE':
+          remoteOrders.set(payload.order.id, payload.order);
+          break;
+        case 'BUSINESS_DAY_CLOSED':
+          closedDay = envelope.businessDayId;
+          remoteDay = null;
+          break;
+      }
+      receipts.set(plan.eventId, body);
+      if (payload.eventType === 'ORDER_PLACED' && !lostPlacement) {
+        lostPlacement = true;
+        throw new TypeError('Fixture lost ACK after commit');
+      }
+      if (payload.eventType === 'BUSINESS_DAY_CLOSED' && !lostClose) {
+        lostClose = true;
+        throw new TypeError('Fixture lost close ACK after commit');
+      }
+      return new Response(JSON.stringify({ status: 'APPLIED' }));
+    }) as typeof fetch,
   });
-  return parseCanonicalDayState(await response.json(),shopId);
- };
- const verify=()=>reconcileCanonicalDayRecovery({database:db,shopId,readCanonicalState:readCanonical,drainLocalOutbox:drain,requireOpeningAuthority:true});
- const services=()=>{const c=new ApplicationCommandCoordinator();return {session:new OperationsSessionService(db,reader,{verify:async(pin,stored)=>stored==='fixture:'+pin},runtime),orders:new OperationsOrdersService(db,reader,drafts,runtime,c),board:new OperationsOrdersBoardService(db,reader,runtime,c),expenses:new OperationsExpensesService(db,reader,expense,runtime,c),endDay:new OperationsEndDayService(db,reader,drafts,expense,runtime,c)};};
- const init=async()=>{await db.initialize();await drafts.initialize();await expense.initialize();};
- const closeHandles=async()=>{await reader.close();await drafts.close();await expense.close();await db.close();};
- const reopen=async()=>{await closeHandles();db=new SqliteOperationsDatabase(file);reader=new SqliteOperatorSessionReadModel(file);drafts=new SqliteOrderDraftStore(file);expense=new SqliteExpenseLedgerStore(file);await init();};
- try{
-  await init();
-  await db.transaction(async tx=>{await tx.shops.put({id:shopId,name:'Fixture single restaurant',active:true});await tx.workers.put({id:workerId,shopId,displayName:'Fixture cashier',pinHash:'fixture:4821',active:true});await tx.configuration.put(cfg);await tx.inventory.putItem({id:itemId,shopId,name:'Ingredient',unitLabel:'kg',trackingMode:'RECIPE_TRACKED',active:true});await tx.inventory.appendMovement({id:parseEntityId<InventoryMovementId>(randomUUID()),shopId,businessDayId:null,itemId,movementType:'ADMIN_ADJUSTMENT',quantityDeltaMicros:stockQuantityMicros(10000000),idempotencyKey:'fixture-opening-stock',workerId,orderId:null,createdAt:now,compensatesMovementId:null});});
-  let {session,orders,board,expenses,endDay}=services();
-  expect(await verify()).toEqual({existingDay:false});
-  const state=value(await session.submitPin('4821'));if(state.status!=='ACTIVE')throw Error('Expected day');
-  const dayId=state.businessDayId;expect(await verify()).toEqual({existingDay:true});
-  now=instant('2026-12-28T03:50:00Z');
-  const workspace=value(await orders.loadWorkspace(scope));
-  const draft=value(await orders.saveDraft({...workspace.draft,lines:[{id:parseEntityId<DraftLineId>(randomUUID()),productId,productName:'Test meal',unitPriceMinor:moneyMinor(16000),quantity:1,modifiers:[],comboBeverages:[],itemNote:null,addedSequence:1}],payment:{mode:'SPLIT',methodAId:cash,amountAMinor:moneyMinor(7000),methodBId:digital}}));
-  const placed=value(await orders.placeOrder(draft)).order;
-  await drain();expect(lostPlacement).toBe(true);
-  expect(remoteOrders.size).toBe(1);expect(await db.transaction(tx=>tx.outbox.getDeliveryStatus(shopId))).toMatchObject({pendingCount:1});
-  offline=true;await reopen();({session,orders,board,expenses,endDay}=services());
-  now=instant('2026-12-28T03:59:59Z');
-  await expect(assertSafeOfflineDay(db,shopId)).resolves.toBeUndefined();
-  const resumed=value(await session.submitPin('4821'));expect(resumed).toMatchObject({status:'ACTIVE',businessDayId:dayId});expect(businessDayRequiresRecovery(state.businessDayStartedAt,now)).toBe(false);
-  expect(value(await board.loadBoard()).orders).toMatchObject([{id:placed.id,status:'ACTIVE'}]);
-  now=instant('2026-12-28T04:00:00Z');expect(businessDayRequiresRecovery(state.businessDayStartedAt,now)).toBe(true);
-  const stale={...draft,checkoutIntentKey:randomUUID()};expect((await orders.placeOrder(stale)).ok).toBe(false);
-  expect((await expenses.createExpense({commandId:randomUUID(),description:'Late expense',amountMinor:moneyMinor(1000),paidFrom:'CASH',note:null})).ok).toBe(false);
-  expect(scalar(file,'SELECT COUNT(*) AS value FROM orders')).toBe(1);expect(value(await board.markDone(placed.id)).status).toBe('DONE');
-  offline=false;now=instant('2026-12-28T04:01:00Z');expect(await verify()).toEqual({existingDay:true});
-  expect(remoteOrders.get(placed.id)?.status).toBe('DONE');expect(remoteOrders.size).toBe(1);
-  expect([...attempts.values()].filter(x=>x===2).length).toBe(1);
-  const before=scalar(file,'SELECT COUNT(*) AS value FROM outbox_events');explainConflict=true;
-  await expect(verify()).rejects.toThrow(/complete Business Day history/);
-  await expect(assertSafeOfflineDay(db,shopId)).rejects.toThrow();expect(scalar(file,'SELECT COUNT(*) AS value FROM outbox_events')).toBe(before);
-  explainConflict=false;expect(await verify()).toEqual({existingDay:true});
-  const close={businessDayId:dayId,draftScopeId:scope,actualPayments:[{paymentMethodId:cash,actualMinor:moneyMinor(7000)},{paymentMethodId:digital,actualMinor:moneyMinor(9000)}],varianceReasons:[{paymentMethodId:cash,reason:null},{paymentMethodId:digital,reason:null}]};
-  expect(value(await endDay.closeDay(close)).replayed).toBe(false);await drain();expect(lostClose).toBe(true);
-  await reopen();({session,orders,board,expenses,endDay}=services());await expect(assertSafeOfflineDay(db,shopId)).rejects.toThrow(/starting a new Business Day/);
-  now=instant('2026-12-28T04:04:00Z');expect(await verify()).toEqual({existingDay:false});
-  expect(value(await session.submitPin('4821'))).toMatchObject({status:'ACTIVE'});const next=await db.transaction(tx=>tx.businessDays.getOpenForShop(shopId));expect(next?.id).not.toBe(dayId);
-  expect(scalar(file,"SELECT COUNT(*) AS value FROM business_days WHERE status='CLOSED'")).toBe(1);
-  expect(scalar(file,'SELECT COUNT(*) AS value FROM reconciliations')).toBe(1);expect(scalar(file,'SELECT COUNT(*) AS value FROM orders')).toBe(1);
-  expect(scalar(file,'SELECT SUM(quantity_delta_micros) AS value FROM inventory_movements')).toBe(9500000);
- }finally{await closeHandles();await rm(folder,{recursive:true,force:true});}
+  const drain = async () => {
+    await new OutboxSyncService(db, transport, runtime, shopId).syncOnce(500);
+  };
+  const readCanonical = async (localDayId: string | null) => {
+    const response = await fetchCanonicalResponse(async () => {
+      if (offline) throw new TypeError('Fixture snapshot unavailable');
+      if (explainConflict)
+        return new Response(
+          JSON.stringify({
+            error: 'canonical_snapshot_incomplete',
+            reason: 'missing_or_stale_canonical_records',
+          }),
+          { status: 409 },
+        );
+      const day = remoteDay;
+      if (day && localDayId !== day.id)
+        throw Error('Same device must present its original local day identity');
+      const sessions = [...remoteSessions.values()]
+          .filter((x) => x.businessDayId === day?.id)
+          .map((x) => ({ ...x, deviceId })),
+        orders = [...remoteOrders.values()].filter((x) => x.businessDayId === day?.id);
+      const facts = {
+        orders,
+        expenses: [],
+        sessions,
+        workers: [{ id: workerId, shopId, displayName: 'Fixture cashier', active: true }],
+        reconciliation: null,
+      };
+      return new Response(
+        JSON.stringify({
+          shopId,
+          openDayId: day?.id ?? null,
+          openDay: day,
+          openWorkerCount: day ? sessions.filter((x) => x.endedAt === null).length : 0,
+          localDayStatus: localDayId === closedDay ? 'CLOSED' : day ? 'OPEN' : null,
+          openingConfigurationAuthority: day ? 'CAPTURED' : 'NONE',
+          openingConfigurationVersion: day ? 1 : null,
+          snapshot: day
+            ? {
+                version: 1,
+                dayId: day.id,
+                revision: String(receipts.size),
+                fingerprint: createHash('sha256').update(JSON.stringify(facts)).digest('hex'),
+                ...facts,
+              }
+            : null,
+        }),
+      );
+    });
+    return parseCanonicalDayState(await response.json(), shopId);
+  };
+  const verify = () =>
+    reconcileCanonicalDayRecovery({
+      database: db,
+      shopId,
+      readCanonicalState: readCanonical,
+      drainLocalOutbox: drain,
+      requireOpeningAuthority: true,
+    });
+  const services = () => {
+    const c = new ApplicationCommandCoordinator();
+    return {
+      session: new OperationsSessionService(
+        db,
+        reader,
+        { verify: async (pin, stored) => stored === 'fixture:' + pin },
+        runtime,
+      ),
+      orders: new OperationsOrdersService(db, reader, drafts, runtime, c),
+      board: new OperationsOrdersBoardService(db, reader, runtime, c),
+      expenses: new OperationsExpensesService(db, reader, expense, runtime, c),
+      endDay: new OperationsEndDayService(db, reader, drafts, expense, runtime, c),
+    };
+  };
+  const init = async () => {
+    await db.initialize();
+    await drafts.initialize();
+    await expense.initialize();
+  };
+  const closeHandles = async () => {
+    await reader.close();
+    await drafts.close();
+    await expense.close();
+    await db.close();
+  };
+  const reopen = async () => {
+    await closeHandles();
+    db = new SqliteOperationsDatabase(file);
+    reader = new SqliteOperatorSessionReadModel(file);
+    drafts = new SqliteOrderDraftStore(file);
+    expense = new SqliteExpenseLedgerStore(file);
+    await init();
+  };
+  try {
+    await init();
+    await db.transaction(async (tx) => {
+      await tx.shops.put({ id: shopId, name: 'Fixture single restaurant', active: true });
+      await tx.workers.put({
+        id: workerId,
+        shopId,
+        displayName: 'Fixture cashier',
+        pinHash: 'fixture:4821',
+        active: true,
+      });
+      await tx.configuration.put(cfg);
+      await tx.inventory.putItem({
+        id: itemId,
+        shopId,
+        name: 'Ingredient',
+        unitLabel: 'kg',
+        trackingMode: 'RECIPE_TRACKED',
+        active: true,
+      });
+      await tx.inventory.appendMovement({
+        id: parseEntityId<InventoryMovementId>(randomUUID()),
+        shopId,
+        businessDayId: null,
+        itemId,
+        movementType: 'ADMIN_ADJUSTMENT',
+        quantityDeltaMicros: stockQuantityMicros(10000000),
+        idempotencyKey: 'fixture-opening-stock',
+        workerId,
+        orderId: null,
+        createdAt: now,
+        compensatesMovementId: null,
+      });
+    });
+    let { session, orders, board, expenses, endDay } = services();
+    expect(await verify()).toEqual({ existingDay: false });
+    const state = value(await session.submitPin('4821'));
+    if (state.status !== 'ACTIVE') throw Error('Expected day');
+    const dayId = state.businessDayId;
+    expect(await verify()).toEqual({ existingDay: true });
+    now = instant('2026-12-28T03:50:00Z');
+    const workspace = value(await orders.loadWorkspace(scope));
+    const draft = value(
+      await orders.saveDraft({
+        ...workspace.draft,
+        lines: [
+          {
+            id: parseEntityId<DraftLineId>(randomUUID()),
+            productId,
+            productName: 'Test meal',
+            unitPriceMinor: moneyMinor(16000),
+            quantity: 1,
+            modifiers: [],
+            comboBeverages: [],
+            itemNote: null,
+            addedSequence: 1,
+          },
+        ],
+        payment: {
+          mode: 'SPLIT',
+          methodAId: cash,
+          amountAMinor: moneyMinor(7000),
+          methodBId: digital,
+        },
+      }),
+    );
+    const placed = value(await orders.placeOrder(draft)).order;
+    await drain();
+    expect(lostPlacement).toBe(true);
+    expect(remoteOrders.size).toBe(1);
+    expect(await db.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).toMatchObject({
+      pendingCount: 1,
+    });
+    offline = true;
+    await reopen();
+    ({ session, orders, board, expenses, endDay } = services());
+    now = instant('2026-12-28T03:59:59Z');
+    await expect(assertSafeOfflineDay(db, shopId)).resolves.toBeUndefined();
+    const resumed = value(await session.submitPin('4821'));
+    expect(resumed).toMatchObject({ status: 'ACTIVE', businessDayId: dayId });
+    expect(businessDayRequiresRecovery(state.businessDayStartedAt, now)).toBe(false);
+    expect(value(await board.loadBoard()).orders).toMatchObject([
+      { id: placed.id, status: 'ACTIVE' },
+    ]);
+    now = instant('2026-12-28T04:00:00Z');
+    expect(businessDayRequiresRecovery(state.businessDayStartedAt, now)).toBe(true);
+    const stale = { ...draft, checkoutIntentKey: randomUUID() };
+    expect((await orders.placeOrder(stale)).ok).toBe(false);
+    expect(
+      (
+        await expenses.createExpense({
+          commandId: randomUUID(),
+          description: 'Late expense',
+          amountMinor: moneyMinor(1000),
+          paidFrom: 'CASH',
+          note: null,
+        })
+      ).ok,
+    ).toBe(false);
+    expect(scalar(file, 'SELECT COUNT(*) AS value FROM orders')).toBe(1);
+    expect(value(await board.markDone(placed.id)).status).toBe('DONE');
+    offline = false;
+    now = instant('2026-12-28T04:01:00Z');
+    expect(await verify()).toEqual({ existingDay: true });
+    expect(remoteOrders.get(placed.id)?.status).toBe('DONE');
+    expect(remoteOrders.size).toBe(1);
+    expect([...attempts.values()].filter((x) => x === 2).length).toBe(1);
+    const before = scalar(file, 'SELECT COUNT(*) AS value FROM outbox_events');
+    explainConflict = true;
+    await expect(verify()).rejects.toThrow(/complete Business Day history/);
+    await expect(assertSafeOfflineDay(db, shopId)).rejects.toThrow();
+    expect(scalar(file, 'SELECT COUNT(*) AS value FROM outbox_events')).toBe(before);
+    explainConflict = false;
+    expect(await verify()).toEqual({ existingDay: true });
+    const close = {
+      businessDayId: dayId,
+      draftScopeId: scope,
+      actualPayments: [
+        { paymentMethodId: cash, actualMinor: moneyMinor(7000) },
+        { paymentMethodId: digital, actualMinor: moneyMinor(9000) },
+      ],
+      varianceReasons: [
+        { paymentMethodId: cash, reason: null },
+        { paymentMethodId: digital, reason: null },
+      ],
+    };
+    expect(value(await endDay.closeDay(close)).replayed).toBe(false);
+    await drain();
+    expect(lostClose).toBe(true);
+    await reopen();
+    ({ session, orders, board, expenses, endDay } = services());
+    await expect(assertSafeOfflineDay(db, shopId)).rejects.toThrow(/starting a new Business Day/);
+    now = instant('2026-12-28T04:04:00Z');
+    expect(await verify()).toEqual({ existingDay: false });
+    expect(value(await session.submitPin('4821'))).toMatchObject({ status: 'ACTIVE' });
+    const next = await db.transaction((tx) => tx.businessDays.getOpenForShop(shopId));
+    expect(next?.id).not.toBe(dayId);
+    expect(scalar(file, "SELECT COUNT(*) AS value FROM business_days WHERE status='CLOSED'")).toBe(
+      1,
+    );
+    expect(scalar(file, 'SELECT COUNT(*) AS value FROM reconciliations')).toBe(1);
+    expect(scalar(file, 'SELECT COUNT(*) AS value FROM orders')).toBe(1);
+    expect(
+      scalar(file, 'SELECT SUM(quantity_delta_micros) AS value FROM inventory_movements'),
+    ).toBe(9500000);
+  } finally {
+    await closeHandles();
+    await rm(folder, { recursive: true, force: true });
+  }
 });
