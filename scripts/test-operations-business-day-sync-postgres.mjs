@@ -96,3 +96,5 @@ console.log(sql(readFileSync(resolve('scripts/operations-reconciliation-opening-
 console.log(sql(readFileSync(resolve('scripts/operations-multidevice-protocol-postgres.sql'),'utf8'),'inert multi-device protocol acceptance'));
 
 console.log(sql(readFileSync(resolve('scripts/operations-multidevice-presence-postgres.sql'),'utf8'),'inert multi-device authenticated presence acceptance'));
+
+console.log(sql(readFileSync(resolve('scripts/operations-multidevice-ready-atomic-postgres.sql'),'utf8'),'inert multi-device atomic Ready materialization acceptance'));
