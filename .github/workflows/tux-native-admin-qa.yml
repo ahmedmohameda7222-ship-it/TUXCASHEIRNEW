@@ -156,12 +156,13 @@ jobs:
           }
           run_case() {
             local method="$1"; shift
+            local class="${qa_class:-NativeAdminUiTest}"
             local prefix="${qa_prefix:-}"
             local rc=0 name
             timeout -k 2s 15s "$adb_bin" -s "$serial" shell am force-stop com.tux.admin.nativeqa.test || return 1
             timeout -k 2s 15s "$adb_bin" -s "$serial" shell pm clear com.tux.admin.nativeqa || return 1
             timeout -k 2s 10s "$adb_bin" -s "$serial" logcat -c || true
-            if ! timeout -k 5s 240s "$adb_bin" -s "$serial" shell am instrument -w -r -e class "com.tux.admin.NativeAdminUiTest#$method" com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner | tee "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
+            if ! timeout -k 5s 240s "$adb_bin" -s "$serial" shell am instrument -w -r -e class "com.tux.admin.$class#$method" com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner | tee "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
             if ! tr -d '\r' < "native-evidence/$prefix$method-instrumentation.txt" | grep -Eq '^OK \(1 test\)$'; then rc=1; fi
             if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS_CODE: -[12]' "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
             for name in "$@"; do
@@ -189,6 +190,7 @@ jobs:
           run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower || result=1
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
+          qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           # Real modern handset dimensions (~411 dp) with larger text, not a rescaled screenshot.
           timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm size 1080x2400
           timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm density 420
@@ -200,6 +202,7 @@ jobs:
           run_case loginAndOpenRealNativeWorkspaces 01-home-light 02-orders 02-orders-top 03-catalog 04-inventory 05-inventory-form 05-inventory-keyboard 05-inventory-keyboard-lower || result=1
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
+          qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           cat native-evidence/*-instrumentation.txt > native-evidence/instrumentation.txt
           test "$result" = 0
           touch native-evidence/instrumentation-passed

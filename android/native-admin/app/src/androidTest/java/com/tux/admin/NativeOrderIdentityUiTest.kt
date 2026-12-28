@@ -3,6 +3,9 @@ package com.tux.admin
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import android.graphics.Bitmap
+import java.io.File
 import com.tux.admin.data.*
 import com.tux.admin.ui.TuxTheme
 import org.junit.Rule
@@ -50,6 +53,14 @@ class NativeOrderIdentityUiTest {
         compose.onNodeWithText(text,substring=true).assertIsDisplayed()
     }
 
+    private fun capture(name:String){
+        compose.waitForIdle()
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val dir=File(instrumentation.targetContext.filesDir,"native-qa").apply{mkdirs()}
+        val bitmap=requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        File(dir,name+".png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
+    }
+
     @Test fun canonicalOrderAndRejectionAndNetAcrossNativeScreens(){
         val client=api()
         compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
@@ -59,12 +70,14 @@ class NativeOrderIdentityUiTest {
         compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Orders").performClick()
         scrollWorkspace(Destination.ORDERS,"ON-7")
+        capture("14-online-identity")
         compose.onAllNodesWithText("#17").assertCountEquals(0)
         compose.onNodeWithTag("workspace-ready-ORDERS").performScrollToIndex(0)
         compose.onNodeWithText("Online orders").performClick()
         scrollWorkspace(Destination.ORDERS,"ON-1234 · QA Rejected")
         compose.onNodeWithText("Kitchen unavailable",substring=true).assertIsDisplayed()
         compose.onAllNodesWithText("private_internal_code",substring=true).assertCountEquals(0)
+        capture("15-rejected-reason")
         compose.onNodeWithTag("workspace-ready-ORDERS").performScrollToIndex(0)
         compose.onNode(hasSetTextAction()).performTextInput("on-1234")
         scrollWorkspace(Destination.ORDERS,"ON-1234 · QA Rejected")
@@ -78,6 +91,7 @@ class NativeOrderIdentityUiTest {
         compose.waitUntil(10000){compose.onAllNodesWithText("ON-7").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("ON-7").assertIsDisplayed()
         compose.onAllNodesWithText("#17").assertCountEquals(0)
+        capture("16-customer-order-reference")
 
         compose.onNodeWithText("More").performClick()
         compose.onNodeWithText("Finance").performClick()
@@ -89,5 +103,6 @@ class NativeOrderIdentityUiTest {
         compose.onNodeWithText("ON-7").assertIsDisplayed()
         compose.onNodeWithText("Net EGP 70.00").assertIsDisplayed()
         compose.onAllNodesWithText("EGP 100.00").assertCountEquals(0)
+        capture("17-finance-net")
     }
 }

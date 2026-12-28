@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['qa/native-admin-*']
-    paths: ['android/native-admin/app/build.gradle.kts', 'android/native-admin/app/src/updateqa/**', 'android/native-admin/app/src/androidTestUpdateqa/**', 'android/native-admin/tools/**', '.github/workflows/tux-native-admin-update-qa.yml']
+    paths: ['android/native-admin/app/build.gradle.kts', 'android/native-admin/app/src/main/**', 'android/native-admin/app/src/updateqa/**', 'android/native-admin/app/src/androidTestUpdateqa/**', 'android/native-admin/tools/**', '.github/workflows/tux-native-admin-update-qa.yml']
 permissions:
   contents: read
 concurrency:
