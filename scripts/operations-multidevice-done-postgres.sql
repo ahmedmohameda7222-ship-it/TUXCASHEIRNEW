@@ -248,6 +248,22 @@ begin
  begin perform private.tux_ops_close_final_freeze_v1(a,d,next_day,next_epoch,pos_close_seal);raise exception 'Offline POS active bypassed close';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_CLOSE_NOT_READY' then raise;end if;end;
 
 
+ -- Local paid completion also replays after menu publication; no re-settlement.
+ done_at:=clock_timestamp();local_json:=jsonb_set(jsonb_set(jsonb_set(local_json,'{status}','"DONE"'),'{lifecycle,revision}','1'),'{lifecycle,doneAt}',to_jsonb(done_at));
+ local_env:=(pos_done_env-'secondaryCommandId')||jsonb_build_object('eventId',local_done_event,'aggregateId',local_order,'idempotencyKey','managed-local-done','createdAt',done_at,'writerSequence',4);
+ local_env:=jsonb_set(jsonb_set(local_env,'{payload,order}',local_json),'{payload,transition,at}',to_jsonb(done_at));
+ local_plan:=pos_done_plan||jsonb_build_object('eventId',local_done_event,'idempotencyKey','managed-local-done');
+ local_plan:=jsonb_set(local_plan,'{mutations,0,row}',(pos_done_plan#>'{mutations,0,row}')||jsonb_build_object('id',local_order,'done_at',done_at,'updated_at',done_at,'snapshot_json',local_json));
+ local_plan:=jsonb_set(local_plan,'{mutations,1,row}',(pos_done_plan#>'{mutations,1,row}')||jsonb_build_object('id',local_done_event,'order_id',local_order,'idempotency_key','managed-local-done','created_at',done_at));
+ local_req:=jsonb_build_object('dayId',next_day,'epoch',next_epoch,'commandId',local_done,'orderId',local_order,'configurationVersion',1,'expectedOrderRevision',0,'envelope',local_env,'payloadDigest',repeat('1',64),'plan',local_plan);
+ begin perform public.tux_ops_managed_primary_gateway_v1(a,d,'MATERIALIZE_LOCAL_DONE',jsonb_set(local_req,'{commandId}',to_jsonb(local_command)));raise exception 'Local cross-type command replay accepted';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_LOCAL_DONE_CONFLICT' then raise;end if;end;
+ begin perform public.tux_ops_managed_primary_gateway_v1(a,d,'MATERIALIZE_LOCAL_DONE',jsonb_set(local_req,'{envelope,payload,order,payments,0,allocatedMinor}','40000'));raise exception 'Local Done tender tampering accepted';exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_TENDER_MISMATCH' then raise;end if;end;
+ if public.tux_ops_managed_primary_gateway_v1(a,d,'MATERIALIZE_LOCAL_DONE',local_req) is distinct from '"ACKNOWLEDGED"'::jsonb or public.tux_ops_managed_primary_gateway_v1(a,d,'MATERIALIZE_LOCAL_DONE',local_req) is distinct from '"ACKNOWLEDGED"'::jsonb then raise exception 'Local Done replay failed';end if;
+ if (select count(*) from public.payments where order_id=local_order)<>2 or (select sum(allocated_minor) from public.payments where order_id=local_order)<>94000 or (select count(*) from public.order_status_events where order_id=local_order and event_type='MARKED_DONE')<>1 then raise exception 'Local Done duplicated tender';end if;
+ if private.tux_ops_close_final_freeze_v1(a,d,next_day,next_epoch,pos_close_seal)<>'FINAL_SEAL_REQUESTED' then raise exception 'Local Done did not clear active close blocker';end if;
+ digest:=private.tux_ops_protocol_journal_digest_v1(s,next_day,next_epoch,4);
+ if private.tux_ops_close_verify_journal_v1(a,d,next_day,next_epoch,pos_close_seal,gen_random_uuid(),4,digest,true)<>'JOURNAL_VERIFIED' then raise exception 'Exact local and secondary journal proof failed';end if;
+
 end $test$;
 select 'PASS staged secondary split settlement, immutable intent, stale configuration/revision, rollback, exact canonical ACK/replay';
 rollback;

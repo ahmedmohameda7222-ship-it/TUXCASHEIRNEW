@@ -102,6 +102,7 @@ export type {
   ReturnDeliveryInput,
   VerifiedPrimaryReadyCommand,
   VerifiedPrimaryDoneCommand,
+  VerifiedPrimaryLocalPosDoneCommand,
   PrimaryReadyCommandOutcome,
 } from './ordersBoard';
 export type {

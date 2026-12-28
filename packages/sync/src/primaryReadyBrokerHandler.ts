@@ -38,6 +38,14 @@ interface ReadyBroker {
   readonly materializeLocalPos?: (
     input: Parameters<ReadyBroker['materialize']>[0] & { commandId: string; draft: unknown },
   ) => Promise<'ACKNOWLEDGED'>;
+  readonly materializeLocalDone?: (
+    input: Parameters<ReadyBroker['materialize']>[0] & {
+      commandId: string;
+      orderId: string;
+      configurationVersion: number;
+      expectedOrderRevision: number;
+    },
+  ) => Promise<'ACKNOWLEDGED'>;
   readonly rejectPos?: (
     input: Scope & {
       commandId: string;
@@ -281,6 +289,78 @@ export function createPrimaryReadyBrokerHandler(
         return response(503, { error: 'primary_close_unavailable' });
       }
       return response(400, { error: 'invalid_primary_request' });
+    }
+    if (source['action'] === 'MATERIALIZE_LOCAL_DONE') {
+      if (
+        !broker.materializeLocalDone ||
+        !exactKeys(source, [
+          'action',
+          'dayId',
+          'epoch',
+          'commandId',
+          'orderId',
+          'configurationVersion',
+          'expectedOrderRevision',
+          'envelope',
+        ])
+      )
+        return response(400, { error: 'invalid_primary_request' });
+      let input: Parameters<NonNullable<ReadyBroker['materializeLocalDone']>>[0], eventId: string;
+      try {
+        const envelope = record(source['envelope']),
+          sequence = envelope['writerSequence'],
+          configurationVersion = closeInteger(source['configurationVersion'], 1, 2147483647),
+          expectedOrderRevision = closeInteger(
+            source['expectedOrderRevision'],
+            0,
+            Number.MAX_SAFE_INTEGER - 1,
+          ),
+          orderId = uuid(source['orderId']);
+        if (
+          !exactKeys(
+            envelope,
+            ENVELOPE_KEYS.filter((k) => k !== 'secondaryCommandId'),
+          ) ||
+          envelope['writerProtocolVersion'] !== 1 ||
+          envelope['writerEpoch'] !== scope.epoch ||
+          envelope['writerDeviceId'] !== scope.deviceId ||
+          envelope['businessDayId'] !== scope.dayId ||
+          typeof sequence !== 'number' ||
+          !Number.isSafeInteger(sequence) ||
+          sequence < 1 ||
+          sequence > 1000000
+        )
+          throw Error('Local Done scope mismatch.');
+        const validated = parseOperationsSyncEnvelopeV1(envelope);
+        if (
+          validated.eventType !== 'ORDER_MARKED_DONE' ||
+          validated.payload.eventType !== 'ORDER_MARKED_DONE' ||
+          validated.payload.order.source !== 'POS' ||
+          validated.payload.order.id !== orderId ||
+          validated.payload.transition.revision !== expectedOrderRevision + 1
+        )
+          throw Error('Local Done intent scope mismatch.');
+        eventId = validated.eventId;
+        input = {
+          ...scope,
+          commandId: uuid(source['commandId']),
+          orderId,
+          configurationVersion,
+          expectedOrderRevision,
+          envelope,
+          payloadDigest: await sha256Hex(stableJson(envelope)),
+          plan: buildRemoteMaterializationPlanV1(envelope),
+        };
+      } catch {
+        return response(400, { error: 'invalid_primary_local_done' });
+      }
+      try {
+        const status = await broker.materializeLocalDone(input);
+        if (status !== 'ACKNOWLEDGED') throw Error('Local Done acknowledgment absent.');
+        return response(200, { status, eventId, payloadDigest: input.payloadDigest });
+      } catch {
+        return response(503, { error: 'primary_materialization_unavailable' });
+      }
     }
     if (source['action'] === 'MATERIALIZE_LOCAL_POS') {
       if (

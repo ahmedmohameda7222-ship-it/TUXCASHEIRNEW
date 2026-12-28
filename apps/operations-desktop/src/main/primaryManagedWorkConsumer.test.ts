@@ -159,6 +159,8 @@ it('drains frozen local POS intent before claiming secondary and retries exact r
     payloadDigest: 'b'.repeat(64),
     commandId: randomUUID(),
     configurationVersion: 1,
+    kind: 'PLACE_ORDER' as const,
+    expectedOrderRevision: null,
     input: { draft: { checkoutIntentKey: randomUUID() } },
   };
   let pending: typeof proof | null = proof;

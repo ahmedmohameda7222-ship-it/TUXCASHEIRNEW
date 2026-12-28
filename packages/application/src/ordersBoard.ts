@@ -122,6 +122,13 @@ export interface VerifiedPrimaryDoneCommand extends Omit<
   readonly kind: 'MARK_DONE';
   readonly expectedConfigurationVersion: number;
 }
+export interface VerifiedPrimaryLocalPosDoneCommand extends Omit<
+  VerifiedPrimaryDoneCommand,
+  'source' | 'serverInputDigest'
+> {
+  readonly source: 'LOCAL';
+  readonly serverInputDigest: null;
+}
 export interface PrimaryReadyCommandOutcome {
   readonly status: 'COMMITTED_LOCALLY' | 'REPLAYED_LOCALLY';
   readonly outcome: JsonValue;
@@ -133,7 +140,8 @@ export interface PrimaryReadyCommandOutcome {
 }
 interface PrimaryReadyExecutor {
   executePrimaryCommand(
-    command: VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand,
+    command:
+      VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand | VerifiedPrimaryLocalPosDoneCommand,
     work: (transaction: OperationsTransaction) => Promise<JsonValue>,
   ): Promise<PrimaryReadyCommandOutcome>;
 }
@@ -333,8 +341,15 @@ export class OperationsOrdersBoardService {
     return this.#executeVerifiedSecondary(command, 'MARK_DONE');
   }
 
+  async executeVerifiedPrimaryLocalPosDone(
+    command: VerifiedPrimaryLocalPosDoneCommand,
+  ): Promise<PrimaryReadyCommandOutcome> {
+    return this.#executeVerifiedSecondary(command, 'MARK_DONE');
+  }
+
   async #executeVerifiedSecondary(
-    command: VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand,
+    command:
+      VerifiedPrimaryReadyCommand | VerifiedPrimaryDoneCommand | VerifiedPrimaryLocalPosDoneCommand,
     kind: 'READY_FOR_PICKUP' | 'MARK_DONE',
   ): Promise<PrimaryReadyCommandOutcome> {
     const candidate = structuredClone(command);
@@ -342,7 +357,11 @@ export class OperationsOrdersBoardService {
       const input = candidate.input;
       if (
         candidate.kind !== kind ||
-        candidate.source !== 'SECONDARY' ||
+        (candidate.source === 'LOCAL'
+          ? kind !== 'MARK_DONE' ||
+            candidate.requesterDeviceId !== candidate.writerDeviceId ||
+            candidate.serverInputDigest !== null
+          : candidate.source !== 'SECONDARY') ||
         (kind === 'READY_FOR_PICKUP'
           ? candidate.expectedConfigurationVersion !== null
           : typeof candidate.expectedConfigurationVersion !== 'number' ||
@@ -368,6 +387,13 @@ export class OperationsOrdersBoardService {
           actor = await transaction.workers.getById(candidate.workerId);
         if (!shop?.active || !actor?.active || actor.shopId !== candidate.shopId)
           throw new DomainInvariantError('Verified command worker is unavailable.');
+        if (
+          candidate.source === 'LOCAL' &&
+          !(await transaction.workerSessions.listByBusinessDay(candidate.businessDayId)).some(
+            (x) => x.workerId === candidate.workerId && x.endedAt === null,
+          )
+        )
+          throw new DomainInvariantError('Local worker attendance unavailable.');
         const verification = await transaction.businessDays.getCanonicalVerification(
           candidate.businessDayId,
         );
@@ -402,7 +428,11 @@ export class OperationsOrdersBoardService {
             order.onlinePaymentSettlement === undefined &&
             order.payments.length > 0 &&
             order.payments.reduce((sum, p) => sum + p.allocatedMinor, 0) === order.totalMinor;
-          if (order.status !== 'ACTIVE' || (!online && !paidPos))
+          if (
+            order.status !== 'ACTIVE' ||
+            (!online && !paidPos) ||
+            (candidate.source === 'LOCAL' && !paidPos)
+          )
             throw new DomainInvariantError(
               'Only a paid POS order or an unpaid ready pickup supports this command.',
             );

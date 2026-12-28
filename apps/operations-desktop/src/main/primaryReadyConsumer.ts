@@ -264,6 +264,22 @@ export class PrimaryReadyHttpGateway {
   async materializeLocalPos(scope: WriterScope, proof: PendingLocalPosWork, envelope: unknown) {
     uuid(proof.commandId);
     const input = record(proof.input);
+    if (proof.kind === 'MARK_DONE') {
+      if (
+        Object.keys(input).length !== 1 ||
+        !Object.hasOwn(input, 'orderId') ||
+        typeof proof.expectedOrderRevision !== 'number'
+      )
+        throw Error('Local Done intent missing.');
+      return this.#request(scope, {
+        action: 'MATERIALIZE_LOCAL_DONE',
+        commandId: proof.commandId,
+        orderId: uuid(input['orderId']),
+        configurationVersion: proof.configurationVersion,
+        expectedOrderRevision: proof.expectedOrderRevision,
+        envelope,
+      });
+    }
     if (Object.keys(input).length !== 1 || !Object.hasOwn(input, 'draft'))
       throw Error('Original local draft missing.');
     return this.#request(scope, {
@@ -587,7 +603,7 @@ export class PrimaryManagedWorkConsumer {
         envelope['writerDeviceId'] !== scope.writerDeviceId ||
         envelope['writerProtocolVersion'] !== 1 ||
         Object.hasOwn(envelope, 'secondaryCommandId') ||
-        envelope['eventType'] !== 'ORDER_PLACED'
+        envelope['eventType'] !== (p.kind === 'MARK_DONE' ? 'ORDER_MARKED_DONE' : 'ORDER_PLACED')
       )
         throw Error('Local POS immutable journal scope mismatch.');
       const ack = record(await this.input.localPos!.send(p, envelope));

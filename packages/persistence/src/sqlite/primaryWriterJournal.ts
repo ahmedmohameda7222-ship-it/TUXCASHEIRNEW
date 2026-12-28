@@ -672,6 +672,8 @@ export function readPrimaryEnvelope(
 export interface PendingLocalPosWork extends JournalReceipt {
   readonly commandId: string;
   readonly configurationVersion: number;
+  readonly kind: 'PLACE_ORDER' | 'MARK_DONE';
+  readonly expectedOrderRevision: number | null;
   readonly input: JsonValue;
 }
 /** Only first unresolved journal event can be transported. Never skip an older
@@ -698,7 +700,7 @@ export function readPendingLocalPosWork(
     .get(w.shop_id, w.business_day_id, w.epoch, row.command_id) as StoredCommand | undefined;
   if (!receipt) throw Error('Local writer command evidence missing.');
   if (receipt.source === 'SECONDARY') return null;
-  if (receipt.source !== 'LOCAL' || receipt.command_kind !== 'PLACE_ORDER')
+  if (receipt.source !== 'LOCAL' || !['PLACE_ORDER', 'MARK_DONE'].includes(receipt.command_kind))
     throw Error('Unsupported local predecessor requires typed transport. Preserve local evidence.');
   const delivery = db
     .prepare(
@@ -721,19 +723,23 @@ export function readPendingLocalPosWork(
     !intent ||
     typeof intent.input_json !== 'string' ||
     typeof intent.expected_configuration_version !== 'number' ||
-    intent.expected_order_revision !== null
+    (receipt.command_kind === 'PLACE_ORDER'
+      ? intent.expected_order_revision !== null
+      : typeof intent.expected_order_revision !== 'number' ||
+        !Number.isSafeInteger(intent.expected_order_revision) ||
+        intent.expected_order_revision < 0)
   )
     throw Error('Original local POS intent missing. Preserve local evidence.');
   const input = JSON.parse(intent.input_json) as JsonValue;
   const command: VerifiedPrimaryCommand = {
     ...scope,
     commandId: row.command_id,
-    kind: 'PLACE_ORDER',
+    kind: receipt.command_kind as 'PLACE_ORDER' | 'MARK_DONE',
     source: 'LOCAL',
     requesterDeviceId: scope.writerDeviceId,
     workerId: receipt.worker_id as WorkerId,
     input,
-    expectedOrderRevision: null,
+    expectedOrderRevision: intent.expected_order_revision as number | null,
     expectedConfigurationVersion: intent.expected_configuration_version,
     serverInputDigest: null,
   };
@@ -745,11 +751,17 @@ export function readPendingLocalPosWork(
     throw Error('Local POS intent identity mismatch.');
   const env = verifyEnvelope(db, row);
   if (
-    env.eventType !== 'ORDER_PLACED' ||
     env.secondaryCommandId !== undefined ||
-    env.payload.eventType !== 'ORDER_PLACED' ||
-    env.payload.configurationVersion !== intent.expected_configuration_version ||
-    env.payload.order.operatorWorkerId !== receipt.worker_id
+    (command.kind === 'PLACE_ORDER'
+      ? env.eventType !== 'ORDER_PLACED' ||
+        env.payload.eventType !== 'ORDER_PLACED' ||
+        env.payload.configurationVersion !== intent.expected_configuration_version ||
+        env.payload.order.operatorWorkerId !== receipt.worker_id
+      : env.eventType !== 'ORDER_MARKED_DONE' ||
+        env.payload.eventType !== 'ORDER_MARKED_DONE' ||
+        env.payload.order.source !== 'POS' ||
+        env.payload.transition.workerId !== receipt.worker_id ||
+        env.payload.transition.revision !== Number(intent.expected_order_revision) + 1)
   )
     throw Error('Local POS immutable journal mismatch.');
   return {
@@ -758,6 +770,8 @@ export function readPendingLocalPosWork(
     payloadDigest: row.payload_digest,
     commandId: row.command_id,
     configurationVersion: intent.expected_configuration_version,
+    kind: command.kind as 'PLACE_ORDER' | 'MARK_DONE',
+    expectedOrderRevision: command.expectedOrderRevision,
     input,
   };
 }

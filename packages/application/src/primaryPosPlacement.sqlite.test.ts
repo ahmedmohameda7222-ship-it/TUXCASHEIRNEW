@@ -314,6 +314,8 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       ...localResult.receipts[0],
       commandId: local.commandId,
       configurationVersion: 1,
+      kind: 'PLACE_ORDER',
+      expectedOrderRevision: null,
       input: local.input,
     });
     expect((await service.executeVerifiedPrimaryPosPlacement(local)).status).toBe(
@@ -371,7 +373,7 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       { now: () => at, createUuid: randomUUID },
       new ApplicationCommandCoordinator(),
     );
-    const placed = orders[0]!;
+    const placed = orders.find((o) => o.operatorWorkerId === phoneWorker)!;
     const collection = {
       ...scope,
       kind: 'MARK_DONE' as const,
@@ -397,6 +399,42 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
     const consumed = await db.transaction((tx) => tx.inventory.listMovementsForOrder(placed.id));
     expect(consumed.filter((x) => x.movementType === 'ORDER_CONSUMPTION')).toHaveLength(1);
     expect(consumed.filter((x) => x.movementType === 'ORDER_RESERVATION')).toHaveLength(1);
+    const localPlaced = orders.find((o) => o.operatorWorkerId === workerId)!;
+    for (const receipt of [...localResult.receipts, ...completed.receipts])
+      await db.transaction((tx) =>
+        tx.outbox.markDelivered(parseEntityId<OutboxEventId>(receipt.eventId), at),
+      );
+    const localCompletion = {
+      ...collection,
+      commandId: randomUUID(),
+      source: 'LOCAL' as const,
+      requesterDeviceId: writerDeviceId,
+      workerId,
+      serverInputDigest: null,
+      input: { orderId: localPlaced.id },
+    };
+    const localDone = await board.executeVerifiedPrimaryLocalPosDone(localCompletion);
+    expect(await db.readPendingLocalPosWork(scope)).toEqual({
+      ...localDone.receipts[0],
+      commandId: localCompletion.commandId,
+      configurationVersion: 1,
+      kind: 'MARK_DONE',
+      expectedOrderRevision: 0,
+      input: localCompletion.input,
+    });
+    expect(await board.executeVerifiedPrimaryLocalPosDone(localCompletion)).toMatchObject({
+      status: 'REPLAYED_LOCALLY',
+      receipts: localDone.receipts,
+    });
+    expect(await db.transaction((tx) => tx.orders.getById(localPlaced.id))).toMatchObject({
+      status: 'DONE',
+      payments: localPlaced.payments,
+    });
+    expect(
+      (await db.transaction((tx) => tx.inventory.listMovementsForOrder(localPlaced.id))).filter(
+        (x) => x.movementType === 'ORDER_CONSUMPTION',
+      ),
+    ).toHaveLength(1);
   } finally {
     await store.close();
     await db.close();

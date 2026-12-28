@@ -175,6 +175,7 @@ export function createManagedStageHandlers(
     materializeDone: (x) => apply('MATERIALIZE_DONE', x),
     materializePos: (x) => apply('MATERIALIZE_POS', x),
     rejectPos: (x) => primary('REJECT_POS', x),
+    materializeLocalDone: (x) => apply('MATERIALIZE_LOCAL_DONE', x),
     materializeLocalPos: async (x) => {
       const draft = parseOrderDraft(x.draft);
       const payload = object(x.envelope['payload']);
