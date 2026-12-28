@@ -26,7 +26,11 @@ begin
  insert into public.devices(id,shop_id,label,auth_user_id,active) values(phone,s,'Phone',phone_auth,true);
  epoch:=(private.tux_ops_protocol_claim_writer_v1(a,d,bd,gen_random_uuid())->>'epoch')::bigint;
  if jsonb_array_length(private.tux_ops_presence_pin_candidates_v1(phone_auth,phone,bd))<>1 then raise exception 'Scoped candidates missing';end if;
+ for i in 1..7 loop perform private.tux_ops_presence_pin_candidates_v1(phone_auth,phone,bd);end loop;
+ begin perform private.tux_ops_presence_pin_candidates_v1(phone_auth,phone,bd);raise exception 'Rate-limited PIN candidates accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_PIN_RATE_LIMIT' then raise;end if;end;
  perform private.tux_ops_presence_pin_login_v1(phone_auth,phone,bd,w,encode(sha256(convert_to('fake','UTF8')),'hex'),presence,repeat('b',64));
+ if jsonb_array_length(private.tux_ops_presence_pin_candidates_v1(phone_auth,phone,bd))<>1 then raise exception 'Successful login did not clear rate limiter';end if;
  insert into public.order_types(id,shop_id,name,behavior,sort_order) values(ot,s,'Take Away','TAKE_AWAY',0);
  insert into public.payment_methods(id,shop_id,display_name,logic_type,requires_reconciliation,active,sort_order) values(method,s,'Cash','CASH',true,true,0);
  insert into public.online_order_requests(id,shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,trusted_items,items_subtotal_minor)

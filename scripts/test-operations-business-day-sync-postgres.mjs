@@ -102,3 +102,18 @@ console.log(sql(readFileSync(resolve('scripts/operations-multidevice-ready-atomi
 console.log(sql(readFileSync(resolve('scripts/operations-multidevice-ready-claim-postgres.sql'),'utf8'),'inert multi-device authenticated Ready first claim acceptance'));
 
 console.log(sql(readFileSync(resolve('scripts/operations-multidevice-secondary-read-postgres.sql'),'utf8'),'inert multi-device private PIN/canonical secondary read acceptance'));
+
+// Opt-in only: requires installed pg client, Chromium, openssl and workspace
+// dependencies. TEST_DATABASE_URL is loopback-only above and schemas were
+// recreated by this disposable runner. Never run this against a shared DB.
+if (process.env.TUX_NATIVE_READY_BROWSER_FIXTURE === '1') {
+  if (!process.env.TUX_TEST_PG_MODULE || !process.env.TUX_TEST_CHROMIUM) {
+    throw new Error('TUX_TEST_PG_MODULE and TUX_TEST_CHROMIUM required for the native Ready browser fixture.');
+  }
+  sql('create table private.tux_fixture_only(marker boolean primary key); insert into private.tux_fixture_only values(true);','disposable native fixture marker');
+  const browserFixture = spawnSync(process.execPath, [
+    'node_modules/vitest/vitest.mjs','run','apps/operations-desktop/src/main/primaryReadyBrowserNativeFixture.test.ts',
+  ], { encoding:'utf8', env:{...process.env,TUX_TEST_POSTGRES_URL:url}, timeout:145000 });
+  if(browserFixture.status!==0) throw new Error('Native Ready browser acceptance failed: '+browserFixture.stderr+browserFixture.stdout);
+  console.log(browserFixture.stdout);
+}
