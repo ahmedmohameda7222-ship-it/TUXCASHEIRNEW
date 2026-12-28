@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { OperationsSessionState } from '@tux/application';
+import { instant } from '@tux/domain';
 import { App } from './App';
 
 const activeSession = {
@@ -39,17 +40,38 @@ afterAll(() => {
 
 describe('fresh browser bootstrap greeting handoff', () => {
   it('renders GreetingScreen when App receives a fresh authenticated ACTIVE transition', () => {
-    const html = renderToStaticMarkup(<App initialAuthenticatedSession={activeSession} />);
+    const html = renderToStaticMarkup(
+      <App
+        initialAuthenticatedSession={{
+          ...activeSession,
+          businessDayStartedAt: instant(new Date()),
+        }}
+      />,
+    );
 
     expect(html).toContain('greeting-shell');
     expect(html).toContain('Glad you made it in safely.');
     expect(html).not.toContain('aria-label="Operations"');
   });
 
+  it('requires closure even if an overdue authenticated day lacks the existingDay hint', () => {
+    const html = renderToStaticMarkup(<App initialAuthenticatedSession={activeSession} />);
+    expect(html).toContain('End previous day &amp; start new day');
+    expect(html).not.toContain('greeting-shell');
+    expect(html).not.toContain('Continue existing day');
+  });
+
   it('renders the logo relative to the installed file URL rather than the filesystem root', () => {
     vi.stubEnv('BASE_URL', './');
     try {
-      const html = renderToStaticMarkup(<App initialAuthenticatedSession={activeSession} />);
+      const html = renderToStaticMarkup(
+        <App
+          initialAuthenticatedSession={{
+            ...activeSession,
+            businessDayStartedAt: instant(new Date()),
+          }}
+        />,
+      );
       expect(html).toContain('src="./favicon.svg"');
       expect(gateSource).not.toContain('src="/favicon.svg"');
     } finally {

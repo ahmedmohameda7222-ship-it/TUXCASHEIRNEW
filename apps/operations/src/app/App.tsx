@@ -1100,7 +1100,13 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
   const previousWelcomeCopy = useRef<WelcomeCopy | null>(initialGreeting?.copy ?? null);
   const [screen, setScreen] = useState<ScreenState>(
     () =>
-      (initialAuthenticatedSession?.existingDay
+      (initialAuthenticatedSession &&
+      (initialAuthenticatedSession.existingDay ||
+        initialAuthenticatedSession.recoveryOnly ||
+        businessDayRequiresRecovery(
+          initialAuthenticatedSession.businessDayStartedAt,
+          new Date().toISOString(),
+        ))
         ? { kind: 'DAY_CHOICE', session: initialAuthenticatedSession }
         : initialGreeting) ??
       (initialResumedSession
@@ -1175,7 +1181,11 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
       }
       if (result.value.status === 'ACTIVE') {
         const active = result.value;
-        if (active.existingDay && screen.kind === 'SESSION' && screen.session.status !== 'ACTIVE') {
+        if (
+          active.recoveryOnly ||
+          businessDayRequiresRecovery(active.businessDayStartedAt, new Date().toISOString()) ||
+          (active.existingDay && screen.kind === 'SESSION' && screen.session.status !== 'ACTIVE')
+        ) {
           setScreen({ kind: 'DAY_CHOICE', session: active });
           return true;
         }
@@ -1309,7 +1319,7 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
             type="button"
             onClick={() => setScreen({ kind: 'SESSION', session: active, openEndDay: true })}
           >
-            {overdue || active.recoveryOnly ? 'End previous day & start new day' : 'Create new day'}
+            {overdue ? 'End previous day & start new day' : 'Create new day'}
           </button>
           <p>The existing day must be reconciled and closed before a new one can start.</p>
         </section>
@@ -1322,7 +1332,14 @@ export function App({ initialAuthenticatedSession, initialResumedSession }: AppP
       <GreetingScreen
         session={active}
         copy={screen.copy}
-        onContinue={() => setScreen({ kind: 'SESSION', session: active })}
+        onContinue={() =>
+          setScreen(
+            active.recoveryOnly ||
+              businessDayRequiresRecovery(active.businessDayStartedAt, new Date().toISOString())
+              ? { kind: 'DAY_CHOICE', session: active }
+              : { kind: 'SESSION', session: active },
+          )
+        }
       />
     );
   }
