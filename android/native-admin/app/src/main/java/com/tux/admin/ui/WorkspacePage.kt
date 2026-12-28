@@ -97,7 +97,8 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
             w.summary.rows("products").filter{it.string("categoryId")==chosenCategory}
         else w.rows
     }.orEmpty().filter{
-        (destination==Destination.ORDERS&&tab!="Online orders"||destination==Destination.CUSTOMERS) || searchTerm.isBlank() ||
+        if(destination==Destination.ORDERS&&tab=="Online orders") onlineRequestMatches(it,searchTerm) else
+        (destination==Destination.ORDERS||destination==Destination.CUSTOMERS) || searchTerm.isBlank() ||
             listOf(it.string("name"),it.string("displayName"),it.string("supplierName"),it.string("customerName"),it.string("normalizedPhone"),it.string("id")).filterNotNull().any{s->s.contains(searchTerm,true)}
     }
     LazyColumn(Modifier.fillMaxSize().testTag(if(data!=null&&!loading&&error==null)"workspace-ready-${destination.name}" else "workspace-loading-${destination.name}"),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -197,7 +198,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         }
         if(hasSearch)item {
             OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=MaterialTheme.shapes.small,
-                placeholder={Text("Search "+destination.label.lowercase())},
+                placeholder={Text(if(destination==Destination.ORDERS&&tab=="Online orders")"Search loaded online orders" else "Search "+destination.label.lowercase())},
                 leadingIcon={Icon(Icons.Default.Search,null)},
                 trailingIcon=if(query.isNotEmpty()){{TextButton(onClick={query=""}){Text("Clear")}}}else null)
         }
@@ -227,7 +228,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                                     "${data!!.summary.rows("products").count{it.string("categoryId")==row.string("id")}} products",onClick={chosenCategory=row.string("id")})
                                 else if(chosenCategory=="__extras")ListRow(row.string("name")?:"Extra",amount=money(row.long("priceMinor")),status=if(row.bool("active")==true)"Available" else "Inactive",onClick=if(session.permits("catalog.edit")&&session.permits("catalog.publish")&&session.permits("catalog.pricing")){{selectedModifier=row}}else null)
                                 else ProductRow(repo,row,if(session.permits("catalog.edit")&&session.permits("catalog.publish")){{editCategory=false;catalogEditor=row}}else null)
-                            Destination.ORDERS->if(tab=="Online orders")ListRow(row.string("customerName")?:"Online order",row.string("createdAt"),money(row.long("itemsSubtotalMinor")),humanize(row.string("status")),onClick=row.string("acceptedOrderId")?.let{oid->{onDetail(oid)}})else ListRow(row.string("displayOrderLabel")?:("#"+(row.long("displayOrderNo")?:"—")),
+                            Destination.ORDERS->if(tab=="Online orders")ListRow(onlineRequestTitle(row),onlineRequestSubtitle(row),money(row.long("itemsSubtotalMinor")),humanize(row.string("status")),positive=if(row.string("status")=="REJECTED")false else null,onClick=row.string("acceptedOrderId")?.let{oid->{onDetail(oid)}})else ListRow(historyOrderReference(row),
                                 listOfNotNull(row.string("customerName"),row.string("orderTypeLabel"),row.string("operatorName")).joinToString(" · "),
                                 money(row.long("totalMinor")),humanize(row.string("status")),when(row.string("status")){"DONE"->true;"CANCELLED","RETURNED"->false;else->null},onClick={row.string("id")?.let(onDetail)})
                             Destination.INVENTORY->ListRow(row.string("name")?:"Item",row.string("trackingMode")?.let(::humanize),
@@ -368,7 +369,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
             when(destination){
                 Destination.ORDERS->{
                     TuxCard{
-                        Text(root.string("displayOrderLabel")?:("#"+(root.long("displayOrderNo")?:"—")),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                        Text(historyOrderReference(root),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
                         StatusPill(humanize(root.string("status")),root.string("status")=="DONE")
                         Text(money(root.long("totalMinor")),style=MaterialTheme.typography.headlineSmall)
                         root.obj("customer")?.let{Text(it.string("name")?:"Guest");it.string("normalizedPhone")?.let{phone->Text(phone)}}
@@ -383,7 +384,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
                     val customer=root.obj("customer")?:root
                     TuxCard{Text(customer.string("displayName")?:customer.string("normalizedPhone")?:"Customer",style=MaterialTheme.typography.headlineSmall);Text(customer.string("normalizedPhone")?:"");Text("Lifetime spend  "+money(customer.long("lifetimeSpendMinor")))}
                     customer.rows("addresses").forEach{ListRow(it.string("address")?:"Address")}
-                    customer.rows("orders").forEach{ListRow("#"+(it.long("displayOrderNo")?:"—"),it.string("createdAt"),money(it.long("totalMinor")),humanize(it.string("status")))}
+                    customer.rows("orders").forEach{ListRow(historyOrderReference(it),it.string("createdAt"),money(it.long("totalMinor")),humanize(it.string("status")))}
                 }
                 Destination.INVENTORY->{
                     val item=root.obj("item")?:root
@@ -430,7 +431,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
                     TuxCard{Text("Salary payments",style=MaterialTheme.typography.titleLarge);employee.rows("payments").forEach{ListRow(it.string("paymentDate")?:"Payment",amount=money(it.long("paidAmountMinor")))}}
                 }
                 Destination.FINANCE->{
-                    if(id.startsWith("day:"))root.rows("orders").forEach{ListRow("#"+(it.long("orderNo")?:"—"),it.string("createdAt"),money(it.long("allocatedMinor")),humanize(it.string("status")),onClick=it.string("orderId")?.let{oid->{onOrder(oid)}})}
+                    if(id.startsWith("day:"))root.rows("orders").forEach{ListRow(historyOrderReference(it,"orderNo"),it.string("createdAt"),"Net "+dailyCloseOrderAmount(it),humanize(it.string("status")),onClick=it.string("orderId")?.let{oid->{onOrder(oid)}})}
                     else root.rows("movements").forEach{ListRow(it.string("label")?:"Transaction",it.string("occurredAt"),money(it.long("amountMinor")))}
                 }
                 Destination.WHATSAPP->{root.rows("messages").forEach{ListRow(it.string("text")?:it.string("body")?:"Message",it.string("createdAt"))}}
