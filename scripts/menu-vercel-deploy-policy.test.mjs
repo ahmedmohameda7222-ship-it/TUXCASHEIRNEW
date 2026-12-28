@@ -15,7 +15,7 @@ describe('Menu Vercel Git deployment policy', () => {
     });
   });
   it('protects only exact account token callback routes and preserves SPA routing', () => {
-    expect(config.headers).toEqual(
+    expect(config.headers.filter((rule) => rule.source !== '/(.*)')).toEqual(
       ['/account/email-action', '/account/google'].map((source) => ({
         source,
         headers: [

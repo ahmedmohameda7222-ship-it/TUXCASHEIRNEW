@@ -57,7 +57,13 @@ if (Object.prototype.hasOwnProperty.call(adminConfig.git?.deploymentEnabled ?? {
 
 // File-system/API routing must happen before the SPA fallback.
 const adminRoutes = Array.isArray(adminConfig.routes) ? adminConfig.routes : [];
-if (adminRoutes.length < 2 || adminRoutes[0]?.handle !== 'filesystem') {
+if (
+  adminRoutes.length < 3 ||
+  adminRoutes[0]?.src !== '/(.*)' ||
+  adminRoutes[0]?.continue !== true ||
+  !adminRoutes[0]?.headers ||
+  adminRoutes[1]?.handle !== 'filesystem'
+) {
   throw new Error('Admin Vercel routes must preserve filesystem/API routes before SPA fallback');
 }
 const spaFallback = adminRoutes.at(-1);
@@ -243,6 +249,34 @@ const expectedOperations = {
       includeFiles: '../../packages/{domain,application}/src/**',
     },
   },
+  headers: [
+    {
+      source: '/(.*)',
+      headers: [
+        {
+          key: 'Content-Security-Policy',
+          value:
+            "frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'",
+        },
+        {
+          key: 'X-Frame-Options',
+          value: 'DENY',
+        },
+        {
+          key: 'X-Content-Type-Options',
+          value: 'nosniff',
+        },
+        {
+          key: 'Referrer-Policy',
+          value: 'no-referrer',
+        },
+        {
+          key: 'Permissions-Policy',
+          value: 'camera=(), microphone=(self), geolocation=(self)',
+        },
+      ],
+    },
+  ],
   rewrites: [
     {
       source: '/api/operations-purchases',
