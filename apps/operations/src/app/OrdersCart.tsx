@@ -667,12 +667,14 @@ export function OrdersCart({
             {delivery ? (
               <>
                 {contactSuggestion ? (
-                  <div className="field-stack">
+                  <div className="field-stack delivery-contact-suggestion">
                     <strong>Previous delivery contact</strong>
-                    <span>Confirm the customer details before using this saved contact.</span>
+                    <span dir="auto">{contactSuggestion.name}</span>
+                    <span dir="auto">{contactSuggestion.latestAddress}</span>
+                    <span>Confirm these details with the customer before using this contact.</span>
                     <button
                       type="button"
-                      className="secondary-button"
+                      className="secondary-action"
                       disabled={busy}
                       onClick={onConfirmDeliveryContact}
                     >

@@ -9,6 +9,7 @@ const EXPECTED_VERIFY_JWT = {
   'operations-config': true,
   'operations-inventory': true,
   'operations-purchases': true,
+  'operations-customer-contact': true,
   'operations-order-lifecycle': true,
   'operations-order-rewards': true,
   'operations-session-exit': true,

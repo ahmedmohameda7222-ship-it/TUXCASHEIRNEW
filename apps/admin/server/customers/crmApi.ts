@@ -268,11 +268,51 @@ export async function handleCrmRequest(
                 ...common,
                 p_query: (url.searchParams.get('q') ?? '').slice(0, 80),
               });
-          sendJson(
-            response,
-            result === null ? 404 : 200,
-            result ?? { error: 'customer_not_found' },
-          );
+          if (result === null) {
+            sendJson(response, 404, { error: 'customer_not_found' });
+            return;
+          }
+          // Project only expected fields; malformed backend data must not expose
+          // private Auth records or silently turn into a plausible account list.
+          const account = z.object({
+            id: uuidSchema,
+            name: z.string(),
+            contactNumber: z.string().regex(/^01[0125][0-9]{8}$/),
+          });
+          const directory = z.object({
+            total: z.number().int().safe().nonnegative(),
+            matching: z.number().int().safe().nonnegative(),
+            accounts: z.array(account).max(limit),
+          });
+          const profile = account.extend({
+            addresses: z
+              .array(
+                z.object({
+                  id: uuidSchema,
+                  address: z.string(),
+                  buildingNumber: z.string(),
+                  apartmentNumber: z.string().nullable(),
+                  landmark: z.string().nullable(),
+                }),
+              )
+              .max(20),
+            orderCount: z.number().int().safe().nonnegative().nullable(),
+            orders: z
+              .array(
+                z.object({
+                  id: uuidSchema,
+                  orderId: uuidSchema.nullable(),
+                  createdAt: z.string(),
+                  orderNumber: z.string(),
+                  status: z.string(),
+                  totalMinor: z.number().int().safe().nonnegative().nullable(),
+                }),
+              )
+              .max(limit),
+          });
+          const parsed = (detail ? profile : directory).safeParse(result);
+          if (!parsed.success) throw new Error('online_account_backend_contract_invalid');
+          sendJson(response, 200, parsed.data);
           return;
         }
         case 'directory': {

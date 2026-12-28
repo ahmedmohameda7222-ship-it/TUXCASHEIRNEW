@@ -377,6 +377,12 @@ export function OrdersWorkspace({
     null,
   );
   const contactRequest = useRef(0);
+  const appliedContact = useRef<{
+    intent: string;
+    phone: string;
+    name: string | null;
+    address: string | null;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -1617,11 +1623,39 @@ export function OrdersWorkspace({
     const intent = draftRef.current.checkoutIntentKey;
     const normalized = normalizeEgyptianPhone(displayPhone);
     setContactSuggestion(null);
-    enqueueMutation((current) => ({
-      ...current,
-      delivery: { ...current.delivery, displayPhone, normalizedPhone: normalized.normalizedPhone },
-    }));
-    if (!normalized.valid) return;
+    enqueueMutation((current) => {
+      const previous = appliedContact.current;
+      const changed = current.delivery.normalizedPhone !== normalized.normalizedPhone;
+      const owns =
+        changed &&
+        previous?.intent === current.checkoutIntentKey &&
+        previous.phone === current.delivery.normalizedPhone;
+      const name =
+        owns && previous.name !== null && previous.name === current.delivery.customerName
+          ? ''
+          : current.delivery.customerName;
+      const address =
+        owns && previous.address !== null && previous.address === current.delivery.address
+          ? ''
+          : current.delivery.address;
+      if (changed) appliedContact.current = null;
+      return {
+        ...current,
+        delivery: {
+          ...current.delivery,
+          displayPhone,
+          normalizedPhone: normalized.normalizedPhone,
+          customerName: name,
+          address,
+        },
+      };
+    });
+    if (
+      !normalized.valid ||
+      configuration.orderTypes.find((t) => t.id === draftRef.current?.orderTypeId)?.behavior !==
+        'DELIVERY'
+    )
+      return;
     const normalizedPhone = normalized.normalizedPhone;
     void saveQueueRef.current
       .then(async () => {
@@ -1643,9 +1677,21 @@ export function OrdersWorkspace({
     const suggestion = contactSuggestion;
     ++contactRequest.current;
     setContactSuggestion(null);
-    enqueueMutation((current) =>
-      applyDeliveryContactSuggestion(current, suggestion, configuration),
-    );
+    enqueueMutation((current) => {
+      const updated = applyDeliveryContactSuggestion(current, suggestion, configuration);
+      if (updated !== current)
+        appliedContact.current = {
+          intent: current.checkoutIntentKey,
+          phone: current.delivery.normalizedPhone,
+          name:
+            updated.delivery.customerName !== current.delivery.customerName
+              ? updated.delivery.customerName
+              : null,
+          address:
+            updated.delivery.address !== current.delivery.address ? updated.delivery.address : null,
+        };
+      return updated;
+    });
   }
 
   async function placeOrder(): Promise<void> {

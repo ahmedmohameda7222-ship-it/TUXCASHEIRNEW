@@ -12,6 +12,10 @@ export default async function handler(
   await proxyAuthenticatedFunction(
     request,
     response,
-    query.get('route') === 'purchases' ? 'operations-purchases' : 'operations-inventory',
+    query.get('route') === 'customer-contact'
+      ? 'operations-customer-contact'
+      : query.get('route') === 'purchases'
+        ? 'operations-purchases'
+        : 'operations-inventory',
   );
 }

@@ -194,3 +194,7 @@ export {
   type CanonicalBusinessDayRecoveryState,
   type CanonicalDayRecoverySnapshot,
 } from './canonicalDayRecovery';
+export {
+  readPreviousDeliveryContact,
+  previousDeliveryContactFromVerifiedOrders,
+} from './previousDeliveryContact';
