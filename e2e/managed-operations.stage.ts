@@ -9,7 +9,11 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
     order = randomUUID(),
     posOrder = randomUUID(),
     method = randomUUID(),
-    rec = randomUUID();
+    rec = randomUUID(),
+    cat = randomUUID(),
+    product = randomUUID(),
+    orderType = randomUUID(),
+    instapay = randomUUID();
   let device = '',
     seal: string | null = null,
     ready = false,
@@ -18,7 +22,10 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
     overdue = false,
     closeState = 'CLOSE_PREPARING',
     lastCommand = '',
-    firstFinish: unknown = null;
+    firstFinish: unknown = null,
+    firstPosSubmission: unknown = null,
+    posRetry = false,
+    registeredDraft: string | null = null;
   await page.route('**/api/device-bootstrap', async (route) => {
     const b = route.request().postDataJSON();
     expect(b.pin).toBe('1234');
@@ -48,6 +55,89 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
       return route.fulfill({
         json: { presenceId: b.presenceId, workerSessionId, expiresAt: '2026-12-28T15:00:00Z' },
       });
+    if (b.action === 'READ_POS_CONFIGURATION')
+      return route.fulfill({
+        json: {
+          snapshot: {
+            shopId: shop,
+            version: 1,
+            updatedAt: '2026-12-28T15:00:00Z',
+            categories: [{ id: cat, shopId: shop, name: 'Burgers', active: true, sortOrder: 0 }],
+            products: [
+              {
+                id: product,
+                shopId: shop,
+                categoryId: cat,
+                name: 'Counter Burger',
+                description: null,
+                priceMinor: 1000,
+                imageKey: null,
+                active: true,
+                soldOut: false,
+                isCombo: false,
+                sortOrder: 0,
+              },
+            ],
+            modifiers: [],
+            productModifierLinks: [],
+            comboBeverageOptions: [],
+            recipeLines: [],
+            orderTypes: [
+              {
+                id: orderType,
+                shopId: shop,
+                name: 'Take Away',
+                behavior: 'TAKE_AWAY',
+                active: true,
+                sortOrder: 0,
+              },
+            ],
+            paymentMethods: [
+              {
+                id: method,
+                shopId: shop,
+                displayName: 'Cash',
+                logicType: 'CASH',
+                requiresReconciliation: true,
+                active: true,
+                sortOrder: 0,
+              },
+              {
+                id: instapay,
+                shopId: shop,
+                displayName: 'InstaPay',
+                logicType: 'DIGITAL',
+                requiresReconciliation: true,
+                active: true,
+                sortOrder: 1,
+              },
+            ],
+            deliveryZones: [],
+          },
+          inventoryItems: [],
+        },
+      });
+    if (b.action === 'REGISTER_POS_DRAFT') {
+      if (registeredDraft) expect(b.draftId).toBe(registeredDraft);
+      registeredDraft = b.draftId;
+      return route.fulfill({ json: 'OPEN' });
+    }
+    if (b.action === 'SUBMIT_POS') {
+      expect(b.draft.checkoutIntentKey).toBe(registeredDraft);
+      expect(b.draft.lines[0].productId).toBe(product);
+      expect(b.draft.payment.methodId).toBe(instapay);
+      expect(b.configurationVersion).toBe(1);
+      if (!firstPosSubmission) {
+        firstPosSubmission = { commandId: b.commandId, draft: b.draft };
+        lastCommand = b.commandId;
+        return route.abort();
+      }
+      expect({ commandId: b.commandId, draft: b.draft }).toEqual(firstPosSubmission);
+      posRetry = true;
+      return route.fulfill({
+        json: { commandId: b.commandId, state: 'ACKNOWLEDGED', reason: null },
+      });
+    }
     if (b.action === 'READ_MANAGED_PICKUPS')
       return route.fulfill({
         json: {
@@ -101,7 +191,11 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
     }
     if (b.action === 'STATUS_READY')
       return route.fulfill({
-        json: { commandId: lastCommand, state: 'ACKNOWLEDGED', reason: null },
+        json: {
+          commandId: lastCommand,
+          state: firstPosSubmission && !posRetry ? 'QUEUED' : 'ACKNOWLEDGED',
+          reason: null,
+        },
       });
     if (b.action === 'CLOSE_PREPARE') seal = b.sealId;
     if (b.action === 'CLOSE_PREPARE' || b.action === 'CLOSE_STATUS')
@@ -155,6 +249,21 @@ test('actual Operations stage renders canonical phone/desktop pickup and close; 
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('button', { name: 'Continue existing day' })).toBeVisible();
   await page.getByRole('button', { name: 'Continue existing day' }).click();
+  await page.getByRole('button', { name: 'New order' }).click();
+  await page.getByRole('button', { name: 'Add one Counter Burger' }).click();
+  await page.getByRole('button', { name: 'InstaPay', exact: true }).click();
+  await page.getByRole('button', { name: 'Place Order' }).click();
+  await expect(page.getByRole('heading', { name: 'Waiting for confirmation' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('pending-pos.png'), fullPage: true });
+  await page.reload();
+  await page.getByLabel('Worker PIN').fill('1234');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Continue existing day' }).click();
+  await page.getByRole('button', { name: 'New order' }).click();
+  await expect(page.getByRole('heading', { name: 'Waiting for confirmation' })).toBeVisible();
+  await page.getByRole('button', { name: 'Retry same order' }).click();
+  await expect(page.getByRole('heading', { name: 'Active orders' })).toBeVisible();
+  expect(posRetry).toBe(true);
   await expect(page.getByRole('heading', { name: 'ON-1' })).toBeVisible();
   await page.getByRole('button', { name: 'Ready for pickup' }).click();
   await page

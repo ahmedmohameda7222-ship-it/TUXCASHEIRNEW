@@ -1,9 +1,10 @@
 // Actual Operations entry surface, deliberately reachable only in the
 // dedicated loopback stage build. No fallback to independent local writes.
 import { useEffect, useState, type FormEvent } from 'react';
-import { parseEntityId, type ShopId } from '@tux/domain';
+import { parseEntityId, type ShopId, type BusinessDayId } from '@tux/domain';
 import { SecondaryReadyHttpGateway, type CloseStatus } from '@tux/sync';
 import { Brand } from './App';
+import { ManagedPosWorkspace } from './ManagedPosWorkspace';
 type Day = {
   shopId: ShopId;
   deviceId: string;
@@ -114,8 +115,8 @@ async function login(pin: string) {
     deviceId,
     dayId: discovered.businessDayId,
   });
-  await gateway.login(pin);
-  return { day: discovered, gateway };
+  const presence = await gateway.login(pin);
+  return { day: discovered, gateway, workerSessionId: presence.workerSessionId };
 }
 function amount(minor: number) {
   return new Intl.NumberFormat('en-EG', { style: 'currency', currency: 'EGP' }).format(minor / 100);
@@ -128,7 +129,7 @@ function parseMoney(value: string) {
 export function ManagedOperationsStage() {
   const [pin, setPin] = useState(''),
     [session, setSession] = useState<Awaited<ReturnType<typeof login>> | null>(null),
-    [screen, setScreen] = useState<'CHOICE' | 'BOARD' | 'CLOSE' | 'CLOSED'>('CHOICE'),
+    [screen, setScreen] = useState<'CHOICE' | 'BOARD' | 'POS' | 'CLOSE' | 'CLOSED'>('CHOICE'),
     [board, setBoard] = useState<Board | null>(null),
     [close, setClose] = useState<CloseStatus | null>(null),
     [preview, setPreview] = useState<Preview | null>(null),
@@ -157,6 +158,7 @@ export function ManagedOperationsStage() {
       !session ||
       busy ||
       screen === 'CHOICE' ||
+      screen === 'POS' ||
       screen === 'CLOSED' ||
       (screen === 'CLOSE' && (!seal || preview || closing))
     )
@@ -332,6 +334,23 @@ export function ManagedOperationsStage() {
       }
     });
   }
+  if (screen === 'POS' && session && board)
+    return (
+      <ManagedPosWorkspace
+        scope={{
+          shopId: session.day.shopId,
+          dayId: parseEntityId<BusinessDayId>(session.day.businessDayId),
+          deviceId: session.day.deviceId,
+          workerSessionId: session.workerSessionId,
+        }}
+        gateway={session.gateway}
+        configurationVersion={board.configurationVersion}
+        onBack={() => {
+          setScreen('BOARD');
+          void loadBoard();
+        }}
+      />
+    );
   return (
     <main className="entry-shell">
       <section className="entry-card managed-operations-stage">
@@ -378,6 +397,13 @@ export function ManagedOperationsStage() {
         ) : screen === 'BOARD' ? (
           <>
             <h1>Active orders</h1>
+            <button
+              className="primary-action"
+              disabled={busy || !!pending || !board}
+              onClick={() => setScreen('POS')}
+            >
+              New order
+            </button>
             <button className="primary-action" disabled={busy || !!pending} onClick={startClose}>
               End Day
             </button>
