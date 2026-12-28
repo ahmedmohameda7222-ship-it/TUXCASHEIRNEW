@@ -115,7 +115,7 @@ jobs:
           path: multidevice
       - uses: actions/checkout@v7
         with:
-          ref: 05c915fc89026dbf9c5d7fd57affe7d7f0a748be
+          ref: 6ed9e7152ef82fff45884eb36683565a1f43abb2
           persist-credentials: false
           path: customer
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client

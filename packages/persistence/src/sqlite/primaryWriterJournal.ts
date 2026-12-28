@@ -679,6 +679,100 @@ export function readPrimaryEnvelope(
 /** Resume from immutable local evidence before asking the broker for another claim.
  * An ACK may have succeeded remotely while its HTTP reply was lost.
  * No bypass of pending earlier events or review/quarantine evidence. */
+export interface PendingLocalTypedWork<
+  K extends VerifiedPrimaryCommand['kind'] = VerifiedPrimaryCommand['kind'],
+> extends JournalReceipt {
+  readonly command: VerifiedPrimaryCommand & { readonly kind: K; readonly source: 'LOCAL' };
+}
+/** An explicitly registered adapter receives the exact first durable predecessor.
+ * This does not grant transport authority: every adapter must independently
+ * validate its typed domain intent against the event and server authority.
+ * Unknown/unsupported local facts never fall through to a legacy sender. */
+export function readPendingLocalTypedWork<K extends VerifiedPrimaryCommand['kind']>(
+  db: DatabaseSync,
+  scope: VerifiedWriterEpoch,
+  acceptedKinds: readonly K[],
+): PendingLocalTypedWork<K> | null {
+  assertTransaction(db);
+  assertNoScope(db);
+  const w = requireWriter(db, scope);
+  assertTracked(db, w);
+  const row = db
+    .prepare(
+      JOURNAL_SELECT +
+        ` WHERE j.shop_id=? AND j.business_day_id=? AND j.epoch=? AND (o.delivered_at IS NULL OR o.quarantined_at IS NOT NULL OR o.permanent_failure_reason IS NOT NULL OR o.blocked_by_event_id IS NOT NULL) ORDER BY j.writer_sequence LIMIT 1`,
+    )
+    .get(w.shop_id, w.business_day_id, w.epoch) as OutboxJournalRow | undefined;
+  if (!row) return null;
+  const receipt = db
+    .prepare(
+      'SELECT * FROM operations_command_receipts WHERE shop_id=? AND business_day_id=? AND epoch=? AND command_id=?',
+    )
+    .get(w.shop_id, w.business_day_id, w.epoch, row.command_id) as StoredCommand | undefined;
+  if (!receipt) throw Error('Local writer command evidence missing.');
+  if (receipt.source === 'SECONDARY') return null;
+  if (receipt.source !== 'LOCAL' || !acceptedKinds.includes(receipt.command_kind as K))
+    throw Error('Unsupported local predecessor requires typed transport. Preserve local evidence.');
+  const delivery = db
+    .prepare(
+      'SELECT quarantined_at,permanent_failure_reason,blocked_by_event_id FROM outbox_events WHERE id=?',
+    )
+    .get(row.event_id);
+  if (
+    !delivery ||
+    delivery.quarantined_at !== null ||
+    delivery.permanent_failure_reason !== null ||
+    delivery.blocked_by_event_id !== null
+  )
+    throw Error('Local predecessor needs review. Preserve local evidence.');
+  const intent = db
+    .prepare(
+      'SELECT * FROM operations_writer_local_intents WHERE shop_id=? AND business_day_id=? AND epoch=? AND command_id=?',
+    )
+    .get(w.shop_id, w.business_day_id, w.epoch, row.command_id);
+  if (
+    !intent ||
+    typeof intent.input_json !== 'string' ||
+    (intent.expected_order_revision !== null &&
+      typeof intent.expected_order_revision !== 'number') ||
+    (intent.expected_configuration_version !== null &&
+      typeof intent.expected_configuration_version !== 'number')
+  )
+    throw Error('Original local typed intent missing. Preserve local evidence.');
+  const command: PendingLocalTypedWork<K>['command'] = {
+    ...scope,
+    commandId: row.command_id,
+    kind: receipt.command_kind as K,
+    source: 'LOCAL',
+    requesterDeviceId: scope.writerDeviceId,
+    workerId: receipt.worker_id as WorkerId,
+    input: JSON.parse(intent.input_json) as JsonValue,
+    expectedOrderRevision: intent.expected_order_revision as number | null,
+    expectedConfigurationVersion: intent.expected_configuration_version as number | null,
+    serverInputDigest: null,
+  };
+  if (
+    validateCommand(command) !== receipt.input_digest ||
+    receipt.requester_device_id !== scope.writerDeviceId ||
+    receipt.server_input_digest !== null
+  )
+    throw Error('Local typed command identity mismatch.');
+  const env = verifyEnvelope(db, row);
+  if (
+    env.secondaryCommandId !== undefined ||
+    env.eventType !== COMMAND_EVENTS[command.kind] ||
+    env.eventType !== env.payload.eventType ||
+    actor(env.payload) !== command.workerId
+  )
+    throw Error('Local typed journal mismatch. Preserve local evidence.');
+  return {
+    eventId: row.event_id,
+    writerSequence: row.writer_sequence,
+    payloadDigest: row.payload_digest,
+    command,
+  };
+}
+
 export interface PendingLocalPosWork extends JournalReceipt {
   readonly commandId: string;
   readonly configurationVersion: number;

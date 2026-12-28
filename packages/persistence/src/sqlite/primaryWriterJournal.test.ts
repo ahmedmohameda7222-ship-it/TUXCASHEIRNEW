@@ -227,6 +227,13 @@ describe('dormant primary writer SQLite foundation', () => {
         expect(await opened.transaction((tx) => tx.outbox.getDeliveryStatus(shopId))).toMatchObject(
           { pendingCount: 1 },
         );
+        await expect(opened.readPendingLocalTypedWork(authority, ['PLACE_ORDER'])).rejects.toThrow(
+          /Unsupported local predecessor/,
+        );
+        expect(await opened.readPendingLocalTypedWork(authority, ['RECORD_EXPENSE'])).toEqual({
+          ...first.receipts[0],
+          command: f.command,
+        });
         expect(sha256(stable(await opened.readPrimaryJournalEnvelope(f.event.id)))).toBe(
           expectedDigest(f.event, 1),
         );

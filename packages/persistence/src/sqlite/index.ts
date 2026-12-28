@@ -11,7 +11,7 @@ export { SqliteWhatsAppStore } from './SqliteWhatsAppStore';
 
 export type { PrimaryNegativeReceipt, PrimaryPosRejectionReason } from './primaryWriterJournal';
 
-export type { PendingLocalPosWork } from './primaryWriterJournal';
+export type { PendingLocalPosWork, PendingLocalTypedWork } from './primaryWriterJournal';
 
 export type {
   LocalOpeningIntent,
