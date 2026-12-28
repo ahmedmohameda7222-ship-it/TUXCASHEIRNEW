@@ -181,8 +181,13 @@ export function ManagedPosWorkspace({
     try {
       await fn();
     } catch (e) {
-      if (active.current)
-        setError(e instanceof Error ? e.message : 'Could not verify the order. The cart is saved.');
+      if (active.current) {
+        if (currentRef.current?.phase === 'SUBMITTED') setNotice('Still waiting for confirmation.');
+        else
+          setError(
+            e instanceof Error ? e.message : 'Could not verify the order. The cart is saved.',
+          );
+      }
     } finally {
       operation.current = false;
       if (active.current) setBusy(false);
@@ -346,7 +351,10 @@ export function ManagedPosWorkspace({
   const issues =
     record && config && showIssues ? validateOrderDraft(record.draft, config, 'POS') : null;
   return (
-    <main className="managed-pos-workspace" aria-label="New counter order">
+    <main
+      className={`managed-pos-workspace${record?.phase === 'SUBMITTED' || record?.phase === 'REJECTED' ? ' managed-pos-workspace--status' : ''}`}
+      aria-label="New counter order"
+    >
       <header className="managed-pos-header">
         <button className="secondary-action" disabled={busy} onClick={back}>
           Back to orders
@@ -354,12 +362,12 @@ export function ManagedPosWorkspace({
         <h1>New order</h1>
       </header>
       {initializing ? <p role="status">Opening your order…</p> : null}
-      {error ? (
+      {error && record?.phase !== 'SUBMITTED' ? (
         <p role="alert" className="managed-pos-message">
           {error}
         </p>
       ) : null}
-      {notice ? (
+      {notice && record?.phase !== 'SUBMITTED' ? (
         <p role="status" className="managed-pos-message">
           {notice}
         </p>
@@ -372,7 +380,20 @@ export function ManagedPosWorkspace({
       {record?.phase === 'SUBMITTED' ? (
         <section className="managed-pos-pending">
           <h2>Waiting for confirmation</h2>
-          <p>Your exact order is saved. Do not create another copy.</p>
+          <p>Your order is saved. You do not need to enter it again.</p>
+          <ul className="managed-pos-summary">
+            {record.draft.lines.map((line) => (
+              <li key={line.id}>
+                <span>{line.productName}</span>
+                <strong>× {line.quantity}</strong>
+              </li>
+            ))}
+          </ul>
+          {notice ? (
+            <p role="status" className="managed-pos-progress">
+              {notice}
+            </p>
+          ) : null}
           <button className="primary-action" disabled={busy} onClick={() => void submit()}>
             Retry same order
           </button>
@@ -382,6 +403,14 @@ export function ManagedPosWorkspace({
         <section className="managed-pos-pending">
           <h2>Order not accepted</h2>
           <p>{message(record.rejectionReason)}</p>
+          <ul className="managed-pos-summary">
+            {record.draft.lines.map((line) => (
+              <li key={line.id}>
+                <span>{line.productName}</span>
+                <strong>× {line.quantity}</strong>
+              </li>
+            ))}
+          </ul>
           <button
             className="primary-action"
             disabled={busy || !config}
@@ -405,7 +434,7 @@ export function ManagedPosWorkspace({
           </button>
         </section>
       ) : null}
-      {record && config ? (
+      {record?.phase === 'EDITING' && config ? (
         <div className="managed-pos-grid">
           <section className="managed-pos-menu">
             <label>
