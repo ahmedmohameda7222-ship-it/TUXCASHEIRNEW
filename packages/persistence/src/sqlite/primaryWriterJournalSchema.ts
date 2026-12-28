@@ -326,3 +326,13 @@ CREATE UNIQUE INDEX one_pending_primary_activation ON operations_writer_activati
 CREATE TRIGGER primary_activation_intent_no_delete BEFORE DELETE ON operations_writer_activation_intents BEGIN SELECT RAISE(ABORT,'Preserve activation intent.');END;
 CREATE TRIGGER primary_activation_intent_only_stale BEFORE UPDATE ON operations_writer_activation_intents WHEN OLD.state<>'PENDING' OR NEW.state<>'STALE' OR OLD.shop_id<>NEW.shop_id OR OLD.business_day_id<>NEW.business_day_id OR OLD.epoch<>NEW.epoch OR OLD.activation_id<>NEW.activation_id OR OLD.attempt_id<>NEW.attempt_id OR OLD.intent_json<>NEW.intent_json OR EXISTS(SELECT 1 FROM operations_writer_activation_acks a WHERE a.activation_id=OLD.activation_id) BEGIN SELECT RAISE(ABORT,'Activation intent immutable.');END;
 `;
+
+/** Expand the staged negative-receipt kind check without losing old evidence. */
+export const PRIMARY_SECONDARY_NEGATIVE_TRANSITIONS_SCHEMA=`
+DROP TRIGGER primary_negative_receipt_no_delete;
+DROP TRIGGER primary_negative_receipt_only_ack;
+ALTER TABLE operations_writer_negative_receipts RENAME TO operations_writer_negative_receipts_prior;
+${PRIMARY_REJECTION_SCHEMA.replace("CHECK(command_kind='PLACE_ORDER')","CHECK(command_kind IN ('PLACE_ORDER','READY_FOR_PICKUP','MARK_DONE'))")}
+INSERT INTO operations_writer_negative_receipts SELECT * FROM operations_writer_negative_receipts_prior;
+DROP TABLE operations_writer_negative_receipts_prior;
+`;

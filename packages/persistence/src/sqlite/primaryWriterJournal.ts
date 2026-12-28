@@ -1251,7 +1251,7 @@ export function recordPrimaryPosRejection(
   assertCommandNotFromAnotherDay(db, c);
   uuid(rejectionId);
   if (
-    c.kind !== 'PLACE_ORDER' ||
+    !['PLACE_ORDER','READY_FOR_PICKUP','MARK_DONE'].includes(c.kind) ||
     c.source !== 'SECONDARY' ||
     c.serverInputDigest === null ||
     !POS_REJECTION_REASONS.has(reason) ||

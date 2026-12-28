@@ -47,6 +47,7 @@ import type {
   OperatorSessionReadModel,
 } from '@tux/persistence';
 import { ApplicationCommandCoordinator } from './commandCoordinator';
+import { VerifiedPrimaryPosRejectedError, type ManagedPosRejectionReason } from './orders';
 import type { ApplicationError } from './errors';
 import { err, ok, type Result } from './result';
 import {
@@ -466,6 +467,7 @@ export class OperationsOrdersBoardService {
     kind: 'READY_FOR_PICKUP' | 'MARK_DONE',
   ): Promise<PrimaryReadyCommandOutcome> {
     const candidate = structuredClone(command);
+    function reject(reason:ManagedPosRejectionReason,message:string):never{if(candidate.source==='SECONDARY')throw new VerifiedPrimaryPosRejectedError(reason,message);throw new DomainInvariantError(message);}
     return this.#coordinator.runExclusive(async () => {
       const input = candidate.input;
       if (
@@ -499,7 +501,7 @@ export class OperationsOrdersBoardService {
         const shop = await transaction.shops.getById(candidate.shopId),
           actor = await transaction.workers.getById(candidate.workerId);
         if (!shop?.active || !actor?.active || actor.shopId !== candidate.shopId)
-          throw new DomainInvariantError('Verified command worker is unavailable.');
+          reject('WORKER_NOT_AUTHORIZED','Verified command worker is unavailable.');
         if (
           candidate.source === 'LOCAL' &&
           !(await transaction.workerSessions.listByBusinessDay(candidate.businessDayId)).some(
@@ -511,22 +513,21 @@ export class OperationsOrdersBoardService {
           candidate.businessDayId,
         );
         if (verification?.match(/^(CONFLICT|RECOVERY_ONLY)/))
-          throw new DomainInvariantError(
-            'Business Day recovery required; local events have been preserved.',
-          );
+          reject('BUSINESS_DAY_RECOVERY_REQUIRED','Business Day recovery required; local events have been preserved.');
         const context = {
           shopId: candidate.shopId,
           businessDayId: candidate.businessDayId,
           operator: actor,
         };
-        const order = await this.#currentOrder(transaction, context, orderId);
+        let order:OrderSnapshot;
+        try{order=await this.#currentOrder(transaction,context,orderId);}catch(cause){if(cause instanceof DomainInvariantError)reject('VALIDATION_FAILED',cause.message);throw cause;}
         if (orderLifecycle(order).revision !== candidate.expectedOrderRevision)
-          throw new DomainInvariantError('Stale order revision.');
+          reject('VALIDATION_FAILED','Stale order revision. Refresh the order.');
         let updated: OrderSnapshot;
         if (kind === 'MARK_DONE') {
           const config = await transaction.configuration.getForShop(context.shopId);
           if (config?.version !== candidate.expectedConfigurationVersion)
-            throw new DomainInvariantError('Stale settlement configuration.');
+            reject('STALE_CONFIGURATION','Stale settlement configuration.');
           const online =
             order.source === 'ONLINE' &&
             order.fulfillment.behavior === 'TAKE_AWAY' &&
@@ -546,9 +547,7 @@ export class OperationsOrdersBoardService {
             (!online && !paidPos) ||
             (candidate.source === 'LOCAL' && !paidPos)
           )
-            throw new DomainInvariantError(
-              'Only a paid POS order or an unpaid ready pickup supports this command.',
-            );
+            reject('VALIDATION_FAILED','Only a paid POS order or an unpaid ready pickup supports this command.');
           // Use original canonical intent; changing payment methods/amounts is a
           // distinct future audited command, never an arbitrary device payload.
           updated = await this.#markDoneInTransaction(
@@ -557,13 +556,11 @@ export class OperationsOrdersBoardService {
             this.#runtime.now(),
             orderId,
           );
-        } else
-          updated = await this.#readyForPickupInTransaction(
-            transaction,
-            context,
-            this.#runtime.now(),
-            orderId,
-          );
+        } else {
+          const now=this.#runtime.now();
+          try{markOnlinePickupReady(order,now);}catch(cause){if(cause instanceof DomainInvariantError)reject('VALIDATION_FAILED',cause.message);throw cause;}
+          updated=await this.#readyForPickupInTransaction(transaction,context,now,orderId);
+        }
         return { orderId: updated.id, revision: orderLifecycle(updated).revision };
       });
     });

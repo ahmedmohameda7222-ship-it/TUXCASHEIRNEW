@@ -1,3 +1,4 @@
+import { PRIMARY_SECONDARY_NEGATIVE_TRANSITIONS_SCHEMA } from './primaryWriterJournalSchema';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   PRIMARY_WRITER_JOURNAL_SCHEMA,
@@ -708,6 +709,7 @@ WHERE aggregate_type='ORDER' AND event_type='ORDER_PLACED'
   {version:35,name:'durable_prepared_recovery_intent',sql:PRIMARY_PREPARED_RECOVERY_INTENT_SCHEMA},
   {version:36,name:'reserved_attendance_and_activation',sql:PRIMARY_RESERVED_ACTIVATION_SCHEMA},
   {version:37,name:'durable_primary_activation_intent',sql:PRIMARY_ACTIVATION_INTENT_SCHEMA},
+  {version:40,name:'durable_secondary_negative_transitions',sql:PRIMARY_SECONDARY_NEGATIVE_TRANSITIONS_SCHEMA},
 ];
 
 export function applySqliteMigrations(database: DatabaseSync): void {

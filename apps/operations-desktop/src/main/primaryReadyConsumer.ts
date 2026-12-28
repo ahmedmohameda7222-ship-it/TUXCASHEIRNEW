@@ -945,7 +945,7 @@ export class PrimaryManagedWorkConsumer {
       rejection?: {
         readPending: () => Promise<PrimaryNegativeReceipt | null>;
         record: (
-          command: VerifiedPrimaryPosPlacement,
+          command: ManagedCommand,
           rejectionId: string,
           reason: PrimaryPosRejectionReason,
         ) => Promise<PrimaryNegativeReceipt>;
@@ -1044,7 +1044,6 @@ export class PrimaryManagedWorkConsumer {
         // Only explicit pre-write validation with a successful transaction rollback
         // is negative. Never classify network/SQLite/unknown errors by message.
         if (
-          cmd.kind === 'PLACE_ORDER' &&
           this.input.rejection &&
           error instanceof VerifiedPrimaryPosRejectedError
         ) {

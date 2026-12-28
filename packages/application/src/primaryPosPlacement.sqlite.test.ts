@@ -308,7 +308,7 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
     const localCheckout=await service.placeVerifiedLocalPosOrder(local);
     expect(localCheckout).toMatchObject({ok:true,value:{order:{posOrderNumber:3},replayed:false}});
     expect(print).toHaveBeenCalledTimes(1);
-    expect(await service.placeVerifiedLocalPosOrder(local)).toMatchObject({ok:true,value:{replayed:true,postCommitWarnings:['PRINT_STATUS_UNKNOWN']}});
+    expect(await service.placeVerifiedLocalPosOrder(local)).toMatchObject({ok:true,value:{replayed:true,postCommitWarnings:['PRINT_STATUS_UNKNOWN','DRAFT_SCOPE_ADVANCED']}});
     expect(print).toHaveBeenCalledTimes(1);
     const localResult = await service.executeVerifiedPrimaryPosPlacement(local);
     expect(localResult.outcome).toMatchObject({ posOrderNumber: 3 });
@@ -399,9 +399,12 @@ it('typed secondary POS uses exact existing checkout, continuous POS indices, ac
       status: 'REPLAYED_LOCALLY',
       receipts: completed.receipts,
     });
-    await expect(
-      board.executeVerifiedPrimaryDone({ ...collection, commandId: randomUUID() }),
-    ).rejects.toThrow(/revision/i);
+    const staleCollection={...collection,commandId:randomUUID()};
+    await expect(board.executeVerifiedPrimaryDone(staleCollection)).rejects.toMatchObject({name:'VerifiedPrimaryPosRejectedError',reason:'VALIDATION_FAILED'});
+    const staleProof=await db.recordPrimaryPosRejection(staleCollection,randomUUID(),'VALIDATION_FAILED');
+    expect(await db.readPendingPrimaryRejection(scope)).toEqual(staleProof);
+    await expect(board.executeVerifiedPrimaryDone(staleCollection)).rejects.toThrow(/negative receipt/i);
+    await db.acknowledgePrimaryRejection(scope,staleProof);
     const actual = await db.transaction((tx) => tx.orders.getById(placed.id));
     expect(actual).toMatchObject({ status: 'DONE', payments: placed.payments });
     const consumed = await db.transaction((tx) => tx.inventory.listMovementsForOrder(placed.id));
