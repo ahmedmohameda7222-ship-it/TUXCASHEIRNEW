@@ -10,17 +10,25 @@ import {
   type CloseCount,
 } from './multideviceCloseContract';
 import type { SupabaseDeviceSessionRecord } from './supabaseDeviceSession';
-interface Input {
-  readonly projectUrl: string;
+interface CommonInput {
   readonly shopId: ShopId;
   readonly deviceId: string;
   readonly dayId: string;
-  readonly sessionManager: {
-    requiredSession(): Promise<SupabaseDeviceSessionRecord>;
-    authorizationHeadersFor(session: SupabaseDeviceSessionRecord): Readonly<Record<string, string>>;
-  };
   readonly fetcher?: typeof fetch;
 }
+type Input = CommonInput &
+  (
+    | { readonly sameOrigin: true }
+    | {
+        readonly projectUrl: string;
+        readonly sessionManager: {
+          requiredSession(): Promise<SupabaseDeviceSessionRecord>;
+          authorizationHeadersFor(
+            session: SupabaseDeviceSessionRecord,
+          ): Readonly<Record<string, string>>;
+        };
+      }
+  );
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid secondary Ready response.');
@@ -45,44 +53,47 @@ function commandStatus(value: unknown, commandId: string) {
 }
 export class SecondaryReadyHttpGateway {
   readonly #input: Input;
-  readonly #origin: string;
+  readonly #endpoint: string;
   readonly #fetcher: typeof fetch;
   #presence: { presenceId: string; proof: string } | null = null;
   #signedIn = false;
   constructor(input: Input) {
-    const url = new URL(input.projectUrl);
-    if (url.protocol !== 'https:' || url.username !== '' || url.password !== '')
-      throw new Error('Secondary Ready requires a secure project origin.');
+    if ('sameOrigin' in input) {
+      this.#endpoint = '/api/operations-multidevice-secondary';
+    } else {
+      const url = new URL(input.projectUrl);
+      if (url.protocol !== 'https:' || url.username !== '' || url.password !== '')
+        throw new Error('Secondary Ready requires a secure project origin.');
+      this.#endpoint = url.origin + '/functions/v1/operations-multidevice-secondary';
+    }
     uuid(input.deviceId);
     uuid(input.dayId);
     this.#input = { ...input };
-    this.#origin = url.origin;
     this.#fetcher = input.fetcher ?? globalThis.fetch.bind(globalThis);
   }
   async #request(action: string, body: Readonly<Record<string, unknown>> = {}): Promise<unknown> {
-    const session = await this.#input.sessionManager.requiredSession(),
-      presence = this.#presence;
-    if (
-      session.shopId !== this.#input.shopId ||
-      session.deviceId !== this.#input.deviceId ||
-      presence === null
-    )
-      throw new Error('Secondary Ready device/session scope mismatch.');
-    const result = await this.#fetcher(
-      `${this.#origin}/functions/v1/operations-multidevice-secondary`,
-      {
-        method: 'POST',
-        headers: {
-          ...this.#input.sessionManager.authorizationHeadersFor(session),
-          'content-type': 'application/json',
-          accept: 'application/json',
-        },
-        body: JSON.stringify({ action, dayId: this.#input.dayId, ...presence, ...body }),
-        cache: 'no-store',
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000),
+    const presence = this.#presence;
+    if (presence === null) throw new Error('Secondary presence required.');
+    let headers: Readonly<Record<string, string>> = {};
+    if (!('sameOrigin' in this.#input)) {
+      const session = await this.#input.sessionManager.requiredSession();
+      if (session.shopId !== this.#input.shopId || session.deviceId !== this.#input.deviceId)
+        throw new Error('Secondary Ready device/session scope mismatch.');
+      headers = this.#input.sessionManager.authorizationHeadersFor(session);
+    }
+    const result = await this.#fetcher(this.#endpoint, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'content-type': 'application/json',
+        accept: 'application/json',
       },
-    );
+      body: JSON.stringify({ action, dayId: this.#input.dayId, ...presence, ...body }),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
     if (!result.ok)
       throw new Error(
         `Secondary Ready gateway failed HTTP ${result.status}. No independent local write was made.`,
@@ -211,6 +222,59 @@ export class SecondaryReadyHttpGateway {
       status: status as 'ACTIVE' | 'DONE' | 'CANCELLED' | 'RETURNED',
       readyForPickup,
     };
+  }
+  async readManagedPickups(after: string | null = null) {
+    this.#requireSignIn();
+    if (after !== null) uuid(after);
+    const value = record(await this.#request('READ_MANAGED_PICKUPS', { after }));
+    if (
+      value['businessDayId'] !== this.#input.dayId ||
+      !Array.isArray(value['orders']) ||
+      value['orders'].length > 100
+    )
+      throw new Error('Managed pickup board scope mismatch.');
+    const configurationVersion = value['configurationVersion'],
+      activeOrderCount = value['activeOrderCount'];
+    if (
+      typeof configurationVersion !== 'number' ||
+      !Number.isSafeInteger(configurationVersion) ||
+      configurationVersion < 1 ||
+      typeof activeOrderCount !== 'number' ||
+      !Number.isSafeInteger(activeOrderCount) ||
+      activeOrderCount < 0
+    )
+      throw new Error('Invalid managed board counters.');
+    const orders = value['orders'].map((item) => {
+      const x = record(item),
+        revision = x['revision'],
+        totalMinor = x['totalMinor'],
+        ready = x['readyForPickup'],
+        eligible = x['eligible'],
+        onlineOrderNumber = x['onlineOrderNumber'];
+      if (
+        typeof revision !== 'number' ||
+        !Number.isSafeInteger(revision) ||
+        revision < 0 ||
+        typeof totalMinor !== 'number' ||
+        !Number.isSafeInteger(totalMinor) ||
+        totalMinor < 0 ||
+        typeof ready !== 'boolean' ||
+        typeof eligible !== 'boolean' ||
+        (onlineOrderNumber !== null &&
+          (typeof onlineOrderNumber !== 'string' || !/^ON-[1-9][0-9]*$/.test(onlineOrderNumber)))
+      )
+        throw new Error('Invalid managed pickup projection.');
+      return {
+        id: uuid(x['id']),
+        revision,
+        totalMinor,
+        readyForPickup: ready,
+        eligible,
+        onlineOrderNumber,
+      };
+    });
+    const nextCursor = value['nextCursor'] === null ? null : uuid(value['nextCursor']);
+    return { configurationVersion, activeOrderCount, orders, nextCursor };
   }
   async prepareClose(sealId: string) {
     this.#requireSignIn();

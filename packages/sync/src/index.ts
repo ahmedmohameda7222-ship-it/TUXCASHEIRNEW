@@ -58,3 +58,4 @@ export {
   closeInteger,
   type CloseStatus,
 } from './multideviceCloseContract';
+export { SecondaryReadyHttpGateway } from './secondaryReadyHttpGateway';

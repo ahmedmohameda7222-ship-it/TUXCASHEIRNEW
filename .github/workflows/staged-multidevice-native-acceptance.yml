@@ -60,3 +60,28 @@ jobs:
       - run: npm run typecheck -w @tux/operations-desktop
       - run: npx vitest run packages/persistence/src/sqlite/primaryWriterJournal.test.ts
       - run: npm test
+
+  product-stage-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:domain
+      - run: npm run typecheck -w @tux/operations
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config playwright.multidevice-stage.config.ts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: staged-managed-operations-browser-evidence
+          path: test-results
+          if-no-files-found: warn

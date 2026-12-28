@@ -1,0 +1,417 @@
+// Actual Operations entry surface, deliberately reachable only in the
+// dedicated loopback stage build. No fallback to independent local writes.
+import { useState, type FormEvent } from 'react';
+import { parseEntityId, type ShopId } from '@tux/domain';
+import { SecondaryReadyHttpGateway, type CloseStatus } from '@tux/sync';
+import { Brand } from './App';
+type Day = {
+  shopId: ShopId;
+  deviceId: string;
+  businessDayId: string;
+  epoch: number;
+  requiresPreviousDayClose: boolean;
+  sealId: string | null;
+  startedAt: string;
+};
+type Board = Awaited<ReturnType<SecondaryReadyHttpGateway['readManagedPickups']>>;
+type Preview = Awaited<ReturnType<SecondaryReadyHttpGateway['previewClose']>>;
+type Order = Board['orders'][number];
+export function managedStageAllowed(mode: string, hostname: string): boolean {
+  return mode === 'e2e-multidevice-stage' && (hostname === '127.0.0.1' || hostname === 'localhost');
+}
+function obj(v: unknown) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v))
+    throw new Error('Invalid managed session.');
+  return v as Record<string, unknown>;
+}
+function id(v: unknown) {
+  if (typeof v !== 'string') throw new Error('Invalid managed identity.');
+  return parseEntityId(v);
+}
+function day(v: unknown): Day {
+  const x = obj(v),
+    epoch = x['epoch'],
+    startedAt = x['startedAt'],
+    overdue = x['requiresPreviousDayClose'];
+  if (
+    x['writerRole'] !== 'SECONDARY' ||
+    typeof epoch !== 'number' ||
+    !Number.isSafeInteger(epoch) ||
+    epoch < 1 ||
+    typeof startedAt !== 'string' ||
+    !Number.isFinite(Date.parse(startedAt)) ||
+    typeof overdue !== 'boolean'
+  )
+    throw new Error('No supported managed secondary day. Use the existing primary laptop.');
+  return {
+    shopId: parseEntityId<ShopId>(id(x['shopId'])),
+    deviceId: id(x['deviceId']),
+    businessDayId: id(x['businessDayId']),
+    epoch,
+    startedAt,
+    requiresPreviousDayClose: overdue,
+    sealId: x['sealId'] === null ? null : id(x['sealId']),
+  };
+}
+async function request(path: string, body: Record<string, unknown>): Promise<unknown> {
+  const r = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!r.ok)
+    throw new Error('Connection or authority unavailable. No local transaction was created.');
+  return r.json();
+}
+async function login(pin: string) {
+  // Use the existing PIN bootstrap and HttpOnly cookie mechanism. Do not retain
+  // PIN/hash or expose access tokens. Stable browser ID is used by existing app.
+  const key = 'tux.operations.device-id.v2';
+  let deviceId = localStorage.getItem(key);
+  if (!deviceId) {
+    deviceId = crypto.randomUUID();
+    localStorage.setItem(key, deviceId);
+  }
+  const enrolled = obj(
+    await request('/api/device-bootstrap', { pin, deviceId, deviceLabel: 'TUX Operations Web' }),
+  );
+  if (enrolled['deviceId'] !== deviceId) throw new Error('Device enrollment mismatch.');
+  const discovered = day(
+    await request('/api/operations-multidevice-secondary', { action: 'DISCOVER_MANAGED_DAY' }),
+  );
+  if (discovered.deviceId !== deviceId || discovered.shopId !== enrolled['shopId'])
+    throw new Error('Managed day device scope mismatch.');
+  const gateway = new SecondaryReadyHttpGateway({
+    sameOrigin: true,
+    shopId: discovered.shopId,
+    deviceId,
+    dayId: discovered.businessDayId,
+  });
+  await gateway.login(pin);
+  return { day: discovered, gateway };
+}
+function amount(minor: number) {
+  return new Intl.NumberFormat('en-EG', { style: 'currency', currency: 'EGP' }).format(minor / 100);
+}
+function parseMoney(value: string) {
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(value)) throw new Error('Enter each actual count.');
+  const [whole, fraction = ''] = value.split('.');
+  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+}
+export function ManagedOperationsStage() {
+  const [pin, setPin] = useState(''),
+    [session, setSession] = useState<Awaited<ReturnType<typeof login>> | null>(null),
+    [screen, setScreen] = useState<'CHOICE' | 'BOARD' | 'CLOSE' | 'CLOSED'>('CHOICE'),
+    [board, setBoard] = useState<Board | null>(null),
+    [close, setClose] = useState<CloseStatus | null>(null),
+    [preview, setPreview] = useState<Preview | null>(null),
+    [seal, setSeal] = useState<string | null>(null),
+    [counts, setCounts] = useState<Record<string, string>>({}),
+    [reasons, setReasons] = useState<Record<string, string>>({}),
+    [pending, setPending] = useState<{
+      commandId: string;
+      orderId: string;
+      revision: number;
+      configurationVersion: number;
+      kind: 'READY' | 'DONE';
+    } | null>(null),
+    [closing, setClosing] = useState<{
+      commandId: string;
+      fingerprint: string;
+      counts: readonly { paymentMethodId: string; actualMinor: number; varianceReason?: string }[];
+    } | null>(null),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState<string | null>(null),
+    [notice, setNotice] = useState<string | null>(null);
+  async function doWork(work: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Request could not be verified.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function signIn(e: FormEvent) {
+    e.preventDefault();
+    await doWork(async () => {
+      if (!/^\d{4,12}$/.test(pin)) throw new Error('Enter a valid PIN.');
+      try {
+        const next = await login(pin);
+        setSession(next);
+        setSeal(next.day.sealId);
+        setScreen(next.day.sealId ? 'CLOSE' : 'CHOICE');
+      } finally {
+        setPin('');
+      }
+    });
+  }
+  async function loadBoard(next = session) {
+    if (!next) return;
+    setBoard(await next.gateway.readManagedPickups());
+  }
+  async function chooseContinue() {
+    await doWork(async () => {
+      await loadBoard();
+      setScreen('BOARD');
+    });
+  }
+  async function refreshClose(nextSeal = seal) {
+    if (!session || !nextSeal) return;
+    const status = await session.gateway.closeStatus(nextSeal);
+    setClose(status);
+    if (status.state === 'JOURNAL_VERIFIED')
+      setPreview(await session.gateway.previewClose(nextSeal));
+  }
+  async function startClose() {
+    await doWork(async () => {
+      if (!session) return;
+      const next = seal ?? crypto.randomUUID();
+      setSeal(next);
+      setScreen('CLOSE');
+      setClose(await session.gateway.prepareClose(next));
+      await refreshClose(next);
+    });
+  }
+  async function submit(order: Order, kind: 'READY' | 'DONE') {
+    await doWork(async () => {
+      if (!session || !board || pending) return;
+      const command = {
+        commandId: crypto.randomUUID(),
+        orderId: order.id,
+        revision: order.revision,
+        configurationVersion: board.configurationVersion,
+        kind,
+      };
+      setPending(command);
+      await sendCommand(command);
+    });
+  }
+  async function sendCommand(command: NonNullable<typeof pending>) {
+    if (!session) return;
+    const result =
+      command.kind === 'READY'
+        ? await session.gateway.submitReady(command)
+        : await session.gateway.submitDone(command);
+    if (result.state === 'ACKNOWLEDGED' || result.state === 'REJECTED') {
+      setPending(null);
+      setNotice(
+        result.state === 'ACKNOWLEDGED'
+          ? 'Confirmed by primary laptop'
+          : 'Order action rejected. Refresh and retry.',
+      );
+      await loadBoard();
+    } else setNotice('Waiting for primary laptop.');
+  }
+  async function checkPending() {
+    await doWork(async () => {
+      if (!pending || !session) return;
+      const r = await session.gateway.status(pending.commandId);
+      if (r.state === 'ACKNOWLEDGED' || r.state === 'REJECTED') {
+        setPending(null);
+        setNotice(
+          r.state === 'ACKNOWLEDGED'
+            ? 'Confirmed by primary laptop'
+            : 'Order action rejected. Refresh and retry.',
+        );
+        await loadBoard();
+      } else setNotice('Still waiting for primary laptop.');
+    });
+  }
+  async function finish(e: FormEvent) {
+    e.preventDefault();
+    await doWork(async () => {
+      if (!session || !preview || !seal) return;
+      const input = closing ?? {
+        commandId: crypto.randomUUID(),
+        fingerprint: preview.fingerprint,
+        counts: preview.methods.map((m) => ({
+          paymentMethodId: m.paymentMethodId,
+          actualMinor: parseMoney(counts[m.paymentMethodId] ?? ''),
+          ...(reasons[m.paymentMethodId]?.trim()
+            ? { varianceReason: reasons[m.paymentMethodId]!.trim() }
+            : {}),
+        })),
+      };
+      for (const row of input.counts) {
+        const method = preview.methods.find((m) => m.paymentMethodId === row.paymentMethodId);
+        if (!method || (row.actualMinor !== method.expectedMinor && !row.varianceReason))
+          throw new Error('Enter a variance reason before confirming reconciliation.');
+      }
+      setClosing(input);
+      const result = await session.gateway.finalizeClose({ ...input, sealId: seal });
+      if (result.state === 'CLOSED') setScreen('CLOSED');
+    });
+  }
+  return (
+    <main className="entry-shell">
+      <section className="entry-card managed-operations-stage">
+        <Brand />
+        {!session ? (
+          <form onSubmit={signIn}>
+            <h1>Enter PIN to sign in</h1>
+            <label>
+              Worker PIN
+              <input
+                autoComplete="off"
+                type="password"
+                inputMode="numeric"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+              />
+            </label>
+            <button className="primary-action" disabled={busy} type="submit">
+              Sign in
+            </button>
+          </form>
+        ) : screen === 'CHOICE' ? (
+          <>
+            <h1>Business Day is open</h1>
+            <p>
+              Started{' '}
+              {new Date(session.day.startedAt).toLocaleString('en-EG', {
+                timeZone: 'Africa/Cairo',
+              })}{' '}
+              (Cairo)
+            </p>
+            {!session.day.requiresPreviousDayClose ? (
+              <button className="primary-action" disabled={busy} onClick={chooseContinue}>
+                Continue existing day
+              </button>
+            ) : null}
+            <button className="primary-action" disabled={busy} onClick={startClose}>
+              {session.day.requiresPreviousDayClose
+                ? 'End previous day & start new day'
+                : 'Create new day'}
+            </button>
+            <p>The old day must be reconciled before a new day.</p>
+          </>
+        ) : screen === 'BOARD' ? (
+          <>
+            <h1>Online pickup orders</h1>
+            <button
+              className="secondary-action"
+              disabled={busy || !!pending}
+              onClick={() => doWork(() => loadBoard())}
+            >
+              Refresh orders
+            </button>
+            <button className="primary-action" disabled={busy || !!pending} onClick={startClose}>
+              End Day
+            </button>
+            {board?.nextCursor ? <p>Additional orders on the primary laptop.</p> : null}
+            {board && board.activeOrderCount > board.orders.length ? (
+              <p>Other active orders must be managed on the primary laptop.</p>
+            ) : null}
+            {board?.orders.map((order) => (
+              <article key={order.id}>
+                <h2>{order.onlineOrderNumber ?? 'Online pickup'}</h2>
+                <p>{amount(order.totalMinor)}</p>
+                <p>{order.readyForPickup ? 'Ready for pickup' : 'Preparing'}</p>
+                <button
+                  className="primary-action"
+                  disabled={busy || !!pending || (order.readyForPickup && !order.eligible)}
+                  onClick={() => submit(order, order.readyForPickup ? 'DONE' : 'READY')}
+                >
+                  {order.readyForPickup ? 'Mark done' : 'Ready for pickup'}
+                </button>
+              </article>
+            ))}
+            {pending ? (
+              <>
+                <button className="secondary-action" disabled={busy} onClick={checkPending}>
+                  Check action status
+                </button>
+                <button
+                  className="secondary-action"
+                  disabled={busy}
+                  onClick={() => doWork(() => sendCommand(pending))}
+                >
+                  Retry same action
+                </button>
+              </>
+            ) : null}
+          </>
+        ) : screen === 'CLOSE' ? (
+          <>
+            <h1>End Day</h1>
+            {close ? (
+              <>
+                <p>Active orders: {close.activeOrderCount}</p>
+                <p>Pending actions: {close.pendingCommandCount}</p>
+                <p>Unfinished drafts: {close.registeredDraftCount}</p>
+                <p>Sync conflicts: {close.conflictCount}</p>
+                {!close.primaryProofReceived ? (
+                  <p>
+                    Waiting for the primary laptop to finish and sync all local work. No orders have
+                    been discarded.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            <button
+              className="secondary-action"
+              disabled={busy || !!closing}
+              onClick={() => doWork(() => refreshClose())}
+            >
+              Check sync status
+            </button>
+            {preview ? (
+              <form onSubmit={finish}>
+                <h2>Reconciliation</h2>
+                {preview.methods.map((m) => (
+                  <div key={m.paymentMethodId}>
+                    <label>
+                      {m.label} actual count <small>Expected {amount(m.expectedMinor)}</small>
+                      <input
+                        inputMode="decimal"
+                        placeholder="Amount"
+                        disabled={!!closing}
+                        value={counts[m.paymentMethodId] ?? ''}
+                        onChange={(e) =>
+                          setCounts({ ...counts, [m.paymentMethodId]: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Variance reason (if different)
+                      <input
+                        disabled={!!closing}
+                        value={reasons[m.paymentMethodId] ?? ''}
+                        onChange={(e) =>
+                          setReasons({ ...reasons, [m.paymentMethodId]: e.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                ))}
+                <button className="primary-action" disabled={busy} type="submit">
+                  {closing ? 'Retry exact reconciliation' : 'Confirm End Day'}
+                </button>
+              </form>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <h1>Business Day closed</h1>
+            <p>Reconciliation confirmed. Start the new day on the primary laptop.</p>
+          </>
+        )}
+        {error ? (
+          <p role="alert" className="form-error">
+            {error}
+          </p>
+        ) : null}
+        {notice ? <p role="status">{notice}</p> : null}
+        {busy ? <p role="status">Verifying with server…</p> : null}
+      </section>
+    </main>
+  );
+}

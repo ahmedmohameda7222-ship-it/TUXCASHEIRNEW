@@ -26,6 +26,7 @@ begin
  insert into public.shop_memberships(id,shop_id,auth_user_id,role,active) values(gen_random_uuid(),s,phone_auth,'OPERATIONS_DEVICE',true);
  insert into public.devices(id,shop_id,label,auth_user_id,active) values(phone,s,'Phone',phone_auth,true);
  epoch:=(private.tux_ops_protocol_claim_writer_v1(a,d,bd,gen_random_uuid())->>'epoch')::bigint;
+ if private.tux_ops_managed_discover_v1(phone_auth,phone)->>'writerRole'<>'SECONDARY' or private.tux_ops_managed_discover_v1(a,d)->>'writerRole'<>'PRIMARY' then raise exception 'Managed day discovery scope incorrect';end if;
  perform private.tux_ops_presence_login_v1(phone_auth,phone,bd,w,encode(sha256(convert_to('fake','UTF8')),'hex'),presence,repeat('b',64));
  insert into public.order_types(id,shop_id,name,behavior,sort_order) values(ot,s,'Take Away','TAKE_AWAY',0);
  insert into public.menu_categories(id,shop_id,slug,name,sort_order,active) values(cat,s,'counter','Counter',0,true);
@@ -70,6 +71,9 @@ begin
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_STALE_ORDER_REVISION' then raise;end if;end;
  begin perform private.tux_ops_presence_enqueue_done_v1(phone_auth,phone,bd,presence,repeat('b',64),cmd,o,1,2);raise exception 'Stale collection config admitted';
  exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_STALE_CONFIGURATION' then raise;end if;end;
+ if (private.tux_ops_managed_pickups_v1(phone_auth,phone,bd,presence,repeat('b',64))->>'activeOrderCount')::int<>1 then raise exception 'Scoped active board missing order';end if;
+ begin perform private.tux_ops_managed_pickups_v1(a,d,bd,presence,repeat('b',64));raise exception 'Foreign presence projected board';
+ exception when raise_exception then if sqlerrm<>'TUX_MULTIDEVICE_PRESENCE_INVALID' then raise;end if;end;
  insert into private.operations_multidevice_secondary_drafts(shop_id,business_day_id,epoch,device_id,worker_id,presence_id,draft_id,state)
  values(s,bd,epoch,phone,w,presence,v_draft_id,'OPEN');
  if private.tux_ops_close_prepare_v1(phone_auth,phone,bd,presence,repeat('b',64),seal)->>'state'<>'CLOSE_PREPARING' then raise exception 'Phone cannot request close preparation';end if;
@@ -101,6 +105,7 @@ begin
  if snap#>'{snapshot,orders,0,onlinePaymentIntent}' is distinct from intent or snap#>>'{snapshot,orders,0,status}' is distinct from 'DONE' then raise exception 'Final snapshot incorrect';end if;
  if private.read_tux_online_order_public_status_v1(req)->>'status'<>'COLLECTED' then raise exception 'Tracking not collected';end if;
  if (select sum(allocated_minor) from private.recognized_order_payments_v2 where order_id=o)<>94000 or (select min(recognized_at) from private.recognized_order_payments_v2 where order_id=o) is distinct from done_at then raise exception 'Recognition date/amount incorrect';end if;
+ if jsonb_array_length(private.tux_ops_managed_pickups_v1(phone_auth,phone,bd,presence,repeat('b',64))->'orders')<>0 then raise exception 'Completed order remained in active board';end if;
  -- Existing Ready order settlement is permitted during CLOSE_PREPARING.
  if private.tux_ops_close_status_v1(phone_auth,phone,bd,presence,repeat('b',64),seal)->>'state'<>'CLOSE_PREPARING' then raise exception 'Preparation state lost';end if;
  begin perform private.tux_ops_close_final_freeze_v1(a,d,bd,epoch,seal);raise exception 'Open secondary draft final freeze accepted';

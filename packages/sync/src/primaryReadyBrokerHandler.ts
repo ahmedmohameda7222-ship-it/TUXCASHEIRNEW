@@ -303,6 +303,9 @@ interface SecondaryReadyBroker {
   readonly status: (input: PresenceScope & { readonly commandId: string }) => Promise<unknown>;
   readonly read: (input: PresenceScope & { readonly orderId: string }) => Promise<unknown>;
   readonly disconnect: (input: PresenceScope) => Promise<unknown>;
+  readonly readManagedPickups?: (
+    input: PresenceScope & { after: string | null },
+  ) => Promise<unknown>;
   readonly close?: {
     readonly prepare: (input: PresenceScope & { sealId: string }) => Promise<unknown>;
     readonly status: (input: PresenceScope & { sealId: string }) => Promise<unknown>;
@@ -492,6 +495,18 @@ export function createSecondaryReadyBrokerHandler(
         );
       if (source['action'] === 'READ_READY' && exactKeys(source, [...keys, 'orderId']))
         return response(200, await broker.read({ ...scope, orderId: uuid(source['orderId']) }));
+      if (
+        broker.readManagedPickups &&
+        source['action'] === 'READ_MANAGED_PICKUPS' &&
+        exactKeys(source, [...keys, 'after'])
+      )
+        return response(
+          200,
+          await broker.readManagedPickups({
+            ...scope,
+            after: source['after'] === null ? null : uuid(source['after']),
+          }),
+        );
       if (broker.close && exactKeys(source, [...keys, 'sealId'])) {
         const input = { ...scope, sealId: uuid(source['sealId']) };
         if (source['action'] === 'CLOSE_PREPARE')
