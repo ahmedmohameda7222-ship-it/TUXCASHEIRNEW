@@ -1,0 +1,67 @@
+name: TUX Native task-resolved checksums (QA only)
+on:
+  push:
+    branches: ['qa/security-native-task-checksum-inventory-20261228']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        independent-run: [one, two]
+    defaults:
+      run:
+        working-directory: android/native-admin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install verified Android SDK command-line tools
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/tux-android-sdk"
+          mkdir -p "$sdk/cmdline-tools" "$RUNNER_TEMP/tux-sdk-unzip"
+          curl --fail --location --retry 3 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/tux-sdk.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/tux-sdk.zip" -d "$RUNNER_TEMP/tux-sdk-unzip"
+          mv "$RUNNER_TEMP/tux-sdk-unzip/cmdline-tools" "$sdk/cmdline-tools/latest"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build actual debug and update QA APKs while recording task-resolved checksums
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p dependency-evidence app/src/updateqa/res/raw
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-fresh"
+          export TUX_ANDROID_QA_KEYSTORE="$RUNNER_TEMP/dependency-qa.p12"
+          export TUX_ANDROID_QA_PASSWORD="$(openssl rand -hex 24)"
+          trap 'rm -f "$TUX_ANDROID_QA_KEYSTORE" "$RUNNER_TEMP/dependency-manifest.pem" "$RUNNER_TEMP/dependency-ca-key.pem" app/src/updateqa/res/raw/tux_updateqa_ca.pem' EXIT
+          keytool -genkeypair -storetype PKCS12 -keystore "$TUX_ANDROID_QA_KEYSTORE" -alias updateqa -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=TUX disposable dependency resolution QA' -storepass:env TUX_ANDROID_QA_PASSWORD -keypass:env TUX_ANDROID_QA_PASSWORD >/dev/null 2>&1
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/dependency-manifest.pem" 2>/dev/null
+          pub="$(openssl pkey -in "$RUNNER_TEMP/dependency-manifest.pem" -pubout -outform DER | base64 -w0)"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=TUX disposable dependency QA root' -addext 'basicConstraints=critical,CA:TRUE' -keyout "$RUNNER_TEMP/dependency-ca-key.pem" -out app/src/updateqa/res/raw/tux_updateqa_ca.pem 2>/dev/null
+          ./gradlew --no-daemon --no-build-cache --write-verification-metadata sha256 :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest > dependency-evidence/debug-build.txt
+          ./gradlew --no-daemon --no-build-cache --write-verification-metadata sha256 -PTUX_UPDATE_QA=true -PTUX_ADMIN_ORIGIN=https://10.0.2.2 -PTUX_UPDATE_MANIFEST_URL=https://10.0.2.2/stable.manifest "-PTUX_UPDATE_PUBLIC_KEY=$pub" -PTUX_UPDATE_HOSTS=10.0.2.2 :app:testUpdateqaUnitTest :app:assembleUpdateqa :app:assembleUpdateqaAndroidTest > dependency-evidence/updateqa-build.txt
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/apk/updateqa/app-updateqa.apk
+          git diff --exit-code -- app/gradle.lockfile
+          cp gradle/verification-metadata.xml app/gradle.lockfile dependency-evidence/
+          git rev-parse HEAD > dependency-evidence/source-sha.txt
+          sha256sum dependency-evidence/verification-metadata.xml dependency-evidence/gradle.lockfile > dependency-evidence/candidate-digests.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: tux-native-task-checksums-${{ matrix.independent-run }}
+          path: android/native-admin/dependency-evidence/
+          retention-days: 7
+          if-no-files-found: error
