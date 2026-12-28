@@ -241,9 +241,6 @@ function TrackingPane({
   return (
     <main className="shell tracking-page">
       <div className="menu-heading">
-        <NavLink href="/" className="crumb">
-          Home /
-        </NavLink>
         <h1>Track your order</h1>
       </div>
       <section className="tracking-card">
@@ -251,9 +248,13 @@ function TrackingPane({
           <div className="empty-cart">
             <ReceiptText />
             <strong>No orders tracked on this device</strong>
-            <p>Orders placed here appear automatically.</p>
-            <NavLink href="/menu" className="primary">
-              Explore our menu
+            <p>
+              {customerAuthUserId
+                ? 'You can track previous account orders in your order history.'
+                : 'Orders placed here appear automatically.'}
+            </p>
+            <NavLink href={customerAuthUserId ? '/account' : '/menu'} className="primary">
+              {customerAuthUserId ? 'View my orders' : 'Explore our menu'}
             </NavLink>
           </div>
         ) : (

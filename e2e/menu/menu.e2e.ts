@@ -293,6 +293,7 @@ test('pickup-only checkout persists a PENDING canonical order before any WhatsAp
   page,
 }) => {
   await openCartWithFirstProduct(page);
+  await expect(page.getByRole('heading', { name: 'Order as' })).toHaveCount(0);
   let submitted: Record<string, unknown> | null = null;
   let popupCount = 0;
   page.on('popup', () => {
@@ -321,6 +322,21 @@ test('pickup-only checkout persists a PENDING canonical order before any WhatsAp
 
   await expect(page.getByText(/Order received/i)).toBeVisible();
   await expect(page.getByText(/pending confirmation/i)).toBeVisible();
+  await expect(page.getByText(REQUEST_ID, { exact: false })).toHaveCount(0);
+  await expect(
+    page.getByText('Your order number is not available yet.', { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Contact TUX on WhatsApp' })).toBeVisible();
+  expect(popupCount).toBe(0);
+  await page.evaluate(() => {
+    window.open = (url) => {
+      document.body.dataset.fixtureSupportUrl = String(url);
+      return null;
+    };
+  });
+  await page.getByRole('button', { name: 'Contact TUX on WhatsApp' }).click();
+  const support = await page.evaluate(() => document.body.dataset.fixtureSupportUrl);
+  expect(new URL(support!).searchParams.get('text')).toContain(REQUEST_ID);
   expect(popupCount).toBe(0);
   expect(submitted).not.toBeNull();
   const payload = submitted!;
