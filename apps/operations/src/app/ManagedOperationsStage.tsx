@@ -1,6 +1,6 @@
 // Actual Operations entry surface, deliberately reachable only in the
 // dedicated loopback stage build. No fallback to independent local writes.
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { parseEntityId, type ShopId } from '@tux/domain';
 import { SecondaryReadyHttpGateway, type CloseStatus } from '@tux/sync';
 import { Brand } from './App';
@@ -134,6 +134,76 @@ export function ManagedOperationsStage() {
     [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null),
     [notice, setNotice] = useState<string | null>(null);
+  // Foreground-only, serialized authoritative status reads. No mutation is
+  // retried automatically: uncertain commands retain their exact identity.
+  useEffect(() => {
+    if (
+      !session ||
+      busy ||
+      screen === 'CHOICE' ||
+      screen === 'CLOSED' ||
+      (screen === 'CLOSE' && (!seal || preview || closing))
+    )
+      return;
+    let stopped = false;
+    let timer: number;
+    async function tick() {
+      if (stopped) return;
+      if (document.visibilityState !== 'visible') {
+        timer = window.setTimeout(tick, 4000);
+        return;
+      }
+      try {
+        if (screen === 'BOARD') {
+          if (pending) {
+            const result = await session!.gateway.status(pending.commandId);
+            if (stopped) return;
+            if (result.state === 'ACKNOWLEDGED' || result.state === 'REJECTED') {
+              const fresh = await session!.gateway.readManagedPickups();
+              if (stopped) return;
+              setBoard(fresh);
+              setPending(null);
+              setNotice(
+                result.state === 'ACKNOWLEDGED'
+                  ? 'Order updated'
+                  : 'Order action rejected. Try again.',
+              );
+              setError(null);
+            }
+          } else {
+            const fresh = await session!.gateway.readManagedPickups();
+            if (!stopped) {
+              setBoard(fresh);
+              setError(null);
+            }
+          }
+        } else if (screen === 'CLOSE' && seal) {
+          const status = await session!.gateway.closeStatus(seal);
+          if (stopped) return;
+          setClose(status);
+          if (status.state === 'JOURNAL_VERIFIED') {
+            const values = await session!.gateway.previewClose(seal);
+            if (!stopped) setPreview(values);
+          }
+          if (!stopped) setError(null);
+        }
+      } catch {
+        if (!stopped)
+          setError(
+            pending
+              ? 'Order update not confirmed. Retry the same action.'
+              : 'Connection unavailable. Waiting to reconnect.',
+          );
+      } finally {
+        if (!stopped) timer = window.setTimeout(tick, pending ? 1500 : 4000);
+      }
+    }
+    timer = window.setTimeout(tick, pending ? 1000 : 2500);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [session, screen, busy, pending, seal, preview, closing]);
   async function doWork(work: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -218,21 +288,6 @@ export function ManagedOperationsStage() {
       await loadBoard();
     } else setNotice('Waiting for primary laptop.');
   }
-  async function checkPending() {
-    await doWork(async () => {
-      if (!pending || !session) return;
-      const r = await session.gateway.status(pending.commandId);
-      if (r.state === 'ACKNOWLEDGED' || r.state === 'REJECTED') {
-        setPending(null);
-        setNotice(
-          r.state === 'ACKNOWLEDGED'
-            ? 'Confirmed by primary laptop'
-            : 'Order action rejected. Refresh and retry.',
-        );
-        await loadBoard();
-      } else setNotice('Still waiting for primary laptop.');
-    });
-  }
   async function finish(e: FormEvent) {
     e.preventDefault();
     await doWork(async () => {
@@ -307,13 +362,6 @@ export function ManagedOperationsStage() {
         ) : screen === 'BOARD' ? (
           <>
             <h1>Online pickup orders</h1>
-            <button
-              className="secondary-action"
-              disabled={busy || !!pending}
-              onClick={() => doWork(() => loadBoard())}
-            >
-              Refresh orders
-            </button>
             <button className="primary-action" disabled={busy || !!pending} onClick={startClose}>
               End Day
             </button>
@@ -335,11 +383,8 @@ export function ManagedOperationsStage() {
                 </button>
               </article>
             ))}
-            {pending ? (
+            {pending && error ? (
               <>
-                <button className="secondary-action" disabled={busy} onClick={checkPending}>
-                  Check action status
-                </button>
                 <button
                   className="secondary-action"
                   disabled={busy}
@@ -355,24 +400,29 @@ export function ManagedOperationsStage() {
             <h1>End Day</h1>
             {close ? (
               <>
-                <dl className="managed-close-counts">
-                  <div>
-                    <dt>Active orders</dt>
-                    <dd>{close.activeOrderCount}</dd>
-                  </div>
-                  <div>
-                    <dt>Pending actions</dt>
-                    <dd>{close.pendingCommandCount}</dd>
-                  </div>
-                  <div>
-                    <dt>Unfinished drafts</dt>
-                    <dd>{close.registeredDraftCount}</dd>
-                  </div>
-                  <div>
-                    <dt>Sync conflicts</dt>
-                    <dd>{close.conflictCount}</dd>
-                  </div>
-                </dl>
+                {close.activeOrderCount ||
+                close.pendingCommandCount ||
+                close.registeredDraftCount ||
+                close.conflictCount ? (
+                  <dl className="managed-close-counts">
+                    <div>
+                      <dt>Active orders</dt>
+                      <dd>{close.activeOrderCount}</dd>
+                    </div>
+                    <div>
+                      <dt>Pending actions</dt>
+                      <dd>{close.pendingCommandCount}</dd>
+                    </div>
+                    <div>
+                      <dt>Unfinished drafts</dt>
+                      <dd>{close.registeredDraftCount}</dd>
+                    </div>
+                    <div>
+                      <dt>Sync conflicts</dt>
+                      <dd>{close.conflictCount}</dd>
+                    </div>
+                  </dl>
+                ) : null}
                 {!close.primaryProofReceived ? (
                   <p className="managed-sync-note" role="status">
                     Waiting for the primary laptop to finish and sync all local work. No orders have
@@ -381,13 +431,15 @@ export function ManagedOperationsStage() {
                 ) : null}
               </>
             ) : null}
-            <button
-              className="secondary-action"
-              disabled={busy || !!closing}
-              onClick={() => doWork(() => refreshClose())}
-            >
-              Check sync status
-            </button>
+            {error && !close ? (
+              <button
+                className="secondary-action"
+                disabled={busy || !!closing}
+                onClick={startClose}
+              >
+                Retry End Day request
+              </button>
+            ) : null}
             {preview ? (
               <form onSubmit={finish}>
                 <h2>Reconciliation</h2>
