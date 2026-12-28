@@ -41,9 +41,18 @@ begin
  -- remains unchanged, and public delivery tracking maps true lifecycle states.
  insert into public.orders(id,shop_id,business_day_id,display_order_no,idempotency_key,source,status,operator_worker_id,operator_name_snapshot,order_type_id,order_type_label_snapshot,order_type_behavior_snapshot,items_subtotal_minor,discount_minor,total_minor,created_at,updated_at,operational_revision,snapshot_json) values(gen_random_uuid(),s,bd,6,'old-pos','POS','DONE',w,'QA Worker',ot,'Take Away','TAKE_AWAY',94000,0,94000,stamp,stamp,1,'{"displayOrderLabel":"OLD-6"}');
  begin insert into public.online_order_requests(id,shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,delivery_address,requested_shop_id,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,trusted_items,items_subtotal_minor) values(delivery_req,s,gen_random_uuid(),repeat('e',64),repeat('b',64),'DELIVERY','CASH','Legacy Delivery','01012345678','QA Address',s,zone,'QA Zone',2000,0,'[{}]',94000); raise exception 'Public delivery now accepted';exception when raise_exception then if sqlerrm<>'TUX_PUBLIC_DELIVERY_TEMPORARILY_DISABLED' then raise;end if;end;
- -- Disposable rollback fixture only: emulate a row that existed before public delivery was disabled.
+ -- Disposable rollback fixture only: verify the new saved-address guard still
+ -- denies fresh legacy requests even if the public-delivery gate is lifted.
  alter table public.online_order_requests disable trigger reject_new_public_delivery_v2;
+ begin
  insert into public.online_order_requests(id,shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,delivery_address,requested_shop_id,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,trusted_items,items_subtotal_minor) values(delivery_req,s,gen_random_uuid(),repeat('e',64),repeat('b',64),'DELIVERY','CASH','Legacy Delivery','01012345678','QA Address',s,zone,'QA Zone',2000,0,'[{}]',94000);
+ raise exception 'Fresh legacy delivery accepted';
+ exception when raise_exception then if sqlerrm<>'TUX_DELIVERY_QUOTE_CHANGED' then raise;end if;end;
+ -- Emulate a historical row predating both public and owned-address guards.
+ -- Both are restored before any lifecycle, finance or tracking assertions.
+ alter table public.online_order_requests disable trigger zz_guard_saved_delivery_quote_v1;
+ insert into public.online_order_requests(id,shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,delivery_address,requested_shop_id,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,trusted_items,items_subtotal_minor) values(delivery_req,s,gen_random_uuid(),repeat('e',64),repeat('b',64),'DELIVERY','CASH','Legacy Delivery','01012345678','QA Address',s,zone,'QA Zone',2000,0,'[{}]',94000);
+ alter table public.online_order_requests enable trigger zz_guard_saved_delivery_quote_v1;
  alter table public.online_order_requests enable trigger reject_new_public_delivery_v2;
 
  claim:=public.claim_tux_online_order_request_v3(a,d,delivery_req);o:=(claim->>'processingOrderId')::uuid;
