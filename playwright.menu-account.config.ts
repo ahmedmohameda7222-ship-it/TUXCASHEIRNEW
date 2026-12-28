@@ -28,6 +28,8 @@ export default defineConfig({
     env: {
       ...process.env,
       VITE_MENU_CUSTOMER_AUTH_ENABLED: 'true',
+      VITE_MENU_PUBLIC_DELIVERY_ENABLED: 'true',
+      VITE_MENU_REVERSE_GEOCODE_URL: 'https://geocode.test/reverse',
       VITE_SUPABASE_URL: 'https://customer-auth.test',
       VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
       VITE_CATALOG_PUBLIC_URL: 'https://catalog.test/functions/v1/catalog-public',

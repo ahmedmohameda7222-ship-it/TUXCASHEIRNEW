@@ -51,6 +51,13 @@ const definiteRejections = new Set([
   'minimum_order_not_met',
   'payment_method_unavailable',
   'public_delivery_temporarily_disabled',
+  'delivery_address_required',
+  'delivery_address_unavailable',
+  'delivery_address_changed',
+  'delivery_quote_changed',
+  'delivery_unavailable',
+  'delivery_closed',
+  'customer_auth_required',
   'request_resolved',
 ]);
 

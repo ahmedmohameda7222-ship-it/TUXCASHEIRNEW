@@ -1,28 +1,13 @@
-import type {
-  OnlineOrderItemV1,
-  OnlineOrderPaymentPreferenceV1,
+import {
+  parseOnlineDeliveryQuoteRequestV1,
+  parseOnlineDeliveryQuoteV1,
+  type OnlineDeliveryQuoteV1,
+  type OnlineOrderItemV1,
 } from '@tux/order-intake-contracts';
 export type DeliveryAddressSelection = { readonly id: string; readonly revision: number };
-export type DeliveryQuote = {
-  schemaVersion: 1;
-  deliveryAddressId: string;
-  deliveryAddressRevision: number;
-  zoneId: string;
-  zoneName: string;
-  feeMinor: number;
-  itemsSubtotalMinor: number;
-  serviceChargeMinor: number;
-  taxMinor: number;
-  totalMinor: number;
-  allowedPaymentPreferences: OnlineOrderPaymentPreferenceV1[];
-};
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export type DeliveryQuote = OnlineDeliveryQuoteV1;
 const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-const minor = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-const preference = (v: unknown): v is OnlineOrderPaymentPreferenceV1 =>
-  v === 'CASH' || v === 'INSTAPAY' || v === 'MIXED';
 export class DeliveryQuoteError extends Error {
   constructor(public readonly code: string) {
     super(code);
@@ -30,48 +15,17 @@ export class DeliveryQuoteError extends Error {
   }
 }
 export function parseDeliveryQuote(v: unknown, address: DeliveryAddressSelection): DeliveryQuote {
-  if (
-    !record(v) ||
-    v.schemaVersion !== 1 ||
-    !uuid.test(address.id) ||
-    !Number.isSafeInteger(address.revision) ||
-    address.revision < 1 ||
-    v.deliveryAddressId !== address.id ||
-    v.deliveryAddressRevision !== address.revision ||
-    typeof v.zoneId !== 'string' ||
-    !uuid.test(v.zoneId) ||
-    typeof v.zoneName !== 'string' ||
-    !v.zoneName.trim() ||
-    v.zoneName.length > 160 ||
-    !minor(v.feeMinor) ||
-    !minor(v.itemsSubtotalMinor) ||
-    !minor(v.serviceChargeMinor) ||
-    !minor(v.taxMinor) ||
-    !minor(v.totalMinor) ||
-    !Array.isArray(v.allowedPaymentPreferences) ||
-    !v.allowedPaymentPreferences.length ||
-    !v.allowedPaymentPreferences.every(preference) ||
-    new Set(v.allowedPaymentPreferences).size !== v.allowedPaymentPreferences.length ||
-    BigInt(v.feeMinor) +
-      BigInt(v.itemsSubtotalMinor) +
-      BigInt(v.serviceChargeMinor) +
-      BigInt(v.taxMinor) !==
-      BigInt(v.totalMinor)
-  )
+  try {
+    const quote = parseOnlineDeliveryQuoteV1(v);
+    if (
+      quote.deliveryAddressId !== address.id ||
+      quote.deliveryAddressRevision !== address.revision
+    )
+      throw Error('wrong address or revision');
+    return quote;
+  } catch {
     throw new DeliveryQuoteError('delivery_quote_invalid');
-  return {
-    schemaVersion: 1,
-    deliveryAddressId: address.id,
-    deliveryAddressRevision: address.revision,
-    zoneId: v.zoneId,
-    zoneName: v.zoneName,
-    feeMinor: v.feeMinor,
-    itemsSubtotalMinor: v.itemsSubtotalMinor,
-    serviceChargeMinor: v.serviceChargeMinor,
-    taxMinor: v.taxMinor,
-    totalMinor: v.totalMinor,
-    allowedPaymentPreferences: [...v.allowedPaymentPreferences],
-  };
+  }
 }
 export function deliveryQuoteKey(
   userId: string,
@@ -111,15 +65,15 @@ export async function requestDeliveryQuote(input: {
   signal?: AbortSignal;
   fetcher?: typeof fetch;
 }): Promise<DeliveryQuote> {
-  if (
-    !input.accessToken ||
-    !uuid.test(input.address.id) ||
-    !Number.isSafeInteger(input.address.revision) ||
-    input.address.revision < 1 ||
-    !uuid.test(input.shopId) ||
-    !input.items.length
-  )
-    throw new DeliveryQuoteError('delivery_quote_invalid');
+  if (!input.accessToken) throw new DeliveryQuoteError('delivery_quote_invalid');
+  const request = parseOnlineDeliveryQuoteRequestV1({
+    action: 'QUOTE_DELIVERY',
+    schemaVersion: 1,
+    shopId: input.shopId,
+    deliveryAddressId: input.address.id,
+    deliveryAddressRevision: input.address.revision,
+    items: input.items,
+  });
   const response = await (input.fetcher ?? fetch)(input.url, {
     method: 'POST',
     headers: {
@@ -127,14 +81,7 @@ export async function requestDeliveryQuote(input: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${input.accessToken}`,
     },
-    body: JSON.stringify({
-      action: 'QUOTE_DELIVERY',
-      schemaVersion: 1,
-      shopId: input.shopId,
-      deliveryAddressId: input.address.id,
-      deliveryAddressRevision: input.address.revision,
-      items: input.items,
-    }),
+    body: JSON.stringify(request),
     signal: input.signal,
   });
   const body: unknown = await response.json().catch(() => null);
