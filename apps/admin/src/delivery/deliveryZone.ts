@@ -1,5 +1,6 @@
-import { validDeliveryPolygon, type DeliveryZonePolygon } from '@tux/admin-contracts';
-export { validDeliveryPolygon } from '@tux/admin-contracts';
+import type { DeliveryZonePolygon } from '@tux/admin-contracts';
+import { validDeliveryPolygon } from '../../shared/deliveryGeometry';
+export { validDeliveryPolygon } from '../../shared/deliveryGeometry';
 import { detailPath } from '../components/layout/detailRoute';
 
 export type DeliveryZoneDraft = {

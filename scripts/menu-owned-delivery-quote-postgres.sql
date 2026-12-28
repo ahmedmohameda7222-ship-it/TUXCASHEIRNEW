@@ -49,5 +49,13 @@ begin
   values(gen_random_uuid(),s,s,gen_random_uuid(),repeat('a',64),repeat('b',64),'DELIVERY','CASH','QA','01012345678',u,'Street, Building 1',30.005,31.005,z,'Polygon',3000,0,false,snapshot,8000,'[{"method":"CASH","amountMinor":8000}]','[{}]',5000);
   raise exception 'stale quote inserted';exception when raise_exception then if sqlerrm<>'TUX_DELIVERY_QUOTE_CHANGED' then raise;end if;end;
  alter table public.online_order_requests enable trigger reject_new_public_delivery_v2;
+ -- Rolling/native compatibility: omitted geometry invokes v2. A stale
+ -- old client cannot overwrite geometry, while v3 explicit null removes it.
+ r:=public.manage_admin_delivery_zone_v2(e,s,z,1,'Stale native',5000,true,false);
+ if r->>'code' is distinct from 'stale_delivery_zone_version' then raise exception 'stale native update succeeded';end if;
+ r:=public.manage_admin_delivery_zone_v2(e,s,z,2,'Native fee update',5000,false,false);
+ if r->>'ok' is distinct from 'true' or (select boundary_json from public.delivery_zones where id=z) is distinct from boundary or (select fee_minor from public.delivery_zones where id=z)<>5000 or (select active from public.delivery_zones where id=z) then raise exception 'native update lost geometry or state %',r;end if;
+ r:=public.manage_admin_delivery_zone_v3(e,s,z,3,'Manual converted',5000,true,false,null);
+ if r->>'ok' is distinct from 'true' or (select boundary_json from public.delivery_zones where id=z) is not null then raise exception 'explicit null did not remove geometry %',r;end if;
 end $$;
 rollback;
