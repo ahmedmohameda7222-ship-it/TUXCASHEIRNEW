@@ -210,3 +210,19 @@ export async function hydratePreparedPrimaryOpen(
     genesisDigest: genesis,
   };
 }
+
+/** Read-only durable bootstrap snapshot. A reboot never creates a replacement
+ * day or payroll identity merely to recover a lost network acknowledgement. */
+export function readManagedOpeningCheckpoint(db:DatabaseSync,shopId:ShopId,deviceId:DeviceId){
+ if(!db.isTransaction)throw Error('Opening checkpoint requires transaction.');
+ const i=db.prepare(`SELECT i.* FROM operations_writer_open_intents i LEFT JOIN operations_writer_canonical_close_acks c ON c.activation_id=i.activation_id WHERE i.shop_id=? AND c.activation_id IS NULL ORDER BY i.rowid DESC LIMIT 1`).get(shopId);
+ if(!i)return null;const intent=storedIntent(i);
+ if(intent.deviceId!==deviceId)throw Error('Existing opening belongs to a different primary.');
+ const h=db.prepare('SELECT * FROM operations_writer_open_hydrations WHERE shop_id=? AND activation_id=?').get(shopId,intent.activationId);
+ if(!h)return {intent,scope:null,hydration:null,reservation:null};
+ const scope:VerifiedWriterEpoch={shopId,businessDayId:parseEntityId<BusinessDayId>(String(h.business_day_id)),writerEpoch:Number(h.epoch),writerDeviceId:deviceId,activationId:intent.activationId};
+ const hydration:LocalHydrationProof={state:'LOCAL_PREPARED',businessDayId:scope.businessDayId,activationId:intent.activationId,hydrationId:intent.hydrationId,genesisDigest:String(h.genesis_digest)};
+ const a=db.prepare('SELECT * FROM operations_writer_initial_attendance WHERE shop_id=? AND activation_id=?').get(shopId,intent.activationId);
+ const reservation=a?{activationId:intent.activationId,workerSessionId:parseEntityId<import('@tux/domain').WorkerSessionId>(String(a.worker_session_id)),digest:String(a.digest),reservationOnly:a.reservation_only===1}:null;
+ return {intent,scope,hydration,reservation};
+}

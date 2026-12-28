@@ -72,6 +72,7 @@ import {
 } from './primaryWriterJournal';
 import {
   prepareLocalPrimaryOpen,
+  readManagedOpeningCheckpoint,
   hydratePreparedPrimaryOpen,
   type LocalOpeningIntent,
   type ServerPreparedOpening,
@@ -1372,6 +1373,7 @@ export class SqliteOperationsDatabase implements OperationsDatabase {
   async readPreparedLocalStockBaseline(intent: LocalOpeningIntent) {
     return this.transaction(async () => readPreparedLocalStockBaseline(this.#database, intent));
   }
+  async readManagedOpeningCheckpoint(shopId:ShopId,deviceId:DeviceId){return this.transaction(async()=>readManagedOpeningCheckpoint(this.#database,shopId,deviceId));}
   async prepareLocalPrimaryOpen(request: LocalOpeningIntent) {
     return this.transaction(async () => prepareLocalPrimaryOpen(this.#database, request));
   }
