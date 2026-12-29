@@ -76,7 +76,18 @@ export interface PublicCatalogStore {
   readonly resolveImageUrl: (imageKey: string | null) => string | null;
   readonly getPublishedOrderingProjection?: (
     shopId: string,
+    includeHours?: boolean,
   ) => Promise<PublishedPublicOrderingProjection | null>;
+}
+
+/** Only a missing new RPC in PostgREST's cache is a rolling-deploy fallback. */
+export function isMissingHoursProjection(
+  error: { code?: string; message?: string } | null,
+): boolean {
+  return (
+    error?.code === 'PGRST202' &&
+    error.message?.includes('read_catalog_public_ordering_hours_v2') === true
+  );
 }
 
 const corsHeaders = {
@@ -291,6 +302,7 @@ export async function buildPublicCatalogSnapshot(
 export async function buildPublicCatalogSnapshotV2(
   shopId: string,
   store: PublicCatalogStore,
+  includeHours = false,
 ): Promise<PublicCatalogSnapshotV2> {
   const loadProjection = store.getPublishedOrderingProjection;
   if (!loadProjection) {
@@ -300,12 +312,16 @@ export async function buildPublicCatalogSnapshotV2(
   // Start both RPC reads together, after the requested shop has been authorized.
   const [v1, projection] = await Promise.all([
     buildPublicCatalogSnapshot(shopId, store),
-    loadProjection.call(store, shopId),
+    loadProjection.call(store, shopId, includeHours),
   ]);
   if (projection === null) {
     throw new CatalogUnavailableError('published ordering projection is unavailable');
   }
 
+  // Older V2 clients strictly validate shop keys. Remove only the new known
+  // fields for legacy requests; unknown fields still fail normal validation.
+  const { timezone, weeklyHours, specialHours, ...legacyShop } = projection.shop;
+  const shop = includeHours ? { ...legacyShop, timezone, weeklyHours, specialHours } : legacyShop;
   const canonicalProjection = {
     schemaVersion: 2 as const,
     shopId: v1.shopId,
@@ -314,7 +330,7 @@ export async function buildPublicCatalogSnapshotV2(
     modifiers: v1.modifiers,
     productModifierLinks: v1.productModifierLinks,
     comboBeverageOptions: v1.comboBeverageOptions,
-    shop: projection.shop,
+    shop,
     ordering: projection.ordering,
   };
   const revision = await sha256Hex(JSON.stringify(canonicalProjection));
@@ -345,7 +361,11 @@ export async function handleCatalogPublicRequest(
 
     const snapshot =
       schemaVersion === '2'
-        ? await buildPublicCatalogSnapshotV2(shopId, store)
+        ? await buildPublicCatalogSnapshotV2(
+            shopId,
+            store,
+            url.searchParams.get('includeHours') === '1',
+          )
         : await buildPublicCatalogSnapshot(shopId, store);
     const tag = `"${snapshot.revision}"`;
     // Never return 304 from a client-supplied revision alone. The shop and

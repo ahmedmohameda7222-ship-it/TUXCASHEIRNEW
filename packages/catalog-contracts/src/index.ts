@@ -70,12 +70,31 @@ export interface PublicCatalogSnapshotV1 {
 export type PublicFulfillmentPreferenceV2 = 'PICKUP' | 'DELIVERY';
 export type PublicPaymentPreferenceV2 = 'CASH' | 'INSTAPAY' | 'MIXED';
 
+export type PublicHoursServiceKind = 'OPEN' | 'ONLINE' | 'DELIVERY';
+export interface PublicWeeklyHoursV2 {
+  readonly serviceKind: PublicHoursServiceKind;
+  readonly dayOfWeek: number;
+  readonly opensLocal: string;
+  readonly closesLocal: string;
+  readonly active: boolean;
+}
+export interface PublicSpecialHoursV2 {
+  readonly serviceKind: PublicHoursServiceKind;
+  readonly serviceDate: string;
+  readonly closed: boolean;
+  readonly opensLocal: string | null;
+  readonly closesLocal: string | null;
+}
+
 export interface PublicCatalogShopV2 {
   readonly displayName: string;
   readonly address: string | null;
   readonly phone: string | null;
   readonly latitude: number | null;
   readonly longitude: number | null;
+  readonly timezone?: 'Africa/Cairo';
+  readonly weeklyHours?: readonly PublicWeeklyHoursV2[];
+  readonly specialHours?: readonly PublicSpecialHoursV2[];
 }
 
 export interface PublicOrderingV2 {
@@ -484,15 +503,121 @@ function nullableCoordinate(
   return value;
 }
 
+function publicHoursKind(value: unknown, path: string): PublicHoursServiceKind {
+  if (value !== 'OPEN' && value !== 'ONLINE' && value !== 'DELIVERY') {
+    throw new CatalogContractError(`${path} is not a supported service kind`);
+  }
+  return value;
+}
+function publicLocalTime(value: unknown, path: string): string {
+  if (
+    typeof value !== 'string' ||
+    !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?$/.test(value)
+  ) {
+    throw new CatalogContractError(`${path} must be a valid local time`);
+  }
+  return value;
+}
+function timeSeconds(value: string): number {
+  const [hour, minute, seconds = '0'] = value.split(':');
+  return Number(hour) * 3600 + Number(minute) * 60 + Number(seconds);
+}
+function publicServiceDate(value: unknown, path: string): string {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+    value.startsWith('0000-')
+  ) {
+    throw new CatalogContractError(`${path} must be a valid calendar date`);
+  }
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new CatalogContractError(`${path} must be a valid calendar date`);
+  }
+  return value;
+}
+function parsePublicWeeklyHours(value: unknown, path: string): PublicWeeklyHoursV2 {
+  const row = asObject(value, path);
+  exactKeys(row, ['serviceKind', 'dayOfWeek', 'opensLocal', 'closesLocal', 'active'], path);
+  const dayOfWeek = nonNegativeInteger(row.dayOfWeek, `${path}.dayOfWeek`);
+  if (dayOfWeek > 6) throw new CatalogContractError(`${path}.dayOfWeek is invalid`);
+  const opensLocal = publicLocalTime(row.opensLocal, `${path}.opensLocal`);
+  const closesLocal = publicLocalTime(row.closesLocal, `${path}.closesLocal`);
+  if (timeSeconds(opensLocal) === timeSeconds(closesLocal))
+    throw new CatalogContractError(`${path}.closesLocal must differ from opensLocal`);
+  return {
+    serviceKind: publicHoursKind(row.serviceKind, `${path}.serviceKind`),
+    dayOfWeek,
+    opensLocal,
+    closesLocal,
+    active: requiredBoolean(row.active, `${path}.active`),
+  };
+}
+function parsePublicSpecialHours(value: unknown, path: string): PublicSpecialHoursV2 {
+  const row = asObject(value, path);
+  exactKeys(row, ['serviceKind', 'serviceDate', 'closed', 'opensLocal', 'closesLocal'], path);
+  const closed = requiredBoolean(row.closed, `${path}.closed`);
+  if (closed && (row.opensLocal !== null || row.closesLocal !== null))
+    throw new CatalogContractError(`${path} closed exception must not include times`);
+  const opensLocal = closed ? null : publicLocalTime(row.opensLocal, `${path}.opensLocal`);
+  const closesLocal = closed ? null : publicLocalTime(row.closesLocal, `${path}.closesLocal`);
+  if (
+    opensLocal !== null &&
+    closesLocal !== null &&
+    timeSeconds(opensLocal) === timeSeconds(closesLocal)
+  )
+    throw new CatalogContractError(`${path}.closesLocal must differ from opensLocal`);
+  return {
+    serviceKind: publicHoursKind(row.serviceKind, `${path}.serviceKind`),
+    serviceDate: publicServiceDate(row.serviceDate, `${path}.serviceDate`),
+    closed,
+    opensLocal,
+    closesLocal,
+  };
+}
+
 function parsePublicShopV2(value: unknown, path: string): PublicCatalogShopV2 {
   const row = asObject(value, path);
-  exactKeys(row, ['displayName', 'address', 'phone', 'latitude', 'longitude'], path);
+  exactKeys(
+    row,
+    [
+      'displayName',
+      'address',
+      'phone',
+      'latitude',
+      'longitude',
+      'timezone',
+      'weeklyHours',
+      'specialHours',
+    ],
+    path,
+  );
+  const hasSchedule =
+    row.timezone !== undefined || row.weeklyHours !== undefined || row.specialHours !== undefined;
+  if (hasSchedule && row.timezone !== 'Africa/Cairo')
+    throw new CatalogContractError(`${path}.timezone must be Africa/Cairo`);
+  const specialHours = hasSchedule
+    ? parseArray(row.specialHours, `${path}.specialHours`, parsePublicSpecialHours)
+    : undefined;
+  if (
+    specialHours &&
+    new Set(specialHours.map((h) => `${h.serviceKind}:${h.serviceDate}`)).size !==
+      specialHours.length
+  )
+    throw new CatalogContractError(`${path}.specialHours has conflicting dates`);
   return {
     displayName: requiredText(row.displayName, `${path}.displayName`, 200),
     address: nullableText(row.address, `${path}.address`, 1000),
     phone: nullableText(row.phone, `${path}.phone`, 80),
     latitude: nullableCoordinate(row.latitude, `${path}.latitude`, -90, 90),
     longitude: nullableCoordinate(row.longitude, `${path}.longitude`, -180, 180),
+    ...(hasSchedule
+      ? {
+          timezone: 'Africa/Cairo' as const,
+          weeklyHours: parseArray(row.weeklyHours, `${path}.weeklyHours`, parsePublicWeeklyHours),
+          specialHours: specialHours!,
+        }
+      : {}),
   };
 }
 

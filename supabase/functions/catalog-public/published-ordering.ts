@@ -96,6 +96,25 @@ export function projectPublishedPublicOrdering(
       phone: identity.phone,
       latitude: identity.latitude,
       longitude: identity.longitude,
+      timezone: identity.timezone,
+      weeklyHours: settings.weeklyHours.map(
+        ({ serviceKind, dayOfWeek, opensLocal, closesLocal, active }) => ({
+          serviceKind,
+          dayOfWeek,
+          opensLocal,
+          closesLocal,
+          active,
+        }),
+      ),
+      specialHours: settings.specialHours.map(
+        ({ serviceKind, serviceDate, closed, opensLocal, closesLocal }) => ({
+          serviceKind,
+          serviceDate,
+          closed,
+          opensLocal,
+          closesLocal,
+        }),
+      ),
     },
     ordering: {
       available:

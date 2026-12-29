@@ -48,7 +48,11 @@ type SpecialFields = {
   closesLocal: string;
   note: string;
 };
-const time = (v: string | null | undefined) => v ?? '';
+// Browser time controls use hours/minutes. Historical second-precision rows
+// retain their exact authoritative value until their displayed minute changes.
+const time = (v: string | null | undefined) => v?.slice(0, 5) ?? '';
+const savedTime = (value: string, previous: string | null | undefined) =>
+  previous && time(previous) === value ? previous : value;
 
 function sameWeekly(a: AdminWeeklyHoursConfiguration, b: AdminWeeklyHoursConfiguration) {
   return (
@@ -281,6 +285,8 @@ export function RestaurantControl({
       shopId,
       hoursId: r?.id ?? null,
       ...weekly,
+      opensLocal: savedTime(weekly.opensLocal, r?.opensLocal),
+      closesLocal: savedTime(weekly.closesLocal, r?.closesLocal),
       expectedSettingsVersion: base.settingsVersion,
       expectedRow: r
         ? {
@@ -304,8 +310,8 @@ export function RestaurantControl({
       serviceDate: special.serviceDate,
       serviceKind: special.serviceKind,
       closed: special.closed,
-      opensLocal: special.closed ? null : special.opensLocal,
-      closesLocal: special.closed ? null : special.closesLocal,
+      opensLocal: special.closed ? null : savedTime(special.opensLocal, r?.opensLocal),
+      closesLocal: special.closed ? null : savedTime(special.closesLocal, r?.closesLocal),
       note: special.note.trim() || null,
       active,
       expectedSettingsVersion: base.settingsVersion,
@@ -503,6 +509,10 @@ export function RestaurantControl({
                 Add
               </button>
             </div>
+            <p className="tux-home-status">
+              Shop hours govern Pickup and Delivery. Online and Delivery hours may further restrict
+              availability. Missing days in a configured schedule are closed.
+            </p>
             {workspace.weeklyHours.length || missingWeekly.length ? (
               <ul>
                 {[...workspace.weeklyHours]
@@ -688,7 +698,7 @@ export function RestaurantControl({
             <span>Opens</span>
             <input
               type="time"
-              step="1"
+              step="60"
               value={weekly.opensLocal}
               disabled={busy}
               onChange={(e) => {
@@ -701,7 +711,7 @@ export function RestaurantControl({
             <span>Closes</span>
             <input
               type="time"
-              step="1"
+              step="60"
               value={weekly.closesLocal}
               disabled={busy}
               onChange={(e) => {
@@ -766,7 +776,7 @@ export function RestaurantControl({
                 <span>Opens</span>
                 <input
                   type="time"
-                  step="1"
+                  step="60"
                   value={special.opensLocal}
                   disabled={busy}
                   onChange={(e) => {
@@ -779,7 +789,7 @@ export function RestaurantControl({
                 <span>Closes</span>
                 <input
                   type="time"
-                  step="1"
+                  step="60"
                   value={special.closesLocal}
                   disabled={busy}
                   onChange={(e) => {
