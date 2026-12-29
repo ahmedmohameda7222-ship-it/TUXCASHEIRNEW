@@ -74,9 +74,7 @@ for (const width of [1440, 768, 390, 360, 320]) {
     await expect.poll(() => rail.evaluate((el) => el.scrollLeft)).toBeGreaterThan(x);
     await expect(page.getByText('Best seller', { exact: true })).toHaveCount(0);
     await expect(page.locator('.brand-hero')).toHaveCSS('background-image', /double-tuxify/);
-    await expect(
-      page.getByRole('img', { name: 'TUX food caravan' }),
-    ).toBeVisible();
+    await expect(page.getByRole('img', { name: 'TUX food caravan' })).toBeVisible();
     const buttons = await page
       .locator('.store-actions a')
       .evaluateAll((elements) =>
