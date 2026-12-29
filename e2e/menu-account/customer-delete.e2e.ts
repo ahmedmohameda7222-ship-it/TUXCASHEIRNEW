@@ -41,8 +41,9 @@ test('account deletion requires confirmation, fresh password, blocks active orde
     signIns = 0,
     blocked = true,
     deleted = false;
-  const respond = (r: Route, v: unknown, status = 200) =>
-    r.fulfill({
+  const respond = async (r: Route, v: unknown, status = 200) => {
+    if (r.request().method() !== 'OPTIONS') await qaDelay();
+    return r.fulfill({
       status,
       contentType: 'application/json',
       body: JSON.stringify(v),
@@ -52,6 +53,7 @@ test('account deletion requires confirmation, fresh password, blocks active orde
         'access-control-allow-methods': 'GET,POST,OPTIONS',
       },
     });
+  };
   await page.route('https://catalog.test/**', (r) => respond(r, catalog));
   await page.route('https://customer-auth.test/**', async (r) => {
     const req = r.request(),
@@ -163,8 +165,9 @@ for (const otherAccount of [false, true])
       proof = '',
       deletions = 0,
       deleted = false;
-    const respond = (r: Route, v: unknown, status = 200) =>
-      r.fulfill({
+    const respond = async (r: Route, v: unknown, status = 200) => {
+      if (r.request().method() !== 'OPTIONS') await qaDelay();
+      return r.fulfill({
         status,
         contentType: 'application/json',
         body: JSON.stringify(v),
@@ -174,6 +177,7 @@ for (const otherAccount of [false, true])
           'access-control-allow-methods': 'GET,POST,OPTIONS',
         },
       });
+    };
     await page.route('https://catalog.test/**', (r) => respond(r, catalog));
     await page.route('https://customer-auth.test/**', async (r) => {
       const req = r.request(),
@@ -268,3 +272,27 @@ for (const otherAccount of [false, true])
     ).toBeVisible();
     expect(deletions).toBe(1);
   });
+// Isolated benchmark only. Explicit fixture response delay, not live API latency.
+const qaLatency = Number(process.env['TUX_QA_LATENCY'] || '0');
+const qaDelay = () => new Promise<void>((resolve) => setTimeout(resolve, qaLatency));
+test.beforeEach(async ({ page }, info) => {
+  if (qaLatency) test.setTimeout(120_000);
+  const started = Date.now();
+  const requests = new Map<string, number>();
+  const network: Array<{ endpoint: string; elapsedMs: number; status: number }> = [];
+  page.on('request', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      const endpoint = r.method() + ' ' + u.host + u.pathname;
+      requests.set(endpoint, (requests.get(endpoint) ?? 0) + 1);
+    }
+  });
+  page.on('response', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      network.push({ endpoint: r.request().method() + ' ' + u.host + u.pathname, elapsedMs: Date.now() - started, status: r.status() });
+    }
+  });
+  info.attachments.push({ name: 'perf-marker', contentType: 'text/plain', body: Buffer.from(String(started)) });
+  page.once('close', () => console.log('PERF_FEATURE', JSON.stringify({title:info.title, latencyMs:qaLatency, durationMs:Date.now()-started,requests:Object.fromEntries(requests),network})));
+});

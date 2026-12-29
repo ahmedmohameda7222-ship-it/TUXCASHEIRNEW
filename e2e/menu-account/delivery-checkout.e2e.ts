@@ -42,8 +42,9 @@ const row = (id: string, address: string, revision = 1) => ({
   longitude: 31.25,
   revision,
 });
-const respond = (route: Route, value: unknown, status = 200) =>
-  route.fulfill({
+const respond = async (route: Route, value: unknown, status = 200) => {
+  if (route.request().method() !== 'OPTIONS') await qaDelay();
+  return route.fulfill({
     status,
     contentType: 'application/json',
     body: JSON.stringify(value),
@@ -53,6 +54,7 @@ const respond = (route: Route, value: unknown, status = 200) =>
       'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
     },
   });
+};
 async function fixture(
   page: Page,
   addresses: ReturnType<typeof row>[],
@@ -927,4 +929,28 @@ test('signed-out customer checks out as guest without an explicit mode choice an
     fulfillmentPreference: 'PICKUP',
     customer: { name: 'Guest customer', phone: '01012345678' },
   });
+});
+// Isolated benchmark only. Explicit fixture response delay, not live API latency.
+const qaLatency = Number(process.env['TUX_QA_LATENCY'] || '0');
+const qaDelay = () => new Promise<void>((resolve) => setTimeout(resolve, qaLatency));
+test.beforeEach(async ({ page }, info) => {
+  if (qaLatency) test.setTimeout(120_000);
+  const started = Date.now();
+  const requests = new Map<string, number>();
+  const network: Array<{ endpoint: string; elapsedMs: number; status: number }> = [];
+  page.on('request', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      const endpoint = r.method() + ' ' + u.host + u.pathname;
+      requests.set(endpoint, (requests.get(endpoint) ?? 0) + 1);
+    }
+  });
+  page.on('response', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      network.push({ endpoint: r.request().method() + ' ' + u.host + u.pathname, elapsedMs: Date.now() - started, status: r.status() });
+    }
+  });
+  info.attachments.push({ name: 'perf-marker', contentType: 'text/plain', body: Buffer.from(String(started)) });
+  page.once('close', () => console.log('PERF_FEATURE', JSON.stringify({title:info.title, latencyMs:qaLatency, durationMs:Date.now()-started,requests:Object.fromEntries(requests),network})));
 });

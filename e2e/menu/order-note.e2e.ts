@@ -33,8 +33,7 @@ async function addItem(page: Page) {
 }
 async function openCheckout(page: Page) {
   await page.route(/^https:\/\//, (route) => route.abort());
-  await page.route('https://catalog.test/functions/v1/catalog-public**', (route) =>
-    route.fulfill({ json: catalog, headers: cors }),
+  await page.route('https://catalog.test/functions/v1/catalog-public**', async (route) => { await qaDelay(); return route.fulfill({ json: catalog, headers: cors }); },
   );
   await page.goto('/order-now');
   await addItem(page);
@@ -56,7 +55,8 @@ for (const width of [320, 390, 1440]) {
     await page.route(orderUrl, async (route) => {
       if (route.request().method() === 'OPTIONS')
         return route.fulfill({ status: 204, headers: cors });
-      sent.push(route.request().postDataJSON());
+      await qaDelay();
+    sent.push(route.request().postDataJSON());
       return route.fulfill({ status: 202, json: receipt, headers: cors });
     });
     const note = checkout.getByLabel('Order note (optional)');
@@ -84,6 +84,7 @@ test('blank note is null, does not block checkout', async ({ page }) => {
   await page.route(orderUrl, async (route) => {
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({ status: 204, headers: cors });
+    await qaDelay();
     sent.push(route.request().postDataJSON());
     return route.fulfill({ status: 202, json: receipt, headers: cors });
   });
@@ -106,6 +107,7 @@ test('interrupted order retries the exact original note and idempotency key afte
   await page.route(orderUrl, async (route) => {
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({ status: 204, headers: cors });
+    await qaDelay();
     sent.push(route.request().postDataJSON());
     if (sent.length === 1) {
       await firstInFlight;
@@ -145,6 +147,7 @@ test('note input is bounded and a new order starts with no previous note', async
   await page.route(orderUrl, async (route) => {
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({ status: 204, headers: cors });
+    await qaDelay();
     sent.push(route.request().postDataJSON());
     return route.fulfill({ status: 202, json: receipt, headers: cors });
   });
@@ -158,4 +161,27 @@ test('note input is bounded and a new order starts with no previous note', async
   await openBag(page);
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   await expect(page.getByLabel('Order note (optional)')).toHaveValue('');
+});
+// Isolated benchmark only. Explicit fixture response delay, not live API latency.
+const qaLatency = Number(process.env['TUX_QA_LATENCY'] || '0');
+const qaDelay = () => new Promise<void>((resolve) => setTimeout(resolve, qaLatency));
+test.beforeEach(async ({ page }, info) => {
+  const started = Date.now();
+  const requests = new Map<string, number>();
+  const network: Array<{ endpoint: string; elapsedMs: number; status: number }> = [];
+  page.on('request', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      const endpoint = r.method() + ' ' + u.host + u.pathname;
+      requests.set(endpoint, (requests.get(endpoint) ?? 0) + 1);
+    }
+  });
+  page.on('response', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      network.push({ endpoint: r.request().method() + ' ' + u.host + u.pathname, elapsedMs: Date.now() - started, status: r.status() });
+    }
+  });
+  info.attachments.push({ name: 'perf-marker', contentType: 'text/plain', body: Buffer.from(String(started)) });
+  page.once('close', () => console.log('PERF_FEATURE', JSON.stringify({title:info.title, latencyMs:qaLatency, durationMs:Date.now()-started,requests:Object.fromEntries(requests),network})));
 });

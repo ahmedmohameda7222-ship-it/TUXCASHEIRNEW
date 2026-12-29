@@ -362,6 +362,8 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(account.getByRole('heading', { name: 'My account' })).toBeVisible();
+  expect(historyRequests).toBe(0);
+  const historyStarted = Date.now();
   await account.getByRole('link', { name: 'View order history' }).click();
   await expect(account.getByRole('heading', { name: 'Order history' })).toBeVisible();
   await expect(account.getByText('Ready for pickup')).toBeVisible();
@@ -369,6 +371,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('account-history.png') });
   expect(historyRequests).toBeGreaterThan(0);
+  console.log('PERF_HISTORY_CLICK_MS', Date.now() - historyStarted, 'calls', historyRequests);
   await account.getByRole('link', { name: 'Back to my account' }).click();
   await expect(account.getByText('01012345678')).toBeVisible();
   expect(profileWrites).toBe(1);
@@ -561,4 +564,28 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()!.width,
   );
+});
+// Isolated benchmark only. Explicit fixture response delay, not live API latency.
+const qaLatency = Number(process.env['TUX_QA_LATENCY'] || '0');
+const qaDelay = () => new Promise<void>((resolve) => setTimeout(resolve, qaLatency));
+test.beforeEach(async ({ page }, info) => {
+  if (qaLatency) test.setTimeout(120_000);
+  const started = Date.now();
+  const requests = new Map<string, number>();
+  const network: Array<{ endpoint: string; elapsedMs: number; status: number }> = [];
+  page.on('request', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      const endpoint = r.method() + ' ' + u.host + u.pathname;
+      requests.set(endpoint, (requests.get(endpoint) ?? 0) + 1);
+    }
+  });
+  page.on('response', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      network.push({ endpoint: r.request().method() + ' ' + u.host + u.pathname, elapsedMs: Date.now() - started, status: r.status() });
+    }
+  });
+  info.attachments.push({ name: 'perf-marker', contentType: 'text/plain', body: Buffer.from(String(started)) });
+  page.once('close', () => console.log('PERF_FEATURE', JSON.stringify({title:info.title, latencyMs:qaLatency, durationMs:Date.now()-started,requests:Object.fromEntries(requests),network})));
 });

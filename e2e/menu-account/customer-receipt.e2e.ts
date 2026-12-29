@@ -65,8 +65,9 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   let stalledAuthCount = 0;
   const accountOrders: unknown[] = [];
   const unexpected: string[] = [];
-  const respond = (route: Route, value: unknown, status = 200) =>
-    route.fulfill({
+  const respond = async (route: Route, value: unknown, status = 200) => {
+    if (route.request().method() !== 'OPTIONS') await qaDelay();
+    return route.fulfill({
       status,
       contentType: 'application/json',
       body: JSON.stringify(value),
@@ -76,6 +77,7 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
         'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
       },
     });
+  };
   await page.route('https://customer-auth.test/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -494,4 +496,28 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   expect(receiptReads).toBe(5);
   expect(unexpected).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+// Isolated benchmark only. Explicit fixture response delay, not live API latency.
+const qaLatency = Number(process.env['TUX_QA_LATENCY'] || '0');
+const qaDelay = () => new Promise<void>((resolve) => setTimeout(resolve, qaLatency));
+test.beforeEach(async ({ page }, info) => {
+  if (qaLatency) test.setTimeout(120_000);
+  const started = Date.now();
+  const requests = new Map<string, number>();
+  const network: Array<{ endpoint: string; elapsedMs: number; status: number }> = [];
+  page.on('request', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      const endpoint = r.method() + ' ' + u.host + u.pathname;
+      requests.set(endpoint, (requests.get(endpoint) ?? 0) + 1);
+    }
+  });
+  page.on('response', (r) => {
+    if (r.url().startsWith('https://') && !r.url().includes('tiles.test')) {
+      const u = new URL(r.url());
+      network.push({ endpoint: r.request().method() + ' ' + u.host + u.pathname, elapsedMs: Date.now() - started, status: r.status() });
+    }
+  });
+  info.attachments.push({ name: 'perf-marker', contentType: 'text/plain', body: Buffer.from(String(started)) });
+  page.once('close', () => console.log('PERF_FEATURE', JSON.stringify({title:info.title, latencyMs:qaLatency, durationMs:Date.now()-started,requests:Object.fromEntries(requests),network})));
 });
