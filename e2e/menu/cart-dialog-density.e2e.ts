@@ -1,0 +1,65 @@
+import { expect, test } from '@playwright/test';
+import catalog from './fixtures/approved-v14-catalog.json';
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`bag is content-sized and long bag remains scrollable at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.route(/^https:\/\//, (route) => route.abort());
+    await page.route('https://catalog.test/functions/v1/catalog-public**', (route) =>
+      route.fulfill({ json: catalog, headers: { 'access-control-allow-origin': '*' } }),
+    );
+    await page.goto('/menu');
+    const search = page.getByRole('searchbox', { name: 'Search menu' });
+    const add = async (name: string) => {
+      await search.fill(name);
+      const item = catalog.products.find((product) => product.name === name);
+      expect(item).toBeDefined();
+      await page.locator(`[data-product="${item!.id}"]`).click({ timeout: 5000 });
+      const product = page.getByRole('dialog');
+      await expect(product).toBeVisible();
+      await product.getByRole('button', { name: /^Add ·/ }).click();
+    };
+    const open = async () => {
+      if (width <= 900) await page.getByRole('button', { name: 'View bag' }).click();
+      else await page.getByRole('button', { name: 'Cart', exact: true }).click();
+      return page.getByRole('dialog', { name: 'Your bag' });
+    };
+    await add('TUXIFY Double');
+    let bag = await open();
+    await expect(bag.locator('.v14-cart-line')).toHaveCount(1);
+    await expect(bag.getByRole('button', { name: /^Checkout ·/ })).toBeInViewport();
+    const small = (await bag.boundingBox())!;
+    console.log('ONE_ITEM_BAG_HEIGHT', width, small.height);
+    await page.screenshot({ path: info.outputPath(`bag-one-${width}.png`) });
+    expect(small.height).toBeLessThan(450);
+    await bag.getByRole('button', { name: 'Close cart' }).click();
+    for (const name of [
+      'Classic Hawawshi',
+      'Triple Smashed Patty',
+      'Tux Quatro Smashed Patty',
+      'Cheese Fries',
+      'Chili Fries',
+      'TUX Fries',
+      'Doppy Fries',
+      'Single Smashed Patty',
+      'Double Smashed Patty',
+    ])
+      await add(name);
+    bag = await open();
+    await expect(bag.locator('.v14-cart-line')).toHaveCount(10);
+    const body = bag.locator('.v14-cart-body');
+    expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await expect(bag.getByRole('button', { name: /^Checkout ·/ })).toBeInViewport();
+    await body.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(bag.getByRole('button', { name: 'Remove Double Smashed Patty' })).toBeInViewport();
+    await expect(bag.getByRole('button', { name: /^Checkout ·/ })).toBeInViewport();
+    await page.screenshot({ path: info.outputPath(`bag-long-${width}.png`) });
+    await bag.getByRole('button', { name: /^Checkout ·/ }).click();
+    await expect(page.getByRole('dialog', { name: 'Checkout' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Place order ·/ })).toBeInViewport();
+  });
+}
