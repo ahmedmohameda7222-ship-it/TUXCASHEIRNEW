@@ -940,7 +940,7 @@ test('online order badge shows four waiting across tabs, saved count offline, an
       },
     ],
     itemsSubtotalMinor: 12000,
-    orderNote: 'Call on arrival',
+    orderNote: index === 3 ? 'Leave at the side door. '.repeat(8) + 'بدون بصل' : 'Call on arrival',
     createdAt: new Date().toISOString(),
     processingOrderId: null,
     processingStartedAt: null,
@@ -983,6 +983,30 @@ test('online order badge shows four waiting across tabs, saved count offline, an
   await expect(card.getByText('EGP 150.00', { exact: true })).toBeVisible();
   await noOverflow(page);
   await shot(page, info, 'four-visible-incoming-delivery-cards');
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 960 });
+    await noOverflow(page);
+    await expect(inbox.locator('.online-order-card')).toHaveCount(4);
+    const cardBox = await card.boundingBox();
+    expect(cardBox).not.toBeNull();
+    console.log('INCOMING_CARD_HEIGHT', width, cardBox?.height);
+    if (width === 390) expect(cardBox!.height).toBeLessThanOrEqual(615);
+    for (const name of ['Accept order', 'Reject']) {
+      const button = card.getByRole('button', { name, exact: true });
+      await expect(button).toBeEnabled();
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await shot(page, info, `incoming-card-${width}`);
+    await card.getByRole('button', { name: 'Accept order' }).scrollIntoViewIfNeeded();
+    await expect(card.getByRole('button', { name: 'Accept order' })).toBeInViewport();
+    const lastCard = inbox.locator('.online-order-card').filter({ hasText: 'ON-15' });
+    await expect(lastCard.getByText('Customer note:', { exact: false })).toContainText('بدون بصل');
+    await lastCard.getByRole('button', { name: 'Reject', exact: true }).scrollIntoViewIfNeeded();
+    await expect(lastCard.getByRole('button', { name: 'Reject', exact: true })).toBeInViewport();
+    await noOverflow(page);
+    await card.scrollIntoViewIfNeeded();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   mode = 'offline';
   await refresh();
   await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toBeVisible();
