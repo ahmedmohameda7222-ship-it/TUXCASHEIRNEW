@@ -1,3 +1,9 @@
+export class AddressSaveUncertainError extends Error {
+  constructor() {
+    super('Could not confirm the save. Retry to check the same address.');
+    this.name = 'AddressSaveUncertainError';
+  }
+}
 export class AddressConflictError extends Error {
   constructor() {
     super('Address changed. Refresh your saved addresses and try again.');

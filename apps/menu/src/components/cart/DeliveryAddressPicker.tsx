@@ -53,10 +53,10 @@ export function DeliveryAddressPicker({
     )
       onSelect(null);
   }, [addresses, selected, onSelect]);
-  const save = async (draft: SavedAddressDraft) => {
+  const save = async (draft: SavedAddressDraft, reconcile = false) => {
     if (disabled || activeUser.current !== userId || !draftId.current)
       throw Error('Sign in again before saving this address.');
-    const saved = await account.saveAddress(userId, draftId.current, 0, draft);
+    const saved = await account.saveAddress(userId, draftId.current, 0, draft, reconcile);
     if (activeUser.current !== userId) return;
     setList((previous) => ({
       userId,

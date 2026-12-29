@@ -56,6 +56,11 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   let signupMetadata: Record<string, unknown> = {};
   let saved: Record<string, unknown>[] = [];
   let addressSaveRequests = 0;
+  let holdAddressSaveAck = false;
+  let releaseAddressSaveAck!: () => void;
+  const addressSaveAck = new Promise<void>((resolve) => {
+    releaseAddressSaveAck = resolve;
+  });
   let failNextAddressSave = false;
   let conflictNextAddressSave = false;
   let failNextAddressRead = false;
@@ -205,7 +210,12 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
         longitude: p.p_longitude,
       };
       saved = [row, ...saved.filter((r) => r.id !== row.id)];
-      return respond(route, row);
+      if (holdAddressSaveAck) await addressSaveAck;
+      try {
+        return await respond(route, row);
+      } catch {
+        return;
+      }
     }
     if (url.pathname === '/rest/v1/rpc/remove_tux_menu_customer_address_v1') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
@@ -614,7 +624,34 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await page.screenshot({ path: info.outputPath('account-tracking.png'), fullPage: true });
   await expect(page.getByText('ON-5', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'My account', exact: true }).click();
-  await account.getByRole('button', { name: 'Sign out', exact: true }).click();
+  // A committed but unacknowledged private address must never survive an account switch
+  // as another customer's editable draft.
+  await account.getByRole('button', { name: 'Create new address' }).click();
+  await account.getByLabel('Address', { exact: true }).fill('Private address fixture');
+  await account.getByLabel('Building number').fill('11');
+  await account.getByRole('button', { name: 'Detect my location' }).click();
+  await expect(account.getByText('Delivery location detected.', { exact: false })).toBeVisible();
+  await page.clock.install();
+  holdAddressSaveAck = true;
+  try {
+    await account.getByRole('button', { name: 'Save address' }).click();
+    await expect.poll(() => saved.length).toBe(1);
+    await page.clock.fastForward(15_500);
+    await expect(account.getByRole('button', { name: 'Retry save' })).toBeEnabled();
+    await expect(account.getByLabel('Address', { exact: true })).toHaveValue(
+      'Private address fixture',
+    );
+    await account.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        Object.entries(sessionStorage).filter(([key]) => key.startsWith('tux-address-draft:v1:')),
+      ),
+    ).toEqual([]);
+  } finally {
+    releaseAddressSaveAck();
+  }
+  await expect(account.getByText('Private address fixture')).toHaveCount(0);
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(account.getByRole('link', { name: 'Back to menu' })).toHaveCount(0);
   await expect(account.getByRole('link', { name: 'Continue as guest' })).toHaveCount(1);
