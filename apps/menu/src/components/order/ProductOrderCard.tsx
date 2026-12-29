@@ -76,9 +76,13 @@ export function ProductOrderCard({
   const [open, setOpen] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [removedIds, setRemovedIds] = useState<string[]>([]);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const unavailable = categoryUnavailable || !product.is_active || product.price_minor <= 0;
   const selectedExtras = extras.filter((extra) => selectedIds.includes(extra.id));
+  const removalUnavailable = removedIds.some(
+    (id) => !product.removableIngredients?.some((entry) => entry.id === id),
+  );
   const unitPrice = product.price + selectedExtras.reduce((sum, extra) => sum + extra.price, 0);
   useEffect(() => {
     if (!open || !dialogRef.current) return;
@@ -98,6 +102,7 @@ export function ProductOrderCard({
     if (unavailable) return;
     setQuantity(1);
     setSelectedIds([]);
+    setRemovedIds([]);
     setOpen(true);
   }
   function add() {
@@ -105,11 +110,16 @@ export function ProductOrderCard({
     const cartExtras: CartExtra[] = [...selectedExtras]
       .sort((a, b) => a.id.localeCompare(b.id))
       .map(({ id, name, price }) => ({ id, name, price }));
-    if (cartExtras.length) {
+    const removedIngredients = (product.removableIngredients ?? [])
+      .filter((entry) => removedIds.includes(entry.id))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (removedIngredients.length !== removedIds.length) return;
+    if (cartExtras.length || removedIngredients.length) {
       addToCart(
         {
           ...product,
-          id: `${product.id}__extras__${cartExtras.map((e) => e.id).join('__')}`,
+          id: `${product.id}__extras__${cartExtras.map((e) => e.id).join('__')}${removedIngredients.length ? '__without__' + removedIngredients.map((e) => e.id).join('__') : ''}`,
+          ...(removedIngredients.length ? { removedIngredients } : {}),
           baseProductId: product.id,
           baseProductName: product.name,
           price: unitPrice,
@@ -184,6 +194,36 @@ export function ProductOrderCard({
             </div>
             <p>{product.description}</p>
             <div className="price">{menuMoney(product.price)}</div>
+            {!!product.removableIngredients?.length && (
+              <section
+                className="extras-group ingredient-removals"
+                aria-label="Without ingredients"
+              >
+                <h3>
+                  Without <span className="tiny">· Optional</span>
+                </h3>
+                {product.removableIngredients.map((entry) => (
+                  <label
+                    key={entry.id}
+                    className={`mod-option ingredient-removal${removedIds.includes(entry.id) ? ' selected' : ''}`}
+                  >
+                    <Minus size={18} aria-hidden="true" />
+                    <span>Without {entry.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={removedIds.includes(entry.id)}
+                      onChange={() =>
+                        setRemovedIds((current) =>
+                          current.includes(entry.id)
+                            ? current.filter((id) => id !== entry.id)
+                            : [...current, entry.id],
+                        )
+                      }
+                    />
+                  </label>
+                ))}
+              </section>
+            )}
             {extras.length > 0 && (
               <>
                 <h3>
@@ -224,6 +264,11 @@ export function ProductOrderCard({
                 ))}
               </>
             )}
+            {removalUnavailable && (
+              <p role="alert" className="ingredient-without">
+                Ingredient choices changed. Close and reopen this product to review.
+              </p>
+            )}
             {product.is_combo && (
               <p className="note">Choose the included drink when you check out.</p>
             )}
@@ -247,7 +292,12 @@ export function ProductOrderCard({
                 <Plus size={18} />
               </button>
             </div>
-            <button type="button" className="primary" disabled={unavailable} onClick={add}>
+            <button
+              type="button"
+              className="primary"
+              disabled={unavailable || removalUnavailable}
+              onClick={add}
+            >
               Add · {menuMoney(unitPrice * quantity)}
             </button>
           </div>

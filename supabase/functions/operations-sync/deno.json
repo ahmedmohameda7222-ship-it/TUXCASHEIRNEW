@@ -29,6 +29,8 @@
     "../../../packages/domain/src/ids.js": "../../../packages/domain/src/ids.ts",
     "../../../packages/domain/src/index": "../../../packages/domain/src/index.ts",
     "../../../packages/domain/src/index.js": "../../../packages/domain/src/index.ts",
+    "../../../packages/domain/src/ingredientRemovals": "../../../packages/domain/src/ingredientRemovals.ts",
+    "../../../packages/domain/src/ingredientRemovals.js": "../../../packages/domain/src/ingredientRemovals.ts",
     "../../../packages/domain/src/inventoryUnits": "../../../packages/domain/src/inventoryUnits.ts",
     "../../../packages/domain/src/inventoryUnits.js": "../../../packages/domain/src/inventoryUnits.ts",
     "../../../packages/domain/src/json": "../../../packages/domain/src/json.ts",

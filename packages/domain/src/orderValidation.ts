@@ -1,3 +1,9 @@
+import {
+  assertIngredientRemovalRecipeMapping,
+  resolveIngredientRemovals,
+  sameIngredientRemovals,
+  parseIngredientRemovals,
+} from './ingredientRemovals.ts';
 import { requestedOnlinePaymentMethods } from './onlinePaymentPlan.js';
 import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
 import type { OperationsConfigurationSnapshot, OrderType } from './catalog.js';
@@ -86,6 +92,35 @@ export function validateOrderDraft(
         message: `${line.productName} is no longer available.`,
       });
       continue;
+    }
+
+    if (line.removedIngredients?.length) {
+      try {
+        const removals = parseIngredientRemovals(line.removedIngredients);
+        const definitions = product.removableIngredients ?? [];
+        assertIngredientRemovalRecipeMapping(
+          definitions,
+          configuration.recipeLines
+            .filter((recipe) => recipe.productId === product.id)
+            .map((recipe) => recipe.inventoryItemId),
+        );
+        if (
+          !sameIngredientRemovals(
+            resolveIngredientRemovals(
+              definitions,
+              removals.map((entry) => entry.id),
+            ),
+            removals,
+          )
+        )
+          throw new Error('stale');
+      } catch {
+        issues.push({
+          path: `line:${line.id}`,
+          code: 'INGREDIENT_REMOVAL_UNAVAILABLE',
+          message: `${line.productName}: ingredient choices changed. Review the item.`,
+        });
+      }
     }
 
     // POS drafts can survive a catalog revision, but an uncommitted local selection

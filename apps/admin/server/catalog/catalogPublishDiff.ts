@@ -28,6 +28,7 @@ const fieldsByKind: Record<EntityKind, readonly string[]> = {
     'active',
     'soldOut',
     'isCombo',
+    'removableIngredients',
     'sortOrder',
   ],
   category: ['name', 'description', 'slug', 'active', 'sortOrder'],
@@ -52,6 +53,10 @@ function normalized(row: PlainRecord, fields: readonly string[]): CatalogJsonObj
   const result: CatalogJsonObject = {};
   for (const field of fields) {
     const value = row[field];
+    if (field === 'removableIngredients') {
+      result[field] = Array.isArray(value) && value.length ? JSON.stringify(value) : null;
+      continue;
+    }
     if (value === undefined || value === null) {
       result[field] = null;
     } else if (

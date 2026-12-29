@@ -528,6 +528,11 @@ export function CustomerAccountPanel() {
                           {order.items.map((item, itemIndex) => (
                             <li key={item.productName + itemIndex}>
                               {item.quantity} × {item.productName}
+                              {item.removedIngredients?.map((entry) => (
+                                <div className="ingredient-without" key={entry.label}>
+                                  Without {entry.label}
+                                </div>
+                              ))}
                             </li>
                           ))}
                         </ul>

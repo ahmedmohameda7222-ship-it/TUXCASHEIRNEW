@@ -1,3 +1,4 @@
+import { parseIngredientRemovals } from './ingredientRemovals.ts';
 import { DomainInvariantError } from './errors.js';
 import {
   parseEntityId,
@@ -136,6 +137,9 @@ function parseLines(value: unknown): readonly DraftOrderLine[] {
         `OrderDraft.lines[${index}].comboBeverages`,
       ),
       itemNote: nullableString(line['itemNote'], `OrderDraft.lines[${index}].itemNote`),
+      ...(line['removedIngredients'] === undefined
+        ? {}
+        : { removedIngredients: parseIngredientRemovals(line['removedIngredients']) }),
       addedSequence: safeInteger(
         line['addedSequence'],
         `OrderDraft.lines[${index}].addedSequence`,

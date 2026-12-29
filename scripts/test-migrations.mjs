@@ -604,4 +604,10 @@ for (const fixture of [
   process.stdout.write(`Current SQL fixture passed: ${fixture}\n`);
 }
 
+psql(
+  ['-f', resolve('scripts/menu-ingredient-removals-postgres.sql')],
+  'Ingredient removal native integrity and finance',
+);
+process.stdout.write('Ingredient removal native integrity and finance passed.\n');
+
 process.stdout.write(`Migration smoke passed: ${migrations.join(' -> ')}\n`);

@@ -269,6 +269,7 @@
   color: var(--v14-cart-ink);
 }
 .v14-cart-form input,
+.v14-cart-form textarea,
 .v14-cart-field select {
   display: block;
   min-height: 46px;
@@ -281,6 +282,10 @@
   font: inherit;
   font-size: 16px;
 }
+.v14-cart-form textarea {
+  min-height: 88px;
+  resize: vertical;
+}
 .v14-cart-field select {
   margin-top: 5px;
 }
@@ -288,7 +293,8 @@
   margin-top: 10px;
   font-size: 12px;
 }
-.v14-cart-form input::placeholder {
+.v14-cart-form input::placeholder,
+.v14-cart-form textarea::placeholder {
   color: #808080;
 }
 .v14-cart-hint {
@@ -588,4 +594,22 @@
   gap: 8px;
   width: 100%;
   margin-top: 10px;
+}
+
+.ingredient-without {
+  color: #b02027 !important;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.v14-cart-customization-summary {
+  display: grid;
+  gap: 8px;
+}
+.v14-cart-customization-summary p {
+  margin: 2px 0;
+  font-size: 0.88rem;
+}
+.v14-cart-customization-summary > div {
+  padding: 9px 0;
+  border-bottom: 1px solid #e8e4de;
 }

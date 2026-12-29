@@ -12,11 +12,27 @@ const fieldLabels: Record<string, string> = {
   active: 'Availability',
   soldOut: 'Manual sold-out status',
   isCombo: 'Combo configuration',
+  removableIngredients: 'Removable ingredients',
   sortOrder: 'Display order',
 };
 
 function formatValue(field: string, value: CatalogJsonValue | undefined): string {
   if (value === undefined || value === null) return 'None';
+  if (field === 'removableIngredients' && typeof value === 'string') {
+    try {
+      const choices = JSON.parse(value) as { label: string; inventoryItemId: string | null }[];
+      return (
+        choices
+          .map(
+            (entry) =>
+              `${entry.label} (${entry.inventoryItemId === null ? 'Kitchen only' : 'Recipe linked'})`,
+          )
+          .join(', ') || 'None'
+      );
+    } catch {
+      return 'Review ingredient configuration';
+    }
+  }
   if (field === 'priceMinor' && typeof value === 'number') {
     return `EGP ${(value / 100).toFixed(2)}`;
   }

@@ -1,3 +1,4 @@
+import { parseIngredientRemovals } from '@tux/domain';
 interface ReviewedModifier {
   readonly label: string;
   readonly quantity: number;
@@ -9,6 +10,7 @@ export interface ReviewedOnlineOrderItem {
   readonly modifiers: readonly ReviewedModifier[];
   readonly comboBeverageLabel: string | null;
   readonly note: string | null;
+  readonly removedIngredients?: readonly { label: string }[];
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -56,7 +58,16 @@ function parseItem(value: unknown): ReviewedOnlineOrderItem | null {
   const note = source.note === null ? null : nonEmptyString(source.note);
   if (source.note !== null && note === null) return null;
 
+  let removedIngredients: readonly { label: string }[];
+  try {
+    removedIngredients = parseIngredientRemovals(source.removedIngredients).map(({ label }) => ({
+      label,
+    }));
+  } catch {
+    return null;
+  }
   return {
+    ...(removedIngredients.length ? { removedIngredients } : {}),
     productName,
     quantity,
     modifiers: modifiers as ReviewedModifier[],
@@ -95,6 +106,11 @@ export function OnlineOrderRequestedItems({
             </p>
           ))}
           {item.comboBeverageLabel === null ? null : <p>Combo drink: {item.comboBeverageLabel}</p>}
+          {item.removedIngredients?.map((entry) => (
+            <p className="ingredient-without" key={entry.label}>
+              Without {entry.label}
+            </p>
+          ))}
           {item.note === null ? null : <p>Item note: {item.note}</p>}
         </div>
       ))}

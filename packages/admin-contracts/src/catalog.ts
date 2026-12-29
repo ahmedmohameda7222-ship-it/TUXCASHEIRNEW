@@ -48,6 +48,7 @@ export type CatalogProductDetail = {
   active: boolean;
   soldOut: boolean;
   isCombo: boolean;
+  removableIngredients?: readonly { id: string; label: string; inventoryItemId: string | null }[];
   sortOrder: number;
 };
 

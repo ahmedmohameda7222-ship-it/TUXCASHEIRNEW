@@ -36,6 +36,34 @@ const raw = {
   },
 };
 describe('customer receipt contract', () => {
+  it('displays immutable label-only removal and escapes HTML in digital and thermal receipts', () => {
+    const item = { ...raw.order.items[0]!, removedIngredients: [{ label: 'Onion <b>' }] };
+    const { order } = parseCustomerReceipt(
+      { ...raw, order: { ...raw.order, items: [item] } },
+      'ON-4',
+    );
+    for (const html of [
+      renderOrderReceiptHtml(order, { paperWidthMm: 58 }),
+      renderOrderReceiptHtml(order, { presentation: 'digital' }),
+    ]) {
+      expect(html).toContain('Without Onion &lt;b&gt;');
+      expect(html).not.toContain('Without Onion <b>');
+    }
+    expect(() =>
+      parseCustomerReceipt(
+        {
+          ...raw,
+          order: {
+            ...raw.order,
+            items: [
+              { ...item, removedIngredients: [{ label: 'Onion', inventoryItemId: 'private' }] },
+            ],
+          },
+        },
+        'ON-4',
+      ),
+    ).toThrow();
+  });
   it('renders the same thermal receipt with uncollected amounts clearly unpaid', () => {
     const { order } = parseCustomerReceipt(raw, 'ON-4');
     const html = renderOrderReceiptHtml(order, { paperWidthMm: 58 });
