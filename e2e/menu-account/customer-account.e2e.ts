@@ -53,6 +53,13 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   let profile: { user_id: string; name: string; contact_number: string } | null = null;
   let historyRequests = 0;
   let profileWrites = 0;
+  let rejectNextProfileSave = false;
+  let holdPostProfileRead = false;
+  let postProfileVerification = 0;
+  let releasePostProfileRead = () => {};
+  const postProfileReadGate = new Promise<void>((resolve) => {
+    releasePostProfileRead = resolve;
+  });
   let signupMetadata: Record<string, unknown> = {};
   let saved: Record<string, unknown>[] = [];
   let addressSaveRequests = 0;
@@ -257,6 +264,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       });
     }
     if (url.pathname === '/auth/v1/user') {
+      if (method === 'GET' && profileWrites === 2 && holdPostProfileRead) {
+        ++postProfileVerification;
+        await postProfileReadGate;
+      }
       if (method === 'PUT') {
         const p = request.postDataJSON();
         if (p.current_password !== 'example-fixture-password')
@@ -275,6 +286,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
       if (method === 'GET') return respond(route, profile ? [profile] : []);
       if (method === 'POST' || method === 'PATCH') {
+        if (rejectNextProfileSave) {
+          rejectNextProfileSave = false;
+          return respond(route, { message: 'fixture failure' }, 500);
+        }
         profileWrites++;
         const body = request.postDataJSON();
         expect(Object.keys(body).sort()).toEqual(['contact_number', 'name']);
@@ -403,8 +418,26 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(profileWrites).toBe(1);
   await account.getByRole('button', { name: 'Edit', exact: true }).click();
   await account.getByLabel('Your name').fill('Changed name');
+  rejectNextProfileSave = true;
   await account.getByRole('button', { name: 'Save profile' }).click();
-  await expect(account.getByText('Changed name')).toBeVisible();
+  await expect(account.getByText('Could not save your profile. Please try again.')).toBeVisible();
+  await expect(account.getByLabel('Your name')).toHaveValue('Changed name');
+  expect(profileWrites).toBe(1);
+  holdPostProfileRead = true;
+  await account.getByRole('button', { name: 'Save profile' }).click();
+  try {
+    await expect.poll(() => profileWrites).toBe(2);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: info.outputPath('profile-confirmed-save.png') });
+    await expect(account.getByText('Changed name')).toBeVisible();
+    // Returning from edit mounts SavedAddresses, which makes one necessary
+    // same-owner verified read. That must not restart full account loading.
+    await expect(account.getByText('Checking your account…', { exact: true })).toHaveCount(0);
+    expect(postProfileVerification).toBe(1);
+  } finally {
+    holdPostProfileRead = false;
+    releasePostProfileRead();
+  }
   expect(profileWrites).toBe(2);
   await account.getByRole('button', { name: 'Change password' }).click();
   await page.screenshot({ path: info.outputPath('account-change-password.png'), fullPage: true });

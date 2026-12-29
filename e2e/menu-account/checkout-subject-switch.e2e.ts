@@ -55,11 +55,19 @@ test('an open product editor cannot commit after a cross-tab account switch', as
   await exerciseCheckoutSubjectSwitch(context, page, false, true);
 });
 
+test('late confirmed profile save cannot expose account A after account B signs in', async ({
+  context,
+  page,
+}) => {
+  await exerciseCheckoutSubjectSwitch(context, page, false, false, true);
+});
+
 async function exerciseCheckoutSubjectSwitch(
   context: BrowserContext,
   page: Page,
   definitelyRejected: boolean,
   editing = false,
+  editingProfile = false,
 ) {
   const a = userFixture('ca000000-0000-4000-8000-000000000001', 'Alpha'),
     b = userFixture('ca000000-0000-4000-8000-000000000002', 'Beta');
@@ -79,6 +87,15 @@ async function exerciseCheckoutSubjectSwitch(
     orderHeld = new Promise<void>((r) => {
       releaseOrder = r;
     });
+  let startProfile = () => {},
+    releaseProfile = () => {};
+  const profileStarted = new Promise<void>((r) => {
+    startProfile = r;
+  });
+  const profileHeld = new Promise<void>((r) => {
+    releaseProfile = r;
+  });
+  let profileWrites = 0;
   let heldLogout: { started: () => void; released: Promise<void> } | null = null;
   function holdNextLogout() {
     let start = () => {},
@@ -143,6 +160,20 @@ async function exerciseCheckoutSubjectSwitch(
         await hold.released;
       }
       return respond(route, {});
+    }
+    if (u.pathname === '/rest/v1/menu_customer_profiles' && request.method() === 'PATCH') {
+      expect(identity).toBe(a);
+      expect(u.searchParams.get('user_id')).toBe('eq.' + a.user.id);
+      expect(request.postDataJSON()).toEqual({
+        name: 'Alpha private changed name',
+        contact_number: '01012345678',
+      });
+      profileWrites++;
+      startProfile();
+      await profileHeld;
+      return respond(route, [
+        { user_id: a.user.id, name: 'Alpha private changed name', contact_number: '01012345678' },
+      ]);
     }
     if (u.pathname === '/rest/v1/menu_customer_profiles')
       return respond(route, [
@@ -245,6 +276,26 @@ async function exerciseCheckoutSubjectSwitch(
   await panel.getByLabel('Password', { exact: true }).fill('fixture-password');
   await panel.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(panel.getByText('Alpha', { exact: true })).toBeVisible();
+  if (editingProfile) {
+    await panel.getByRole('button', { name: 'Edit', exact: true }).click();
+    await panel.getByLabel('Your name').fill('Alpha private changed name');
+    await panel.getByRole('button', { name: 'Save profile' }).click();
+    await profileStarted;
+    try {
+      releaseB();
+      await expect(otherPanel.getByText('Beta', { exact: true })).toBeVisible();
+      await expect(panel.getByText('Beta', { exact: true })).toBeVisible();
+      await expect(panel.getByText('Alpha private changed name', { exact: true })).toHaveCount(0);
+    } finally {
+      releaseProfile();
+    }
+    await page.waitForTimeout(500);
+    await expect(panel.getByText('Beta', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Alpha private changed name', { exact: true })).toHaveCount(0);
+    expect(profileWrites).toBe(1);
+    expect(sent).toBe(0);
+    return;
+  }
   await page.getByRole('link', { name: 'Menu', exact: true }).click();
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();

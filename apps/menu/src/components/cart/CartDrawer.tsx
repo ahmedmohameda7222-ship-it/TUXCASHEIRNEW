@@ -123,6 +123,9 @@ export function CartDrawer() {
     comboBeveragesByProduct,
     products,
     checkoutPolicy,
+    displayCheckoutPolicy,
+    checkoutPolicyEpoch,
+    error: menuError,
     refreshMenu,
     shop,
     invalidateCheckoutPolicy,
@@ -255,11 +258,18 @@ export function CartDrawer() {
       ),
     [selectedAccountId],
   );
+  // Display the last confirmed choices during a refresh, but never use them
+  // as permission to quote or submit until current policy is verified.
   const deliveryPublished =
+    displayCheckoutPolicy?.available === true &&
+    displayCheckoutPolicy.orderTypes.includes('Delivery');
+  const hasAllowedDelivery =
     checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Delivery');
   const isDelivery = fulfillment === 'DELIVERY';
   const [deliveryQuoteState, setDeliveryQuoteState] = useState<{
     key: string;
+    displayKey: string;
+    confirmed: boolean;
     quote?: DeliveryQuote;
     error?: string;
   } | null>(null);
@@ -522,9 +532,12 @@ export function CartDrawer() {
   const checkoutPolicyBlock = checkoutPolicy
     ? checkoutBlockReason(checkoutPolicy, canonicalCartTotal)
     : 'unavailable';
-  const pickupEstimate = checkoutPolicy
-    ? calculatePublishedCheckoutEstimate(checkoutPolicy, canonicalCartTotal)
+  const pickupEstimate = displayCheckoutPolicy
+    ? calculatePublishedCheckoutEstimate(displayCheckoutPolicy, canonicalCartTotal)
     : null;
+  const displayPickupAllowed =
+    displayCheckoutPolicy?.available === true &&
+    displayCheckoutPolicy.orderTypes.includes('Pick up');
   const hasAllowedPickup =
     checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Pick up');
   const orderItems: OnlineOrderItemV1[] | null = (() => {
@@ -568,10 +581,10 @@ export function CartDrawer() {
   const orderItemsKey = orderItems ? JSON.stringify(orderItems) : null;
   const deliveryPriceKey = JSON.stringify([
     canonicalCartTotal,
-    checkoutPolicy?.serviceChargeBps,
-    checkoutPolicy?.taxBps,
-    checkoutPolicy?.minimumOrderMinor,
-    checkoutPolicy?.paymentMethods,
+    displayCheckoutPolicy?.serviceChargeBps,
+    displayCheckoutPolicy?.taxBps,
+    displayCheckoutPolicy?.minimumOrderMinor,
+    displayCheckoutPolicy?.paymentMethods,
   ]);
   const deliveryRequest = useMemo(() => {
     if (
@@ -588,12 +601,15 @@ export function CartDrawer() {
       const address = { id: selectedAddress.id, revision: selectedAddress.revision };
       const requestItems = JSON.parse(orderItemsKey) as OnlineOrderItemV1[];
       if (!requestItems.length) return null;
+      const displayKey =
+        deliveryQuoteKey(selectedAccountId, shopId, address, requestItems) + deliveryPriceKey;
       return {
         userId: selectedAccountId,
         shopId,
         address,
         items: requestItems,
-        key: deliveryQuoteKey(selectedAccountId, shopId, address, requestItems) + deliveryPriceKey,
+        displayKey,
+        key: JSON.stringify([displayKey, checkoutPolicyEpoch, deliveryRefresh]),
       };
     } catch {
       return null;
@@ -606,13 +622,22 @@ export function CartDrawer() {
     orderItemsKey,
     isCartOpen,
     deliveryPriceKey,
+    checkoutPolicyEpoch,
+    deliveryRefresh,
   ]);
   useEffect(() => {
-    if (!deliveryRequest) return;
+    if (!deliveryRequest || !hasAllowedDelivery) return;
     let active = true;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), CHECKOUT_TIMEOUT_MS);
-    setDeliveryQuoteState({ key: deliveryRequest.key });
+    setDeliveryQuoteState((previous) => ({
+      key: deliveryRequest.key,
+      displayKey: deliveryRequest.displayKey,
+      confirmed: false,
+      ...(previous?.displayKey === deliveryRequest.displayKey && previous.quote
+        ? { quote: previous.quote }
+        : {}),
+    }));
     void (async () => {
       try {
         const token = await awaitWithAbort(
@@ -629,7 +654,12 @@ export function CartDrawer() {
           signal: controller.signal,
         });
         if (active && !controller.signal.aborted)
-          setDeliveryQuoteState({ key: deliveryRequest.key, quote });
+          setDeliveryQuoteState({
+            key: deliveryRequest.key,
+            displayKey: deliveryRequest.displayKey,
+            confirmed: true,
+            quote,
+          });
       } catch (error) {
         if (active) {
           const code =
@@ -647,7 +677,17 @@ export function CartDrawer() {
             setRejectedCode(code);
             setSubmissionStatus('error');
           }
-          setDeliveryQuoteState({ key: deliveryRequest.key, error: code });
+          setDeliveryQuoteState((previous) => ({
+            key: deliveryRequest.key,
+            displayKey: deliveryRequest.displayKey,
+            confirmed: false,
+            error: code,
+            ...(code === 'delivery_quote_unavailable' &&
+            previous?.displayKey === deliveryRequest.displayKey &&
+            previous.quote
+              ? { quote: previous.quote }
+              : {}),
+          }));
         }
       } finally {
         window.clearTimeout(timer);
@@ -658,39 +698,56 @@ export function CartDrawer() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [deliveryRequest, deliveryRefresh, account.getVerifiedAccessToken, setSelectedAddress]);
-  const validDeliveryQuote =
-    deliveryRequest && deliveryQuoteState?.key === deliveryRequest.key
+  }, [deliveryRequest, hasAllowedDelivery, account.getVerifiedAccessToken, setSelectedAddress]);
+  const displayedDeliveryQuote =
+    deliveryRequest && deliveryQuoteState?.displayKey === deliveryRequest.displayKey
       ? (deliveryQuoteState.quote ?? null)
+      : null;
+  const validDeliveryQuote =
+    hasAllowedDelivery &&
+    deliveryRequest &&
+    deliveryQuoteState?.key === deliveryRequest.key &&
+    deliveryQuoteState.confirmed
+      ? displayedDeliveryQuote
       : null;
   const currentDeliveryError =
     deliveryRequest && deliveryQuoteState?.key === deliveryRequest.key
       ? (deliveryQuoteState.error ?? null)
       : null;
-  const checkoutEstimate = isDelivery ? validDeliveryQuote : pickupEstimate;
-  const publishedMethods = checkoutPolicy?.paymentMethods ?? [];
+  const checkoutEstimate = isDelivery ? displayedDeliveryQuote : pickupEstimate;
+  const publishedMethods = displayCheckoutPolicy?.paymentMethods ?? [];
   const availablePaymentMethods = isDelivery
-    ? validDeliveryQuote
+    ? displayedDeliveryQuote
       ? publishedMethods.filter((method) =>
-          validDeliveryQuote.allowedPaymentPreferences.includes(
+          displayedDeliveryQuote.allowedPaymentPreferences.includes(
             method === 'Cash' ? 'CASH' : method === 'InstaPay' ? 'INSTAPAY' : 'MIXED',
           ),
         )
       : []
     : publishedMethods;
   const hasAllowedFulfillment = isDelivery
-    ? Boolean(deliveryPublished && selectedAccountId && validDeliveryQuote)
+    ? Boolean(hasAllowedDelivery && selectedAccountId && validDeliveryQuote)
     : hasAllowedPickup;
   const hasAllowedPaymentMethod =
-    paymentMethod !== '' && availablePaymentMethods.includes(paymentMethod);
+    paymentMethod !== '' &&
+    checkoutPolicy?.paymentMethods.includes(paymentMethod) === true &&
+    availablePaymentMethods.includes(paymentMethod);
   useEffect(() => {
     if (
       checkoutPolicy !== null &&
+      (!isDelivery || validDeliveryQuote !== null || !hasAllowedDelivery) &&
       paymentMethod !== '' &&
       !availablePaymentMethods.includes(paymentMethod)
     )
       setPaymentMethod('');
-  }, [availablePaymentMethods, checkoutPolicy, paymentMethod]);
+  }, [
+    availablePaymentMethods,
+    checkoutPolicy,
+    paymentMethod,
+    isDelivery,
+    validDeliveryQuote,
+    hasAllowedDelivery,
+  ]);
   // Public pickup always needs a contact number; older policy may be absent.
   const normalizedContact = checkoutContactNumber(customerPhone);
   const paymentPreference =
@@ -721,7 +778,7 @@ export function CartDrawer() {
     ? checkoutEstimate.totalMinor / 100
     : canonicalCartTotal;
   const displayTotal =
-    isDelivery && !validDeliveryQuote && stage === 'checkout'
+    isDelivery && !displayedDeliveryQuote && stage === 'checkout'
       ? 'Quote needed'
       : money(displayedCheckoutTotal);
   const isCustomerNameMissing = !customerName.trim() || customerName.trim().length > 100;
@@ -764,6 +821,7 @@ export function CartDrawer() {
 
   const buildOrderIntent = (): OrderIntent => {
     if (
+      !checkoutPolicy ||
       !hasAllowedFulfillment ||
       !hasAllowedPaymentMethod ||
       !checkoutEstimate ||
@@ -1130,7 +1188,7 @@ export function CartDrawer() {
   const checkoutBlocked =
     storageStatus !== 'ready' ||
     checkoutPolicyBlock !== null ||
-    (!hasAllowedPickup && !deliveryPublished) ||
+    (!hasAllowedPickup && !hasAllowedDelivery) ||
     hasUnpriceableCartItem ||
     unavailablePersistedCombo ||
     comboSelectionMissing ||
@@ -1156,8 +1214,13 @@ export function CartDrawer() {
         </p>
       )}
       {checkoutPolicyBlock === 'unavailable' && !isOrderingClosure(rejectedCode) && (
-        <p role="alert" className="v14-cart-alert">
-          Online ordering is temporarily unavailable.
+        <p
+          role={menuError === 'Checking current menu availability…' ? 'status' : 'alert'}
+          className="v14-cart-alert"
+        >
+          {menuError === 'Checking current menu availability…'
+            ? 'Checking current menu availability…'
+            : 'Online ordering is temporarily unavailable.'}
         </p>
       )}
       {checkoutPolicyBlock === 'minimum_order' && checkoutPolicy && (
@@ -1258,7 +1321,7 @@ export function CartDrawer() {
       {checkoutEstimate &&
         (checkoutEstimate.serviceChargeMinor > 0 ||
           checkoutEstimate.taxMinor > 0 ||
-          (isDelivery && validDeliveryQuote)) && (
+          (isDelivery && displayedDeliveryQuote)) && (
           <div className="v14-cart-costs">
             <div>
               <span>Subtotal</span>
@@ -1270,10 +1333,10 @@ export function CartDrawer() {
                 <span>{money(checkoutEstimate.serviceChargeMinor / 100)}</span>
               </div>
             )}
-            {isDelivery && validDeliveryQuote && (
+            {isDelivery && displayedDeliveryQuote && (
               <div>
                 <span>Delivery fee</span>
-                <span>{money(validDeliveryQuote.feeMinor / 100)}</span>
+                <span>{money(displayedDeliveryQuote.feeMinor / 100)}</span>
               </div>
             )}
             {checkoutEstimate.taxMinor > 0 && (
@@ -1680,8 +1743,8 @@ export function CartDrawer() {
                 <button
                   type="button"
                   disabled={!hasAllowedPickup || submitting}
-                  aria-pressed={!isDelivery && hasAllowedPickup}
-                  className={`v14-cart-option ${!isDelivery && hasAllowedPickup ? 'v14-cart-selected' : ''}`}
+                  aria-pressed={!isDelivery && displayPickupAllowed}
+                  className={`v14-cart-option ${!isDelivery && displayPickupAllowed ? 'v14-cart-selected' : ''}`}
                   onClick={() => {
                     setFulfillment('PICKUP');
                     setPaymentMethod('');
@@ -1704,7 +1767,7 @@ export function CartDrawer() {
                 ) : selectedAccountId ? (
                   <button
                     type="button"
-                    disabled={submitting}
+                    disabled={submitting || !hasAllowedDelivery}
                     aria-pressed={isDelivery}
                     className={`v14-cart-option ${isDelivery ? 'v14-cart-selected' : ''}`}
                     onClick={() => {
@@ -1730,12 +1793,13 @@ export function CartDrawer() {
             )}
             {isDelivery && selectedAddress && (
               <section aria-label="Delivery quote" className="v14-delivery-quote">
-                {validDeliveryQuote ? (
+                {displayedDeliveryQuote && (
                   <p role="status">
-                    {validDeliveryQuote.zoneName} · Delivery{' '}
-                    {money(validDeliveryQuote.feeMinor / 100)}
+                    {displayedDeliveryQuote.zoneName} · Delivery{' '}
+                    {money(displayedDeliveryQuote.feeMinor / 100)}
                   </p>
-                ) : currentDeliveryError ? (
+                )}
+                {validDeliveryQuote ? null : currentDeliveryError ? (
                   <>
                     <p role="alert" className="v14-cart-alert">
                       {currentDeliveryError === 'minimum_order_not_met'
@@ -1771,7 +1835,7 @@ export function CartDrawer() {
                 <button
                   type="button"
                   className="v14-cart-primary"
-                  disabled={submitting}
+                  disabled={submitting || !validDeliveryQuote || checkoutPolicy === null}
                   onClick={() => {
                     setDeliveryReviewRequired(false);
                     setRejectedCode(null);
