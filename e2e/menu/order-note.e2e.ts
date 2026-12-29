@@ -110,7 +110,7 @@ test('interrupted order retries the exact original note and idempotency key afte
   });
   await checkout.getByLabel('Order note (optional)').fill(NOTE);
   await place(page).click();
-  await expect(page.getByRole('button', { name: 'Retry previous order' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry previous order' })).toBeEnabled();
   expect(sent).toHaveLength(1);
   await page.reload();
   await openBag(page);
