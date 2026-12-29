@@ -553,6 +553,7 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       const requestId = '33333333-3333-4333-8333-333333333338';
       const orderId = '66666666-6666-4666-8666-666666666668';
       const deviceId = '77777777-7777-4777-8777-777777777778';
+      const customerNote = 'من غير ملح زيادة\nCut in half <b>please</b>';
       const pending = {
         requestId,
         onlineOrderNumber: 'ON-1234',
@@ -591,7 +592,7 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
           },
         ],
         itemsSubtotalMinor: 12000,
-        orderNote: null,
+        orderNote: customerNote,
         createdAt: new Date().toISOString(),
         processingOrderId: null,
         processingStartedAt: null,
@@ -671,6 +672,11 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
       await expect(page.getByRole('tab', { name: /Rejected/ })).toHaveCount(0);
       await expect(inbox.getByText('ON-1234 · Race Fixture Customer')).toBeVisible();
+      await expect(inbox.locator('.board-note').filter({ hasText: 'Customer note:' })).toHaveText(
+        `Customer note: ${customerNote}`,
+      );
+      await expect(inbox.locator('.board-note b')).toHaveCount(0);
+      await noOverflow(page);
       await shot(page, info, `online-reference-inbox-${scenario}`);
       await page.evaluate(
         (shopId) =>
@@ -684,6 +690,9 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       await expect.poll(() => delayedStarted).toBe(true);
       await inbox.getByRole('button', { name: 'Review', exact: true }).click();
       await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
+      await expect(inbox.locator('.board-note').filter({ hasText: 'Customer note:' })).toHaveText(
+        `Customer note: ${customerNote}`,
+      );
       if (modern) {
         await expect(inbox.getByLabel('Fulfillment type')).toHaveCount(0);
         await expect(inbox.getByLabel('Cash received')).toHaveCount(0);
@@ -741,6 +750,7 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       expect(claims).toBe(1);
       const card = page.locator('.active-order-card').filter({ hasText: 'ON-1234' });
       await expect(card).toBeVisible();
+      await expect(card.locator('.board-note')).toHaveText(`Order note: ${customerNote}`);
       await expect(card.getByText('POS #1')).toHaveCount(0);
       await shot(page, info, `online-reference-board-${scenario}`);
       await page.getByPlaceholder('Search order #').fill('on-1234');
@@ -768,5 +778,9 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       }
       await page.getByRole('tab', { name: /Done/ }).click();
       await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
+      await page.locator('.history-row').filter({ hasText: 'ON-1234' }).click();
+      await expect(
+        page.locator('.board-drawer .board-note').filter({ hasText: 'Order note:' }),
+      ).toHaveText(`Order note: ${customerNote}`);
     },
   );

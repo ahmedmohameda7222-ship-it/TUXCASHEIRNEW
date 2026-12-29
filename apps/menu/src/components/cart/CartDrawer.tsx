@@ -110,6 +110,7 @@ export function CartDrawer() {
   const [quoteReviewMinor, setQuoteReviewMinor] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
+  const [noteDraft, setNoteDraft] = useState<{ scope: string; value: string } | null>(null);
   const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>('idle');
   const [completionBlocked, setCompletionBlocked] = useState(false);
   const submitting = submissionStatus === 'submitting';
@@ -141,6 +142,18 @@ export function CartDrawer() {
     account.verified && account.userId !== null && account.profile === null;
   const selectedAccountId = orderMode === 'account' && accountReady ? account.userId : null;
   const accountModeUnavailable = orderMode === 'account' && !selectedAccountId;
+  // Free-text notes may contain personal details. Never carry them into a
+  // different account or checkout mode; an uncertain order's original intent
+  // remains separately identity-fenced in the existing retry journal.
+  const noteScope = `${orderMode}:${account.userId ?? 'anonymous'}`;
+  const orderNote = noteDraft?.scope === noteScope ? noteDraft.value : '';
+  useEffect(() => {
+    if (account.loading) return;
+    setNoteDraft((current) => (current?.scope === noteScope ? current : null));
+  }, [noteScope, account.loading]);
+  useEffect(() => {
+    if (items.length === 0 && pendingAttempt === null) setNoteDraft(null);
+  }, [items.length, pendingAttempt]);
   const activeAccountRef = useRef<string | null>(null);
   useEffect(() => {
     activeAccountRef.current = accountReady ? account.userId : null;
@@ -225,6 +238,7 @@ export function CartDrawer() {
       setPendingRequestId(null);
       setStage('bag');
       setOrderMode('guest');
+      setNoteDraft(null);
       setFulfillment('PICKUP');
       setSelectedAddress(null);
       setDeliveryReviewRequired(false);
@@ -479,6 +493,7 @@ export function CartDrawer() {
     setTrackedOrderNumber(null);
     setStage('bag');
     setOrderMode('guest');
+    setNoteDraft(null);
     setFulfillment('PICKUP');
     setSelectedAddress(null);
     setDeliveryReviewRequired(false);
@@ -530,7 +545,7 @@ export function CartDrawer() {
       quotedTotalMinor: checkoutEstimate.totalMinor,
       paymentAllocations,
       items: orderItems,
-      orderNote: null,
+      orderNote: orderNote.trim() || null,
     };
   };
 
@@ -696,6 +711,7 @@ export function CartDrawer() {
           } else {
             setTrackedOrderNumber(null);
           }
+          setNoteDraft(null);
           setSubmissionStatus('success');
           try {
             if (!receiptDurable) throw new Error('checkout_receipt_storage_unavailable');
@@ -823,6 +839,7 @@ export function CartDrawer() {
         setTrackedOrderNumber(null);
         setStage('bag');
         setOrderMode('guest');
+        setNoteDraft(null);
         setPaymentMethod('');
         setSplitCash('');
         setSplitInstaPay('');
@@ -1299,6 +1316,26 @@ export function CartDrawer() {
                 {customerPhone.trim() !== '' && normalizedContact === null
                   ? 'Enter a valid Egyptian mobile contact number.'
                   : 'So TUX can contact you about your order.'}
+              </p>
+            </section>
+            <section>
+              <label className="v14-cart-field" htmlFor="checkout-order-note">
+                Order note (optional)
+              </label>
+              <textarea
+                id="checkout-order-note"
+                rows={3}
+                maxLength={1000}
+                dir="auto"
+                aria-describedby="checkout-order-note-hint"
+                disabled={submitting || pendingAttempt !== null || accountModeUnavailable}
+                value={orderNote}
+                onChange={(event) => setNoteDraft({ scope: noteScope, value: event.target.value })}
+                placeholder="Anything we should know about your order?"
+              />
+              <p className="v14-cart-hint" id="checkout-order-note-hint">
+                For the restaurant preparing your order. Please do not include passwords or payment
+                details.
               </p>
             </section>
             <section aria-labelledby="checkout-collection-title">

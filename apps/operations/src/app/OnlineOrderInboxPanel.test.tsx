@@ -108,9 +108,28 @@ describe('OnlineOrderInboxPanel', () => {
     expect(html).toContain('ON-1234');
     expect(html).toContain('Delivery');
     expect(html).toContain('Cash requested');
+    expect(html).toContain('Customer note: Call on arrival');
     expect(html).toContain('Review');
     expect(html).not.toContain('In review');
     expect(html).not.toContain('Order #');
+  });
+
+  it('renders customer note as text, never executable markup, before review', () => {
+    const requestWithNote = {
+      ...request('PENDING'),
+      orderNote: 'من غير ملح\n<img src=x onerror=alert(1)> ',
+    };
+    const html = renderToStaticMarkup(
+      <OnlineOrderInboxPanel
+        snapshot={{ requests: [requestWithNote], syncState: 'SYNCED', errorMessage: null }}
+        busyRequestId={null}
+        onClaim={vi.fn()}
+        onRelease={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(html).toContain('من غير ملح\n&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).not.toContain('<img src=x');
   });
 
   it('shows PROCESSING authority, requested item details, controls, and missing authoritative facts before acceptance', () => {

@@ -164,6 +164,9 @@
   line-height: 1.45;
 }
 .board-note {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: var(--tux-space-3) 0 0;
   padding: var(--tux-space-2) var(--tux-space-3);
   border-left: 2px solid var(--tux-accent);

@@ -681,7 +681,7 @@ export function OnlineOrderInboxPanel({
                       <OnlineOrderRequestedItems items={requestedItems} />
                     </>
                   ))}
-                {!isProcessing || request.orderNote === null ? null : (
+                {request.orderNote === null ? null : (
                   <p className="board-note">Customer note: {request.orderNote}</p>
                 )}
 
