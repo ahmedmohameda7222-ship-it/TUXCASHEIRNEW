@@ -868,7 +868,9 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
         await instaAmount.fill('20.01');
         await expect(cashAmount).toHaveValue((sum - 20.01).toFixed(2));
         await instaAmount.fill((sum + 1).toString());
-        await expect(collection.getByRole('button', { name: 'Use this payment plan' })).toBeDisabled();
+        await expect(
+          collection.getByRole('button', { name: 'Use this payment plan' }),
+        ).toBeDisabled();
         await collection.getByRole('button', { name: 'Cash', exact: true }).click();
         await collection.getByRole('button', { name: 'Use this payment plan' }).click();
         await expect(collection.getByText('InstaPay', { exact: true })).toHaveCount(0);
