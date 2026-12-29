@@ -29,6 +29,20 @@ for (const width of [320, 390, 768, 1440]) {
     await add('TUXIFY Double');
     let bag = await open();
     await expect(bag.locator('.v14-cart-line')).toHaveCount(1);
+    const actions = bag.locator('.v14-cart-line-actions button');
+    await expect(actions).toHaveCount(4);
+    for (const action of await actions.all()) {
+      await expect(action).toBeInViewport();
+      const box = (await action.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+    }
+    if (width === 320) {
+      const rows = await actions.evaluateAll((elements) =>
+        elements.map((element) => Math.round(element.getBoundingClientRect().top)),
+      );
+      expect(new Set(rows).size).toBe(1);
+    }
     await expect(bag.getByRole('button', { name: /^Checkout ·/ })).toBeInViewport();
     const small = (await bag.boundingBox())!;
     console.log('ONE_ITEM_BAG_HEIGHT', width, small.height);

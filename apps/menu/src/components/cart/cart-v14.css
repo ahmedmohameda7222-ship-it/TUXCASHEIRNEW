@@ -641,3 +641,19 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Keep the quantity, Edit product and Remove controls on one row on a
+   standard narrow phone. Let the row wrap naturally for enlarged text, while
+   preserving 44px interactive targets and the sticky checkout action. */
+@media (max-width: 340px) {
+  .v14-cart-line-actions {
+    gap: 4px;
+  }
+  .v14-cart-line-actions .v14-cart-stepper {
+    gap: 8px;
+  }
+  .v14-cart-line-actions .v14-cart-text {
+    min-width: 44px;
+    padding-inline: 6px;
+  }
+}
