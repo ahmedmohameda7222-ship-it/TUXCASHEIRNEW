@@ -484,6 +484,12 @@
   }
 }
 @media (min-width: 901px) {
+  /* An auto-height fixed dialog with both vertical insets set stretches in
+     WebKit. Give the bag a content height; its existing max-height bounds
+     long carts while the body scrolls and the footer stays reachable. */
+  .v14-cart-dialog.v14-cart-bag {
+    height: max-content;
+  }
   .v14-cart-dialog.v14-cart-checkout {
     width: min(515px, calc(100% - 40px));
   }
