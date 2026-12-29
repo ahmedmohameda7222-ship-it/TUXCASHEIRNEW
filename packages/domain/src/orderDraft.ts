@@ -1,3 +1,4 @@
+import type { IngredientRemoval } from './ingredientRemovals.ts';
 import type {
   BusinessDayId,
   DeliveryZoneId,
@@ -21,6 +22,7 @@ export interface DraftOrderLine {
   readonly modifiers: readonly OrderModifierSnapshot[];
   readonly comboBeverages: readonly ComboBeverageSnapshot[];
   readonly itemNote: string | null;
+  readonly removedIngredients?: readonly IngredientRemoval[];
   readonly addedSequence: number;
 }
 
@@ -99,6 +101,7 @@ export interface DraftModifierSelection {
 export interface DraftLineCustomization {
   readonly modifiers: readonly DraftModifierSelection[];
   readonly comboBeverageProductIds: readonly ProductId[];
+  readonly removedIngredientIds?: readonly string[];
   readonly itemNote: string | null;
 }
 

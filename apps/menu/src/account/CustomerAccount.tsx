@@ -45,6 +45,8 @@ type AccountState = {
   googleError: string | null;
   googleOnly: boolean;
   signInWithGoogle(): Promise<void>;
+  beginGoogleDeletion(expectedUserId: string): Promise<void>;
+  signOutDeletedSubject(expectedUserId: string): Promise<boolean>;
   loading: boolean;
   verified: boolean;
   userId: string | null;
@@ -87,6 +89,8 @@ const disabled: AccountState = {
   googleError: null,
   googleOnly: false,
   signInWithGoogle: notAvailable,
+  beginGoogleDeletion: notAvailable,
+  signOutDeletedSubject: notAvailable,
   loading: false,
   verified: false,
   userId: null,
@@ -539,6 +543,47 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     [requireClient],
   );
 
+  const beginGoogleDeletion = useCallback(
+    async (subject: string) => {
+      if (!googleReturnTo || recoveryRef.current)
+        throw new Error('Google verification is currently unavailable.');
+      const { localClient, expected } = await verifiedSession(subject);
+      const latest = await localClient.auth.getSession();
+      if (latest.error || latest.data.session?.access_token !== expected.access_token)
+        throw new Error('The selected account changed.');
+      try {
+        window.sessionStorage.setItem(googleIntentKey, String(Date.now()));
+        const { error } = await localClient.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: googleReturnTo,
+            scopes: 'openid email profile',
+            queryParams: { prompt: 'select_account' },
+          },
+        });
+        if (error) throw error;
+      } catch {
+        try {
+          window.sessionStorage.removeItem(googleIntentKey);
+        } catch {
+          /* blocked storage */
+        }
+        throw new Error('Could not verify with Google. Try again.');
+      }
+    },
+    [verifiedSession],
+  );
+  const signOutDeletedSubject = useCallback(
+    async (subject: string) => {
+      const localClient = requireClient();
+      const { data, error } = await localClient.auth.getSession();
+      if (error || (data.session && data.session.user.id !== subject)) return false;
+      if (data.session) await localClient.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      return true;
+    },
+    [requireClient],
+  );
+
   const saveProfile = useCallback(
     async (name: string, contactNumber: string) => {
       const profile = validatedProfile(name, contactNumber);
@@ -814,6 +859,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
               ),
             ),
             signInWithGoogle,
+            beginGoogleDeletion,
+            signOutDeletedSubject,
             loading,
             verified: approved,
             userId: approved ? (current?.user.id ?? null) : null,
@@ -842,6 +889,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       googleError,
       session,
       signInWithGoogle,
+      beginGoogleDeletion,
+      signOutDeletedSubject,
       loading,
       approved,
       current,

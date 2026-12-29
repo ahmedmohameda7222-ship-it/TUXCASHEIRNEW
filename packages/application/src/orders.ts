@@ -11,6 +11,7 @@ import {
   preparePaymentParts,
   stockQuantityMicros,
   validateOrderDraft,
+  withoutBaseRecipeIngredient,
   ZERO_MONEY,
   type AuditEvent,
   type AuditEventId,
@@ -261,12 +262,20 @@ function calculateInventoryConsumption(
 ): ReadonlyMap<InventoryItemId, number> {
   const usage = new Map<InventoryItemId, number>();
 
-  const addProductRecipe = (productId: string, multiplier: number): void => {
+  const addProductRecipe = (
+    productId: string,
+    multiplier: number,
+    removals?: OrderDraft['lines'][number]['removedIngredients'],
+  ): void => {
     if (!Number.isSafeInteger(multiplier) || multiplier <= 0) {
       throw new RangeError('Inventory recipe multiplier must be a positive safe integer.');
     }
     for (const recipe of configuration.recipeLines) {
-      if (recipe.productId !== productId) continue;
+      if (
+        recipe.productId !== productId ||
+        withoutBaseRecipeIngredient(removals, recipe.inventoryItemId)
+      )
+        continue;
       const quantity = recipe.quantityMicros * multiplier;
       if (!Number.isSafeInteger(quantity)) {
         throw new RangeError('Inventory recipe consumption exceeded the safe integer range.');
@@ -276,7 +285,7 @@ function calculateInventoryConsumption(
   };
 
   for (const line of draft.lines) {
-    addProductRecipe(line.productId, line.quantity);
+    addProductRecipe(line.productId, line.quantity, line.removedIngredients);
     for (const beverage of line.comboBeverages) addProductRecipe(beverage.productId, 1);
     for (const modifierSnapshot of line.modifiers) {
       const modifier = configuration.modifiers.find(
@@ -944,6 +953,9 @@ export class OperationsOrdersService {
                 modifiers: line.modifiers,
                 comboBeverages: line.comboBeverages,
                 itemNote: line.itemNote,
+                ...(line.removedIngredients?.length
+                  ? { removedIngredients: line.removedIngredients }
+                  : {}),
               })),
               orderNote: draft.orderNote,
               itemsSubtotalMinor: validation.value.pricing.itemsSubtotalMinor,

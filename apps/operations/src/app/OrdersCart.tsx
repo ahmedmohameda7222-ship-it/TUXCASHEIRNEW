@@ -564,6 +564,11 @@ export function OrdersCart({
                         {line.comboBeverages.map((beverage) => beverage.label).join(' · ')}
                       </p>
                     ) : null}
+                    {line.removedIngredients?.map((entry) => (
+                      <p className="ingredient-without" key={entry.id}>
+                        Without {entry.label}
+                      </p>
+                    ))}
                     {line.itemNote === null ? null : <p className="line-note">“{line.itemNote}”</p>}
                     {lineIssues.map((issue) => (
                       <p className="field-error" key={issue.code}>

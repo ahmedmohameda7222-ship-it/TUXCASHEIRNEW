@@ -1,3 +1,4 @@
+import type { IngredientRemoval } from './ingredientRemovals.ts';
 import type {
   CustomerContactId,
   DeliveryZoneId,
@@ -48,6 +49,7 @@ export interface Product {
   readonly active: boolean;
   readonly soldOut: boolean;
   readonly isCombo: boolean;
+  readonly removableIngredients?: readonly IngredientRemoval[];
   readonly sortOrder: number;
 }
 

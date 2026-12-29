@@ -207,3 +207,52 @@ describe('catalog-public V2 HTTP contract', () => {
     expect(indexSource).not.toContain('bundle_json');
   });
 });
+
+describe('public catalog conditional revalidation', () => {
+  it('returns a bodyless 304 only after validating current same-shop same-schema public revision', async () => {
+    const first = await handleCatalogPublicRequest(request(2), store(projection()));
+    const tag = first.headers.get('etag')!;
+    expect(first.status).toBe(200);
+    expect((await first.text()).length).toBeGreaterThan(0);
+    let checks = 0;
+    const current = store(projection());
+    const checked: V2Store = {
+      ...current,
+      getShop: async (id) => {
+        checks++;
+        return current.getShop(id);
+      },
+      getPublishedOrderingProjection: async (id) => {
+        checks++;
+        return current.getPublishedOrderingProjection(id);
+      },
+    };
+    const conditional = (version: number, header: string) =>
+      new Request(request(version), { headers: { 'If-None-Match': header } });
+    for (const header of [tag, `W/${tag}`, `"unrelated", W/${tag}`, '*']) {
+      const unchanged = await handleCatalogPublicRequest(conditional(2, header), checked);
+      expect(unchanged.status).toBe(304);
+      expect(await unchanged.text()).toBe('');
+      expect(unchanged.headers.get('etag')).toBe(tag);
+      expect(unchanged.headers.get('cache-control')).toBe(first.headers.get('cache-control'));
+      expect(unchanged.headers.get('access-control-allow-origin')).toBe('*');
+      expect(unchanged.headers.get('access-control-expose-headers')).toContain('etag');
+    }
+    expect(checks).toBe(8);
+    const changed = await handleCatalogPublicRequest(conditional(2, tag), store(projection(9900)));
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get('etag')).not.toBe(tag);
+    expect(await changed.json()).toMatchObject({ ordering: { minimumOrderMinor: 9900 } });
+    expect((await handleCatalogPublicRequest(conditional(1, tag), current)).status).toBe(200);
+    expect(
+      (
+        await handleCatalogPublicRequest(conditional(2, tag), {
+          ...current,
+          getShop: async () => null,
+        })
+      ).status,
+    ).toBe(404);
+    expect((await handleCatalogPublicRequest(conditional(2, tag), store(null))).status).toBe(503);
+    expect((await handleCatalogPublicRequest(conditional(2, 'invalid'), current)).status).toBe(200);
+  });
+});

@@ -147,7 +147,13 @@ export function renderOrderReceiptHtml(
           );
         })
         .join('');
-      return base + drinks + extras + noteBlock('Item Note', item.itemNote);
+      const without = (item.removedIngredients ?? [])
+        .map(
+          (entry) =>
+            `<div class="note ingredient-without"><div class="body"><strong>Without ${escapeHtml(entry.label)}</strong></div></div>`,
+        )
+        .join('');
+      return base + drinks + extras + without + noteBlock('Item Note', item.itemNote);
     })
     .join('');
 
@@ -266,6 +272,7 @@ export function renderOrderReceiptHtml(
   /* Digital receipt preview */
   @media screen {
     body { background: #f6f6f6; }
+    .ingredient-without { color: #b02027; }
     .receipt {
       width: calc(100% - 12px);
       max-width: 420px;

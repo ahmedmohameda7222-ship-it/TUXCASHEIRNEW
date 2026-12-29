@@ -221,6 +221,7 @@ test('account A order response cannot be shown under account B after a cross-tab
   await expect(dialog.getByText('Ordering with your account', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await expect(dialog.getByLabel('Your name')).toHaveValue('Alpha');
+  await dialog.getByLabel('Order note (optional)').fill('Private note for Alpha');
   await dialog.getByRole('button', { name: 'Cash', exact: true }).click();
   await dialog.getByRole('button', { name: /^Place order ·/ }).click();
   await orderStarted;
@@ -228,6 +229,7 @@ test('account A order response cannot be shown under account B after a cross-tab
   await expect(otherPanel.getByText('Beta', { exact: true })).toBeVisible();
   // The first tab's live Auth SDK receives the B sign-in event while A's POST is pending.
   await expect(dialog.getByLabel('Your name')).toHaveValue('Beta');
+  await expect(dialog.getByLabel('Order note (optional)')).toHaveValue('');
   // B independently changes the cart without submitting while A still holds the checkout lock.
   await other.getByRole('link', { name: 'Menu', exact: true }).click();
   for (let i = 0; i < 2; i++) {

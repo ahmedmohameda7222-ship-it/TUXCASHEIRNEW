@@ -56,6 +56,9 @@ function guestTrackedOrders(): TrackedOrder[] {
   }
   return [...remembered];
 }
+export function forgetAccountTrackedOrders(subject: string): void {
+  accountRemembered = accountRemembered.filter((entry) => entry.customerAuthUserId !== subject);
+}
 export function trackedOrders(customerAuthUserId: string | null = null): TrackedOrder[] {
   const guest = guestTrackedOrders();
   if (customerAuthUserId === null) return guest;

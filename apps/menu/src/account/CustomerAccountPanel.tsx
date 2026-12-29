@@ -1,5 +1,5 @@
 import { CustomerReceiptButton } from './CustomerReceiptButton';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'wouter';
 import { useCustomerAccount } from './CustomerAccount';
 import type { HistoryPage, HistoryStatus } from './accountContract';
@@ -7,6 +7,14 @@ import './account.css';
 import { ChangePasswordCard } from './ChangePasswordCard';
 import { PasswordField } from './PasswordField';
 import { SavedAddresses } from './SavedAddresses';
+import { DeleteAccountCard } from './DeleteAccountCard';
+import {
+  accountDeletionEnabled,
+  deletionStatus,
+  forgetDeletionAttempt,
+  readDeletionAttempt,
+} from './accountDeletion';
+import { forgetAccountTrackedOrders } from '@/lib/order-tracking';
 
 type Mode = 'signin' | 'signup' | 'reset';
 const statusLabels: Record<HistoryStatus, string> = {
@@ -52,6 +60,43 @@ export function CustomerAccountPanel() {
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [message, setMessage] = useState('');
+  const [deletedNotice, setDeletedNotice] = useState(false);
+  const onDeleted = useCallback(
+    async (owner: string) => {
+      forgetAccountTrackedOrders(owner);
+      if (await account.signOutDeletedSubject(owner)) {
+        setEmail('');
+        setPassword('');
+        setConfirmPassword('');
+        setName('');
+        setPhone('');
+        setMode('signin');
+        setDeletedNotice(true);
+      }
+    },
+    [account.signOutDeletedSubject],
+  );
+  useEffect(() => {
+    if (deletedNotice && !account.verified) window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [deletedNotice, account.verified]);
+  useEffect(() => {
+    if (account.userId) setDeletedNotice(false);
+  }, [account.userId]);
+  useEffect(() => {
+    if (!accountDeletionEnabled || account.loading || account.verified) return;
+    const attempt = readDeletionAttempt();
+    if (!attempt) return;
+    let active = true;
+    void deletionStatus(attempt).then(async (deleted) => {
+      if (deleted && active) {
+        await onDeleted(attempt.subject);
+        forgetDeletionAttempt(attempt.subject);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [account.loading, account.verified, onDeleted]);
   const [error, setError] = useState('');
   const [history, setHistory] = useState<{ subject: string; page: HistoryPage } | null>(null);
   const [historyError, setHistoryError] = useState('');
@@ -352,6 +397,11 @@ export function CustomerAccountPanel() {
               {error || account.googleError}
             </p>
           )}
+          {deletedNotice && !account.verified && (
+            <p className="tux-account-notice" role="status">
+              Your account has been successfully deleted
+            </p>
+          )}
           {message && (
             <p className="tux-account-notice" role="status">
               {message}
@@ -619,6 +669,11 @@ export function CustomerAccountPanel() {
                           {order.items.map((item, itemIndex) => (
                             <li key={item.productName + itemIndex}>
                               {item.quantity} × {item.productName}
+                              {item.removedIngredients?.map((entry) => (
+                                <div className="ingredient-without" key={entry.label}>
+                                  Without {entry.label}
+                                </div>
+                              ))}
                             </li>
                           ))}
                         </ul>
@@ -661,6 +716,13 @@ export function CustomerAccountPanel() {
                   <>
                     <SavedAddresses key={subject} subject={subject} />
                     <ChangePasswordCard key={subject} />
+                    {accountDeletionEnabled && (
+                      <DeleteAccountCard
+                        key={subject + '-delete'}
+                        subject={subject}
+                        onDeleted={onDeleted}
+                      />
+                    )}
                   </>
                 )}
               </>

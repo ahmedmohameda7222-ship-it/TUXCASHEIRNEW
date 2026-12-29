@@ -1,3 +1,9 @@
+import {
+  parseIngredientRemovals,
+  assertIngredientRemovalRecipeMapping,
+  sameIngredientRemovals,
+  type IngredientRemoval,
+} from '@tux/domain';
 import type {
   CatalogCategorySummary,
   CatalogJsonObject,
@@ -102,12 +108,27 @@ export function ProductEditor({
   >({});
   const [comboState, setComboState] = useState<Record<string, boolean>>({});
   const [recipeState, setRecipeState] = useState<Record<string, string>>({});
+  const [removableIngredients, setRemovableIngredients] = useState<readonly IngredientRemoval[]>(
+    product.removableIngredients ?? [],
+  );
+  const [removalsEdited, setRemovalsEdited] = useState(false);
   const model = useMemo(
     () => (advancedBundle ? readProductAdvancedModel(advancedBundle, product.id) : null),
     [advancedBundle, product.id],
   );
   const readOnly = !canEdit || busy || imageBusy || pending;
   const priceReadOnly = readOnly || !canPrice;
+  const recipeOptions = (model?.inventoryItems ?? []).filter((item) =>
+    Object.hasOwn(recipeState, item.inventoryItemId)
+      ? Number(recipeState[item.inventoryItemId]) > 0
+      : (item.quantityMicros ?? 0) > 0,
+  );
+  const updateRemoval = (id: string, patch: Partial<IngredientRemoval>) => {
+    setRemovalsEdited(true);
+    setRemovableIngredients((current) =>
+      current.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
+    );
+  };
   const currentCategory = categories.find((c) => c.id === categoryId);
   const isBurgerCategory = currentCategory?.slug === 'burgers';
   const dirty =
@@ -126,7 +147,8 @@ export function ProductEditor({
     pending ||
     Object.keys(modifierState).length > 0 ||
     Object.keys(comboState).length > 0 ||
-    Object.keys(recipeState).length > 0;
+    Object.keys(recipeState).length > 0 ||
+    !sameIngredientRemovals(removableIngredients, product.removableIngredients);
   useUnsavedShopDraft(dirty);
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -226,6 +248,15 @@ export function ProductEditor({
         comboState: combo ? comboState : {},
         recipeState,
       });
+      const definitions = parseIngredientRemovals(
+        removableIngredients.map((entry) => ({ ...entry, label: entry.label.trim() })),
+      );
+      assertIngredientRemovalRecipeMapping(
+        definitions,
+        advanced.recipeLines.map((line) => line.inventoryItemId),
+      );
+      if (removalsEdited || definitions.length)
+        next = { ...next, removableIngredients: definitions };
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Invalid product';
       setError(
@@ -467,6 +498,82 @@ export function ProductEditor({
             </div>
           )}
         </section>
+        {model && (
+          <section className="admin-catalog-editor__section" aria-label="Removable ingredients">
+            <div className="admin-catalog-section-title">
+              <h3>Removable ingredients</h3>
+            </div>
+            <p className="admin-field__help">
+              Choose ingredients customers may request without.{' '}
+              {recipeOptions.length
+                ? 'Link each to its exact base recipe ingredient.'
+                : 'No recipe is configured: these are kitchen instructions only, with no stock adjustment.'}
+            </p>
+            {removableIngredients.map((entry) => (
+              <div className="admin-removal-row" key={entry.id}>
+                <label className="admin-field admin-removal-field">
+                  Ingredient name
+                  <input
+                    aria-label="Ingredient name"
+                    maxLength={80}
+                    placeholder="Ingredient name"
+                    value={entry.label}
+                    disabled={readOnly}
+                    onChange={(event) => updateRemoval(entry.id, { label: event.target.value })}
+                  />
+                </label>
+                {recipeOptions.length > 0 && (
+                  <label className="admin-field admin-removal-field">
+                    Base recipe ingredient
+                    <select
+                      aria-label="Base recipe ingredient"
+                      value={entry.inventoryItemId ?? ''}
+                      disabled={readOnly}
+                      onChange={(event) =>
+                        updateRemoval(entry.id, { inventoryItemId: event.target.value || null })
+                      }
+                    >
+                      <option value="">Choose recipe ingredient</option>
+                      {recipeOptions.map((item) => (
+                        <option key={item.inventoryItemId} value={item.inventoryItemId}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <button
+                  type="button"
+                  className="admin-secondary-button"
+                  disabled={readOnly}
+                  aria-label={`Remove ingredient ${entry.label}`}
+                  onClick={() => {
+                    setRemovalsEdited(true);
+                    setRemovableIngredients((current) =>
+                      current.filter((item) => item.id !== entry.id),
+                    );
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="admin-secondary-button"
+              disabled={readOnly || removableIngredients.length >= 12}
+              onClick={() => {
+                setRemovalsEdited(true);
+                setRemovableIngredients((current) => [
+                  ...current,
+                  { id: crypto.randomUUID(), label: '', inventoryItemId: null },
+                ]);
+              }}
+            >
+              Add removable ingredient
+            </button>
+          </section>
+        )}
         <section className="admin-catalog-editor__section" aria-label="Extras">
           <div className="admin-catalog-section-title">
             <h3>Extras</h3>

@@ -18,6 +18,11 @@ import {
   parseRequestedOnlinePaymentIntent,
   requestedOnlinePaymentMethods,
   type ProductId,
+  type IngredientRemoval,
+  parseIngredientRemovals,
+  resolveIngredientRemovals,
+  sameIngredientRemovals,
+  assertIngredientRemovalRecipeMapping,
 } from '@tux/domain';
 import type { CachedOnlineOrderRequest } from '@tux/persistence';
 import { onlineOrderMutationLock } from './onlineOrderMutationLock';
@@ -65,6 +70,7 @@ interface TrustedItem {
   readonly modifiers: readonly TrustedModifier[];
   readonly comboBeverage: TrustedComboBeverage | null;
   readonly note: string | null;
+  readonly removedIngredients?: readonly IngredientRemoval[];
 }
 
 function fail(message: string): never {
@@ -157,6 +163,9 @@ function parseTrustedItem(value: unknown, index: number): TrustedItem {
     modifiers,
     comboBeverage: parseTrustedComboBeverage(source.comboBeverage, `${label} combo beverage`),
     note: nullableString(source.note, `${label} note`),
+    ...(source.removedIngredients === undefined
+      ? {}
+      : { removedIngredients: parseIngredientRemovals(source.removedIngredients) }),
   };
 }
 
@@ -228,6 +237,21 @@ function assertCurrentCatalogItem(
     fail('The online-order product price is stale against the current catalog.');
   }
 
+  if (item.removedIngredients?.length) {
+    const definitions = product.removableIngredients ?? [];
+    assertIngredientRemovalRecipeMapping(
+      definitions,
+      workspace.configuration.recipeLines
+        .filter((line) => line.productId === product.id)
+        .map((line) => line.inventoryItemId),
+    );
+    const current = resolveIngredientRemovals(
+      definitions,
+      item.removedIngredients.map((entry) => entry.id),
+    );
+    if (!sameIngredientRemovals(current, item.removedIngredients))
+      fail('The online-order ingredient choices are stale.');
+  }
   let modifiersUnitMinor = moneyMinor(0);
   for (const modifierSnapshot of item.modifiers) {
     const modifier = workspace.configuration.modifiers.find(
@@ -361,6 +385,7 @@ export function prepareOnlineOrderAcceptanceDraft(
           ? []
           : Array.from({ length: item.quantity }, () => item.comboBeverage!),
       itemNote: item.note,
+      ...(item.removedIngredients?.length ? { removedIngredients: item.removedIngredients } : {}),
       addedSequence: index + 1,
     };
   });

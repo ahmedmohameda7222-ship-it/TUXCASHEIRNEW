@@ -1,3 +1,4 @@
+import { parseIngredientRemovals } from '../../../packages/domain/src/ingredientRemovals.ts';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { OnlineOrderRequestV1 } from '../../../packages/order-intake-contracts/src/index.ts';
 import {
@@ -165,7 +166,11 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
         collectAllPages(async (from, to) => {
           const result = await this.client
             .from('products')
-            .select('id,shop_id,category_id,name,price_minor,active,sold_out,is_combo')
+            .select(
+              Deno.env.get('TUX_ONLINE_INGREDIENT_REMOVALS_ENABLED') === 'true'
+                ? 'id,shop_id,category_id,name,price_minor,active,sold_out,is_combo,removable_ingredients'
+                : 'id,shop_id,category_id,name,price_minor,active,sold_out,is_combo',
+            )
             .eq('shop_id', shopId)
             .order('id', { ascending: true })
             .range(from, to);
@@ -229,6 +234,10 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
         active: booleanField(row.active, 'product.active'),
         soldOut: booleanField(row.sold_out, 'product.sold_out'),
         isCombo: booleanField(row.is_combo, 'product.is_combo'),
+        ...(Deno.env.get('TUX_ONLINE_INGREDIENT_REMOVALS_ENABLED') === 'true' &&
+        row.removable_ingredients !== undefined
+          ? { removableIngredients: parseIngredientRemovals(row.removable_ingredients) }
+          : {}),
       };
     });
     const modifiers: OnlineOrderCatalogModifier[] = modifiersRows.map((value) => {
