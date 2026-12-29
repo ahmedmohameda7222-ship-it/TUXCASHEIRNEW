@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const panelSource = readFileSync(new URL('./OnlineOrderInboxPanel.tsx', import.meta.url), 'utf8');
+const runtimeSource = readFileSync(new URL('./onlineOrderInboxClient.ts', import.meta.url), 'utf8');
 const recoverySource = readFileSync(
   new URL('./browserOnlineOrderAcceptanceRecovery.ts', import.meta.url),
   'utf8',
@@ -23,7 +24,10 @@ describe('browser online-order acceptance crash recovery', () => {
     );
 
     expect(panelSource).toMatch(
-      /load: async \(\) => \{[\s\S]*?await reconcileBrowserAcceptedOrders\(\);[\s\S]*?\.load\(\)/,
+      /beforeLoad: async \(shopId\) => \{[\s\S]*?await reconcileBrowserAcceptedOrdersForShop\(shopId\)/,
+    );
+    expect(runtimeSource).toMatch(
+      /const shopId = await input\.getActiveShopId\(\);[\s\S]*?await input\.beforeLoad\?\.\(shopId\);[\s\S]*?return loadOnlineOrderInbox\(/,
     );
     expect(panelSource).toMatch(
       /release: async \(requestId, processingOrderId\) => \{[\s\S]*?await reconcileBrowserAcceptedOrders\(requestId\);[\s\S]*?\.release\(requestId, processingOrderId\)/,

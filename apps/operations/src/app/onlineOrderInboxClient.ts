@@ -73,6 +73,7 @@ export async function loadOnlineOrderInbox(input: {
 
 export function createOnlineOrderInboxRuntime(input: {
   readonly getActiveShopId: () => Promise<ShopId>;
+  readonly beforeLoad?: (shopId: ShopId) => Promise<void>;
   readonly store: OnlineOrderInboxStore;
   readonly remote: OnlineOrderInboxRuntimeRemote;
 }): OnlineOrderInboxRuntimeClient {
@@ -90,13 +91,16 @@ export function createOnlineOrderInboxRuntime(input: {
       errorMessage: null,
     });
   };
-  const load = async (): Promise<OnlineOrderInboxSnapshot> =>
-    loadOnlineOrderInbox({
-      shopId: await input.getActiveShopId(),
+  const load = async (): Promise<OnlineOrderInboxSnapshot> => {
+    const shopId = await input.getActiveShopId();
+    await input.beforeLoad?.(shopId);
+    return loadOnlineOrderInbox({
+      shopId,
       store: input.store,
       remote: input.remote,
       publish,
     });
+  };
   const refresh = (): void => {
     void load().catch(() => undefined);
   };

@@ -7,7 +7,7 @@ import {
   type OnlineOrderAcceptanceConfirmation,
   type OrdersWorkspace,
 } from '@tux/application';
-import { moneyMinor, type OrderSnapshot } from '@tux/domain';
+import { moneyMinor, type OrderSnapshot, type ShopId } from '@tux/domain';
 import type { CachedOnlineOrderRequest } from '@tux/persistence';
 import { IndexedDbOnlineOrderInboxStore } from '@tux/persistence/browser';
 import type { TuxOnlineOrdersApi } from '@tux/platform-contracts';
@@ -98,6 +98,9 @@ async function browserOnlineOrderInboxClient(): Promise<OnlineOrderInboxRuntimeC
           }
           return state.value.shopId;
         },
+        beforeLoad: async (shopId) => {
+          await reconcileBrowserAcceptedOrdersForShop(shopId);
+        },
         store,
         remote: new BrowserOnlineOrderOperationsRemote(),
       });
@@ -112,12 +115,18 @@ function acceptanceClient(): OnlineOrderAcceptanceClient {
 }
 
 async function reconcileBrowserAcceptedOrders(requestId?: string): Promise<boolean> {
-  const store = await browserOnlineOrderInboxStore();
   const state = await createOperationsSessionClient().getState();
   if (!state.ok || state.value.status !== 'ACTIVE') {
     throw new Error('Active worker session required for online-order review.');
   }
-  const shopId = state.value.shopId;
+  return reconcileBrowserAcceptedOrdersForShop(state.value.shopId, requestId);
+}
+
+async function reconcileBrowserAcceptedOrdersForShop(
+  shopId: ShopId,
+  requestId?: string,
+): Promise<boolean> {
+  const store = await browserOnlineOrderInboxStore();
   let requests: readonly CachedOnlineOrderRequest[];
   if (requestId === undefined) {
     requests = await store.list(shopId);
@@ -147,10 +156,7 @@ export function createOperationsOnlineOrderInboxClient(): OperationsOnlineOrderI
   }
 
   return {
-    load: async () => {
-      await reconcileBrowserAcceptedOrders();
-      return (await browserOnlineOrderInboxClient()).load();
-    },
+    load: async () => (await browserOnlineOrderInboxClient()).load(),
     claim: async (requestId) => {
       return browserOnlineOrderMutations.run(requestId, async () => {
         return (await browserOnlineOrderInboxClient()).claim(requestId);

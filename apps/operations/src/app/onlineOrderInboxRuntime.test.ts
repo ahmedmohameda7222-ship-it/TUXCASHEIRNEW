@@ -1,7 +1,10 @@
 import { instant, parseEntityId, type ShopId } from '@tux/domain';
 import type { CachedOnlineOrderRequest, OnlineOrderInboxStore } from '@tux/persistence';
 import { describe, expect, it, vi } from 'vitest';
-import type { OnlineOrderInboxSnapshot } from './onlineOrderInboxClient';
+import {
+  createOnlineOrderInboxRuntime,
+  type OnlineOrderInboxSnapshot,
+} from './onlineOrderInboxClient';
 import type { OnlineOrderOperationsRemote } from './onlineOrderInboxSync';
 
 const SHOP_ID = parseEntityId<ShopId>('11111111-1111-4111-8111-111111111111');
@@ -171,6 +174,29 @@ describe('online-order inbox runtime', () => {
       { requests: [synced], syncState: 'SYNCED', errorMessage: null },
     ]);
     unsubscribe();
+  });
+
+  it('reconciles committed orders inside the verified load scope before exposing the cached inbox', async () => {
+    const store = new MemoryInboxStore();
+    await store.upsertMany([processingRequest()]);
+    const getActiveShopId = vi.fn().mockResolvedValue(SHOP_ID);
+    const beforeLoad = vi.fn(async (shopId: ShopId) => {
+      await store.markAccepted(shopId, REQUEST_ID);
+    });
+    const remote = {
+      fetchActiveRequests: vi.fn().mockResolvedValue({ schemaVersion: 1, requests: [] }),
+      claim: vi.fn(),
+      release: vi.fn(),
+      reject: vi.fn(),
+    };
+    const runtime = createOnlineOrderInboxRuntime({ getActiveShopId, beforeLoad, store, remote });
+    const published: OnlineOrderInboxSnapshot[] = [];
+    const stop = runtime.subscribe((snapshot) => published.push(snapshot));
+    await runtime.load();
+    expect(getActiveShopId).toHaveBeenCalledTimes(1);
+    expect(beforeLoad).toHaveBeenCalledWith(SHOP_ID);
+    expect(published.map((snapshot) => snapshot.requests)).toEqual([[], []]);
+    stop();
   });
 
   it('claims a request for the active shop, persists PROCESSING authority, and publishes it', async () => {

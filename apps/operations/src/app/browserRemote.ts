@@ -50,6 +50,13 @@ export class WorkerSessionLeaseLostError extends Error {
   }
 }
 
+export class DeviceSessionScopeChangedError extends Error {
+  constructor() {
+    super('Device session scope changed during verification.');
+    this.name = 'DeviceSessionScopeChangedError';
+  }
+}
+
 function requiredString(value: unknown, label: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new TypeError(`${label} is required.`);
@@ -153,6 +160,15 @@ function rememberBrowserDeviceId(deviceId: string): void {
   }
 }
 
+function storedBrowserDeviceId(): string | null {
+  try {
+    const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY)?.trim() ?? '';
+    return UUID_PATTERN.test(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
 function browserDeviceId(): string {
   // The key belongs to this installation, not a branch. Previously scoped
   // identities are recovered only from a verified server session, never guessed.
@@ -211,9 +227,59 @@ export class VercelBrowserRemoteGateway
     return decision;
   }
 
-  async currentSession(): Promise<BrowserRemoteSession | null> {
-    if (isLoopbackHost()) return null;
+  #deviceVerificationGeneration = 0;
+  #deviceVerificationTransitions = 0;
+  #deviceVerificationReads = new Map<string, Promise<BrowserRemoteSession | null>>();
 
+  get deviceVerificationGeneration(): number {
+    return this.#deviceVerificationGeneration;
+  }
+
+  invalidateDeviceSessionVerification(): void {
+    this.#deviceVerificationGeneration++;
+    this.#deviceVerificationReads.clear();
+  }
+
+  beginDeviceSessionTransition(): () => void {
+    this.#deviceVerificationTransitions++;
+    this.invalidateDeviceSessionVerification();
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      this.#deviceVerificationTransitions--;
+      this.invalidateDeviceSessionVerification();
+    };
+  }
+
+  async currentSession(scope?: string): Promise<BrowserRemoteSession | null> {
+    if (isLoopbackHost()) return null;
+    const generation = this.#deviceVerificationGeneration;
+    const device = storedBrowserDeviceId();
+    const key =
+      scope !== undefined && device !== null && this.#deviceVerificationTransitions === 0
+        ? JSON.stringify([device, generation, scope])
+        : null;
+    const inFlight = key === null ? undefined : this.#deviceVerificationReads.get(key);
+    if (inFlight !== undefined) return inFlight;
+    const read = this.#readCurrentSession(generation, device);
+    if (key !== null) this.#deviceVerificationReads.set(key, read);
+    try {
+      return await read;
+    } finally {
+      if (key !== null && this.#deviceVerificationReads.get(key) === read)
+        this.#deviceVerificationReads.delete(key);
+    }
+  }
+
+  async #readCurrentSession(
+    generation: number,
+    device: string | null,
+  ): Promise<BrowserRemoteSession | null> {
+    const assertScopeUnchanged = () => {
+      if (generation !== this.#deviceVerificationGeneration || storedBrowserDeviceId() !== device)
+        throw new DeviceSessionScopeChangedError();
+    };
     let response: Response;
     try {
       response = await fetch('/api/device-session', {
@@ -223,14 +289,17 @@ export class VercelBrowserRemoteGateway
         headers: { accept: 'application/json' },
       });
     } catch {
+      assertScopeUnchanged();
       throw new Error('Device session could not be checked while offline.');
     }
+    assertScopeUnchanged();
     if (response.status === 404 || response.status === 401) return null;
     if (response.status === 503)
       throw new Error('Device session service is temporarily unavailable.');
     if (!response.ok)
       throw new Error(`Device session request failed with HTTP ${response.status}.`);
     const session = parseSession(await jsonObject(response, 'Device session'));
+    assertScopeUnchanged();
     rememberBrowserDeviceId(session.deviceId);
     return session;
   }
