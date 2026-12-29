@@ -1436,6 +1436,8 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   await expect(cart.getByLabel('Amount A', { exact: true })).toHaveValue('319.99');
   await page.screenshot({ path: testInfo.outputPath('split-two-way-decimals.png') });
   await cart.getByRole('button', { name: 'Place Order' }).click();
+  // Wait for the second order, not the still-visible first order toast.
+  await expect(page.getByRole('status').filter({ hasText: 'Placed order POS-2' })).toBeVisible();
   await expectOrderPlaced(page, [31999, 7001]);
 });
 
