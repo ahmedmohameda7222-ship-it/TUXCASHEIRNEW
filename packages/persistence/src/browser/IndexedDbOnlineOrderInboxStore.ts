@@ -1,6 +1,7 @@
 import type { ShopId } from '@tux/domain';
 import {
   parseCachedOnlineOrderRequest,
+  parseStoredOnlineOrderRequest,
   type CachedOnlineOrderRequest,
   type OnlineOrderInboxStore,
 } from '../onlineOrderInboxStore';
@@ -114,8 +115,11 @@ export class IndexedDbOnlineOrderInboxStore implements OnlineOrderInboxStore {
   async list(shopId: ShopId): Promise<readonly CachedOnlineOrderRequest[]> {
     const database = this.#requireDatabase();
     const transaction = database.transaction([STORE_NAME, ACCEPTED_STORE_NAME], 'readonly');
-    const rowsRequest = transaction.objectStore(STORE_NAME).getAll();
-    const acceptedRequest = transaction.objectStore(ACCEPTED_STORE_NAME).getAll();
+    // Compound primary keys start with shopId. Scope before decoding, so a
+    // malformed unrelated-shop cache row cannot break the active restaurant.
+    const scope = IDBKeyRange.bound([shopId], [shopId, []]);
+    const rowsRequest = transaction.objectStore(STORE_NAME).getAll(scope);
+    const acceptedRequest = transaction.objectStore(ACCEPTED_STORE_NAME).getAll(scope);
     const [rows, acceptedRows] = await Promise.all([
       requestResult(rowsRequest),
       requestResult(acceptedRequest),
@@ -126,17 +130,21 @@ export class IndexedDbOnlineOrderInboxStore implements OnlineOrderInboxStore {
         (row) => `${row.shopId}:${row.requestId}`,
       ),
     );
-    return rows
-      .map((row) => parseCachedOnlineOrderRequest(row))
-      .filter(
-        (request) =>
-          request.shopId === shopId && !accepted.has(`${request.shopId}:${request.requestId}`),
-      )
-      .sort(
-        (left, right) =>
-          left.createdAt.localeCompare(right.createdAt) ||
-          left.requestId.localeCompare(right.requestId),
-      );
+    return (
+      (rows as unknown[])
+        // Acceptance tombstones fence stale cached rows before parsing their
+        // payload. They must never block the inbox or resurrect an accepted order.
+        .filter((row) => {
+          if (typeof row !== 'object' || row === null || !('requestId' in row)) return true;
+          return !accepted.has(`${shopId}:${String(row.requestId)}`);
+        })
+        .map((row) => parseStoredOnlineOrderRequest(row, shopId))
+        .sort(
+          (left, right) =>
+            left.createdAt.localeCompare(right.createdAt) ||
+            left.requestId.localeCompare(right.requestId),
+        )
+    );
   }
 
   async get(shopId: ShopId, requestId: string): Promise<CachedOnlineOrderRequest | null> {
@@ -150,8 +158,7 @@ export class IndexedDbOnlineOrderInboxStore implements OnlineOrderInboxStore {
     ]);
     await transactionDone(transaction);
     if (accepted !== undefined || row === undefined) return null;
-    const parsed = parseCachedOnlineOrderRequest(row);
-    return parsed.shopId === shopId ? parsed : null;
+    return parseStoredOnlineOrderRequest(row, shopId, requestId);
   }
 
   async markAccepted(shopId: ShopId, requestId: string, processingOrderId: string): Promise<void> {

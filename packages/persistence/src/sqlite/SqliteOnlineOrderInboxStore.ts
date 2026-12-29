@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ShopId } from '@tux/domain';
 import {
   parseCachedOnlineOrderRequest,
+  parseStoredOnlineOrderRequest,
   type CachedOnlineOrderRequest,
   type OnlineOrderInboxStore,
 } from '../onlineOrderInboxStore';
@@ -16,7 +17,11 @@ function parseRow(row: InboxRow, expectedShopId: ShopId): CachedOnlineOrderReque
   if (typeof row.payload_json !== 'string') {
     throw new Error('SQLite online-order inbox payload_json must be text.');
   }
-  const parsed = parseCachedOnlineOrderRequest(JSON.parse(row.payload_json) as unknown);
+  const parsed = parseStoredOnlineOrderRequest(
+    JSON.parse(row.payload_json) as unknown,
+    expectedShopId,
+    row.request_id,
+  );
   if (parsed.shopId !== expectedShopId || parsed.requestId !== row.request_id) {
     throw new Error('SQLite online-order inbox row authority does not match its payload.');
   }
