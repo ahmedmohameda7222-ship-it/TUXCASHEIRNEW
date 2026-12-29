@@ -394,8 +394,14 @@
   font-variant-numeric: tabular-nums;
   color: var(--tux-text-primary);
 }
-.online-order-customer { font-weight: 700; }
-.online-order-card time { flex: 0 1 auto; text-align: end; overflow-wrap: anywhere; }
+.online-order-customer {
+  font-weight: 700;
+}
+.online-order-card time {
+  flex: 0 1 auto;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
 .online-order-delivery {
   display: grid;
   gap: 8px;
@@ -405,15 +411,22 @@
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-sm);
 }
-.online-order-delivery dt { color: var(--tux-text-secondary); font-size: var(--tux-font-size-xs); }
-.online-order-delivery dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }
-.online-order-card [aria-label="Requested items"] {
+.online-order-delivery dt {
+  color: var(--tux-text-secondary);
+  font-size: var(--tux-font-size-xs);
+}
+.online-order-delivery dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.online-order-card [aria-label='Requested items'] {
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-sm);
   background: var(--tux-surface-raised);
   overflow-wrap: anywhere;
 }
-.online-order-card [aria-label="Requested items"] > div + div {
+.online-order-card [aria-label='Requested items'] > div + div {
   padding-top: 8px;
   margin-top: 8px;
   border-top: 1px solid var(--tux-border-subtle);
