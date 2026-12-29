@@ -2,6 +2,7 @@ import { subscribeCanonicalRefresh } from './canonicalRefresh';
 import {
   type OperationsSessionState,
   type OrdersCustomerPrefill,
+  type OrdersBoardSnapshot,
   type WhatsAppCustomerOrderContext,
 } from '@tux/application';
 import {
@@ -284,6 +285,15 @@ function ActiveShell({
   }, [session.businessDayStartedAt]);
   const [theme, setTheme] = useState<ThemePreference>(initialTheme);
   const [area, setArea] = useState<OperationsArea>('ORDERS');
+  // One memory-only snapshot for the current authenticated worker/day/shop.
+  // Changing identity retires it immediately; never reuse it on a later login.
+  const boardScope = JSON.stringify([session.shopId, session.businessDayId, session.operator.id]);
+  const boardCache = useRef<{ scope: string; snapshot: OrdersBoardSnapshot | null }>({
+    scope: boardScope,
+    snapshot: null,
+  });
+  if (boardCache.current.scope !== boardScope)
+    boardCache.current = { scope: boardScope, snapshot: null };
   useEffect(() => {
     setMoreOpen(false);
   }, [area]);
@@ -907,8 +917,14 @@ function ActiveShell({
         />
       ) : area === 'ORDERS_BOARD' ? (
         <OrdersBoardWorkspace
+          key={boardScope}
           client={ordersBoardClient}
           shopId={session.shopId}
+          businessDayId={session.businessDayId}
+          cachedSnapshot={boardCache.current.snapshot}
+          onSnapshot={(snapshot) => {
+            if (boardCache.current.scope === boardScope) boardCache.current.snapshot = snapshot;
+          }}
           ordersClient={ordersClient}
           onlineInbox={onlineInbox}
           focusOrderId={pendingOrdersBoardFocusId}
