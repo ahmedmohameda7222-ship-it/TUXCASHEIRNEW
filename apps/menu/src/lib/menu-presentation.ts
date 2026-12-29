@@ -10,7 +10,7 @@ export function storeContact(shop: PublicCatalogShopV2 | null) {
   // Published contacts only. Never direct a customer to a stale hard-coded number.
   const digits = rawPhone.replace(/\D/g, '');
   const phone =
-    /^[+\d\s()\-]+$/.test(rawPhone) && digits.length >= 7 && digits.length <= 15 ? rawPhone : null;
+    /^[+\d\s()-]+$/.test(rawPhone) && digits.length >= 7 && digits.length <= 15 ? rawPhone : null;
   const directions =
     shop?.latitude != null && shop.longitude != null
       ? `https://www.google.com/maps/search/?api=1&query=${shop.latitude},${shop.longitude}`
