@@ -46,6 +46,36 @@ export function deletionIdentityFromVerifiedToken(
     return null;
   }
 }
+const MAX_DELETION_BODY_BYTES = 2048;
+async function readDeletionBody(request: Request): Promise<string | null> {
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > MAX_DELETION_BODY_BYTES) {
+    void request.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const buffer = new Uint8Array(MAX_DELETION_BODY_BYTES);
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > MAX_DELETION_BODY_BYTES - length) {
+        void reader.cancel().catch(() => undefined);
+        return null;
+      }
+      buffer.set(value, length);
+      length += value.byteLength;
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length));
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function handleCustomerAccountDeletion(
   request: Request,
   store: CustomerDeletionStore,
@@ -71,10 +101,8 @@ export async function handleCustomerAccountDeletion(
   if (request.method !== 'POST') return json(405, { status: 'METHOD_NOT_ALLOWED' });
   let body: unknown;
   try {
-    const length = request.headers.get('content-length');
-    if (length && Number(length) > 2048) return json(400, { status: 'INVALID_REQUEST' });
-    const raw = await request.text();
-    if (raw.length > 2048) return json(400, { status: 'INVALID_REQUEST' });
+    const raw = await readDeletionBody(request);
+    if (raw === null) return json(400, { status: 'INVALID_REQUEST' });
     body = JSON.parse(raw);
   } catch {
     return json(400, { status: 'INVALID_REQUEST' });
@@ -88,7 +116,8 @@ export async function handleCustomerAccountDeletion(
     !('proof' in body) ||
     typeof body.proof !== 'string' ||
     !/^[0-9a-f]{64}$/.test(body.proof) ||
-    !['prepare', 'complete', 'status'].includes(String(body.action))
+    typeof body.action !== 'string' ||
+    !['prepare', 'complete', 'status'].includes(body.action)
   )
     return json(400, { status: 'INVALID_REQUEST' });
   const digest = Array.from(

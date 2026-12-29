@@ -26,6 +26,54 @@ const store = () => ({
   status: vi.fn(async () => ({ status: 'DELETED' })),
 });
 describe('customer account deletion transport', () => {
+  it('cancels a request stream when its byte budget is exceeded before Auth or database work', async () => {
+    const s = store();
+    let pulls = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls++;
+          if (pulls === 1) controller.enqueue(new Uint8Array(2049));
+          else if (pulls === 2) controller.enqueue(new Uint8Array(32));
+          else controller.close();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const request = new Request('https://fixture/delete', {
+      method: 'POST',
+      headers: { origin, authorization: 'Bearer fixture-only' },
+      body,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    const response = await handleCustomerAccountDeletion(request, s, origin);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ status: 'INVALID_REQUEST' });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBe(1);
+    expect(s.verify).not.toHaveBeenCalled();
+    expect(s.prepare).not.toHaveBeenCalled();
+    expect(s.status).not.toHaveBeenCalled();
+    expect(s.complete).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-string action without coercion or store access', async () => {
+    const s = store();
+    const request = new Request('https://fixture/delete', {
+      method: 'POST',
+      headers: { origin },
+      body: JSON.stringify({ action: { toString: 'not callable' }, proof }),
+    });
+    const response = await handleCustomerAccountDeletion(request, s, origin);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ status: 'INVALID_REQUEST' });
+    expect(s.verify).not.toHaveBeenCalled();
+    expect(s.status).not.toHaveBeenCalled();
+  });
   it('rejects unauthorized and ignores no caller-selected subject', async () => {
     const s = store();
     expect((await handleCustomerAccountDeletion(req('complete'), s, origin)).status).toBe(401);
