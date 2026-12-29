@@ -404,12 +404,16 @@
 }
 .online-order-delivery {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
   padding: 10px 12px;
   background: var(--tux-surface-raised);
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-sm);
+}
+.online-order-delivery > div:first-child {
+  grid-column: 1 / -1;
 }
 .online-order-delivery dt {
   color: var(--tux-text-secondary);
