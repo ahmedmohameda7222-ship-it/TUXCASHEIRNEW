@@ -1,0 +1,46 @@
+name: TUX legacy inbox mobile and SQLite QA (isolated)
+on:
+  push:
+    branches: ['qa/mobile-legacy-inbox-main319-20261229']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:domain
+      - run: npm run typecheck -w @tux/persistence && npm run typecheck -w @tux/operations && npm run typecheck:e2e
+      - run: npx --no-install vitest run packages/persistence/src/onlineOrderInboxStore.contract.test.ts packages/persistence/src/onlineOrderInboxStore.deliveryAuthority.test.ts apps/operations/src/app/onlineOrderInboxSync.test.ts apps/operations/src/app/onlineOrderInboxSyncTombstone.test.ts packages/application/src/onlineOrderInbox.test.ts
+      - run: npx --no-install playwright test e2e/operations-workspaces-refinement.e2e.ts --project=mobile-browser-fallback -g 'legacy saved pickup inbox' --reporter=line
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: tux-legacy-inbox-mobile-evidence
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: warn
+  native-sqlite:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:domain
+      - run: npm run typecheck -w @tux/operations-desktop
+      - run: npx --no-install vitest run packages/persistence/src/onlineOrderInboxStore.contract.test.ts packages/persistence/src/onlineOrderInboxStore.deliveryAuthority.test.ts packages/application/src/onlineOrderInbox.test.ts
