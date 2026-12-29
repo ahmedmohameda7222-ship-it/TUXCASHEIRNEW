@@ -53,6 +53,8 @@ function FeaturedMenu() {
     let cycle = 0;
     let resumeAt = 0;
     let suppressClick = false;
+    let touchHeld = false;
+    let touchOrigin: { id: number; x: number; y: number } | null = null;
     let drag: {
       pointerId: number;
       startX: number;
@@ -77,7 +79,17 @@ function FeaturedMenu() {
       event.target instanceof Element && Boolean(event.target.closest('dialog'));
 
     const pointerDown = (event: PointerEvent) => {
-      if (!event.isPrimary || event.button !== 0 || drag || inDialog(event)) return;
+      // Touch scrolling is native, including Safari's momentum and vertical
+      // gesture arbitration. Pointer capture is exclusively for mouse/pen drag.
+      if (
+        event.pointerType === 'touch' ||
+        !event.isPrimary ||
+        event.button !== 0 ||
+        drag ||
+        touchHeld ||
+        inDialog(event)
+      )
+        return;
       suppressClick = false;
       drag = {
         pointerId: event.pointerId,
@@ -111,6 +123,37 @@ function FeaturedMenu() {
       position = rail.scrollLeft;
       pause();
     };
+    const touchStart = (event: TouchEvent) => {
+      if (inDialog(event)) return;
+      touchHeld = true;
+      suppressClick = false;
+      const firstTouch = event.touches.length === 1 ? event.touches[0] : undefined;
+      touchOrigin = firstTouch
+        ? { id: firstTouch.identifier, x: firstTouch.clientX, y: firstTouch.clientY }
+        : null;
+      pause();
+    };
+    const touchMove = (event: TouchEvent) => {
+      if (!touchHeld) return;
+      // Do not preventDefault or write scrollLeft during a native gesture.
+      // Suppress a synthetic product click after a horizontal swipe only.
+      const current =
+        touchOrigin &&
+        Array.from(event.touches).find((touch) => touch.identifier === touchOrigin?.id);
+      if (current && touchOrigin) {
+        const dx = Math.abs(current.clientX - touchOrigin.x),
+          dy = Math.abs(current.clientY - touchOrigin.y);
+        if (dx >= 6 && dx > dy) suppressClick = true;
+      }
+      pause();
+    };
+    const touchFinish = (event: TouchEvent) => {
+      if (!touchHeld || event.touches.length > 0) return;
+      touchHeld = false;
+      touchOrigin = null;
+      position = rail.scrollLeft;
+      pause();
+    };
     const preventDragClick = (event: MouseEvent) => {
       if (suppressClick && event.detail > 0) {
         event.preventDefault();
@@ -126,6 +169,10 @@ function FeaturedMenu() {
     };
 
     rail.addEventListener('pointerdown', pointerDown);
+    rail.addEventListener('touchstart', touchStart, { passive: true });
+    rail.addEventListener('touchmove', touchMove, { passive: true });
+    window.addEventListener('touchend', touchFinish, { passive: true });
+    window.addEventListener('touchcancel', touchFinish, { passive: true });
     window.addEventListener('pointermove', pointerMove, { passive: false });
     window.addEventListener('pointerup', finishDrag);
     window.addEventListener('pointercancel', finishDrag);
@@ -155,13 +202,16 @@ function FeaturedMenu() {
         if (
           last &&
           !drag &&
+          !touchHeld &&
           now >= resumeAt &&
-          !motion.matches &&
           !keyboardFocus &&
           !document.hidden &&
           !document.querySelector('dialog[open]')
         ) {
-          write(position + Math.min(now - last, 60) * 0.043);
+          // Native inertial scroll updates resumeAt until it settles. Only
+          // then wrap to the identical middle cycle; do not fight momentum.
+          if (!motion.matches) write(position + Math.min(now - last, 60) * 0.043);
+          else if (position < cycle || position >= cycle * 2) write(position);
         }
       }
       last = now;
@@ -172,6 +222,10 @@ function FeaturedMenu() {
       cancelAnimationFrame(raf);
       rail.classList.remove('is-dragging');
       rail.removeEventListener('pointerdown', pointerDown);
+      rail.removeEventListener('touchstart', touchStart);
+      rail.removeEventListener('touchmove', touchMove);
+      window.removeEventListener('touchend', touchFinish);
+      window.removeEventListener('touchcancel', touchFinish);
       window.removeEventListener('pointermove', pointerMove);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', finishDrag);
