@@ -17,6 +17,7 @@ import PrivacyNotice from '@/pages/PrivacyNotice';
 import TermsNotice from '@/pages/TermsNotice';
 import { CustomerAccountProvider } from '@/account/CustomerAccount';
 import { CustomerAccountPanel } from '@/account/CustomerAccountPanel';
+import { OrderHistoryPage } from '@/account/OrderHistoryPage';
 import { EmailActionPanel } from '@/account/EmailActionPanel';
 import { resolveCanonicalCategoryRoute } from '@/lib/product-routes';
 
@@ -53,6 +54,7 @@ function Router() {
           <Route path="/privacy" component={PrivacyNotice} />
           <Route path="/terms" component={TermsNotice} />
           <Route path="/account" component={CustomerAccountPanel} />
+          <Route path="/account/orders" component={OrderHistoryPage} />
           <Route path="/account/confirm" component={CustomerAccountPanel} />
           <Route path="/account/reset" component={CustomerAccountPanel} />
           <Route path="/account/google" component={CustomerAccountPanel} />

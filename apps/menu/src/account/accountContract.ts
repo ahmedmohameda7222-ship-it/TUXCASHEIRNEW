@@ -9,6 +9,7 @@ export type AccountProfile = { name: string; contactNumber: string };
 export type HistoryCursor = { createdAt: string; requestId: string };
 export type HistoryStatus = OnlineOrderTrackingStatus;
 export type HistoryOrder = {
+  requestId?: string;
   orderNumber: string;
   status: HistoryStatus;
   fulfillmentPreference?: OnlineOrderFulfillmentPreferenceV1;
@@ -140,6 +141,8 @@ export function parseHistory(value: unknown): HistoryPage {
   const orders = data.orders.map((value): HistoryOrder => {
     const row = object(value);
     if (
+      (row.requestId !== undefined &&
+        (typeof row.requestId !== 'string' || !uuidPattern.test(row.requestId))) ||
       typeof row.orderNumber !== 'string' ||
       !/^ON-[1-9][0-9]*$/.test(row.orderNumber) ||
       typeof row.status !== 'string' ||
@@ -190,6 +193,7 @@ export function parseHistory(value: unknown): HistoryPage {
       ...(row.rejectionReason === undefined ? {} : { rejectionReason: row.rejectionReason }),
     });
     return {
+      ...(typeof row.requestId === 'string' ? { requestId: row.requestId } : {}),
       orderNumber: tracking.orderNumber,
       status: tracking.status,
       ...(tracking.fulfillmentPreference === undefined

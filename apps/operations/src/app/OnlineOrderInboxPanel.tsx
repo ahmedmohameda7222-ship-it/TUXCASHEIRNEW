@@ -628,11 +628,12 @@ export function OnlineOrderInboxPanel({
                       {request.customerName}
                     </strong>
                   </div>
-                  <time>
-                    {new Date(request.createdAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                  <time dateTime={request.createdAt}>
+                    {new Intl.DateTimeFormat('en-EG', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                      timeZone: 'Africa/Cairo',
+                    }).format(new Date(request.createdAt))}
                   </time>
                 </header>
 
