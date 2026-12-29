@@ -1495,7 +1495,7 @@ export function CartDrawer() {
           </div>
         )}
       </div>
-      {pendingAttempt && submissionStatus !== 'success' && (
+      {pendingAttempt && !submitting && submissionStatus !== 'success' && (
         <div className="v14-cart-footer">
           <p role="status">
             A previous order may have reached TUX. Retry its exact original details before creating
