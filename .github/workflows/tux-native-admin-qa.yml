@@ -27,7 +27,7 @@ jobs:
           java -version
           sdk="$RUNNER_TEMP/tux-android-sdk"
           mkdir -p "$sdk/cmdline-tools" "$RUNNER_TEMP/tux-sdk-unzip"
-          curl --fail --location --retry 3 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
+          curl --fail --location --retry 3 --retry-all-errors 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
           echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/tux-sdk.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/tux-sdk.zip" -d "$RUNNER_TEMP/tux-sdk-unzip"
           mv "$RUNNER_TEMP/tux-sdk-unzip/cmdline-tools" "$sdk/cmdline-tools/latest"
@@ -191,6 +191,7 @@ jobs:
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 08-online-accounts 08-online-account-detail 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
           run_case nativeGeographicZoneEditor 18-geographic-preview 19-geographic-valid 20-geographic-manual || result=1
+          run_case restaurantDeliveryPauseDoesNotPausePickup restaurant-delivery-separate-pause || result=1
           qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           # Real modern handset dimensions (~411 dp) with larger text, not a rescaled screenshot.
           timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm size 1080x2400
@@ -204,6 +205,7 @@ jobs:
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 08-online-accounts 08-online-account-detail 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
           run_case nativeGeographicZoneEditor 18-geographic-preview 19-geographic-valid 20-geographic-manual || result=1
+          run_case restaurantDeliveryPauseDoesNotPausePickup restaurant-delivery-separate-pause || result=1
           qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           cat native-evidence/*-instrumentation.txt > native-evidence/instrumentation.txt
           test "$result" = 0
