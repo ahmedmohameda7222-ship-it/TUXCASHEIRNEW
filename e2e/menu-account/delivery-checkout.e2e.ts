@@ -471,6 +471,47 @@ test('editing a new delivery address invalidates an existing and in-flight quote
   expect(saveRequests).toBe(3);
   expect(f.orders).toHaveLength(0);
 });
+test('new address cannot send a mutation when the browser denies its durable address journal', async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === window.sessionStorage && key.startsWith('tux-address-draft:v1:'))
+        throw new DOMException('Storage denied', 'SecurityError');
+      return original.call(this, key, value);
+    };
+  });
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 29.97, longitude: 31.25 });
+  const f = await fixture(page, []);
+  const bag = await checkout(page);
+  await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await bag.getByRole('button', { name: 'Create new address' }).click();
+  await bag.getByRole('button', { name: 'Detect my location' }).click();
+  await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Detected street');
+  await bag.getByLabel('Address', { exact: true }).fill('Edited detected street');
+  await bag.getByLabel('Building number').fill('22');
+  await bag.getByLabel(/Apartment number/).fill('5');
+  await bag.getByLabel(/Landmark/).fill('Blue gate');
+  await bag.getByRole('button', { name: 'Save and use address' }).click();
+  await expect(
+    bag.getByText(
+      'Your browser is blocking address storage. Enable it and try again, or choose Pickup.',
+    ),
+  ).toBeVisible();
+  expect(f.addressSaveRequests).toBe(0);
+  expect(f.savedAddressCount).toBe(0);
+  await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Edited detected street');
+  await expect(bag.getByLabel('Building number')).toBeEnabled();
+  await expect(bag.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
+  await expect(bag.getByRole('button', { name: /^Place order/ })).toBeDisabled();
+  await bag.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await bag.getByRole('button', { name: 'Pickup', exact: true }).click();
+  await bag.getByRole('button', { name: 'Cash', exact: true }).click();
+  await expect(bag.getByRole('button', { name: 'Place order · EGP 180' })).toBeEnabled();
+});
 test('stalled address authority sends nothing and a lost committed save acknowledgment reconciles exact identity', async ({
   page,
   context,

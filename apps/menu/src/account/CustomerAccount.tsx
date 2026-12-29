@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { clearOwnerAddressDrafts } from './addressDraft';
+import { assertDurableNewAddressDraft, clearOwnerAddressDrafts } from './addressDraft';
 import {
   accountConfiguration,
   googleRedirect,
@@ -701,7 +701,13 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   );
 
   const addressRequest = useCallback(
-    async (subject: string, path: string, body?: Record<string, unknown>, noContent = false) => {
+    async (
+      subject: string,
+      path: string,
+      body?: Record<string, unknown>,
+      noContent = false,
+      beforeMutation?: () => void,
+    ) => {
       const controller = new AbortController();
       let mutationSent = false;
       let timer: ReturnType<typeof setTimeout>;
@@ -722,6 +728,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             // Authority may complete after the UI timeout; never send a late mutation.
             assertActive();
             if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
+            // Verify journal immediately before dispatch, after asynchronous auth.
+            beforeMutation?.();
             mutationSent = Boolean(body);
             let response: Response;
             try {
@@ -849,6 +857,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             p_latitude: a.latitude,
             p_longitude: a.longitude,
           },
+          false,
+          expectedRevision === 0 ? () => assertDurableNewAddressDraft(subject, id, a) : undefined,
         );
         try {
           return parseSavedAddress(response, subject);
