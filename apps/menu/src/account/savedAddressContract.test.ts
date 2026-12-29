@@ -3,20 +3,21 @@ import { validateSavedAddress, parseSavedAddress } from './savedAddressContract'
 const draft = {
   address: ' Street ',
   buildingNumber: ' 12 ',
-  apartmentNumber: '',
+  apartmentNumber: ' 3 ',
   landmark: '',
   latitude: 29.95,
   longitude: 31.25,
 };
 describe('saved delivery address contract', () => {
-  it('requires a valid location, street and building', () => {
+  it('requires a valid location, street, building and apartment', () => {
     expect(() => validateSavedAddress({ ...draft, latitude: null })).toThrow();
     expect(() => validateSavedAddress({ ...draft, longitude: 181 })).toThrow();
     expect(() => validateSavedAddress({ ...draft, buildingNumber: ' ' })).toThrow();
+    expect(() => validateSavedAddress({ ...draft, apartmentNumber: ' ' })).toThrow();
     expect(validateSavedAddress(draft)).toEqual({
       address: 'Street',
       buildingNumber: '12',
-      apartmentNumber: null,
+      apartmentNumber: '3',
       landmark: null,
       latitude: 29.95,
       longitude: 31.25,

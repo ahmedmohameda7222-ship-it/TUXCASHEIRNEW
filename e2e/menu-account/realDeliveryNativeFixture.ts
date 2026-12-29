@@ -277,6 +277,7 @@ export async function nativeDeliveryFixture(input: {
       if (!row || row.latitude == null || row.longitude == null) return null;
       return {
         revision: Number(row.revision),
+        apartmentNumber: row.apartment_number,
         address: [
           row.address,
           'Building ' + row.building_number,

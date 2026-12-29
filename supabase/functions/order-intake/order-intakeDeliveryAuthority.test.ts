@@ -82,6 +82,7 @@ class MemoryStore implements OnlineOrderIntakeStore {
   loadOwnedDeliveryAddress = vi.fn(async () => ({
     revision: 1,
     address: 'Saved address',
+    apartmentNumber: '3' as string | null,
     latitude: 29.9602,
     longitude: 31.2569,
   }));
@@ -298,6 +299,7 @@ describe('order-intake trusted delivery routing authority', () => {
     store.loadOwnedDeliveryAddress.mockResolvedValueOnce({
       revision: 2,
       address: 'Changed',
+      apartmentNumber: '3',
       latitude: 29.9602,
       longitude: 31.2569,
     });
@@ -316,6 +318,39 @@ describe('order-intake trusted delivery routing authority', () => {
     expect(await errorCode(await handleOrderIntakeRequest(request(true), store))).toBe(
       'delivery_quote_changed',
     );
+    expect(store.inserted).toHaveLength(0);
+  });
+  it('rejects quote and intake for legacy addresses missing apartment without routing or insert', async () => {
+    const store = new MemoryStore();
+    const incomplete = {
+      revision: 1,
+      address: 'Legacy address',
+      apartmentNumber: null,
+      latitude: 29.9602,
+      longitude: 31.2569,
+    };
+    store.loadOwnedDeliveryAddress.mockResolvedValue(incomplete);
+    const body = await request(true).json();
+    const quote = await handleOrderIntakeRequest(
+      new Request('https://example.test', {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token' },
+        body: JSON.stringify({
+          action: 'QUOTE_DELIVERY',
+          schemaVersion: 1,
+          shopId: SHOP_ID,
+          deliveryAddressId: body.deliveryAddressId,
+          deliveryAddressRevision: 1,
+          items: body.items,
+        }),
+      }),
+      store,
+    );
+    expect(await errorCode(quote)).toBe('delivery_address_incomplete');
+    expect(await errorCode(await handleOrderIntakeRequest(request(true), store))).toBe(
+      'delivery_address_incomplete',
+    );
+    expect(store.resolveDeliveryRoute).not.toHaveBeenCalled();
     expect(store.inserted).toHaveLength(0);
   });
   it('quotes authoritative subtotal and fee only for owned address', async () => {

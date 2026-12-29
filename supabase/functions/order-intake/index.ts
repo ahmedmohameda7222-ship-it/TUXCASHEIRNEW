@@ -660,6 +660,7 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       return null;
     return {
       revision,
+      apartmentNumber: data.apartment_number,
       address: [
         data.address,
         data.building_number && `Building ${data.building_number}`,

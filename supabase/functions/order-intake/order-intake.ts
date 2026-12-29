@@ -191,7 +191,13 @@ export interface OnlineOrderIntakeStore {
   loadOwnedDeliveryAddress?(
     userId: string,
     addressId: string,
-  ): Promise<{ revision: number; address: string; latitude: number; longitude: number } | null>;
+  ): Promise<{
+    revision: number;
+    address: string;
+    apartmentNumber: string | null;
+    latitude: number;
+    longitude: number;
+  } | null>;
   resolveDeliveryRoute?(input: {
     requestedShopId: string;
     latitude: number;
@@ -946,6 +952,7 @@ async function quoteDelivery(
   if (!address) return errorResponse(404, 'delivery_address_unavailable');
   if (address.revision !== request.deliveryAddressRevision)
     return errorResponse(409, 'delivery_address_changed');
+  if (!address.apartmentNumber?.trim()) return errorResponse(409, 'delivery_address_incomplete');
   const before = await store.loadPublishedCheckoutAuthority(request.shopId);
   const catalog = await store.loadCatalog(request.shopId);
   if (!catalog?.shop.active) return errorResponse(404, 'shop_not_found');
@@ -1243,6 +1250,8 @@ export async function handleOrderIntakeRequest(
       if (!ownedAddress) return errorResponse(404, 'delivery_address_unavailable');
       if (ownedAddress.revision !== parsed.deliveryAddressRevision)
         return errorResponse(409, 'delivery_address_changed');
+      if (!ownedAddress.apartmentNumber?.trim())
+        return errorResponse(409, 'delivery_address_incomplete');
       const coordinates = ownedAddress;
       const resolveDeliveryRoute = store.resolveDeliveryRoute;
       if (!resolveDeliveryRoute) {

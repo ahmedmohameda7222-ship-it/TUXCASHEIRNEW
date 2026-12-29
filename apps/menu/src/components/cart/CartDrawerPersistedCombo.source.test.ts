@@ -6,7 +6,7 @@ describe('persisted combo checkout authority', () => {
     const source = readFileSync(new URL('./CartDrawer.tsx', import.meta.url), 'utf8');
 
     const unavailableCombo = source.match(
-      /const unavailablePersistedCombo = items.some\([\s\S]*?\n  \}\);/,
+      /const unavailablePersistedCombo = items.some\([\s\S]*?\n {2}\}\);/,
     )?.[0];
     expect(unavailableCombo).toContain('products.find((entry) => entry.id === productId)');
     expect(unavailableCombo).toContain('product?.is_combo === true');

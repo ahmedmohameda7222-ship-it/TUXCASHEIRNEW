@@ -56,6 +56,7 @@ const definiteRejections = new Set([
   'delivery_address_not_found',
   'saved_delivery_address_required',
   'delivery_address_changed',
+  'delivery_address_incomplete',
   'delivery_quote_changed',
   'delivery_unavailable',
   'delivery_closed',

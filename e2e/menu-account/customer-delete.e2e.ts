@@ -113,6 +113,14 @@ test('account deletion requires confirmation, fresh password, blocks active orde
   await expect(
     page.getByText('Do you want to delete your account?', { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByText('We keep required financial, order and receipt records', { exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText('Your sign-in, contact profile and saved addresses will be deleted.', {
+      exact: false,
+    }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   expect(prepares).toBe(0);
   await deletion.click();
@@ -123,14 +131,21 @@ test('account deletion requires confirmation, fresh password, blocks active orde
   await page.getByLabel('Current password', { exact: true }).fill('fixture-password');
   await page.getByRole('button', { name: 'Delete my account', exact: true }).click();
   await expect(page.getByRole('alert').last()).toContainText('order');
+  await expect(page.getByRole('alert').last()).toHaveCSS('color', 'rgb(141, 16, 27)');
+  await expect(
+    page.getByText('The account has been deleted successfully', { exact: true }),
+  ).toHaveCount(0);
   expect(deletions).toBe(1);
   await page.screenshot({ path: info.outputPath('account-delete-blocked.png'), fullPage: true });
   blocked = false;
   await page.getByLabel('Current password', { exact: true }).fill('fixture-password');
   await page.getByRole('button', { name: 'Delete my account', exact: true }).click();
   await expect(
-    page.getByText('Your account has been successfully deleted', { exact: true }),
+    page.getByText('The account has been deleted successfully', { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'The account has been deleted successfully' }),
+  ).toHaveCSS('color', 'rgb(41, 76, 50)');
   await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.getByLabel('Email', { exact: true })).toHaveValue('');
   expect(deletions).toBe(2);
@@ -264,7 +279,7 @@ for (const otherAccount of [false, true])
     });
     await page.getByRole('button', { name: 'Delete my account', exact: true }).click();
     await expect(
-      page.getByText('Your account has been successfully deleted', { exact: true }),
+      page.getByText('The account has been deleted successfully', { exact: true }),
     ).toBeVisible();
     expect(deletions).toBe(1);
   });

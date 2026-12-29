@@ -165,7 +165,8 @@ class MemoryStore implements OnlineOrderIntakeStore {
     return userId === CUSTOMER_ID && addressId === ADDRESS_ID
       ? {
           revision: 1,
-          address: 'Nasr City, Cairo, Building 1',
+          address: 'Nasr City, Cairo, Building 1, Apartment 3',
+          apartmentNumber: '3',
           latitude: 30.0444,
           longitude: 31.2357,
         }
@@ -305,7 +306,7 @@ Deno.test(
     );
     assert(
       inserted.customerAuthUserId === CUSTOMER_ID &&
-        inserted.deliveryAddress === 'Nasr City, Cairo, Building 1',
+        inserted.deliveryAddress === 'Nasr City, Cairo, Building 1, Apartment 3',
       'owned immutable address was not used',
     );
     assert(inserted.status === 'PENDING', 'browser intake created a final order');

@@ -38,6 +38,7 @@ function field(value: unknown, limit: number, label: string, required = false): 
 }
 export function validateSavedAddress(
   draft: SavedAddressDraft,
+  requireApartment = true,
 ): Omit<SavedAddress, 'id' | 'revision'> {
   const { latitude, longitude } = draft;
   if (
@@ -52,7 +53,7 @@ export function validateSavedAddress(
   return {
     address: field(draft.address, 300, 'address', true)!,
     buildingNumber: field(draft.buildingNumber, 50, 'building number', true)!,
-    apartmentNumber: field(draft.apartmentNumber, 50, 'apartment number'),
+    apartmentNumber: field(draft.apartmentNumber, 50, 'apartment number', requireApartment),
     landmark: field(draft.landmark, 300, 'landmark'),
     latitude,
     longitude,
@@ -74,13 +75,16 @@ export function parseSavedAddress(value: unknown, subject: string): SavedAddress
   return {
     id: row.id,
     revision: row.revision,
-    ...validateSavedAddress({
-      address: row.address as string,
-      buildingNumber: row.building_number as string,
-      apartmentNumber: row.apartment_number as string | null,
-      landmark: row.landmark as string | null,
-      latitude: row.latitude as number,
-      longitude: row.longitude as number,
-    }),
+    ...validateSavedAddress(
+      {
+        address: row.address as string,
+        buildingNumber: row.building_number as string,
+        apartmentNumber: row.apartment_number as string | null,
+        landmark: row.landmark as string | null,
+        latitude: row.latitude as number,
+        longitude: row.longitude as number,
+      },
+      false,
+    ),
   };
 }

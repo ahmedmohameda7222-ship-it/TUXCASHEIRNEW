@@ -152,6 +152,9 @@ test('cross-device confirmation requires a click, scrubs URL, permits normal sig
   await expect(
     page.getByRole('heading', { name: 'Your account has been successfully verified' }),
   ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Your account has been successfully verified' }),
+  ).toHaveCSS('color', 'rgb(35, 114, 58)');
   expect(auth.calls()).toBe(1);
   expect(await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toBeNull();
   await page.screenshot({ path: info.outputPath('confirm-email-success.png') });
@@ -160,6 +163,10 @@ test('cross-device confirmation requires a click, scrubs URL, permits normal sig
   await page.goto(href('signup', tokenSignup));
   await page.getByRole('button', { name: 'Confirm email' }).click();
   await expect(page.getByRole('alert')).toContainText('invalid, expired or already used');
+  await expect(page.getByRole('alert')).toHaveCSS('color', 'rgb(141, 16, 27)');
+  await expect(
+    page.getByRole('heading', { name: 'Your account has been successfully verified' }),
+  ).toHaveCount(0);
   expect(auth.calls()).toBe(2);
 });
 test('fresh-device recovery pins the exact email session and never installs it in main auth', async ({
@@ -203,6 +210,7 @@ test('malformed, wrong-purpose and expired email links fail closed', async ({ pa
   const auth = await install(context);
   await page.goto('/account/email-action#type=email&token_hash=' + tokenRecovery);
   await expect(page.getByRole('alert')).toContainText('invalid, expired or already used');
+  await expect(page.getByRole('alert')).toHaveCSS('color', 'rgb(141, 16, 27)');
   await expect(page).toHaveURL(/\/account\/email-action$/);
   expect(auth.calls()).toBe(0);
   await page.goto('/account');

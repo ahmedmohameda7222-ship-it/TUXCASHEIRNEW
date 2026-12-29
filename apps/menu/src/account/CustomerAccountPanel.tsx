@@ -317,7 +317,7 @@ export function CustomerAccountPanel() {
           )}
           {deletedNotice && !account.verified && (
             <p className="tux-account-notice" role="status">
-              Your account has been successfully deleted
+              The account has been deleted successfully
             </p>
           )}
           {message && (
