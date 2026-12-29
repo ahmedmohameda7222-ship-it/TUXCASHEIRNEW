@@ -320,11 +320,19 @@ export function SavedAddressMap({
       ) : null}
       <button
         type="button"
-        className="tux-account-outline"
+        className="tux-account-primary"
         disabled={!loaded || failed || disabled}
         onClick={() => {
           const loc = toLocation(center.x, center.y, zoom);
-          onSelect(loc.latitude, loc.longitude);
+          // Avoid changing an already selected GPS point by floating-point roundoff.
+          onSelect(
+            latitude !== null && Math.abs(latitude - loc.latitude) < 1e-10
+              ? latitude
+              : loc.latitude,
+            longitude !== null && Math.abs(longitude - loc.longitude) < 1e-10
+              ? longitude
+              : loc.longitude,
+          );
         }}
       >
         Confirm location

@@ -477,8 +477,20 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   }
   await expect(account.getByRole('button', { name: 'Confirm location' })).toBeEnabled();
   await account.getByRole('button', { name: 'Confirm location' }).click();
+  await expect(map).toHaveCount(0);
+  await expect(account.getByText('Address confirmed', { exact: true })).toBeVisible();
+  await expect(account.getByLabel('Address', { exact: true })).toHaveValue('Test Street');
+  expect(saved).toHaveLength(0);
+  await page.reload();
+  await account.getByRole('button', { name: 'Resume address' }).click();
+  await expect(map).toHaveCount(0);
+  await expect(account.getByRole('button', { name: 'Change location' })).toBeVisible();
+  await account.getByRole('button', { name: 'Change location' }).click();
+  await expect(map).toBeVisible();
+  await account.getByRole('button', { name: 'Confirm location' }).click();
+  await expect(map).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('account-address-editor.png'), fullPage: true });
-  await expect(account.getByText('Delivery location selected.', { exact: false })).toBeVisible();
+  await expect(account.getByText('Address confirmed', { exact: true })).toBeVisible();
   await account.getByRole('button', { name: 'Save address' }).click();
   await expect(account.getByText('Test Street')).toBeVisible();
   const savedAddress = saved[0];

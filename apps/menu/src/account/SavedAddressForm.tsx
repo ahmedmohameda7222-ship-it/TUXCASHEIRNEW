@@ -1,8 +1,14 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { validateSavedAddress, type SavedAddressDraft } from './savedAddressContract';
 import './account.css';
+import { CheckCircle2 } from 'lucide-react';
 import { readAddressDraft, writeAddressDraft, clearAddressDraft } from './addressDraft';
 import { SavedAddressMap } from './SavedAddressMap';
+type EditableDraft = SavedAddressDraft & {
+  confirmed?: boolean;
+  manualStreet?: boolean;
+  mapOpen?: boolean;
+};
 const blank: SavedAddressDraft = {
   address: '',
   buildingNumber: '',
@@ -30,6 +36,8 @@ export function SavedAddressForm({
   const geoapifyKey = (import.meta.env.VITE_MENU_GEOAPIFY_API_KEY as string | undefined)?.trim();
   const active = useRef(true);
   const lookup = useRef<AbortController | null>(null);
+  const selectedRef = useRef<HTMLDivElement>(null);
+  const scrollToSelection = useRef(false);
   const cooldownTimer = useRef<number | null>(null);
   useEffect(() => {
     active.current = true;
@@ -40,10 +48,21 @@ export function SavedAddressForm({
     };
   }, []);
   const [cooldown, setCooldown] = useState(false);
-  const [draft, setDraft] = useState<
-    SavedAddressDraft & { confirmed?: boolean; manualStreet?: boolean }
-  >(() => readAddressDraft(draftKey) ?? initial ?? blank);
+  const [draft, setDraft] = useState<EditableDraft>(() => {
+    const restored = readAddressDraft(draftKey) as EditableDraft | null;
+    const value = restored ?? initial ?? blank;
+    const hasLocation = value.latitude !== null && value.longitude !== null;
+    const confirmed = (restored?.confirmed ?? hasLocation) && hasLocation;
+    return { ...value, confirmed, mapOpen: restored?.mapOpen ?? !confirmed };
+  });
   const draftRef = useRef(draft);
+  useEffect(() => {
+    if (!draft.mapOpen && scrollToSelection.current) {
+      scrollToSelection.current = false;
+      selectedRef.current?.scrollIntoView({ block: 'nearest' });
+      selectedRef.current?.focus({ preventScroll: true });
+    }
+  }, [draft.mapOpen]);
   const manual = useRef(draft.manualStreet ?? !!draft.address);
   const debounce = useRef<number | null>(null);
   const generation = useRef(0);
@@ -51,9 +70,7 @@ export function SavedAddressForm({
     [locating, setLocating] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
-  const update = (
-    patch: Partial<SavedAddressDraft & { confirmed?: boolean; manualStreet?: boolean }>,
-  ) => {
+  const update = (patch: Partial<EditableDraft>) => {
     const next = { ...draftRef.current, ...patch };
     draftRef.current = next;
     setDraft(next);
@@ -65,10 +82,14 @@ export function SavedAddressForm({
     },
     [],
   );
-  const reverse = (latitude: number, longitude: number) => {
+  const cancelLookup = () => {
     lookup.current?.abort();
     if (debounce.current !== null) window.clearTimeout(debounce.current);
-    const request = ++generation.current;
+    generation.current++;
+  };
+  const reverse = (latitude: number, longitude: number) => {
+    cancelLookup();
+    const request = generation.current;
     if (cooldown) return;
     debounce.current = window.setTimeout(async () => {
       const current = () => active.current && request === generation.current;
@@ -139,7 +160,12 @@ export function SavedAddressForm({
       ({ coords }) => {
         if (!active.current) return;
         const { latitude, longitude } = coords;
-        update({ latitude, longitude, confirmed: true });
+        update({
+          latitude,
+          longitude,
+          confirmed: true,
+          ...(manual.current ? {} : { address: '' }),
+        });
         setNotice('Delivery location detected. Check your street and building details.');
         setLocating(false);
         reverse(latitude, longitude);
@@ -158,8 +184,12 @@ export function SavedAddressForm({
     setBusy(true);
     setError('');
     try {
-      if (draft.confirmed === false) throw Error('Confirm your location on the map first.');
-      await onSave(validateSavedAddress(draft));
+      const latest = draftRef.current;
+      if (latest.confirmed === false && latest.latitude !== null && latest.longitude !== null)
+        throw Error('Confirm your location on the map first.');
+      const valid = validateSavedAddress(latest);
+      cancelLookup();
+      await onSave(valid);
       clearAddressDraft(draftKey);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save your address.');
@@ -169,6 +199,28 @@ export function SavedAddressForm({
   };
   const fields = (
     <>
+      {!draft.mapOpen && draft.confirmed && (
+        <div className="tux-address-selected" ref={selectedRef} tabIndex={-1}>
+          <div className="tux-address-selected-heading" role="status">
+            <CheckCircle2 size={20} aria-hidden="true" />
+            <strong>{draft.address.trim() ? 'Address confirmed' : 'Location selected'}</strong>
+          </div>
+          <p>Enter your building details and save your address.</p>
+          <button
+            type="button"
+            className="tux-account-outline"
+            disabled={busy || locating}
+            onClick={() => {
+              cancelLookup();
+              update({ mapOpen: true, confirmed: false });
+              setNotice('');
+              setError('');
+            }}
+          >
+            Change location
+          </button>
+        </div>
+      )}
       <label>
         Address
         <input
@@ -182,7 +234,7 @@ export function SavedAddressForm({
           }}
         />
       </label>
-      {geoapifyKey && (
+      {draft.mapOpen && geoapifyKey && (
         <>
           <span id={locationDescription} className="sr-only">
             Coordinates are sent to Geoapify to suggest your address.
@@ -194,38 +246,50 @@ export function SavedAddressForm({
           </p>
         </>
       )}
-      <button
-        type="button"
-        className="tux-account-outline"
-        disabled={locating || busy || cooldown}
-        aria-describedby={geoapifyKey ? locationDescription : undefined}
-        title={geoapifyKey ? 'Use your location to suggest an address' : undefined}
-        onClick={detect}
-      >
-        {locating
-          ? 'Detecting location…'
-          : cooldown
-            ? 'Location lookup cooling down'
-            : 'Detect my location'}
-      </button>
-      <SavedAddressMap
-        latitude={draft.latitude}
-        longitude={draft.longitude}
-        disabled={locating || busy}
-        onPreview={(latitude, longitude) => {
-          update({ latitude, longitude, confirmed: false });
-          reverse(latitude, longitude);
-        }}
-        onSelect={(latitude, longitude) => {
-          update({ latitude, longitude, confirmed: true });
-          reverse(latitude, longitude);
-          setNotice('Delivery location selected. Check your street and building details.');
-        }}
-      />
-      {notice && <p role="status">{notice}</p>}
-      {draft.latitude !== null && draft.longitude !== null && !notice && (
-        <p>Delivery location saved.</p>
+      {draft.mapOpen && (
+        <>
+          <button
+            type="button"
+            className="tux-account-outline"
+            disabled={locating || busy || cooldown}
+            aria-describedby={geoapifyKey ? locationDescription : undefined}
+            title={geoapifyKey ? 'Use your location to suggest an address' : undefined}
+            onClick={detect}
+          >
+            {locating
+              ? 'Detecting location…'
+              : cooldown
+                ? 'Location lookup cooling down'
+                : 'Detect my location'}
+          </button>
+          <SavedAddressMap
+            latitude={draft.latitude}
+            longitude={draft.longitude}
+            disabled={locating || busy}
+            onPreview={(latitude, longitude) => {
+              update({
+                latitude,
+                longitude,
+                confirmed: false,
+                ...(manual.current ? {} : { address: '' }),
+              });
+              setNotice('');
+              reverse(latitude, longitude);
+            }}
+            onSelect={(latitude, longitude) => {
+              scrollToSelection.current = true;
+              update({ latitude, longitude, confirmed: true, mapOpen: false });
+              setError('');
+              setNotice('');
+              // The selected coordinates are authoritative for this draft. Abort any
+              // earlier lookup; only a fresh lookup for this exact position may fill a blank street.
+              cancelLookup();
+              if (!manual.current && !draftRef.current.address.trim()) reverse(latitude, longitude);
+            }}
+          />
+        </>
       )}
+      {notice && <p role="status">{notice}</p>}
       <label>
         Building number
         <input
