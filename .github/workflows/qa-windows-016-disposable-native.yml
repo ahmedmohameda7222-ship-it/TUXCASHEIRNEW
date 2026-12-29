@@ -1,0 +1,79 @@
+name: TUX Windows 0.1.16 disposable native QA
+on:
+  push:
+    branches: [qa/windows-release-0.1.16-disposable-native]
+permissions:
+  contents: read
+jobs:
+  windows-package:
+    name: windows-package
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Verify native Windows SQLite day recovery and immutable offline close
+        run: npx vitest run apps/operations/src/app/canonicalDayRecovery.persistence.test.ts packages/application/src/canonicalDayRecovery.test.ts packages/application/src/endDay.test.ts packages/domain/src/businessDayRecovery.test.ts packages/sync/src/httpTransport.test.ts packages/sync/src/outboxSync.test.ts apps/operations-desktop/src/main/desktopPinActivation.test.ts
+      - name: Build unsigned Windows x64 package
+        run: npm run package:win -- --publish never
+      - name: Install and smoke-test actual Windows package
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release/windows/*.exe | Select-Object -First 1
+          if (-not $installer) { throw 'Windows installer missing' }
+          $target = Join-Path $env:RUNNER_TEMP 'tux-installed'
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exit: $($install.ExitCode)" }
+          $exe = Join-Path $target 'TUX Operations.exe'
+          if (!(Test-Path $exe)) { throw "Installed executable not found: $exe" }
+          $env:TUX_WINDOWS_SMOKE_EXECUTABLE = $exe
+          New-Item -ItemType Directory -Force -Path test-results | Out-Null
+          node scripts/test-windows-installer-smoke.mjs
+      - name: Upload Windows launch evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tux-windows-installed-login-evidence
+          path: test-results/windows-installed-pin.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload unsigned Windows package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tux-operations-windows-x64-unsigned
+          path: release/windows/*.exe
+          if-no-files-found: error
+          retention-days: 14
+  staged-upgrade:
+    name: Staged signed fixture updater and SQLite retention
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Confirm exact candidate version
+        run: node -e "const assert=require('node:assert/strict'); assert.equal(require('./package.json').version,'0.1.16'); assert.equal(require('./package-lock.json').version,'0.1.16')"
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Run existing signed local-feed updater acceptance
+        run: node scripts/test-windows-staged-update.mjs
+      - name: Upload staged upgrade evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tux-windows-staged-update-evidence
+          path: test-results/windows-staged-update/
+          if-no-files-found: ignore
+          retention-days: 14
