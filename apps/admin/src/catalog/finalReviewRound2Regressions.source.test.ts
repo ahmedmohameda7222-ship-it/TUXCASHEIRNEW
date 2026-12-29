@@ -44,7 +44,9 @@ describe('Plan 2 fresh final review regressions', () => {
     expect(intake).toContain('ONLINE_ORDERING_OUTSIDE_HOURS');
     expect(intake).toContain('hours.serviceKind === serviceKind');
     expect(intake).toContain("isPublishedServiceKindOpenAt(authority, 'ONLINE', now)");
-    expect(intake).toContain("request.fulfillmentPreference === 'DELIVERY' ? 'DELIVERY' : 'OPEN'");
+    expect(intake).toMatch(
+      /if\s*\(\s*!isPublishedServiceKindOpenAt\(authority, 'OPEN', now\)\s*\|\|\s*\(request\.fulfillmentPreference === 'DELIVERY'\s*&&\s*!isPublishedServiceKindOpenAt\(authority, 'DELIVERY', now\)\)\s*\)\s*\{\s*return errorResponse\(409, 'fulfillment_outside_hours'\);/,
+    );
     expect(intake).toContain('fulfillment_outside_hours');
     expect(intake).toContain('Africa/Cairo');
     expect(publicAvailabilityMigration).toContain('catalog_public_online_ordering_open_v1');
