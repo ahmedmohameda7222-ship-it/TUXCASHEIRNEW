@@ -121,16 +121,19 @@ test('account deletion requires confirmation, fresh password, blocks active orde
   await deletion.click();
   await page.getByLabel('Current password', { exact: true }).fill('bad-password');
   await page.getByRole('button', { name: 'Delete my account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Please wait…', exact: true })).toBeDisabled();
   await expect(page.getByRole('alert').last()).toContainText('password');
   expect(deletions).toBe(0);
   await page.getByLabel('Current password', { exact: true }).fill('fixture-password');
   await page.getByRole('button', { name: 'Delete my account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Please wait…', exact: true })).toBeDisabled();
   await expect(page.getByRole('alert').last()).toContainText('order');
   expect(deletions).toBe(1);
   await page.screenshot({ path: info.outputPath('account-delete-blocked.png'), fullPage: true });
   blocked = false;
   await page.getByLabel('Current password', { exact: true }).fill('fixture-password');
   await page.getByRole('button', { name: 'Delete my account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Please wait…', exact: true })).toBeDisabled();
   await expect(
     page.getByText('Your account has been successfully deleted', { exact: true }),
   ).toBeVisible();
@@ -250,6 +253,7 @@ for (const otherAccount of [false, true])
       page.getByText('Do you want to delete your account?', { exact: true }),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Verify with Google', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Please wait…', exact: true })).toBeDisabled();
     if (otherAccount) {
       await expect(page.getByText('Other Customer', { exact: true })).toBeVisible();
       await expect(
@@ -268,6 +272,7 @@ for (const otherAccount of [false, true])
       fullPage: true,
     });
     await page.getByRole('button', { name: 'Delete my account', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Please wait…', exact: true })).toBeDisabled();
     await expect(
       page.getByText('Your account has been successfully deleted', { exact: true }),
     ).toBeVisible();
