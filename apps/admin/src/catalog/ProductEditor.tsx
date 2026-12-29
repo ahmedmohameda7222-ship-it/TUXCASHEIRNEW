@@ -144,17 +144,21 @@ export function ProductEditor({
   ) => {
     const label = item.name.trim();
     return (
-      label.length === 0 || label.length > 80 ||
-      [...label].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) ||
-      current.some((entry) =>
-        entry.id !== editingId &&
-        (entry.inventoryItemId === item.inventoryItemId ||
-          entry.label.trim().toLowerCase() === label.toLowerCase()),
+      label.length === 0 ||
+      label.length > 80 ||
+      [...label].some(
+        (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+      ) ||
+      current.some(
+        (entry) =>
+          entry.id !== editingId &&
+          (entry.inventoryItemId === item.inventoryItemId ||
+            entry.label.trim().toLowerCase() === label.toLowerCase()),
       )
     );
   };
-  const availableRecipeOptions = recipeOptions.filter((item) =>
-    !recipeChoiceBlocked(item, removableIngredients),
+  const availableRecipeOptions = recipeOptions.filter(
+    (item) => !recipeChoiceBlocked(item, removableIngredients),
   );
   const hasMappedRemoval = removableIngredients.some((entry) => entry.inventoryItemId !== null);
   const allowKitchenOnly = !recipeDraftInvalid && recipeOptions.length === 0 && !hasMappedRemoval;
@@ -177,10 +181,11 @@ export function ProductEditor({
         (editingId !== undefined && !existing) ||
         (editingId === undefined && current.length >= 12) ||
         recipeChoiceBlocked(item, current, editingId)
-      ) return current;
+      )
+        return current;
       const next = { id: newId, label: item.name.trim(), inventoryItemId };
       return existing
-        ? current.map((entry) => entry.id === editingId ? next : entry)
+        ? current.map((entry) => (entry.id === editingId ? next : entry))
         : [...current, next];
     });
   }
@@ -569,7 +574,9 @@ export function ProductEditor({
                     : 'No recipe is configured: these are kitchen instructions only, with no stock adjustment.'}
             </p>
             {removableIngredients.map((entry) => {
-              const mappedItem = recipeOptions.find((item) => item.inventoryItemId === entry.inventoryItemId);
+              const mappedItem = recipeOptions.find(
+                (item) => item.inventoryItemId === entry.inventoryItemId,
+              );
               const missingMapping = entry.inventoryItemId !== null && !mappedItem;
               return (
                 <div className="admin-removal-row" key={entry.id}>
@@ -582,13 +589,23 @@ export function ProductEditor({
                         disabled={readOnly || recipeDraftInvalid}
                         onChange={(event) => chooseRecipeRemoval(event.target.value, entry.id)}
                       >
-                        <option value="" disabled>Choose recipe ingredient</option>
+                        <option value="" disabled>
+                          Choose recipe ingredient
+                        </option>
                         {missingMapping && (
-                          <option value={entry.inventoryItemId!} disabled>{entry.label} (no longer in recipe)</option>
+                          <option value={entry.inventoryItemId!} disabled>
+                            {entry.label} (no longer in recipe)
+                          </option>
                         )}
                         {recipeOptions.map((item) => (
-                          <option key={item.inventoryItemId} value={item.inventoryItemId}
-                            disabled={item.inventoryItemId !== entry.inventoryItemId && recipeChoiceBlocked(item, removableIngredients, entry.id)}>
+                          <option
+                            key={item.inventoryItemId}
+                            value={item.inventoryItemId}
+                            disabled={
+                              item.inventoryItemId !== entry.inventoryItemId &&
+                              recipeChoiceBlocked(item, removableIngredients, entry.id)
+                            }
+                          >
                             {item.name}
                           </option>
                         ))}
@@ -597,7 +614,9 @@ export function ProductEditor({
                         <small className="admin-field__help">Customer sees: {entry.label}</small>
                       )}
                       {entry.inventoryItemId === null && (
-                        <small className="admin-field__help">Link this kitchen instruction to a recipe ingredient before publishing.</small>
+                        <small className="admin-field__help">
+                          Link this kitchen instruction to a recipe ingredient before publishing.
+                        </small>
                       )}
                     </label>
                   ) : entry.inventoryItemId === null && !recipeDraftInvalid ? (
@@ -616,7 +635,9 @@ export function ProductEditor({
                     <div className="admin-removal-field">{entry.label}</div>
                   )}
                   {missingMapping && !recipeDraftInvalid && (
-                    <small className="admin-field__help">This ingredient is no longer in the recipe.</small>
+                    <small className="admin-field__help">
+                      This ingredient is no longer in the recipe.
+                    </small>
                   )}
                   <button
                     type="button"
@@ -635,22 +656,26 @@ export function ProductEditor({
                 </div>
               );
             })}
-            {recipeOptions.length > 0 && availableRecipeOptions.length > 0 && removableIngredients.length < 12 && (
-              <label className="admin-field">
-                Add removable recipe ingredient
-                <select
-                  aria-label="Add removable recipe ingredient"
-                  value=""
-                  disabled={readOnly || recipeDraftInvalid}
-                  onChange={(event) => chooseRecipeRemoval(event.target.value)}
-                >
-                  <option value="">Choose ingredient</option>
-                  {availableRecipeOptions.map((item) => (
-                    <option key={item.inventoryItemId} value={item.inventoryItemId}>{item.name}</option>
-                  ))}
-                </select>
-              </label>
-            )}
+            {recipeOptions.length > 0 &&
+              availableRecipeOptions.length > 0 &&
+              removableIngredients.length < 12 && (
+                <label className="admin-field">
+                  Add removable recipe ingredient
+                  <select
+                    aria-label="Add removable recipe ingredient"
+                    value=""
+                    disabled={readOnly || recipeDraftInvalid}
+                    onChange={(event) => chooseRecipeRemoval(event.target.value)}
+                  >
+                    <option value="">Choose ingredient</option>
+                    {availableRecipeOptions.map((item) => (
+                      <option key={item.inventoryItemId} value={item.inventoryItemId}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             {allowKitchenOnly && (
               <button
                 type="button"
