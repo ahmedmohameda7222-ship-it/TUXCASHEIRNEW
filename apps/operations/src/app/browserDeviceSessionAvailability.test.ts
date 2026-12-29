@@ -83,6 +83,17 @@ describe('device-session concurrent verification', () => {
     expect(stored.get(KEY)).toBe(DEVICE_B);
   });
 
+  it('counts an intervening authentication transition separately from an old self-fence', () => {
+    const { gateway } = setup();
+    const oldGeneration = gateway.deviceVerificationGeneration;
+    const finishSelfFence = gateway.beginDeviceSessionTransition();
+    const finishNewWorker = gateway.beginDeviceSessionTransition();
+    finishNewWorker();
+    finishSelfFence();
+    expect(gateway.deviceVerificationGeneration).toBe(oldGeneration + 4);
+    expect(gateway.deviceVerificationGeneration).not.toBe(oldGeneration + 2);
+  });
+
   it('never shares reads while login/logout/close is changing authority; stale offline transport cannot pass the generation fence', async () => {
     const { gateway, fetch, responses } = setup();
     const finish = gateway.beginDeviceSessionTransition();
