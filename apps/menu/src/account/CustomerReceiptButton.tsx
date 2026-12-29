@@ -3,6 +3,7 @@ import { ReceiptText, X } from 'lucide-react';
 import type { CustomerReceiptOrder, renderOrderReceiptHtml } from '@tux/printing';
 import { useCustomerAccount } from './CustomerAccount';
 import { accountConfiguration } from './accountContract';
+import { isOwnedTrackingRequestId } from './customerTracking';
 import { awaitWithAbort } from '../lib/await-with-abort';
 import './customerReceipt.css';
 
@@ -21,24 +22,42 @@ const config = accountConfiguration({
 
 export function CustomerReceiptButton({
   orderNumber,
+  requestId,
   status,
 }: {
   orderNumber: string;
+  requestId?: string;
   status: string;
 }) {
   const account = useCustomerAccount();
-  if (!account.verified || account.loading || !account.userId || !eligible.has(status) || !config)
+  if (
+    !account.verified ||
+    account.loading ||
+    !account.userId ||
+    !eligible.has(status) ||
+    !config ||
+    (requestId !== undefined && !isOwnedTrackingRequestId(requestId))
+  )
     return null;
   // Changing subject/order/status destroys any old receipt and aborts its read.
   return (
     <ReceiptInstance
-      key={account.userId + ':' + orderNumber + ':' + status}
+      key={account.userId + ':' + (requestId ?? orderNumber) + ':' + status}
       orderNumber={orderNumber}
+      requestId={requestId}
       userId={account.userId}
     />
   );
 }
-function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId: string }) {
+function ReceiptInstance({
+  orderNumber,
+  requestId,
+  userId,
+}: {
+  orderNumber: string;
+  requestId?: string;
+  userId: string;
+}) {
   const account = useCustomerAccount();
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -75,7 +94,9 @@ function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId:
     try {
       const token = await awaitWithAbort(account.getVerifiedAccessToken(userId), controller.signal);
       const response = await fetch(
-        config!.url + '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1',
+        config!.url +
+          '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_' +
+          (requestId ? 'v2' : 'v1'),
         {
           method: 'POST',
           headers: {
@@ -84,7 +105,9 @@ function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId:
             'Content-Type': 'application/json',
           },
           cache: 'no-store',
-          body: JSON.stringify({ p_order_number: orderNumber }),
+          body: JSON.stringify(
+            requestId ? { p_request_id: requestId } : { p_order_number: orderNumber },
+          ),
           signal: controller.signal,
         },
       );
@@ -102,8 +125,12 @@ function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId:
         setError('The receipt is not available yet. Check the latest order status and try again.');
         return;
       }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('receipt');
+      const { requestId: responseId, ...projection } = raw as Record<string, unknown>;
+      if (requestId ? responseId !== requestId : responseId !== undefined)
+        throw new Error('receipt');
       setReceipt({
-        order: parseCustomerReceipt(raw, orderNumber).order,
+        order: parseCustomerReceipt(projection, orderNumber).order,
         render: renderOrderReceiptHtml,
       });
     } catch {
@@ -124,7 +151,7 @@ function ReceiptInstance({ orderNumber, userId }: { orderNumber: string; userId:
         className="outline tux-customer-receipt-button"
         onClick={() => void open()}
       >
-        <ReceiptText size={17} aria-hidden="true" /> Receipt
+        <ReceiptText size={17} aria-hidden="true" /> View receipt
       </button>
       <dialog
         ref={dialog}

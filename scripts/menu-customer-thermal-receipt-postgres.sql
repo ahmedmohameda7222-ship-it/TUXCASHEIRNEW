@@ -11,7 +11,7 @@ declare
  method uuid:=gen_random_uuid(); digital uuid:=gen_random_uuid(); cash_account uuid:=gen_random_uuid(); digital_account uuid:=gen_random_uuid(); o uuid:=gen_random_uuid(); line uuid:=gen_random_uuid(); pay uuid:=gen_random_uuid(); pay2 uuid:=gen_random_uuid();
  ev uuid; rec uuid:=gen_random_uuid(); e2 uuid:=gen_random_uuid();
  second_order uuid:=gen_random_uuid(); second_line uuid:=gen_random_uuid(); second_pay1 uuid:=gen_random_uuid(); second_pay2 uuid:=gen_random_uuid();
- customer uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); stranger uuid:=gen_random_uuid(); receipt jsonb;
+ customer uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); stranger uuid:=gen_random_uuid(); receipt jsonb; duplicate_request uuid:=gen_random_uuid(); duplicate_key uuid:=gen_random_uuid(); close_event uuid:=gen_random_uuid(); duplicate_day uuid:=gen_random_uuid(); duplicate_order uuid; duplicate_line uuid:=gen_random_uuid(); duplicate_created timestamptz; search_results jsonb;
  owner uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); tracking jsonb; ready_env jsonb; ready_plan jsonb; done_at timestamptz; intent jsonb; original jsonb; variant text; item_id uuid; pay_id uuid;
  stamp timestamptz:=now()-interval '10 minutes'; item_json jsonb; order_json jsonb; row_data jsonb;
  env jsonb; plan jsonb; snap jsonb; n bigint; bad_env jsonb; bad_plan jsonb; bad_order jsonb;
@@ -123,6 +123,49 @@ begin
 
  receipt:=public.read_tux_menu_customer_thermal_receipt_v1(tracking->>'onlineOrderNumber');
  if receipt->>'status'<>'DONE' or jsonb_array_length(receipt#>'{order,payments}')<>2 then raise exception 'Redo receipt missing/doubled';end if;
+ -- Close the real settled day and place a new pending request with the same
+ -- daily ON-1. Legacy lookup must not choose yesterday's paid receipt for it.
+ insert into public.reconciliations(id,shop_id,business_day_id,created_by_worker_id,created_at)
+ values(rec,s,bd,w,done_at+interval '3 seconds');
+ insert into public.reconciliation_lines(id,shop_id,reconciliation_id,payment_method_id,payment_method_label_snapshot,logic_type_snapshot,expected_minor,actual_minor,difference_minor)
+ values(gen_random_uuid(),s,rec,method,'Cash','CASH',40001,40001,0),(gen_random_uuid(),s,rec,digital,'InstaPay','DIGITAL',53999,53999,0);
+ env:=jsonb_build_object('eventId',close_event,'shopId',s,'businessDayId',bd,'aggregateType','BUSINESS_DAY','aggregateId',bd,'idempotencyKey','receipt-daily-close','eventType','BUSINESS_DAY_CLOSED','payloadVersion',1,'payload',jsonb_build_object('eventType','BUSINESS_DAY_CLOSED'),'createdAt',done_at+interval '4 seconds');
+ plan:=jsonb_build_object('eventId',close_event,'shopId',s,'idempotencyKey','receipt-daily-close','eventType','BUSINESS_DAY_CLOSED','mutations',jsonb_build_array(jsonb_build_object('table','business_days','mode','UPDATE','conflictColumns',jsonb_build_array('id'),'row',jsonb_build_object('id',bd,'shop_id',s,'status','CLOSED','started_at',stamp,'started_by_worker_id',w,'ended_at',done_at+interval '4 seconds','ended_by_worker_id',w,'last_allocated_display_order_no',1),'guard',jsonb_build_object('kind','STATE_RANK','column','status','incomingStatus','CLOSED','rank',jsonb_build_object('OPEN',0,'CLOSED',1)))));
+ if public.ingest_tux_operations_materialization_v1(a,d,env,repeat('e',64),plan)<>'APPLIED' then raise exception 'Receipt test End Day failed';end if;
+ insert into public.online_order_requests(id,shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,trusted_items,items_subtotal_minor,requested_total_minor,payment_allocations,customer_auth_user_id)
+ values(duplicate_request,s,duplicate_key,repeat('a',64),repeat('b',64),'PICKUP','CASH','QA Customer','01012345678','[{}]',94000,94000,intent->'paymentAllocations',customer);
+ if public.read_tux_online_order_receipt_v2(duplicate_request,s,duplicate_key,repeat('a',64),customer)->>'orderNumber' is distinct from tracking->>'onlineOrderNumber' then raise exception 'Receipt test duplicate daily reference absent';end if;
+ if public.read_tux_menu_customer_thermal_receipt_v1(tracking->>'onlineOrderNumber') is not null then raise exception 'Legacy receipt chose accepted duplicate';end if;
+ if public.read_tux_menu_customer_thermal_receipt_v2(duplicate_request) is not null then raise exception 'Pending duplicate leaked paid receipt';end if;
+ receipt:=public.read_tux_menu_customer_thermal_receipt_v2(req);
+ if receipt->>'requestId'<>req::text or receipt->>'status'<>'DONE'
+ or receipt#>>'{order,payments,0,allocatedMinor}'<>'40001'
+ or receipt#>>'{order,payments,1,allocatedMinor}'<>'53999' then raise exception 'Exact old paid receipt not preserved';end if;
+ -- Accept the new day's ON-1 under a different immutable order ID.
+ duplicate_created:=clock_timestamp();
+ insert into public.business_days(id,shop_id,status,started_at,started_by_worker_id,last_allocated_display_order_no)
+ values(duplicate_day,s,'OPEN',duplicate_created,w,0);
+ tracking:=public.claim_tux_online_order_request_v3(a,d,duplicate_request);
+ duplicate_order:=(tracking->>'processingOrderId')::uuid;
+ item_json:=jsonb_set(item_json,'{id}',to_jsonb(duplicate_line));
+ order_json:=jsonb_build_object('id',duplicate_order,'shopId',s,'businessDayId',duplicate_day,'displayOrderNo',1,'idempotencyKey',duplicate_request::text,'source','ONLINE','status','ACTIVE','operatorWorkerId',w,'operatorName','QA Worker','createdAt',duplicate_created,'fulfillment',jsonb_build_object('orderTypeId',ot,'orderTypeLabel','Take Away','behavior','TAKE_AWAY','delivery',null),'items',jsonb_build_array(item_json),'orderNote',null,'itemsSubtotalMinor',94000,'discountMinor',0,'deliveryFeeMinor',0,'totalMinor',94000,'payments','[]'::jsonb,'onlinePaymentIntent',intent,'onlineCustomer',jsonb_build_object('name','QA Customer','normalizedPhone','01012345678'),'onlineOrderNumber',tracking->>'onlineOrderNumber','displayOrderLabel',tracking->>'onlineOrderNumber','lifecycle',jsonb_build_object('revision',0,'doneAt',null,'cancellation',null,'returned',null));
+ row_data:=jsonb_build_object('id',duplicate_order,'shop_id',s,'business_day_id',duplicate_day,'display_order_no',1,'idempotency_key',duplicate_request::text,'source','ONLINE','status','ACTIVE','operator_worker_id',w,'operator_name_snapshot','QA Worker','order_type_id',ot,'order_type_label_snapshot','Take Away','order_type_behavior_snapshot','TAKE_AWAY','items_subtotal_minor',94000,'discount_minor',0,'total_minor',94000,'created_at',duplicate_created,'updated_at',duplicate_created,'configuration_version',1,'operational_revision',0,'snapshot_json',order_json);
+ ev:=gen_random_uuid();env:=jsonb_build_object('eventId',ev,'shopId',s,'businessDayId',duplicate_day,'idempotencyKey','second-daily-place','eventType','ORDER_PLACED','payloadVersion',1,'aggregateType','ORDER','aggregateId',duplicate_order,'createdAt',duplicate_created,'payload',jsonb_build_object('configurationVersion',1,'order',order_json,'inventoryMovements','[]'::jsonb));
+ plan:=jsonb_build_object('eventId',ev,'shopId',s,'eventType','ORDER_PLACED','idempotencyKey','second-daily-place','mutations',jsonb_build_array(jsonb_build_object('table','orders','mode','UPSERT','conflictColumns',jsonb_build_array('id'),'row',row_data,'guard',jsonb_build_object('kind','MONOTONIC_REVISION','column','operational_revision','incomingRevision',0)),jsonb_build_object('table','order_items','mode','UPSERT','conflictColumns',jsonb_build_array('id'),'row',jsonb_build_object('id',duplicate_line,'shop_id',s,'order_id',duplicate_order,'product_id',product,'product_name_snapshot','Counter Burger','unit_price_minor',94000,'quantity',1,'line_position',0,'snapshot_json',item_json))));
+ if public.ingest_tux_operations_materialization_v1(a,d,env,repeat('f',64),plan)<>'APPLIED' then raise exception 'Second ON-1 acceptance failed';end if;
+ if public.read_tux_menu_customer_thermal_receipt_v2(duplicate_request)->>'status'<>'ACTIVE' or public.read_tux_menu_customer_thermal_receipt_v2(req)->>'status'<>'DONE' then raise exception 'Two accepted receipts not isolated';end if;
+ search_results:=public.search_tux_admin_online_order_references_v2(s,'ON-1',null,null,null,null,null,null,2);
+ if jsonb_array_length(search_results)<>2 or search_results#>>'{0,acceptedOrderId}'<>duplicate_order::text or search_results#>>'{1,acceptedOrderId}'<>o::text then raise exception 'Exact Admin search did not return both accepted identities: %',search_results;end if;
+ if public.search_tux_admin_online_order_references_v2(s,'ON-1',array['DONE'],bd,null,null,null,null,2)#>>'{0,acceptedOrderId}'<>o::text
+ or public.search_tux_admin_online_order_references_v2(s,'ON-1',null,null,null,null,duplicate_created,duplicate_order,1)#>>'{0,acceptedOrderId}'<>o::text
+ or public.search_tux_admin_online_order_references_v2(gen_random_uuid(),'ON-1',null,null,null,null,null,null,2)<>'[]'::jsonb then raise exception 'Admin exact search filters/cursor/scope failed';end if;
+ if has_function_privilege('authenticated','public.search_tux_admin_online_order_references_v2(uuid,text,text[],uuid,timestamptz,timestamptz,timestamptz,uuid,integer)','execute') or
+ not has_function_privilege('service_role','public.search_tux_admin_online_order_references_v2(uuid,text,text[],uuid,timestamptz,timestamptz,timestamptz,uuid,integer)','execute') then raise exception 'Admin search ACL invalid';end if;
+ if public.read_tux_admin_online_order_numbers_v1(s,null,null,'ON-1') <> '[]'::jsonb or jsonb_array_length(public.read_tux_admin_online_order_numbers_v1(s,array[req,duplicate_request],null,null))<>2 then raise exception 'Admin legacy ambiguity/UUID batches invalid';end if;
+ raise notice 'PASS actual accepted two daily ON-1 orders, separate immutable receipt data, Admin exact search/cursor/filter/shop scope';
+ perform set_config('request.jwt.claim.sub',outsider::text,true);
+ if public.read_tux_menu_customer_thermal_receipt_v2(req) is not null then raise exception 'Same-phone outsider saw UUID receipt';end if;
+ raise notice 'PASS: duplicate daily ON-1 pending/settled receipts isolate by immutable UUID, legacy ambiguity withheld';
  raise notice 'PASS: owner-only canonical receipt projection, paid/unpaid, undo/redo and outsider privacy';
 end $test$;
 rollback;

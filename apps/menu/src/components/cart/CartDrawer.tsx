@@ -731,7 +731,12 @@ export function CartDrawer() {
           if (response.orderNumber && response.trackingToken) {
             try {
               receiptDurable = rememberTrackedOrder(
-                { orderNumber: response.orderNumber, trackingToken: response.trackingToken },
+                {
+                  orderNumber: response.orderNumber,
+                  trackingToken: response.trackingToken,
+                  requestId: response.requestId,
+                  rememberedAt: new Date().toISOString(),
+                },
                 attempt.customerAuthUserId,
               );
             } catch {
@@ -1110,7 +1115,11 @@ export function CartDrawer() {
                     className="v14-cart-primary"
                     onClick={() => {
                       setIsCartOpen(false);
-                      navigate('/track-order');
+                      navigate(
+                        successOwner && pendingRequestId
+                          ? '/track-order?request=' + encodeURIComponent(pendingRequestId)
+                          : '/track-order',
+                      );
                     }}
                   >
                     Track your order

@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { ReceiptText, Check } from 'lucide-react';
 import { useSearch } from 'wouter';
-import { isOwnedTrackingNumber, trackOwnedOrder } from '@/account/customerTracking';
+import {
+  isOwnedTrackingNumber,
+  isOwnedTrackingRequestId,
+  trackOwnedOrder,
+} from '@/account/customerTracking';
 import { NavLink } from '@/components/NavLink';
 import { useCustomerAccount } from '@/account/CustomerAccount';
 import { CustomerReceiptButton } from '@/account/CustomerReceiptButton';
 import {
   trackedOrders,
+  isAccountTrackedOrder,
   trackOnlineOrder,
   type OrderTrackingResult,
   type TrackedOrder,
@@ -37,10 +42,18 @@ export default function TrackOrder() {
   const verifiedAccountId =
     account.configured && !account.loading && account.verified ? account.userId : null;
   const search = new URLSearchParams(useSearch());
-  const requested = search.get('order');
+  const requestId = search.get('request');
+  const legacyNumber = search.get('order');
+  const requested = requestId ?? legacyNumber;
   if (requested !== null) {
     // An explicit account deep link never falls back to local guest data.
-    if (!isOwnedTrackingNumber(requested) || search.getAll('order').length !== 1)
+    if (
+      requestId !== null
+        ? legacyNumber !== null ||
+          search.getAll('request').length !== 1 ||
+          !isOwnedTrackingRequestId(requestId)
+        : !isOwnedTrackingNumber(requested) || search.getAll('order').length !== 1
+    )
       return <TrackingUnavailable message="This order link is invalid." />;
     if (account.loading) return <TrackingUnavailable message="Checking your account…" loading />;
     if (!verifiedAccountId)
@@ -49,7 +62,7 @@ export default function TrackOrder() {
       <TrackingPane
         key={verifiedAccountId + ':' + requested}
         customerAuthUserId={verifiedAccountId}
-        ownedNumber={requested}
+        ownedReference={requested}
       />
     );
   }
@@ -74,13 +87,21 @@ function TrackingUnavailable({ message, loading = false }: { message: string; lo
     </main>
   );
 }
-type Selection = TrackedOrder | { orderNumber: string; trackingToken?: never };
+type Selection = TrackedOrder | { orderNumber?: string; requestId?: string; trackingToken?: never };
+const selectionIdentity = (order: Selection) =>
+  order.trackingToken ?? order.requestId ?? order.orderNumber ?? '';
+const dateLabel = (value: string) =>
+  new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Africa/Cairo',
+  }).format(new Date(value));
 function TrackingPane({
   customerAuthUserId,
-  ownedNumber,
+  ownedReference,
 }: {
   customerAuthUserId: string | null;
-  ownedNumber?: string;
+  ownedReference?: string;
 }) {
   const account = useCustomerAccount();
   const getAccessToken = useRef(account.getVerifiedAccessToken);
@@ -88,11 +109,23 @@ function TrackingPane({
     getAccessToken.current = account.getVerifiedAccessToken;
   }, [account.getVerifiedAccessToken]);
   const [orders] = useState<Selection[]>(() =>
-    ownedNumber ? [{ orderNumber: ownedNumber }] : trackedOrders(customerAuthUserId),
+    ownedReference
+      ? [
+          isOwnedTrackingRequestId(ownedReference)
+            ? { requestId: ownedReference }
+            : { orderNumber: ownedReference },
+        ]
+      : trackedOrders(customerAuthUserId),
   );
   const [selected, setSelected] = useState<Selection | undefined>(orders[0]);
-  const [receivedResult, setResult] = useState<OrderTrackingResult | null>(null);
-  const result = receivedResult?.orderNumber === selected?.orderNumber ? receivedResult : null;
+  const [receivedResult, setResult] = useState<{
+    identity: string;
+    value: OrderTrackingResult;
+  } | null>(null);
+  const result =
+    selected && receivedResult?.identity === selectionIdentity(selected)
+      ? receivedResult.value
+      : null;
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
@@ -154,16 +187,16 @@ function TrackingPane({
       let delay = interval;
       try {
         const next =
-          ownedNumber && customerAuthUserId
+          ownedReference && customerAuthUserId
             ? await trackOwnedOrder(
-                ownedNumber,
+                ownedReference,
                 customerAuthUserId,
                 getAccessToken.current,
                 currentRequest.controller.signal,
               )
             : await trackOnlineOrder(selected as TrackedOrder, currentRequest.controller.signal);
         if (!active || currentRequest.suppressed) return;
-        setResult(next);
+        setResult({ identity: selectionIdentity(selected!), value: next });
         setError('');
         // Done can be undone by the cashier (or synced later after an outage),
         // so Collected is still refreshable while this screen is visible.
@@ -234,7 +267,7 @@ function TrackingPane({
       window.removeEventListener('online', wakeFromEvent);
       window.removeEventListener('offline', offline);
     };
-  }, [selected, ownedNumber, customerAuthUserId]);
+  }, [selected, ownedReference, customerAuthUserId]);
   const stages = result?.fulfillmentPreference === 'DELIVERY' ? deliveryStages : pickupStages;
   const current = result ? stages.findIndex((stage) => stage.id === result.status) : -1;
   const terminal = result && terminalStatuses.includes(result.status);
@@ -253,7 +286,7 @@ function TrackingPane({
                 ? 'You can track previous account orders in your order history.'
                 : 'Orders placed here appear automatically.'}
             </p>
-            <NavLink href={customerAuthUserId ? '/account' : '/menu'} className="primary">
+            <NavLink href={customerAuthUserId ? '/account/orders' : '/menu'} className="primary">
               {customerAuthUserId ? 'View my orders' : 'Explore our menu'}
             </NavLink>
           </div>
@@ -263,23 +296,37 @@ function TrackingPane({
               <label className="field">
                 <span>Choose an order</span>
                 <select
-                  value={selected.orderNumber}
-                  onChange={(event) =>
-                    setSelected(orders.find((order) => order.orderNumber === event.target.value))
-                  }
+                  value={String(orders.indexOf(selected))}
+                  onChange={(event) => {
+                    // Neither the display number nor a secret tracking token is a DOM option value.
+                    setSelected(orders[Number(event.target.value)]);
+                  }}
                 >
-                  {orders.map((order) => (
-                    <option key={order.orderNumber} value={order.orderNumber}>
-                      {order.orderNumber}
-                    </option>
-                  ))}
+                  {orders.map((order, index) => {
+                    const duplicate =
+                      orders.filter((item) => item.orderNumber === order.orderNumber).length > 1;
+                    const saved = 'rememberedAt' in order ? order.rememberedAt : undefined;
+                    return (
+                      <option key={selectionIdentity(order)} value={String(index)}>
+                        {order.orderNumber}
+                        {duplicate
+                          ? saved
+                            ? ' · Saved ' + dateLabel(saved)
+                            : ' · Saved order ' + (index + 1)
+                          : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
             )}
-            {(!ownedNumber || result) && (
+            {(!ownedReference || result) && (
               <>
                 <span className="tracking-order-label">Tracking order</span>
-                <div className="tracking-number">{selected.orderNumber}</div>
+                <div className="tracking-number">{result?.orderNumber ?? selected.orderNumber}</div>
+                {result?.createdAt && (
+                  <p className="tux-account-caption">{dateLabel(result.createdAt)}</p>
+                )}
               </>
             )}
             {loading && !result && <p role="status">Checking order status…</p>}
@@ -307,7 +354,16 @@ function TrackingPane({
                 {result.status === 'REJECTED' && result.rejectionReason && (
                   <p className="tracking-rejection-reason">{result.rejectionReason}</p>
                 )}
-                <CustomerReceiptButton orderNumber={result.orderNumber} status={result.status} />
+                {(ownedReference ||
+                  (customerAuthUserId &&
+                    selected.trackingToken &&
+                    isAccountTrackedOrder(customerAuthUserId, selected.trackingToken))) && (
+                  <CustomerReceiptButton
+                    orderNumber={result.orderNumber}
+                    requestId={result.requestId ?? selected.requestId}
+                    status={result.status}
+                  />
+                )}
                 {!terminal && (
                   <ol className="timeline">
                     {stages.map((stage, index) => (
@@ -339,8 +395,8 @@ function TrackingPane({
                 {loading ? 'Checking…' : 'Refresh status'}
               </button>
             )}
-            <NavLink href={ownedNumber ? '/account' : '/menu'} className="primary">
-              {ownedNumber ? 'Back to my account' : 'Back to menu'}
+            <NavLink href={ownedReference ? '/account' : '/menu'} className="primary">
+              {ownedReference ? 'Back to my account' : 'Back to menu'}
             </NavLink>
           </>
         )}

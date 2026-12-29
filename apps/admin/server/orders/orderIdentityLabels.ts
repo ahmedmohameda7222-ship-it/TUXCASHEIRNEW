@@ -47,7 +47,6 @@ export async function readOnlineReferences(
     );
   const seenRequests = new Set<string>();
   const seenOrders = new Set<string>();
-  const seenNumbers = new Set<string>();
   for (const ref of refs) {
     if (
       !(
@@ -56,16 +55,61 @@ export async function readOnlineReferences(
         (number !== null && ref.onlineOrderNumber === number)
       ) ||
       seenRequests.has(ref.requestId) ||
-      seenNumbers.has(ref.onlineOrderNumber) ||
       (ref.acceptedOrderId !== null && seenOrders.has(ref.acceptedOrderId))
     )
       throw new Error('orders_backend_contract_invalid');
     seenRequests.add(ref.requestId);
-    seenNumbers.add(ref.onlineOrderNumber);
     if (ref.acceptedOrderId !== null) seenOrders.add(ref.acceptedOrderId);
   }
   return refs;
 }
+/** Exact ON search is a bounded, keyset-paged lookup of accepted UUIDs.
+ * Display labels can repeat, identities cannot. */
+export async function searchOnlineReferences(
+  client: AdminSupabaseClient,
+  shopId: string,
+  number: string,
+  options: {
+    statuses?: readonly string[];
+    businessDayId?: string | null;
+    from?: string | null;
+    to?: string | null;
+    cursor?: readonly [string, string] | null;
+    limit: number;
+  },
+): Promise<OnlineReference[]> {
+  const refs = z
+    .array(referenceSchema)
+    .max(options.limit)
+    .parse(
+      await client.rpc<unknown>('search_tux_admin_online_order_references_v2', {
+        p_shop_id: shopId,
+        p_order_number: number,
+        p_statuses: options.statuses ?? null,
+        p_business_day_id: options.businessDayId ?? null,
+        p_from: options.from ?? null,
+        p_to: options.to ?? null,
+        p_before_created_at: options.cursor?.[0] ?? null,
+        p_before_id: options.cursor?.[1] ?? null,
+        p_limit: options.limit,
+      }),
+    );
+  const requests = new Set<string>();
+  const orders = new Set<string>();
+  for (const ref of refs) {
+    if (
+      ref.onlineOrderNumber !== number ||
+      ref.acceptedOrderId === null ||
+      requests.has(ref.requestId) ||
+      orders.has(ref.acceptedOrderId)
+    )
+      throw new Error('orders_backend_contract_invalid');
+    requests.add(ref.requestId);
+    orders.add(ref.acceptedOrderId);
+  }
+  return refs;
+}
+
 export function displayLabel(row: OrderIdentityRow, reference?: OnlineReference): string {
   if (row.source === 'ONLINE') {
     if (reference) return reference.onlineOrderNumber;

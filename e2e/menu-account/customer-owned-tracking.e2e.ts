@@ -4,6 +4,9 @@ import catalog from '../menu/fixtures/approved-v14-catalog.json';
 const idA = 'c5100000-0000-4000-8000-000000000001',
   idB = 'c5100000-0000-4000-8000-000000000002';
 const now = '2026-12-28T15:00:00Z';
+const previous = '2026-12-27T15:00:00Z';
+const requestToday = 'c5100000-0000-4000-8000-000000000003';
+const requestYesterday = 'c5100000-0000-4000-8000-000000000004';
 const makeIdentity = (id: string, email: string) => ({
   user: {
     id,
@@ -94,41 +97,68 @@ test('owned order tracking survives a fresh device and does not expose a differe
             identity === a
               ? [
                   {
-                    orderNumber: 'ON-12',
+                    requestId: requestToday,
+                    orderNumber: 'ON-1',
                     status,
                     createdAt: now,
                     updatedAt: now,
                     estimatedItemsSubtotalMinor: 18000,
                     items: [{ productName: 'Double Smash Burger', quantity: 1 }],
                   },
+                  {
+                    requestId: requestYesterday,
+                    orderNumber: 'ON-1',
+                    status: 'COLLECTED',
+                    createdAt: previous,
+                    updatedAt: previous,
+                    estimatedItemsSubtotalMinor: 18000,
+                    items: [{ productName: 'Yesterday Burger', quantity: 1 }],
+                  },
                 ]
               : [],
           nextCursor: null,
         });
       if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_order_tracking_v1') {
-        expect(request.postDataJSON()).toEqual({ p_order_number: 'ON-12' });
+        expect(request.postDataJSON()).toEqual({ p_order_number: 'ON-1' });
+        return respond(route, null);
+      }
+      if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_order_tracking_v2') {
+        const requestId = request.postDataJSON().p_request_id;
+        expect([requestToday, requestYesterday]).toContain(requestId);
         reads++;
+        const old = requestId === requestYesterday;
         return respond(
           route,
           identity === a
-            ? { schemaVersion: 1, orderNumber: 'ON-12', status, updatedAt: now }
+            ? {
+                schemaVersion: 1,
+                requestId,
+                orderNumber: 'ON-1',
+                status: old ? 'COLLECTED' : status,
+                createdAt: old ? previous : now,
+                updatedAt: old ? previous : now,
+              }
             : null,
         );
       }
-      if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1') {
+      if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v2') {
         expect(identity).toBe(a);
+        const requestId = request.postDataJSON().p_request_id;
+        expect([requestToday, requestYesterday]).toContain(requestId);
+        const old = requestId === requestYesterday;
         return respond(route, {
           schemaVersion: 1,
-          orderNumber: 'ON-12',
-          status: 'ACTIVE',
+          requestId,
+          orderNumber: 'ON-1',
+          status: old ? 'DONE' : 'ACTIVE',
           order: {
-            displayOrderLabel: 'ON-12',
+            displayOrderLabel: 'ON-1',
             operatorName: 'Worker',
-            createdAt: now,
+            createdAt: old ? previous : now,
             fulfillment: { behavior: 'TAKE_AWAY', orderTypeLabel: 'Pickup', delivery: null },
             items: [
               {
-                productName: 'Double Smash Burger',
+                productName: old ? 'Yesterday Burger' : 'Double Smash Burger',
                 unitPriceMinor: 18000,
                 quantity: 1,
                 modifiers: [],
@@ -141,8 +171,19 @@ test('owned order tracking survives a fresh device and does not expose a differe
             totalMinor: 18000,
             discountMinor: 0,
             deliveryFeeMinor: 0,
-            payments: [],
-            onlinePaymentIntent: { paymentAllocations: [{ method: 'CASH', amountMinor: 18000 }] },
+            payments: old
+              ? [
+                  {
+                    method: { label: 'Cash' },
+                    allocatedMinor: 18000,
+                    receivedMinor: 18000,
+                    changeMinor: 0,
+                  },
+                ]
+              : [],
+            onlinePaymentIntent: old
+              ? null
+              : { paymentAllocations: [{ method: 'CASH', amountMinor: 18000 }] },
           },
         });
       }
@@ -168,12 +209,33 @@ test('owned order tracking survives a fresh device and does not expose a differe
   const outsider = await browser.newContext({ viewport: { width: 390, height: 844 }, baseURL });
   try {
     const page1 = await login(first, a.user.email);
-    await page1.locator('a[href="/track-order?order=ON-12"]').click();
+    await page1.getByRole('link', { name: 'View order history' }).click();
+    await expect(page1.getByRole('heading', { name: 'Order history' })).toBeVisible();
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(2);
+    await expect(page1.getByText('27 Dec 2026', { exact: false })).toBeVisible();
+    await expect(page1.getByText('28 Dec 2026', { exact: false })).toBeVisible();
+    const previousOrder = page1
+      .locator('.tux-account-order')
+      .filter({ hasText: 'Yesterday Burger' });
+    const currentOrder = page1
+      .locator('.tux-account-order')
+      .filter({ hasText: 'Double Smash Burger' });
+    await expect(currentOrder.getByRole('button', { name: 'View receipt' })).toHaveCount(0);
+    await previousOrder.getByRole('button', { name: 'View receipt' }).click();
+    const previousReceipt = page1.frameLocator('iframe[title="TUX thermal receipt"]');
+    await expect(previousReceipt.getByText('Yesterday Burger', { exact: true })).toBeVisible();
+    await expect(previousReceipt.getByText('Paid by', { exact: true })).toBeVisible();
+    await expect(previousReceipt.getByText('Double Smash Burger', { exact: true })).toHaveCount(0);
+    await page1.getByRole('button', { name: 'Close receipt' }).click();
+    await page1.screenshot({ path: info.outputPath('history-duplicate-on-mobile.png') });
+
+    await page1.locator('a[href="/track-order?request=' + requestToday + '"]').click();
     await expect(page1.locator('.status-label')).toHaveText('Submitted');
-    await expect(page1.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    await expect(page1.getByRole('button', { name: 'View receipt', exact: true })).toHaveCount(0);
     // A second device starts from an empty browser, no local tracking token.
     const page2 = await login(other, a.user.email);
-    await page2.locator('a[href="/track-order?order=ON-12"]').click();
+    await page2.getByRole('link', { name: 'View order history' }).click();
+    await page2.locator('a[href="/track-order?request=' + requestToday + '"]').click();
     await expect(page2.locator('.status-label')).toHaveText('Submitted');
     status = 'PREPARING';
     await expect(page2.locator('.status-label')).toHaveText('Approved · Preparing', {
@@ -182,7 +244,7 @@ test('owned order tracking survives a fresh device and does not expose a differe
     await expect(page1.locator('.status-label')).toHaveText('Approved · Preparing', {
       timeout: 15000,
     });
-    await page2.getByRole('button', { name: 'Receipt', exact: true }).click();
+    await page2.getByRole('button', { name: 'View receipt', exact: true }).click();
     await expect(
       page2
         .frameLocator('iframe[title="TUX thermal receipt"]')
@@ -195,12 +257,17 @@ test('owned order tracking survives a fresh device and does not expose a differe
     await expect(page2.locator('.status-label')).toHaveText('Ready for pickup');
     await page2.screenshot({ path: info.outputPath('mobile-owned-ready.png') });
     const page3 = await login(outsider, b.user.email);
-    await page3.goto('/track-order?order=ON-12');
+    await page3.goto('/track-order?request=' + requestToday);
     await expect(page3.getByRole('alert')).toHaveText(
       'This order is not available in your account.',
     );
     await expect(page3.locator('.tracking-number')).toHaveCount(0);
-    await expect(page3.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    await expect(page3.getByRole('button', { name: 'View receipt', exact: true })).toHaveCount(0);
+    await page1.goto('/track-order?order=ON-1');
+    await expect(page1.getByRole('alert')).toHaveText(
+      'This order is not available in your account.',
+    );
+    await expect(page1.getByRole('button', { name: 'View receipt' })).toHaveCount(0);
     expect(reads).toBeGreaterThanOrEqual(5);
     expect(guestReads).toBe(0);
   } finally {

@@ -153,7 +153,26 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
         return respond(route, [profile]);
       }
     }
-    if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1') {
+    if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_order_tracking_v2') {
+      expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
+      expect(request.postDataJSON()).toEqual({
+        p_request_id: '90000000-0000-4000-8000-000000000001',
+      });
+      return respond(route, {
+        schemaVersion: 1,
+        requestId: '90000000-0000-4000-8000-000000000001',
+        createdAt: now,
+        updatedAt: now,
+        orderNumber: 'ON-5',
+        status: 'READY_FOR_PICKUP',
+      });
+    }
+    if (
+      [
+        '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1',
+        '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v2',
+      ].includes(url.pathname)
+    ) {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
       receiptReads++;
       const delayed = holdReceipt;
@@ -163,10 +182,13 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
           releaseReceipt = resolve;
         });
       }
-      const number = request.postDataJSON().p_order_number;
+      const requestId = request.postDataJSON().p_request_id;
+      if (requestId) expect(requestId).toBe('90000000-0000-4000-8000-000000000001');
+      const number = requestId ? 'ON-5' : request.postDataJSON().p_order_number;
       expect(['ON-4', 'ON-5']).toContain(number);
       const result = respond(route, {
         schemaVersion: 1,
+        ...(requestId ? { requestId } : {}),
         orderNumber: number,
         status: paid ? 'DONE' : 'ACTIVE',
         order: {
@@ -303,14 +325,15 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
     await account.getByRole('button', { name: 'Save profile' }).click();
   }
   await expect(account.getByRole('heading', { name: 'My account' })).toBeVisible();
+  await expect(account.getByText('01012345678')).toBeVisible();
+  await account.getByRole('link', { name: 'View order history' }).click();
   await expect(account.getByText('Ready for pickup')).toBeVisible();
   await expect(account.getByText('ON-4')).toBeVisible();
   await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toBeVisible();
-  await expect(account.getByText('01012345678')).toBeVisible();
   expect(profileWrites).toBe(1);
-  await expect(account.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(1);
+  await expect(account.getByRole('button', { name: 'View receipt', exact: true })).toHaveCount(1);
   const receiptDialog = page.getByRole('dialog', { name: 'Order receipt' });
-  const button = account.getByRole('button', { name: 'Receipt', exact: true });
+  const button = account.getByRole('button', { name: 'View receipt', exact: true });
   // Both initial and post-response authoritative auth reads can hang.
   // Browser's actual 15s timeout must unblock UI, never reveal stale receipt.
   for (const phase of ['initial', 'reverify'] as const) {
@@ -384,7 +407,7 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await expect(receiptDialog).not.toBeVisible();
   await expect(page.locator('iframe[title="TUX thermal receipt"]')).toHaveCount(0);
   paid = true;
-  await account.getByRole('button', { name: 'Receipt', exact: true }).click();
+  await account.getByRole('button', { name: 'View receipt', exact: true }).click();
   await expect(thermal.getByText('Paid by', { exact: true })).toBeVisible();
   await expect(thermal.getByText('Requested payment (unpaid)', { exact: true })).toHaveCount(0);
   await expect(
@@ -397,6 +420,7 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await receiptDialog.getByRole('button', { name: 'Close receipt' }).click();
 
   expect(historyRequests).toBeGreaterThan(0);
+  await account.getByRole('link', { name: 'Back to my account' }).click();
   await account.getByRole('button', { name: 'Edit', exact: true }).click();
   await account.getByLabel('Your name').fill('Changed name');
   await account.getByRole('button', { name: 'Save profile' }).click();
@@ -430,17 +454,19 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   paid = false;
   await page.getByRole('button', { name: 'Track your order' }).click();
   await expect(page.getByText('ON-5', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Receipt', exact: true }).click();
+  await page.getByRole('button', { name: 'View receipt', exact: true }).click();
   await expect(thermal.getByText('Requested payment (unpaid)', { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('tracking-receipt.png') });
   await receiptDialog.getByRole('button', { name: 'Close receipt' }).click();
 
   await page.getByRole('link', { name: 'My account', exact: true }).click();
+  await account.getByRole('link', { name: 'View order history' }).click();
   holdReceipt = true;
-  await account.getByRole('button', { name: 'Receipt', exact: true }).click();
+  await account.getByRole('button', { name: 'View receipt', exact: true }).click();
   await expect.poll(() => Boolean(releaseReceipt)).toBe(true);
   await expect(receiptDialog.getByRole('status')).toHaveText('Loading receipt…');
   await receiptDialog.getByRole('button', { name: 'Close receipt' }).click();
+  await account.getByRole('link', { name: 'Back to my account' }).click();
   await account.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(account.getByText('ON-4')).toHaveCount(0);
@@ -464,7 +490,7 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await page.getByRole('link', { name: 'Track order', exact: true }).click();
   await expect(page.getByText('No orders tracked on this device', { exact: true })).toBeVisible();
   await expect(page.getByText('ON-5', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'View receipt', exact: true })).toHaveCount(0);
   expect(receiptReads).toBe(5);
   expect(unexpected).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

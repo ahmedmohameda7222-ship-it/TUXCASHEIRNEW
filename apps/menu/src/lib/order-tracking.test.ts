@@ -42,3 +42,27 @@ it('reports guest receipt storage failure but keeps confirmed receipt visible in
   expect(rememberTrackedOrder(guest)).toBe(false);
   expect(trackedOrders()).toEqual([guest]);
 });
+
+it('preserves same daily display number with distinct guest capabilities across restart', async () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+  });
+  const { rememberTrackedOrder, trackedOrders } = await import('./order-tracking');
+  const yesterday = {
+    orderNumber: 'ON-1',
+    trackingToken: 'a'.repeat(64),
+    rememberedAt: '2026-12-27T15:00:00Z',
+  };
+  const today = {
+    orderNumber: 'ON-1',
+    trackingToken: 'b'.repeat(64),
+    rememberedAt: '2026-12-28T15:00:00Z',
+  };
+  expect(rememberTrackedOrder(yesterday)).toBe(true);
+  expect(rememberTrackedOrder(today)).toBe(true);
+  expect(trackedOrders()).toEqual([today, yesterday]);
+  vi.resetModules();
+  expect((await import('./order-tracking')).trackedOrders()).toEqual([today, yesterday]);
+});

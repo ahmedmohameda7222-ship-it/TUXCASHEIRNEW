@@ -183,9 +183,11 @@ test('linked Google login keeps existing Supabase UID profile and does not creat
   await page.getByRole('button', { name: 'Create account' }).click();
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByText('Existing customer', { exact: true })).toBeVisible();
+  expect(f.counts().historyReads).toBe(0);
+  await expect(page.getByRole('button', { name: 'Change password' })).toBeVisible();
+  await page.getByRole('link', { name: 'View order history' }).click();
   await expect.poll(() => f.counts().historyReads).toBeGreaterThan(0);
   expect(f.counts().profileWrites).toBe(0);
-  await expect(page.getByRole('button', { name: 'Change password' })).toBeVisible();
 });
 
 for (const mode of ['denied', 'exchange-error'] as const)
