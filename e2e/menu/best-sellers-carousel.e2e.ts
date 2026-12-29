@@ -172,3 +172,98 @@ test('Explore our menu has only the page title and no redundant breadcrumb', asy
   await expect(page.locator('.menu-heading a')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('our-menu-desktop.png') });
 });
+
+test('native touch drag remains bidirectional with autoplay even if touch pointer capture is cancelled', async ({
+  browser,
+}, info) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    baseURL: 'http://127.0.0.1:4174',
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'no-preference',
+  });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      document.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (event.pointerType === 'touch')
+            (window as unknown as { __touchPointer: number }).__touchPointer = event.pointerId;
+        },
+        true,
+      );
+    });
+    const rail = await openHome(page);
+    const x = () => rail.evaluate((el) => el.scrollLeft);
+    await expect.poll(x).toBeGreaterThan(0);
+    const center = () =>
+      rail.evaluate((el) => {
+        const cycle =
+          (el.children[2] as HTMLElement).offsetLeft - (el.children[0] as HTMLElement).offsetLeft;
+        el.scrollLeft = cycle + 100;
+      });
+    const box = (await rail.boundingBox())!;
+    const px = Math.round(box.x + box.width / 2),
+      py = Math.round(box.y + box.height / 2);
+    const cdp = await context.newCDPSession(page);
+    await center();
+    const drag = async (direction: -1 | 1, cancelPointer: boolean) => {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: px, y: py }],
+      });
+      if (cancelPointer) {
+        // Simulate the mobile browser cancelling its JS pointer stream while
+        // the actual native touch gesture is still in progress.
+        await rail.evaluate((el) =>
+          el.dispatchEvent(
+            new PointerEvent('pointercancel', {
+              bubbles: true,
+              pointerType: 'touch',
+              pointerId: (window as unknown as { __touchPointer: number }).__touchPointer,
+            }),
+          ),
+        );
+      }
+      const held = await x();
+      await page.waitForTimeout(250);
+      expect(Math.abs((await x()) - held)).toBeLessThan(3);
+      for (let step = 1; step <= 8; step++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: px + direction * step * 12, y: py }],
+        });
+        await page.waitForTimeout(35);
+      }
+      // Measure while finger is held, not after browser momentum or autoplay.
+      await expect
+        .poll(
+          async () => {
+            const value = await x();
+            return direction < 0 ? value > held + 45 : value < held - 45;
+          },
+          { timeout: 800 },
+        )
+        .toBe(true);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    };
+    await drag(-1, true);
+    await page.waitForTimeout(1900);
+    const beforeResume = await x();
+    await expect.poll(x, { timeout: 5000 }).not.toBe(beforeResume);
+    await center();
+    await drag(1, false);
+    await page.waitForTimeout(1900);
+    const rightReleased = await x();
+    await expect.poll(x, { timeout: 5000 }).not.toBe(rightReleased);
+    await page.touchscreen.tap(px, py);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await page.screenshot({ path: info.outputPath('native-touch-autoplay.png') });
+  } finally {
+    await context.close();
+  }
+});
