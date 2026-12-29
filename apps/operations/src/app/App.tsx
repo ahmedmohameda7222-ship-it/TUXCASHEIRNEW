@@ -24,6 +24,7 @@ import { BulkStockWorkspace } from './BulkStockWorkspace';
 import { EndDayFlow } from './EndDayFlow';
 import { ExpensesWorkspace } from './ExpensesWorkspace';
 import { OrdersBoardWorkspace } from './OrdersBoardWorkspace';
+import { useOnlineOrderInboxController } from './OnlineOrderInboxPanel';
 import { OrdersWorkspace } from './OrdersWorkspace';
 import { WhatsAppWorkspace } from './WhatsAppWorkspace';
 import {
@@ -342,6 +343,8 @@ function ActiveShell({
   );
   const [whatsappState, setWhatsAppState] = useState(() => whatsappController.getState());
   const whatsappUnreadBadge = formatUnreadBadge(whatsappState.totalUnread);
+  const onlineInbox = useOnlineOrderInboxController({ ordersClient, shopId: session.shopId });
+  const onlineOrderBadge = formatUnreadBadge(onlineInbox.count ?? 0);
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
@@ -632,6 +635,7 @@ function ActiveShell({
             type="button"
             className={area === 'ORDERS_BOARD' ? 'nav-item nav-item-active' : 'nav-item'}
             aria-label="Orders Board"
+            aria-description={onlineInbox.count && onlineInbox.count > 0 ? `${onlineInbox.count} incoming online orders waiting${onlineInbox.snapshot.syncState === 'SYNCED' ? '' : ' (saved count)'}` : undefined}
             aria-current={area === 'ORDERS_BOARD' ? 'page' : undefined}
             onClick={() => {
               setMoreOpen(false);
@@ -643,6 +647,7 @@ function ActiveShell({
             <span className="mobile-board-label" aria-hidden="true">
               Board
             </span>
+            {onlineOrderBadge !== null && <span className="nav-unread-badge" aria-hidden="true">{onlineOrderBadge}</span>}
           </button>
           <button
             type="button"
@@ -897,6 +902,7 @@ function ActiveShell({
           client={ordersBoardClient}
           shopId={session.shopId}
           ordersClient={ordersClient}
+          onlineInbox={onlineInbox}
           focusOrderId={pendingOrdersBoardFocusId}
           onFocusOrderHandled={() => setPendingOrdersBoardFocusId(null)}
           onWhatsAppCustomer={({ normalizedPhone, displayPhone }) =>
