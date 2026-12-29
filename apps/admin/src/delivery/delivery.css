@@ -474,3 +474,34 @@ button.tux-delivery-zone-row:focus-visible {
 .delivery-map-attribution a {
   text-decoration: underline;
 }
+/* Explicit independent tile dimensions avoid intrinsic image sizing in Safari.
+   Absolute layer stays pinned to the responsive square viewport. */
+.delivery-map {
+  width: 100%;
+  min-width: 0;
+}
+.delivery-tile-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform-origin: center;
+}
+.delivery-tile-layer > img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+  pointer-events: none;
+}
+.delivery-map-status {
+  pointer-events: none;
+}
+.delivery-map-status[data-partial='true'] {
+  inset: auto 8px 8px auto;
+  max-width: calc(100% - 16px);
+  padding: 6px 10px;
+  font-size: 0.75rem;
+  background: var(--tux-surface-panel);
+  border-radius: 6px;
+}

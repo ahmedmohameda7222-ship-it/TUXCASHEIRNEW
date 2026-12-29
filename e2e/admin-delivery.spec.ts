@@ -7,10 +7,9 @@ const shopId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const zoneId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const secondId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const csrfToken = 'd'.repeat(64);
-// A synthetic 640×640 PNG is used only for pointer-coordinate QA, never as
-// geographic evidence. All provider requests are intercepted locally.
+// Synthetic 256px tiles; provider requests intercepted locally, not geographic evidence.
 const mapRasterFixture = Buffer.from(
-  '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',
+  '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',
   'base64',
 );
 const session = {
@@ -383,13 +382,10 @@ test('pointer-drawn geographic boundary persists exact Web Mercator coordinates 
   await page.getByRole('button', { name: 'Draw boundary' }).click();
   const overlay = page.getByLabel('Click to add boundary point');
   await expect(overlay).toBeVisible();
-  expect(mapRequests[0]?.pathname).toBe('/v1/staticmap');
-  expect(mapRequests[0]?.searchParams.get('center')).toBe('lonlat:31.2357,30.0444');
-  expect(mapRequests[0]?.searchParams.get('width')).toBe('640');
-  expect(mapRequests[0]?.searchParams.get('height')).toBe('640');
-  expect(mapRequests[0]?.searchParams.get('zoom')).toBe('13');
-  expect(mapRequests[0]?.searchParams.get('lang')).toBe('en');
-  expect(mapRequests[0]?.searchParams.get('attribution')).toBe('default');
+  expect(
+    mapRequests.every((url) => /^\/v1\/tile\/osm-bright\/13\/\d+\/\d+\.png$/.test(url.pathname)),
+  ).toBe(true);
+  expect(new Set(mapRequests.map((url) => url.pathname)).size).toBeGreaterThan(1);
   await expect(page.getByRole('link', { name: 'Geoapify' })).toHaveAttribute(
     'href',
     'https://www.geoapify.com/',
@@ -501,7 +497,7 @@ test('navigate by dragging and zooming, then draw only after selecting Draw boun
   page,
 }) => {
   test.skip(!process.env.VITE_GEOAPIFY_API_KEY, 'Requires fixture map key at Vite build time');
-  const { commands, mapRequests } = await mockDelivery(page);
+  const { commands } = await mockDelivery(page);
   await page.goto('/delivery');
   await page.getByRole('button', { name: 'Add zone' }).click();
   await page.getByLabel('Zone name').fill('Navigated GPS zone');
@@ -513,6 +509,7 @@ test('navigate by dragging and zooming, then draw only after selecting Draw boun
     'true',
   );
   await expect(map.locator('svg')).toBeVisible();
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   await map.scrollIntoViewIfNeeded();
   const box = (await map.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -521,16 +518,17 @@ test('navigate by dragging and zooming, then draw only after selecting Draw boun
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.6, { steps: 10 });
   await page.mouse.up();
-  await expect.poll(() => mapRequests.length).toBe(2);
-  expect(mapRequests[1]?.searchParams.get('center')).not.toBe(
-    mapRequests[0]?.searchParams.get('center'),
-  );
+  await expect(map).not.toHaveAttribute('data-center', '31.2357,30.0444');
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   await expect(page.getByText('0 of 3 points needed')).toBeVisible();
   await expect(map.locator('svg')).toBeVisible();
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -120);
-  await expect.poll(() => Number(mapRequests.at(-1)?.searchParams.get('zoom'))).toBe(14);
+  await expect(map).toHaveAttribute('data-zoom', '14');
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   await expect(map.locator('svg')).toBeVisible();
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   await page.getByRole('button', { name: 'Draw boundary' }).click();
   const overlay = page.getByLabel('Click to add boundary point');
   await expect(overlay).toBeVisible();
@@ -542,16 +540,13 @@ test('navigate by dragging and zooming, then draw only after selecting Draw boun
     steps: 8,
   });
   await page.mouse.up();
-  await expect.poll(() => mapRequests.length).toBe(4);
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   await expect(overlay).toBeVisible();
   await expect(page.getByText('0 of 3 points needed')).toBeVisible();
-  const lastView = mapRequests.at(-1)!;
-  const [centerLng, centerLat] = lastView.searchParams
-    .get('center')!
-    .replace('lonlat:', '')
+  const [centerLng, centerLat] = (await map.getAttribute('data-center'))!
     .split(',')
     .map(Number) as [number, number];
-  const scale = 256 * 2 ** Number(lastView.searchParams.get('zoom'));
+  const scale = 256 * 2 ** Number(await map.getAttribute('data-zoom'));
   const mer = Math.log(Math.tan(Math.PI / 4 + (centerLat * Math.PI) / 360));
   await map.evaluate((node) =>
     node.addEventListener('pointerup', (event) => {
@@ -597,12 +592,13 @@ test('large map shows stable named saved polygons, distinguishes unavailable cov
   page,
 }, info) => {
   test.skip(!process.env.VITE_GEOAPIFY_API_KEY, 'Requires fixture map key at Vite build time');
-  const { commands, mapRequests } = await mockDelivery(page, session.principal.permissions, true);
+  const { commands } = await mockDelivery(page, session.principal.permissions, true);
   await page.goto('/delivery');
   await page.getByRole('button', { name: 'Add zone' }).click();
   await page.getByLabel('Map delivery area').check();
   const map = page.getByRole('group', { name: 'Delivery area map' });
   await expect(map.locator('svg')).toBeVisible();
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   expect((await map.boundingBox())!.height).toBeGreaterThan(300);
   const a = map.locator('[data-zone-id="' + zoneId + '"]');
   const b = map.locator('[data-zone-id="' + secondId + '"]');
@@ -616,6 +612,7 @@ test('large map shows stable named saved polygons, distinguishes unavailable cov
   const dialog = page.getByRole('dialog', { name: 'Delivery zone map workspace' });
   await expect(dialog).toBeVisible();
   await expect(map.locator('svg')).toBeVisible();
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   expect((await map.boundingBox())!.width).toBeGreaterThan(550);
   await expect(a).toHaveAttribute('stroke', colorA!);
   await expect(b).toHaveAttribute('stroke', colorB!);
@@ -625,14 +622,16 @@ test('large map shows stable named saved polygons, distinguishes unavailable cov
   );
   await page.screenshot({ path: info.outputPath('desktop-large-map-fixture.png') });
   await map.focus();
-  const center = mapRequests.at(-1)?.searchParams.get('center');
+  const center = await map.getAttribute('data-center');
   await page.keyboard.press('ArrowRight');
-  await expect.poll(() => mapRequests.at(-1)?.searchParams.get('center')).not.toBe(center);
+  await expect.poll(async () => await map.getAttribute('data-center')).not.toBe(center);
   await expect(map.locator('svg')).toBeVisible();
-  const zoom = Number(mapRequests.at(-1)?.searchParams.get('zoom'));
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
+  const zoom = Number(await map.getAttribute('data-zoom'));
   await dialog.getByRole('button', { name: 'Zoom out' }).click();
-  await expect.poll(() => Number(mapRequests.at(-1)?.searchParams.get('zoom'))).toBe(zoom - 1);
+  await expect.poll(async () => Number(await map.getAttribute('data-zoom'))).toBe(zoom - 1);
   await expect(map.locator('svg')).toBeVisible();
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
   await dialog.getByRole('button', { name: 'Draw boundary' }).click();
   await map.scrollIntoViewIfNeeded();
   await map.click({ position: { x: 110, y: 100 } });
@@ -656,7 +655,7 @@ test.describe('touch map workspace', () => {
     page,
   }, info) => {
     test.skip(!process.env.VITE_GEOAPIFY_API_KEY, 'Requires fixture map key at Vite build time');
-    const { mapRequests, commands } = await mockDelivery(page, session.principal.permissions, true);
+    const { commands } = await mockDelivery(page, session.principal.permissions, true);
     await page.goto('/delivery');
     await page.getByRole('button', { name: 'Add zone' }).click();
     await page.getByLabel('Zone name').fill('Touch area');
@@ -666,6 +665,7 @@ test.describe('touch map workspace', () => {
     const dialog = page.getByRole('dialog', { name: 'Delivery zone map workspace' });
     const map = dialog.getByRole('group', { name: 'Delivery area map' });
     await expect(map.locator('svg')).toBeVisible();
+    await expect(map).toHaveAttribute('data-map-ready', 'true');
     await map.scrollIntoViewIfNeeded();
     const box = (await map.boundingBox())!;
     expect(box.width).toBeGreaterThan(300);
@@ -682,7 +682,7 @@ test.describe('touch map workspace', () => {
       y: pos.y + y * pos.height,
       id,
     });
-    const oldCenter = mapRequests.at(-1)?.searchParams.get('center');
+    const oldCenter = await map.getAttribute('data-center');
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchStart',
       touchPoints: [touch(0.35, 0.35, 1)],
@@ -692,10 +692,11 @@ test.describe('touch map workspace', () => {
       touchPoints: [touch(0.62, 0.55, 1)],
     });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await expect.poll(() => mapRequests.at(-1)?.searchParams.get('center')).not.toBe(oldCenter);
+    await expect.poll(async () => await map.getAttribute('data-center')).not.toBe(oldCenter);
     await expect(map.locator('svg')).toBeVisible();
+    await expect(map).toHaveAttribute('data-map-ready', 'true');
     await expect(dialog.getByText('0 of 3 points needed')).toBeVisible();
-    const zoom = Number(mapRequests.at(-1)?.searchParams.get('zoom'));
+    const zoom = Number(await map.getAttribute('data-zoom'));
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchStart',
       touchPoints: [touch(0.4, 0.5, 1), touch(0.6, 0.5, 2)],
@@ -705,8 +706,9 @@ test.describe('touch map workspace', () => {
       touchPoints: [touch(0.3, 0.5, 1), touch(0.7, 0.5, 2)],
     });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await expect.poll(() => Number(mapRequests.at(-1)?.searchParams.get('zoom'))).toBe(zoom + 1);
+    await expect.poll(async () => Number(await map.getAttribute('data-zoom'))).toBe(zoom + 1);
     await expect(map.locator('svg')).toBeVisible();
+    await expect(map).toHaveAttribute('data-map-ready', 'true');
     await expect(dialog.getByText('0 of 3 points needed')).toBeVisible();
     for (const [x, y] of [
       [0.25, 0.25],
@@ -724,3 +726,86 @@ test.describe('touch map workspace', () => {
     expect((commands[0]?.boundary as DeliveryZonePolygon).points).toHaveLength(3);
   });
 });
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1440, height: 960 },
+]) {
+  test(`tiled map stays visible and navigable during slow panning and zoom at ${viewport.width}px`, async ({
+    page,
+  }, info) => {
+    test.skip(!process.env.VITE_GEOAPIFY_API_KEY, 'Requires fixture map key at Vite build time');
+    const { commands } = await mockDelivery(page, session.principal.permissions, true);
+    const requests: string[] = [];
+    let slow = false;
+    await page.route('https://maps.geoapify.com/**', async (route) => {
+      requests.push(new URL(route.request().url()).pathname);
+      if (slow) await new Promise((resolve) => setTimeout(resolve, 900));
+      await route.fulfill({
+        contentType: 'image/png',
+        body: mapRasterFixture,
+        headers: { 'cache-control': 'public,max-age=3600' },
+      });
+    });
+    await page.setViewportSize(viewport);
+    await page.goto('/delivery');
+    await page.getByRole('button', { name: 'Add zone' }).click();
+    await page.getByLabel('Map delivery area').check();
+    const map = page.getByRole('group', { name: 'Delivery area map' });
+    await expect(map).toHaveAttribute('data-map-ready', 'true');
+    await map.scrollIntoViewIfNeeded();
+    const box = (await map.boundingBox())!;
+    const initial = await map.locator('[data-tile-id][data-ready="true"]').count();
+    expect(initial).toBeGreaterThan(4);
+    expect(initial).toBeLessThanOrEqual(25);
+    const before = requests.length;
+    slow = true;
+    // Small pan reuses overlapping identities; no one-shot replacement of the viewport.
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.45);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.53, box.y + box.height * 0.5, { steps: 8 });
+    await expect(map.locator('[data-tile-id][data-ready="true"]').first()).toBeVisible();
+    expect(requests.length).toBe(before);
+    await page.mouse.up();
+    await expect(map.locator('[data-tile-id][data-ready="true"]').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(map.locator('[data-tile-id][data-ready="true"]').first()).toBeVisible();
+    // While new imagery is held, another navigation gesture must still be accepted.
+    const center = await map.getAttribute('data-center');
+    await map.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(map).not.toHaveAttribute('data-center', center!);
+    await expect(map.locator('[data-tile-id][data-ready="true"]').first()).toBeVisible();
+    await expect(map).toHaveAttribute('data-map-ready', 'true');
+    await expect(page.getByText('0 of 3 points needed')).toBeVisible();
+    expect(requests.every((url) => url.includes('/v1/tile/osm-bright/'))).toBe(true);
+    expect(commands).toHaveLength(0);
+    expect(
+      await map.evaluate((node) => {
+        const rect = node.getBoundingClientRect();
+        const tiles = [
+          ...node.querySelectorAll<HTMLImageElement>('[data-tile-id][data-ready="true"]'),
+        ]
+          .filter(
+            (image) =>
+              image.complete &&
+              image.naturalWidth === 256 &&
+              getComputedStyle(image).visibility === 'visible',
+          )
+          .map((image) => image.getBoundingClientRect());
+        // Sample corners, edges, and center across the ACTUAL rendered map.
+        // A single visible tile in the top-left cannot satisfy this regression.
+        return [0.02, 0.25, 0.5, 0.75, 0.98].every((x) =>
+          [0.02, 0.25, 0.5, 0.75, 0.98].every((y) =>
+            tiles.some((box) => {
+              const px = rect.left + rect.width * x,
+                py = rect.top + rect.height * y;
+              return box.left <= px && px < box.right && box.top <= py && py < box.bottom;
+            }),
+          ),
+        );
+      }),
+    ).toBe(true);
+    await page.screenshot({ path: info.outputPath('tiled-map-settled.png') });
+  });
+}

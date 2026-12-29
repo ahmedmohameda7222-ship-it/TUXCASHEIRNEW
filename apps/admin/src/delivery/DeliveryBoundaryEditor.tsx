@@ -5,6 +5,7 @@ import type {
   DeliveryZonePolygon,
 } from '@tux/admin-contracts';
 import { formatZoneFee, validDeliveryPolygon } from './deliveryZone';
+import { tileRectangle, tilesForViewport, type MapTile } from './mapTiles';
 const width = 640,
   height = 640;
 type Pixel = { x: number; y: number };
@@ -99,7 +100,6 @@ export function DeliveryBoundaryEditor({
   );
   const allPoints = [...(value?.points ?? []), ...others.flatMap((zone) => zone.boundary!.points)];
   const [view, setView] = useState<View>(() => fit(allPoints));
-  const [requested, setRequested] = useState(view);
   const mapped = Boolean(value);
   const [mode, setMode] = useState<'navigate' | 'draw'>('navigate');
   const [focusedZone, setFocusedZone] = useState<string | null>(null);
@@ -112,20 +112,12 @@ export function DeliveryBoundaryEditor({
   const mapRef = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, Pixel>());
   const gesture = useRef<Gesture | null>(null);
-  const [mapStatus, setMapStatus] = useState<{ url: string; ready: boolean } | null>(null);
+  const [tileStatus, setTileStatus] = useState<Record<string, { tile: MapTile; ready: boolean }>>(
+    {},
+  );
   const [lat, setLat] = useState(''),
     [lng, setLng] = useState('');
   const key = import.meta.env.VITE_GEOAPIFY_API_KEY as string | undefined;
-  const isExact =
-    view.center.latitude === requested.center.latitude &&
-    view.center.longitude === requested.center.longitude &&
-    view.zoom === requested.zoom;
-  useEffect(() => {
-    // No requests during pointer movement; coalesce wheel/buttons/pinch into one settled viewport.
-    if (isExact) return;
-    const timeout = window.setTimeout(() => setRequested(view), 280);
-    return () => window.clearTimeout(timeout);
-  }, [view, isExact]);
   useEffect(() => {
     const map = mapRef.current;
     if (!mapped || !map || !key || disabled) return;
@@ -158,11 +150,36 @@ export function DeliveryBoundaryEditor({
     )
       onChange({ kind: 'POLYGON', points: [...points, point] });
   };
-  const mapUrl = key
-    ? `https://maps.geoapify.com/v1/staticmap?style=osm-bright&lang=en&width=${width}&height=${height}&center=lonlat:${requested.center.longitude},${requested.center.latitude}&zoom=${requested.zoom}&attribution=default&apiKey=${encodeURIComponent(key)}`
-    : null;
-  const mapReady = mapUrl !== null && isExact && mapStatus?.url === mapUrl && mapStatus.ready;
-  const mapFailed = mapUrl !== null && isExact && mapStatus?.url === mapUrl && !mapStatus.ready;
+  const visibleTiles = tilesForViewport(origin.x, origin.y, view.zoom, width, height);
+  const requestedTiles = tilesForViewport(origin.x, origin.y, view.zoom, width, height, 128);
+  const requestedIds = new Set(requestedTiles.map((tile) => tile.id));
+  const mapReady =
+    Boolean(key) &&
+    visibleTiles.length > 0 &&
+    visibleTiles.every((tile) => tileStatus[tile.id]?.ready);
+  const mapFailed =
+    Boolean(key) && visibleTiles.some((tile) => tileStatus[tile.id]?.ready === false);
+  // Retain already loaded tiles beneath the new zoom; their geographic placement
+  // is transformed to the current viewport, never an incorrectly aligned screenshot.
+  const fallback = Object.values(tileStatus)
+    .filter(({ tile, ready }) => {
+      if (!ready || requestedIds.has(tile.id) || Math.abs(tile.zoom - view.zoom) > 2 || mapReady)
+        return false;
+      const r = tileRectangle(tile, view.zoom, origin.x, origin.y, width, height);
+      return r.left < 100 && r.top < 100 && r.left + r.width > 0 && r.top + r.height > 0;
+    })
+    .sort((a, b) => a.tile.zoom - b.tile.zoom)
+    .map(({ tile }) => tile);
+  const renderedTiles = [...fallback, ...requestedTiles];
+  const hasImagery = Boolean(key) && renderedTiles.some((tile) => tileStatus[tile.id]?.ready);
+  const recordTile = (tile: MapTile, ready: boolean) =>
+    setTileStatus((previous) => {
+      if (previous[tile.id]?.ready === ready) return previous;
+      const next = { ...previous, [tile.id]: { tile, ready } };
+      const stale = Object.keys(next).filter((id) => !requestedIds.has(id));
+      while (Object.keys(next).length > 96 && stale.length) delete next[stale.shift()!];
+      return next;
+    });
   const draftColor = selectedZoneId ? zoneColor(selectedZoneId) : '#0d6efd';
   const mapInfo = others.find((zone) => zone.id === focusedZone);
   const local = (event: PointerEvent<HTMLDivElement>): Pixel => {
@@ -173,7 +190,7 @@ export function DeliveryBoundaryEditor({
     };
   };
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (disabled || !mapReady || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (disabled || !key || (event.pointerType === 'mouse' && event.button !== 0)) return;
     const p = local(event);
     pointers.current.set(event.pointerId, p);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -264,7 +281,7 @@ export function DeliveryBoundaryEditor({
   const mapWorkspace = (
     <div className="delivery-map-workspace">
       {' '}
-      {mapUrl && (
+      {key && (
         <>
           <div className="delivery-map-controls">
             <div className="delivery-map-mode" role="group" aria-label="Map editing mode">
@@ -327,7 +344,7 @@ export function DeliveryBoundaryEditor({
           </p>
         </>
       )}
-      {mapUrl ? (
+      {key ? (
         <div
           className="delivery-map"
           ref={mapRef}
@@ -335,6 +352,9 @@ export function DeliveryBoundaryEditor({
           aria-label="Delivery area map"
           tabIndex={0}
           data-mode={mode}
+          data-center={`${view.center.longitude},${view.center.latitude}`}
+          data-zoom={view.zoom}
+          data-map-ready={mapReady}
           data-dragging={!!preview}
           onPointerDown={pointerDown}
           onPointerMove={pointerMove}
@@ -357,27 +377,44 @@ export function DeliveryBoundaryEditor({
             }
           }}
         >
-          <img
-            key={mapUrl}
-            src={mapUrl}
-            alt="Street map"
-            draggable={false}
-            referrerPolicy="origin"
-            style={{ transform: preview, visibility: mapReady ? 'visible' : 'hidden' }}
-            onLoad={(event) =>
-              setMapStatus({
-                url: mapUrl,
-                ready:
-                  event.currentTarget.naturalWidth === width &&
-                  event.currentTarget.naturalHeight === height,
-              })
-            }
-            onError={() => setMapStatus({ url: mapUrl, ready: false })}
-          />
-          {mapReady && (
+          <div className="delivery-tile-layer" aria-hidden="true" style={{ transform: preview }}>
+            {renderedTiles.map((tile) => {
+              const r = tileRectangle(tile, view.zoom, origin.x, origin.y, width, height);
+              return (
+                <img
+                  key={tile.id}
+                  data-tile-id={tile.id}
+                  data-ready={tileStatus[tile.id]?.ready === true}
+                  src={`https://maps.geoapify.com/v1/tile/osm-bright/${tile.id}.png?apiKey=${encodeURIComponent(key)}`}
+                  alt=""
+                  draggable={false}
+                  referrerPolicy="origin"
+                  style={{
+                    left: `${r.left}%`,
+                    top: `${r.top}%`,
+                    width: `${r.width}%`,
+                    height: `${r.height}%`,
+                    visibility: tileStatus[tile.id]?.ready ? 'visible' : 'hidden',
+                  }}
+                  onLoad={(e) =>
+                    recordTile(
+                      tile,
+                      e.currentTarget.naturalWidth === 256 && e.currentTarget.naturalHeight === 256,
+                    )
+                  }
+                  onError={() => recordTile(tile, false)}
+                />
+              );
+            })}
+          </div>
+          {hasImagery && (
             <svg
               viewBox={`0 0 ${width} ${height}`}
-              aria-label={mode === 'draw' ? 'Click to add boundary point' : 'Navigate delivery map'}
+              aria-label={
+                mode === 'draw' && mapReady
+                  ? 'Click to add boundary point'
+                  : 'Navigate delivery map'
+              }
               style={{ transform: preview }}
             >
               {others.map((zone) => {
@@ -432,14 +469,18 @@ export function DeliveryBoundaryEditor({
               })}
             </svg>
           )}
-          {mapReady && mapInfo && (
+          {hasImagery && mapInfo && (
             <div className="delivery-map-label" role="status">
               {mapInfo.name} · {mapInfo.active ? 'Available' : 'Unavailable'} ·{' '}
               {formatZoneFee(mapInfo.feeMinor)} EGP
             </div>
           )}
           {!mapReady && (
-            <div className="delivery-map-status" role={mapFailed ? 'alert' : 'status'}>
+            <div
+              className="delivery-map-status"
+              data-partial={hasImagery}
+              role={mapFailed ? 'alert' : 'status'}
+            >
               {mapFailed
                 ? 'Map unavailable. Enter verified coordinates below or use a manual zone.'
                 : 'Loading street map…'}
@@ -449,9 +490,9 @@ export function DeliveryBoundaryEditor({
       ) : (
         <p>Map not connected. Enter verified coordinates below or use a manual zone.</p>
       )}
-      {mapUrl && (
+      {key && (
         <p className="delivery-map-attribution">
-          Map labels: English where available. Powered by{' '}
+          Powered by{' '}
           <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">
             Geoapify
           </a>
@@ -469,7 +510,7 @@ export function DeliveryBoundaryEditor({
           </a>
         </p>
       )}
-      {mapUrl && (
+      {key && (
         <div className="delivery-map-legend" aria-label="Mapped delivery zones">
           <span className="delivery-map-legend-title">Mapped zones</span>
           <span className="delivery-map-legend-item">
