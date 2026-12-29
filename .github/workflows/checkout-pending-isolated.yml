@@ -1,0 +1,17 @@
+name: TUX checkout slow pending regression
+on:
+  push:
+    branches: [qa/checkout-pending-eb2]
+permissions:
+  contents: read
+jobs:
+  checkout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test -c playwright.menu.config.ts e2e/menu/order-note.e2e.ts --retries=0

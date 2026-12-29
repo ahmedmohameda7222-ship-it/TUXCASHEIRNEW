@@ -99,16 +99,32 @@ test('interrupted order retries the exact original note and idempotency key afte
 }) => {
   const checkout = await openCheckout(page);
   const sent: unknown[] = [];
+  let releaseFirst!: () => void;
+  const firstInFlight = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
   await page.route(orderUrl, async (route) => {
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({ status: 204, headers: cors });
     sent.push(route.request().postDataJSON());
-    if (sent.length === 1) return route.abort('failed');
+    if (sent.length === 1) {
+      await firstInFlight;
+      return route.abort('failed');
+    }
     return route.fulfill({ status: 202, json: receipt, headers: cors });
   });
   await checkout.getByLabel('Order note (optional)').fill(NOTE);
   await place(page).click();
-  await expect(page.getByRole('button', { name: 'Retry previous order' })).toBeVisible();
+  try {
+    await expect.poll(() => sent.length).toBe(1);
+    await expect(page.getByText('Sending your order. Please wait up to 15 seconds.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retry previous order' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Clear previous attempt' })).toHaveCount(0);
+    expect(await page.evaluate(() => Boolean(localStorage.getItem('tux:menu:pending-online-order-attempt:v1')))).toBe(true);
+  } finally {
+    releaseFirst();
+  }
+  await expect(page.getByRole('button', { name: 'Retry previous order' })).toBeEnabled();
   expect(sent).toHaveLength(1);
   await page.reload();
   await openBag(page);
