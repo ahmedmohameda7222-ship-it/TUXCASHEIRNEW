@@ -73,8 +73,6 @@ export function CartDrawer() {
   const submittingRef = useRef(false);
   const nameTouched = useRef(false);
   const phoneTouched = useRef(false);
-  const nameAccountSource = useRef<string | null>(null);
-  const phoneAccountSource = useRef<string | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -110,6 +108,7 @@ export function CartDrawer() {
   const [quoteReviewMinor, setQuoteReviewMinor] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
+  const [contactOwner, setContactOwner] = useState<string | null>(null);
   const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>('idle');
   const [completionBlocked, setCompletionBlocked] = useState(false);
   const submitting = submissionStatus === 'submitting';
@@ -127,9 +126,6 @@ export function CartDrawer() {
     }
   }, []);
   const [pendingRequestId, setPendingRequestId] = useState<string | null>(null);
-  const [orderMode, setOrderMode] = useState<'guest' | 'account'>(() =>
-    pendingAttempt?.customerAuthUserId ? 'account' : 'guest',
-  );
   const accountReady =
     account.configured &&
     !account.loading &&
@@ -139,15 +135,27 @@ export function CartDrawer() {
   const accountCanOpen = account.configured && !account.loading;
   const accountNeedsProfile =
     account.verified && account.userId !== null && account.profile === null;
-  const selectedAccountId = orderMode === 'account' && accountReady ? account.userId : null;
+  // A verified account is authoritative by default. While a session is checked,
+  // or an account-owned attempt exists, do not silently fall back to guest.
+  const orderMode =
+    pendingAttempt?.customerAuthUserId ||
+    account.loading ||
+    account.verified ||
+    account.email !== null ||
+    (account.configured && account.error !== null)
+      ? 'account'
+      : 'guest';
+  const selectedAccountId = accountReady ? account.userId : null;
   const accountModeUnavailable = orderMode === 'account' && !selectedAccountId;
-  const activeAccountRef = useRef<string | null>(null);
+  const contactScopeChanged = contactOwner !== selectedAccountId;
+  const activeAccountRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    activeAccountRef.current = accountReady ? account.userId : null;
-  }, [accountReady, account.userId]);
+    activeAccountRef.current = accountModeUnavailable ? undefined : selectedAccountId;
+  }, [accountModeUnavailable, selectedAccountId]);
   const canViewSuccess =
-    successOwner === null ||
-    (typeof successOwner === 'string' && accountReady && account.userId === successOwner);
+    successOwner === null
+      ? orderMode === 'guest' && !account.loading
+      : typeof successOwner === 'string' && accountReady && account.userId === successOwner;
   const [fulfillment, setFulfillment] = useState<'PICKUP' | 'DELIVERY'>('PICKUP');
   const [addressSelection, setAddressSelection] = useState<{
     owner: string;
@@ -189,29 +197,20 @@ export function CartDrawer() {
     pendingAttempt !== null &&
     (accountModeUnavailable || !checkoutAttemptIdentityMatches(pendingAttempt, selectedAccountId));
   useEffect(() => {
-    // A provider refresh can be temporarily loading; don't erase contact unless mode/identity actually changed.
-    if (orderMode === 'account' && account.loading) return;
-    // Never leave an account's autofilled or account-edited contact in a guest/different-account form.
-    if (nameAccountSource.current !== null && nameAccountSource.current !== selectedAccountId) {
-      nameAccountSource.current = null;
+    // Preserve contact during a transient verification of the same session;
+    // never expose or reuse a previous subject's edited contact in another account.
+    if (account.loading) return;
+    if (contactOwner !== selectedAccountId) {
       nameTouched.current = false;
-      setCustomerName('');
-    }
-    if (phoneAccountSource.current !== null && phoneAccountSource.current !== selectedAccountId) {
-      phoneAccountSource.current = null;
       phoneTouched.current = false;
+      setCustomerName('');
       setCustomerPhone('');
+      setContactOwner(selectedAccountId);
     }
     if (selectedAccountId === null || !account.verified || !account.profile) return;
-    if (!nameTouched.current) {
-      nameAccountSource.current = selectedAccountId;
-      setCustomerName(account.profile.name);
-    }
-    if (!phoneTouched.current) {
-      phoneAccountSource.current = selectedAccountId;
-      setCustomerPhone(account.profile.contactNumber);
-    }
-  }, [selectedAccountId, account.loading, account.verified, account.profile, orderMode]);
+    if (!nameTouched.current) setCustomerName(account.profile.name);
+    if (!phoneTouched.current) setCustomerPhone(account.profile.contactNumber);
+  }, [selectedAccountId, account.loading, account.verified, account.profile, contactOwner]);
 
   // Closing the sheet returns to review, without discarding an uncertain checkout attempt.
   useEffect(() => {
@@ -224,7 +223,6 @@ export function CartDrawer() {
       setTrackedOrderNumber(null);
       setPendingRequestId(null);
       setStage('bag');
-      setOrderMode('guest');
       setFulfillment('PICKUP');
       setSelectedAddress(null);
       setDeliveryReviewRequired(false);
@@ -463,6 +461,7 @@ export function CartDrawer() {
     items.length === 0 ||
     hasUnpriceableCartItem ||
     accountModeUnavailable ||
+    contactScopeChanged ||
     pendingIdentityMismatch ||
     isCustomerNameMissing ||
     !hasAllowedFulfillment ||
@@ -478,7 +477,6 @@ export function CartDrawer() {
     setPendingRequestId(null);
     setTrackedOrderNumber(null);
     setStage('bag');
-    setOrderMode('guest');
     setFulfillment('PICKUP');
     setSelectedAddress(null);
     setDeliveryReviewRequired(false);
@@ -536,7 +534,7 @@ export function CartDrawer() {
 
   const handleCheckout = async () => {
     if (items.length === 0 || submittingRef.current) return;
-    if (pendingIdentityMismatch || accountModeUnavailable) return;
+    if (pendingIdentityMismatch || accountModeUnavailable || contactScopeChanged) return;
     if (!checkoutPolicy || checkoutPolicyBlock === 'unavailable') {
       alert('Online ordering is temporarily unavailable.');
       return;
@@ -607,7 +605,8 @@ export function CartDrawer() {
   };
 
   const sendAttempt = async (recovery: boolean) => {
-    if (submittingRef.current || accountModeUnavailable) return;
+    if (submittingRef.current || accountModeUnavailable || (!recovery && contactScopeChanged))
+      return;
     submittingRef.current = true;
     setCompletionBlocked(false);
     setSubmissionStatus('submitting');
@@ -674,6 +673,12 @@ export function CartDrawer() {
             window.clearTimeout(authorityTimeout);
           }
         }
+        // The lock and token request may have outlived a sign-in or sign-out in another tab.
+        if (activeAccountRef.current !== attempt.customerAuthUserId) {
+          setRejectedCode('customer_auth_unavailable');
+          setSubmissionStatus('error');
+          return;
+        }
         persistPendingCheckoutAttempt(attempt);
         setPendingAttempt(attempt);
         const abort = new AbortController();
@@ -702,8 +707,7 @@ export function CartDrawer() {
             generationRef.current = finishDurableCheckout(() =>
               settleSubmittedCart(
                 attempt.cartSnapshot ?? null,
-                attempt.customerAuthUserId === null ||
-                  activeAccountRef.current === attempt.customerAuthUserId,
+                activeAccountRef.current === attempt.customerAuthUserId,
               ),
             );
             setPendingAttempt(null);
@@ -822,7 +826,6 @@ export function CartDrawer() {
         setPendingRequestId(null);
         setTrackedOrderNumber(null);
         setStage('bag');
-        setOrderMode('guest');
         setPaymentMethod('');
         setSplitCash('');
         setSplitInstaPay('');
@@ -885,14 +888,16 @@ export function CartDrawer() {
       )}
       {pendingIdentityMismatch && (
         <p role="alert" className="v14-cart-alert">
-          Your previous order may already have reached TUX. Restore the original checkout mode and
-          account before retrying. Do not start a new order until its status is verified.
+          Your previous order may already have reached TUX. Sign in to the original account, or sign
+          out if it was a guest order, before retrying. Do not start a new order until its status is
+          verified.
         </p>
       )}
       {accountModeUnavailable && !pendingIdentityMismatch && (
         <p role="alert" className="v14-cart-alert">
-          Sign in and complete your verified account profile before placing an account order, or
-          continue as guest.
+          {account.loading
+            ? 'Checking your account…'
+            : 'Sign in and complete your verified account profile before placing your order.'}
         </p>
       )}
       {uncertainChanged && (
@@ -1208,53 +1213,21 @@ export function CartDrawer() {
           </>
         ) : (
           <div className="v14-cart-form">
-            {(account.configured || account.loading || orderMode === 'account') && (
-              <section aria-labelledby="checkout-guest-title">
-                <h3 id="checkout-guest-title">Order as</h3>
-                <div className={`v14-cart-options ${!accountCanOpen ? 'v14-cart-guest' : ''}`}>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    aria-pressed={orderMode === 'guest'}
-                    className={`v14-cart-option ${orderMode === 'guest' ? 'v14-cart-selected' : ''}`}
-                    onClick={() => {
-                      setOrderMode('guest');
-                      setFulfillment('PICKUP');
-                      setSelectedAddress(null);
-                      setDeliveryReviewRequired(false);
-                    }}
-                  >
-                    Continue as guest
-                  </button>
-                  {accountReady ? (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      aria-pressed={orderMode === 'account'}
-                      className={`v14-cart-option ${orderMode === 'account' ? 'v14-cart-selected' : ''}`}
-                      onClick={() => setOrderMode('account')}
-                    >
-                      Use my account<small>Track your orders</small>
-                    </button>
-                  ) : (
-                    accountCanOpen && (
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        className="v14-cart-option"
-                        onClick={() => {
-                          setIsCartOpen(false);
-                          navigate('/account');
-                        }}
-                      >
-                        {accountNeedsProfile ? 'Complete account' : 'Sign in or create account'}
-                        <small>Track your orders</small>
-                      </button>
-                    )
-                  )}
-                </div>
-              </section>
-            )}
+            {accountReady ? (
+              <p className="v14-cart-hint">Ordering with your account</p>
+            ) : accountCanOpen ? (
+              <button
+                type="button"
+                disabled={submitting}
+                className="v14-cart-outline"
+                onClick={() => {
+                  setIsCartOpen(false);
+                  navigate('/account');
+                }}
+              >
+                {accountNeedsProfile ? 'Complete account' : 'Sign in or create account'}
+              </button>
+            ) : null}
             <section aria-labelledby="checkout-contact-title">
               <h3 id="checkout-contact-title">Contact details</h3>
               <label className="v14-cart-field" htmlFor="checkout-customer-name">
@@ -1265,11 +1238,10 @@ export function CartDrawer() {
                 type="text"
                 autoComplete="name"
                 maxLength={100}
-                disabled={submitting}
-                value={customerName}
+                disabled={submitting || accountModeUnavailable || contactScopeChanged}
+                value={contactScopeChanged ? '' : customerName}
                 onChange={(event) => {
                   nameTouched.current = true;
-                  nameAccountSource.current = selectedAccountId;
                   setCustomerName(event.target.value);
                 }}
                 placeholder="Full name"
@@ -1283,11 +1255,10 @@ export function CartDrawer() {
                 type="tel"
                 inputMode="tel"
                 autoComplete="tel"
-                disabled={submitting}
-                value={customerPhone}
+                disabled={submitting || accountModeUnavailable || contactScopeChanged}
+                value={contactScopeChanged ? '' : customerPhone}
                 onChange={(event) => {
                   phoneTouched.current = true;
-                  phoneAccountSource.current = selectedAccountId;
                   setCustomerPhone(event.target.value);
                 }}
                 placeholder="01XXXXXXXXX"
