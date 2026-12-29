@@ -559,7 +559,7 @@ function buildTrustedItems(
     }
     assertTrustedMoney(product!.priceMinor, 'product price');
 
-    let removedIngredients: readonly IngredientRemoval[] = [];
+    let removedIngredients: readonly IngredientRemoval[];
     try {
       removedIngredients = resolveIngredientRemovals(
         product!.removableIngredients ?? [],

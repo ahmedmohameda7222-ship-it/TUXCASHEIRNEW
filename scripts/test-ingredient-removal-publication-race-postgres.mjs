@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import process from 'node:process';
+import { URL } from 'node:url';
+import { setTimeout } from 'node:timers';
+import { log } from 'node:console';
 
 // Existing production RPCs/triggers, explicitly disposable local database only.
 const raw = process.env.TEST_DATABASE_URL;
@@ -146,6 +150,6 @@ const currentVersion = Number(
 const restored = JSON.parse(run(`select ${publish(currentVersion, optionSql)}`));
 assert.equal(restored.ok, true);
 await racingPublication(restored.publishVersion, false);
-console.log(
+log(
   'PASS native pickup removal publication commit/rollback fencing; fresh plain pickup and valid old selection preserved.',
 );
