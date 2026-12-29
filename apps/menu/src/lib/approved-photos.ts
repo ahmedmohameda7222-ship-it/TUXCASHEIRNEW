@@ -33,6 +33,7 @@ import image29 from '../assets/menu-food/single-tuxify.jpg';
 import image30 from '../assets/menu-food/double-tuxify.jpg';
 import image31 from '../assets/menu-food/triple-tuxify.jpg';
 import image32 from '../assets/menu-food/quatro-tuxify.jpg';
+import heroWebp from '../assets/menu-food/double-tuxify-hero.webp';
 const approvedById: Readonly<Record<string, { slug: string; url: string }>> = {
   '19964d60-21a0-5fb3-8e2d-c4ff1b104367': { slug: 'classic-hawawshi', url: image0 },
   '91cc63aa-d5f5-5c96-a2c6-3fb31d27d6a8': { slug: 'tux-hawawshi', url: image1 },
@@ -69,6 +70,15 @@ const approvedById: Readonly<Record<string, { slug: string; url: string }>> = {
   'c768950a-607f-56e4-8736-d20ff191b807': { slug: 'quatro-tuxify', url: image32 },
 };
 export const heroPhoto = approvedById['352b11c1-16be-5ef3-99fc-f7f4e597d75d']!.url;
+// Same approved photograph, dimensions and crop, encoded for the homepage only.
+// Keep the JPEG for older browsers and for the existing Catalog fallback identity.
+const heroImageSet = `image-set(url("${heroWebp}") type("image/webp"), url("${heroPhoto}") type("image/jpeg"))`;
+export function homeHeroAsset() {
+  const modern = typeof CSS !== 'undefined' && CSS.supports('background-image', heroImageSet);
+  return modern
+    ? { background: heroImageSet, preload: heroWebp, type: 'image/webp' }
+    : { background: `url("${heroPhoto}")`, preload: heroPhoto, type: 'image/jpeg' };
+}
 export function approvedPhotoFor(product: {
   id: string;
   slug: string;
