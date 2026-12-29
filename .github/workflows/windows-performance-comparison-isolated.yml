@@ -1,0 +1,33 @@
+name: TUX same Windows runner performance comparison
+on:
+  push:
+    branches: [qa/windows-same-runner-7a7987]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: eb2b0c18d2bc8208a7db774f798fcd80242b16af
+          path: baseline
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci
+        working-directory: candidate
+      - run: npm ci
+        working-directory: baseline
+      - shell: pwsh
+        run: |
+          foreach ($target in @("baseline", "candidate", "candidate", "baseline")) {
+            Push-Location $target
+            Write-Host "WINDOWS_COMPARE $target"
+            npx vitest run apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts --testTimeout=120000 --maxWorkers=1 --reporter=verbose
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+          }
