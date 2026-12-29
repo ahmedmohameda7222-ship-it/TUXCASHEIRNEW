@@ -48,7 +48,9 @@ describe('customer requested EGP allocation', () => {
     (value) => {
       const result = resolveSplitPaymentInputs(30000, { method: 'CASH', value });
       expect(result).toEqual({ cash: value, instaPay: '' });
-      expect(buildRequestedPaymentAllocations('MIXED', 30000, result.cash, result.instaPay)).toBeNull();
+      expect(
+        buildRequestedPaymentAllocations('MIXED', 30000, result.cash, result.instaPay),
+      ).toBeNull();
     },
   );
   it('shows zero and full complementary amounts while blocking both endpoints from submission', () => {
@@ -58,7 +60,9 @@ describe('customer requested EGP allocation', () => {
     ] as const) {
       const result = resolveSplitPaymentInputs(30000, { method: 'CASH', value });
       expect(result).toEqual({ cash: value, instaPay: counterpart });
-      expect(buildRequestedPaymentAllocations('MIXED', 30000, result.cash, result.instaPay)).toBeNull();
+      expect(
+        buildRequestedPaymentAllocations('MIXED', 30000, result.cash, result.instaPay),
+      ).toBeNull();
     }
   });
   it('requires explicit positive exact split; single methods use full quote', () => {
