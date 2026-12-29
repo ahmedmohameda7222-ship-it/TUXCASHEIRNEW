@@ -327,6 +327,8 @@ test('signed-in account automatically selects saved addresses and only latest au
   await bag.getByRole('button', { name: 'Split payment', exact: true }).click();
   await bag.getByLabel('Cash amount (EGP)').fill('115');
   await expect(bag.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
+  await bag.getByLabel('InstaPay amount (EGP)').fill('99');
+  await expect(bag.getByLabel('Cash amount (EGP)')).toHaveValue('116');
   await bag.getByLabel('InstaPay amount (EGP)').fill('100');
   await expect(bag.getByLabel('Cash amount (EGP)')).toHaveValue('115');
   // A different address changes the authoritative delivery fee/total, so
