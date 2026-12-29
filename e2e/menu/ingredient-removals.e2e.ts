@@ -57,53 +57,92 @@ for (const width of [390, 1440])
     await tile.click();
     const detail = page.getByRole('dialog', { name: 'TUXIFY Double' });
     await detail.getByRole('checkbox', { name: 'Without Onion' }).check();
-    await page.screenshot({ path: info.outputPath('customization.png') });
+    await detail.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+    await detail.getByRole('button', { name: 'Increase quantity' }).click();
+    await expect(detail.getByRole('button', { name: 'Add · EGP 480' })).toBeEnabled();
     await detail.getByRole('button', { name: /^Add ·/ }).click();
     await tile.click();
     await expect(detail.getByRole('checkbox', { name: 'Without Onion' })).not.toBeChecked();
     await detail.getByRole('button', { name: /^Add ·/ }).click();
-    if (width > 900)
-      await expect(
-        page
-          .getByRole('complementary', { name: 'Your bag' })
-          .getByText('Without Onion', { exact: true }),
-      ).toBeVisible();
-    await page
-      .getByRole('button', { name: width > 900 ? 'Cart' : 'View bag', exact: true })
-      .click();
-    const bag = page.getByRole('dialog', { name: 'Your bag' });
+    const before = JSON.parse(
+      (await page.evaluate(() => localStorage.getItem('tux-cart'))) ?? '[]',
+    ) as Array<{
+      id: string;
+      quantity: number;
+      extras?: { id: string }[];
+      removedIngredients?: { id: string }[];
+    }>;
+    expect(before.map((i) => i.quantity)).toEqual([2, 1]);
+    const bag = page.getByRole('dialog', { name: 'Your bag', exact: true });
+    if (width > 900) {
+      const desktop = page.getByRole('complementary', { name: 'Your bag' });
+      await expect(desktop.getByText('Without Onion', { exact: true })).toBeVisible();
+      await desktop.getByRole('button', { name: 'Edit product', exact: true }).nth(0).click();
+    } else {
+      await page.getByRole('button', { name: 'View bag', exact: true }).click();
+      await bag.getByRole('button', { name: 'Edit product', exact: true }).nth(0).click();
+    }
+    const edit = page.getByRole('dialog', { name: 'Edit TUXIFY Double', exact: true });
+    await expect(edit).toBeVisible();
+    await expect(edit.getByRole('checkbox', { name: 'Without Onion' })).toBeChecked();
+    await expect(edit.getByRole('checkbox', { name: /Extra Smashed Patty/ })).toBeChecked();
+    await expect(edit.getByRole('button', { name: 'Update product · EGP 480' })).toBeEnabled();
+    await edit.getByRole('checkbox', { name: 'Without Onion' }).uncheck();
+    await edit.getByRole('checkbox', { name: /Extra Smashed Patty/ }).uncheck();
+    await expect(edit.getByRole('button', { name: 'Update product · EGP 360' })).toBeEnabled();
+    await edit.getByRole('button', { name: 'Close dialog' }).click();
+    await expect(bag).toBeVisible();
+    expect(
+      JSON.parse((await page.evaluate(() => localStorage.getItem('tux-cart'))) ?? '[]'),
+    ).toEqual(before);
     await expect(bag.locator('.v14-cart-line')).toHaveCount(2);
-    await expect(bag.getByText('Without Onion', { exact: true })).toBeVisible();
-    await bag.getByRole('button', { name: /^Checkout ·/ }).click();
-    const checkout = page.getByRole('dialog', { name: 'Checkout' });
-    await expect(checkout.getByText('Without Onion', { exact: true })).toBeVisible();
-    const edits = checkout.getByRole('button', { name: 'Edit ingredients', exact: true });
-    await expect(edits).toHaveCount(2);
-    await edits.nth(1).click();
-    await checkout.getByRole('button', { name: 'Remove Onion', exact: true }).click();
-    await expect(checkout.getByText('Without Onion', { exact: true })).toHaveCount(2);
-    await page.screenshot({ path: info.outputPath('checkout-ingredient-removed.png') });
-    // Adding the original product again must not merge into the line edited in checkout.
-    await checkout.getByRole('button', { name: 'Close cart' }).click();
-    await tile.click();
-    await detail.getByRole('button', { name: /^Add ·/ }).click();
+    await expect(bag.getByRole('button', { name: 'Edit product', exact: true })).toHaveCount(2);
+    await bag.getByRole('button', { name: 'Edit product', exact: true }).nth(1).click();
+    await expect(edit.getByRole('checkbox', { name: 'Without Onion' })).not.toBeChecked();
+    await expect(edit.getByRole('checkbox', { name: /Extra Smashed Patty/ })).not.toBeChecked();
+    await edit.getByRole('checkbox', { name: 'Without Onion' }).check();
+    await edit.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+    await expect(edit.getByRole('button', { name: 'Update product · EGP 240' })).toBeEnabled();
+    await edit.screenshot({ path: info.outputPath('edit-product.png') });
+    await edit.getByRole('button', { name: 'Update product · EGP 240' }).click();
+    await expect(edit).toHaveCount(0);
+    await expect(bag.locator('.v14-cart-line')).toHaveCount(2);
+    await expect(bag.getByText('Without Onion', { exact: true })).toHaveCount(2);
+    const edited = JSON.parse(
+      (await page.evaluate(() => localStorage.getItem('tux-cart'))) ?? '[]',
+    ) as typeof before;
+    expect(edited.map((i) => i.id)).toEqual(before.map((i) => i.id));
+    expect(edited.map((i) => i.quantity)).toEqual([2, 1]);
+    // Same options on two independently edited lines must not merge. A plain add
+    // remains a separate line even if its original identity is now occupied.
+    await bag.getByRole('button', { name: 'Close cart' }).click();
     await tile.click();
     await detail.getByRole('button', { name: /^Add ·/ }).click();
     await page
       .getByRole('button', { name: width > 900 ? 'Cart' : 'View bag', exact: true })
       .click();
     await expect(bag.locator('.v14-cart-line')).toHaveCount(3);
-    await expect(bag.getByText('Without Onion', { exact: true })).toHaveCount(2);
     await bag
       .locator('.v14-cart-line')
       .nth(2)
       .getByRole('button', { name: 'Remove TUXIFY Double', exact: true })
       .click();
+    await bag.getByRole('button', { name: 'Edit product', exact: true }).nth(1).click();
+    await expect(edit.getByRole('checkbox', { name: 'Without Onion' })).toBeChecked();
+    await edit.getByRole('checkbox', { name: 'Without Onion' }).uncheck();
+    await edit.getByRole('checkbox', { name: /Extra Smashed Patty/ }).uncheck();
+    await edit.getByRole('button', { name: 'Update product · EGP 180' }).click();
+    await expect(bag.getByText('Without Onion', { exact: true })).toHaveCount(1);
     await bag.getByRole('button', { name: /^Checkout ·/ }).click();
-    await checkout.getByRole('button', { name: 'Edit ingredients', exact: true }).nth(1).click();
-    await checkout.getByRole('button', { name: 'Restore Onion', exact: true }).click();
+    const checkout = page.getByRole('dialog', { name: 'Checkout', exact: true });
     await expect(checkout.getByText('Without Onion', { exact: true })).toHaveCount(1);
-    await page.screenshot({ path: info.outputPath('checkout-ingredient-editor.png') });
+    await expect(
+      checkout.getByRole('button', { name: 'Edit ingredients', exact: true }),
+    ).toHaveCount(0);
+    await expect(checkout.getByRole('button', { name: 'Edit product', exact: true })).toHaveCount(
+      0,
+    );
+    await checkout.screenshot({ path: info.outputPath('checkout-customization-summary.png') });
     await checkout.getByLabel('Your name').fill('Fixture customer');
     await checkout.getByLabel('Contact number').fill('01000000000');
     await checkout.getByLabel('Order note (optional)').fill('Please pack separately');
@@ -121,9 +160,11 @@ for (const width of [390, 1440])
     expect(submitted.items[0]?.removedIngredientIds).toEqual([option]);
     expect(submitted.items[0]?.removedIngredients).toBeUndefined();
     expect(submitted.items[1]?.removedIngredientIds).toBeUndefined();
-    expect(submitted.quotedTotalMinor).toBe(
-      catalog.products.find((entry) => entry.id === product)!.priceMinor * 2,
-    );
+    expect(submitted.items[0]?.quantity).toBe(2);
+    expect(submitted.items[0]?.addonProductIds).toEqual(['71712668-776b-5abc-a067-23581a97b46a']);
+    expect(submitted.items[1]?.quantity).toBe(1);
+    expect(submitted.items[1]?.addonProductIds).toEqual([]);
+    expect(submitted.quotedTotalMinor).toBe(66000);
   });
 
 test('stale ingredient selection is visible but cannot be sent after product configuration changes', async ({

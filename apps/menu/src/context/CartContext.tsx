@@ -92,10 +92,15 @@ interface CartContextType {
   addToCart: (product: CartProduct, quantity?: number) => void;
   removeFromCart: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
-  editIngredientRemovals: (
-    productId: string,
-    removals: NonNullable<CartProduct['removedIngredients']>,
+  replaceCartProduct: (
+    expectedCartSnapshot: string,
+    lineId: string,
+    product: CartProduct,
+    quantity: number,
   ) => void;
+  productEditRequest: string | null;
+  requestProductEdit: (lineId: string) => void;
+  clearProductEditRequest: () => void;
   clearCart: () => void;
   settleSubmittedCart: (expectedSnapshot: string | null, mayClear: boolean) => void;
   totalItems: number;
@@ -112,6 +117,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [storageStatus, setStorageStatus] = useState<CartStorageStatus>(initialCart.status);
 
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [productEditRequest, setProductEditRequest] = useState<string | null>(null);
+  const requestProductEdit = (lineId: string) => {
+    setProductEditRequest(lineId);
+    setIsCartOpen(true);
+  };
+  const clearProductEditRequest = () => setProductEditRequest(null);
   const adoptedCart = useRef<CartItem[] | null>(null);
 
   useEffect(() => {
@@ -191,15 +202,46 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const editIngredientRemovals: CartContextType['editIngredientRemovals'] = (
-    productId,
-    removals,
+  // The caller holds the same checkout lock used for order submission.
+  // Persist the replacement before releasing it, never merge or rename lines.
+  const replaceCartProduct: CartContextType['replaceCartProduct'] = (
+    expectedCartSnapshot,
+    lineId,
+    product,
+    quantity,
   ) => {
-    setItems((previous) =>
-      previous.map((item) =>
-        item.id === productId ? { ...item, removedIngredients: [...removals] } : item,
-      ),
+    const changed = 'Your bag changed. Close this editor and review your bag again.';
+    if (
+      storageStatus !== 'ready' ||
+      JSON.stringify(items) !== expectedCartSnapshot ||
+      localStorage.getItem('tux-cart') !== expectedCartSnapshot ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 100
+    )
+      throw new Error(changed);
+    const line = items.find((item) => item.id === lineId);
+    if (!line || (line.baseProductId ?? line.id) !== (product.baseProductId ?? product.id))
+      throw new Error(changed);
+    const next = items.map((item) =>
+      item.id === lineId
+        ? {
+            ...product,
+            id: line.id,
+            baseProductId: line.baseProductId ?? line.id,
+            baseProductName: product.baseProductName ?? product.name,
+            quantity,
+          }
+        : item,
     );
+    try {
+      localStorage.setItem('tux-cart', JSON.stringify(next));
+    } catch {
+      setStorageStatus('unavailable');
+      throw new Error('Your bag could not be saved. Enable browser storage and try again.');
+    }
+    adoptedCart.current = next;
+    setItems(next);
   };
 
   const clearCart = () => {
@@ -234,7 +276,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         addToCart,
         removeFromCart,
         updateQuantity,
-        editIngredientRemovals,
+        replaceCartProduct,
+        productEditRequest,
+        requestProductEdit,
+        clearProductEditRequest,
         clearCart,
         settleSubmittedCart,
         totalItems,

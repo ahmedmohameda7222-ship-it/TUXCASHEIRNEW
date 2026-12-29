@@ -48,10 +48,18 @@ test('definitely rejected account A checkout cannot rebind its private note to a
   await exerciseCheckoutSubjectSwitch(context, page, true);
 });
 
+test('an open product editor cannot commit after a cross-tab account switch', async ({
+  context,
+  page,
+}) => {
+  await exerciseCheckoutSubjectSwitch(context, page, false, true);
+});
+
 async function exerciseCheckoutSubjectSwitch(
   context: BrowserContext,
   page: Page,
   definitelyRejected: boolean,
+  editing = false,
 ) {
   const a = userFixture('ca000000-0000-4000-8000-000000000001', 'Alpha'),
     b = userFixture('ca000000-0000-4000-8000-000000000002', 'Beta');
@@ -241,6 +249,19 @@ async function exerciseCheckoutSubjectSwitch(
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();
   await page.getByRole('button', { name: 'View bag' }).click();
+  if (editing) {
+    const bag = page.getByRole('dialog', { name: 'Your bag', exact: true });
+    const original = await page.evaluate(() => localStorage.getItem('tux-cart'));
+    await bag.getByRole('button', { name: 'Edit product', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'Edit TUXIFY Double' });
+    await editor.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+    releaseB();
+    await expect(otherPanel.getByText('Beta', { exact: true })).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('tux-cart'))).toEqual(original);
+    expect(sent).toBe(0);
+    return;
+  }
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Checkout' });
   await expect(dialog.getByText('Ordering with your account', { exact: true })).toBeVisible();

@@ -16,6 +16,11 @@ function browserStorage(): Storage {
   return window.localStorage;
 }
 
+/** Product editing must not discard an existing or unreadable checkout journal. */
+export function hasPendingCheckoutJournal(): boolean {
+  return browserStorage().getItem(STORAGE_KEY) !== null;
+}
+
 export function loadPendingCheckoutAttempt(): PendingCheckoutAttempt | null {
   try {
     const value = browserStorage().getItem(STORAGE_KEY);
