@@ -44,11 +44,12 @@ interface ProductOrderCardProps {
   isTargeted?: boolean;
   featured?: boolean;
   bestSeller?: boolean;
+  tabIndex?: number;
 }
 const groups = [
   { title: 'Meat & cheese', match: /patty|bacon|cheese/i },
   { title: 'Toppings & bread', match: /mushroom|onion|jalapeno|pickle|bun/i },
-  { title: 'Sauces', match: /sauce|ranch|ketchup/i },
+  { title: 'Sauces', match: /sauce|ranch|ketchup|^cup\s+(?:bbq|sweet\s+chili)$/i },
 ];
 function groupedExtras(extras: readonly MenuExtraOption[]) {
   const seen = new Set<string>();
@@ -69,6 +70,7 @@ export function ProductOrderCard({
   isTargeted = false,
   featured = false,
   bestSeller = false,
+  tabIndex,
 }: ProductOrderCardProps) {
   const { addToCart } = useCart();
   const { products } = useMenu();
@@ -129,6 +131,7 @@ export function ProductOrderCard({
         data-product={product.id}
         className={`product${unavailable ? ' unavailable' : ''}${isTargeted ? ' targeted' : ''}`}
         type="button"
+        tabIndex={tabIndex}
         disabled={unavailable}
         onClick={show}
         aria-label={`${product.name}, ${unavailable ? 'Unavailable' : menuMoney(product.price)}`}
