@@ -24,6 +24,74 @@ class NativeTransportContractTest {
         override fun remove(key:String){records.remove(key)}
     }
     private fun response(json:String,cookie:String?=null)=NativeResponse(200,json.toByteArray(),"application/json",listOfNotNull(cookie))
+    @Test fun deliveryReleaseUsesSeparateVersionFenceAndNoPickupMutation()=runTest{
+        val bodies=mutableListOf<JsonObject>()
+        val calls=mutableListOf<String>()
+        val owner=sessionJson.replace("\"catalog.view\"", "\"catalog.view\",\"delivery.manage\",\"settings.manage\"")
+        val client=NativeAdminClient(AdminOrigin("https://admin.example.test"),Storage(),NativeTransport{uri,method,headers,body->
+            when(uri.path){
+                "/api/admin/login"->response(owner,"tux_admin_session=$token; Secure; HttpOnly")
+                "/api/admin/settings"->{calls+=uri.toString();if(method=="GET")response("""{"enabled":true,"version":7}""") else {
+                    assertEquals("csrf",headers["X-Tux-Admin-Csrf"])
+                    bodies+=Json.parseToJsonElement(body!!.decodeToString()).jsonObject
+                    response("""{"ok":true,"enabled":false,"version":8}""")
+                }}
+                else->error("Unexpected route")
+            }
+        })
+        client.login("1234");val repo=AdminRepository(client)
+        val before=repo.publicDeliveryRelease();assertTrue(before.enabled);assertEquals(7L,before.version)
+        val after=repo.updatePublicDeliveryRelease(before,false);assertFalse(after.enabled);assertEquals(8L,after.version)
+        assertTrue(calls.first().contains("view=public-delivery-release"));assertTrue(calls.first().contains("shopId=shop"))
+        val command=bodies.single()
+        assertEquals(setOf("type","shopId","enabled","expectedVersion"),command.keys)
+        assertEquals("shop.public-delivery-release.update",command.string("type"));assertEquals("shop",command.string("shopId"))
+        assertEquals(7L,command.long("expectedVersion"));assertEquals(false,command.bool("enabled"))
+    }
+    @Test fun deliveryReleaseCannotBeReadOrChangedByStaffOrUnpermittedOwner()=runTest{
+        for(principal in listOf(sessionJson,sessionJson.replace("\"role\":\"OWNER\"","\"role\":\"STAFF\"").replace("\"catalog.view\"","\"catalog.view\",\"delivery.manage\""))){
+            var calls=0
+            val client=NativeAdminClient(AdminOrigin("https://admin.example.test"),Storage(),NativeTransport{uri,_,_,_->
+                if(uri.path.endsWith("login")) response(principal,"tux_admin_session=$token; Secure; HttpOnly") else {calls++;response("""{"enabled":true,"version":7}""")}
+            })
+            client.login("1234");val repo=AdminRepository(client)
+            assertTrue(runCatching{repo.publicDeliveryRelease()}.isFailure)
+            assertTrue(runCatching{repo.updatePublicDeliveryRelease(PublicDeliveryRelease(true,7),false)}.isFailure)
+            assertEquals(0,calls)
+        }
+    }
+    @Test fun deliveryReleaseMalformedOrStaleResponseCannotClaimSuccess()=runTest{
+        val owner=sessionJson.replace("\"catalog.view\"","\"catalog.view\",\"delivery.manage\"")
+        val client=NativeAdminClient(AdminOrigin("https://admin.example.test"),Storage(),NativeTransport{uri,method,_,_->
+            if(uri.path.endsWith("login"))response(owner,"tux_admin_session=$token; Secure; HttpOnly")
+            else if(method=="GET")response("""{"enabled":"true","version":-1}""")
+            else response("""{"ok":false,"code":"stale_public_delivery_release","enabled":true,"currentVersion":9}""")
+        })
+        client.login("1234");val repo=AdminRepository(client)
+        assertTrue(runCatching{repo.publicDeliveryRelease()}.isFailure)
+        assertTrue(runCatching{repo.updatePublicDeliveryRelease(PublicDeliveryRelease(true,7),false)}.isFailure)
+        assertTrue(runCatching{PublicDeliveryRelease.parse(Json.parseToJsonElement("""{"enabled":"true","version":7}""").jsonObject)}.isFailure)
+    }
+    @Test fun restaurantReferenceConfirmationKeepsIdentityAndExpectedVersion()=runTest{
+        val owner=sessionJson.replace("\"catalog.view\"","\"catalog.view\",\"delivery.manage\",\"settings.manage\"")
+        val commands=mutableListOf<JsonObject>()
+        val client=NativeAdminClient(AdminOrigin("https://admin.example.test"),Storage(),NativeTransport{uri,_,_,body->
+            if(uri.path.endsWith("login"))response(owner,"tux_admin_session=$token; Secure; HttpOnly") else {
+                commands+=Json.parseToJsonElement(body!!.decodeToString()).jsonObject;response("""{"ok":true}""")
+            }
+        })
+        client.login("1234");val repo=AdminRepository(client)
+        val current=Json.parseToJsonElement("""{"settingsVersion":6,"shop":{"id":"shop","name":"QA restaurant","address":null,"contactPhone":"01000000000","latitude":null,"longitude":null}}""").jsonObject
+        repo.confirmRestaurantLocation(current,"QA Address",requireNotNull(DeliveryZonePoint.parse("29.9","31.2")))
+        val command=commands.single()
+        assertEquals("shop.identity.update",command.string("type"));assertEquals(true,command.bool("confirmLocation"));assertEquals(true,command.bool("publishRestaurant"))
+        assertEquals("QA restaurant",command.string("name"));assertEquals("01000000000",command.string("contactPhone"));assertEquals("QA Address",command.string("address"));assertEquals(6L,command.long("expectedSettingsVersion"))
+        assertEquals(JsonNull,command.obj("expectedIdentity")?.get("latitude"));assertEquals(JsonNull,command.obj("expectedIdentity")?.get("address"))
+        assertEquals(29.9,(command["latitude"] as JsonPrimitive).double,0.0)
+        assertEquals(31.2,(command["longitude"] as JsonPrimitive).double,0.0)
+        assertTrue(runCatching{repo.confirmRestaurantLocation(current,"",requireNotNull(DeliveryZonePoint.parse("29.9","31.2")))}.isFailure)
+        assertEquals(1,commands.size)
+    }
     @Test fun loginUsesCanonicalEndpointSecureCookieAndScopedWrites()=runTest{
         val storage=Storage()
         val calls=mutableListOf<JsonObject>()

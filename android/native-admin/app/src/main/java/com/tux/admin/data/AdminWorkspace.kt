@@ -34,6 +34,18 @@ const val ONLINE_ACCOUNT_PREFIX = "online-account:"
 private val accountIdPattern = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 fun onlineAccountDetailId(id:String):String { require(accountIdPattern.matches(id));return ONLINE_ACCOUNT_PREFIX+id }
 
+/** Private, owner-scoped release state. Never conflate it with Pickup availability. */
+data class PublicDeliveryRelease(val enabled:Boolean,val version:Long) {
+    init { require(version in 0..9007199254740991L) }
+    companion object {
+        fun parse(result:JsonObject):PublicDeliveryRelease {
+            val value=(result["enabled"] as? JsonPrimitive)?.takeUnless{it.isString}?.booleanOrNull
+            val version=(result["version"] as? JsonPrimitive)?.takeUnless{it.isString}?.longOrNull
+            return PublicDeliveryRelease(requireNotNull(value){"Delivery state unavailable"},requireNotNull(version){"Delivery version unavailable"})
+        }
+    }
+}
+
 data class Workspace(val summary: JsonObject, val rows: List<JsonObject>, val nextCursor: String? = null, val nextOffset: Long? = null)
 class AdminRepository(val api: NativeAdminClient) {
     private fun scope(extra: Map<String, String> = emptyMap()): Map<String, String> =
@@ -178,6 +190,33 @@ class AdminRepository(val api: NativeAdminClient) {
     suspend fun dailyCloseOrders(day:String,method:String?,offset:Int)=call("finance",mapOf("view" to "daily-close-orders","businessDayId" to day,"offset" to offset.toString())+
         if(method!=null)mapOf("paymentMethodId" to method)else emptyMap())
     suspend fun settings(): JsonObject = call("settings",mapOf("view" to "restaurant"))
+    private fun requireDeliveryOwner(){
+        require(api.session?.isOwner==true&&api.session?.permits("delivery.manage")==true){"permission_denied"}
+    }
+    suspend fun publicDeliveryRelease():PublicDeliveryRelease {
+        requireDeliveryOwner()
+        return PublicDeliveryRelease.parse(call("settings",mapOf("view" to "public-delivery-release")))
+    }
+    suspend fun updatePublicDeliveryRelease(current:PublicDeliveryRelease,enabled:Boolean):PublicDeliveryRelease {
+        requireDeliveryOwner()
+        val result=PublicDeliveryRelease.parse(api.versionedCommand("/api/admin/settings","shop.public-delivery-release.update",buildJsonObject{
+            put("enabled",enabled);put("expectedVersion",current.version)
+        }))
+        require(result.enabled==enabled&&result.version==current.version+(if(current.enabled==enabled)0L else 1L)){"Delivery state could not be verified"}
+        return result
+    }
+    suspend fun confirmRestaurantLocation(current:JsonObject,address:String,point:DeliveryZonePoint):JsonObject {
+        requireDeliveryOwner()
+        require(api.session?.permits("settings.manage")==true){"permission_denied"}
+        require(address.isNotBlank()&&address.trim().length<=500){"Restaurant address required"}
+        val shop=requireNotNull(current.obj("shop"));require(shop.string("id")==api.session?.shopId){"Restaurant scope mismatch"}
+        return api.versionedCommand("/api/admin/settings","shop.identity.update",buildJsonObject{
+            put("publishRestaurant",true);put("confirmLocation",true);put("expectedSettingsVersion",requireNotNull(current.long("settingsVersion")))
+            put("name",requireNotNull(shop.string("name")));put("contactPhone",shop["contactPhone"]?:JsonNull);put("address",address.trim())
+            put("latitude",JsonPrimitive(point.latitude));put("longitude",JsonPrimitive(point.longitude))
+            put("expectedIdentity",buildJsonObject{listOf("name","address","contactPhone","latitude","longitude").forEach{k->put(k,shop[k]?:JsonNull)}})
+        })
+    }
     suspend fun saveZone(zone:JsonObject?,name:String,fee:Long,active:Boolean,boundary:JsonElement?=zone?.get("boundary")): JsonObject {
         require(api.session?.isOwner==true&&api.session?.permits("delivery.manage")==true){"permission_denied"}
         require(name.isNotBlank()&&name.length<=160&&fee in 0..9007199254740991L)

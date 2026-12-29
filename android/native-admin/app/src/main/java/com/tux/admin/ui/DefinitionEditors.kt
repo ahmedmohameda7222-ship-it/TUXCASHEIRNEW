@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -22,8 +23,8 @@ import kotlinx.serialization.json.*
 import java.util.UUID
 import java.math.BigDecimal
 
-@Composable internal fun LabelSwitch(label:String,value:Boolean,enabled:Boolean,onChange:(Boolean)->Unit){
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(value,onChange,enabled=enabled)}
+@Composable internal fun LabelSwitch(label:String,value:Boolean,enabled:Boolean,testTag:String?=null,onChange:(Boolean)->Unit){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(value,onChange,enabled=enabled,modifier=if(testTag==null)Modifier else Modifier.testTag(testTag))}
 }
 @Composable internal fun Input(value:String,label:String,onChange:(String)->Unit,enabled:Boolean,decimal:Boolean=false){
     OutlinedTextField(value,onChange,modifier=Modifier.fillMaxWidth(),label={Text(label)},singleLine=true,enabled=enabled,

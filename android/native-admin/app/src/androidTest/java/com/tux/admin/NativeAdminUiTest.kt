@@ -62,6 +62,50 @@ class NativeAdminUiTest {
         })
     }
     @OptIn(ExperimentalTestApi::class)
+    @Test fun restaurantDeliveryPauseDoesNotPausePickup()=withDiagnostics("restaurant-delivery"){
+        val storage=object:TokenStorage{
+            private var value:String?=null
+            override fun read()=value
+            override fun write(token:String){value=token}
+            override fun clear(){value=null}
+        }
+        val release=java.util.concurrent.atomic.AtomicReference<JsonObject?>(null)
+        val calls=java.util.concurrent.atomic.AtomicInteger(0)
+        val client=NativeAdminClient(AdminOrigin("https://native-fixture.invalid"),storage,NativeTransport{uri,method,_,body->
+            val result=when(uri.path){
+                "/api/admin/login"->session.replace("\"delivery.manage\"","\"delivery.manage\",\"settings.manage\"")
+                "/api/admin/reports"->"""{"shopId":"qa-shop","netSalesMinor":125000,"staff":[],"paymentMethods":[]}"""
+                "/api/admin/settings"->if(method=="POST"){
+                    calls.incrementAndGet();release.set(Json.parseToJsonElement(requireNotNull(body).decodeToString()).jsonObject)
+                    """{"ok":true,"enabled":false,"version":8}"""
+                }else if(uri.query.contains("view=public-delivery-release"))"""{"enabled":true,"version":7}"""
+                else """{"settingsVersion":4,"shop":{"id":"qa-shop","name":"QA Restaurant","address":"QA restaurant address","contactPhone":null,"latitude":29.9,"longitude":31.2,"active":true,"temporaryClosed":false,"onlineOrdersPaused":false},"weeklyHours":[]}"""
+                else->"""{"ok":true}"""
+            }
+            NativeResponse(200,result.toByteArray(),"application/json",if(uri.path.endsWith("login"))listOf("tux_admin_session="+"a".repeat(64)+"; Secure; HttpOnly")else emptyList())
+        })
+        compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNode(hasSetTextAction()).performTextInput("1234")
+        compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("workspace-ready-HOME").performScrollToNode(hasText("Manage restaurant"))
+        compose.onNodeWithText("Manage restaurant").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("QA restaurant address").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("QA restaurant address").assertExists()
+        // The switch has an adjacent label but is not merged with that label.
+        compose.waitUntil(10000){compose.onAllNodesWithTag("public-delivery-pause").filter(isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("public-delivery-pause").performScrollTo().assertIsEnabled().assertIsOff().performClick()
+        compose.waitUntil(10000){release.get()!=null&&compose.onAllNodesWithTag("public-delivery-pause").filter(isEnabled() and isOn()).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("public-delivery-pause").assertIsOn()
+        compose.onNodeWithText("Emergency online controls").performScrollTo().performClick()
+        compose.onNodeWithTag("all-online-pause").performScrollTo().assertIsOff()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        check(calls.get()==1)
+        check(release.get()?.keys==setOf("type","shopId","expectedVersion","enabled"))
+        capture("restaurant-delivery-separate-pause")
+    }
+    @OptIn(ExperimentalTestApi::class)
     private fun scrollToLoadedWorkspace(destination:Destination, text:String){
         val tag="workspace-ready-${destination.name}"
         compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
