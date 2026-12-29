@@ -44,4 +44,19 @@ describe('Operations browser security session flow', () => {
     );
     expect(submitPin).toContain('remoteGateway.authenticateWorker(pin)');
   });
+
+  it('does not retire the newer runtime after pending-close read or self-fence overlaps another authentication transition', () => {
+    const getState = functionBody('getState', 'shouldCloseDayOnSignOut');
+    // Awaiting the persistent outbox may allow sign-in to complete before the
+    // old signed-out reader resumes. Check before any runtime start/stop.
+    expect(getState).toMatch(
+      /const pending = await database\.transaction\(\(tx\) => tx\.outbox\.getDeliveryStatus\(scope\)\);\s*if \(scopeChanged\(\)\) return staleResult\(\);\s*if \(pending\.pendingCount/,
+    );
+    // Self-fence owns exactly BEGIN+FINISH. Capturing the current generation
+    // after awaiting signout would accept an unrelated intervening transition.
+    expect(getState).toContain('fencedGeneration = generation + 2;');
+    expect(getState).toContain(
+      'if (fencedGeneration !== remoteGateway.deviceVerificationGeneration) return staleResult();',
+    );
+  });
 });

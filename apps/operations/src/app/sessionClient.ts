@@ -824,7 +824,9 @@ async function browserRuntime(): Promise<BrowserRuntime> {
               return closed;
             } finally {
               finish();
-              fencedGeneration = remoteGateway.deviceVerificationGeneration;
+              // Own transition increments once at begin and once at finish.
+              // An unrelated interleaved login/logout must not be adopted.
+              fencedGeneration = generation + 2;
             }
           },
         );
@@ -887,6 +889,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         } else if (result.ok && result.value.status !== 'CONFIGURATION_REQUIRED') {
           const scope = result.value.shopId;
           const pending = await database.transaction((tx) => tx.outbox.getDeliveryStatus(scope));
+          if (scopeChanged()) return staleResult();
           if (pending.pendingCount > 0 && activeSyncShopId === scope) {
             // Device authority was established before local close; retain its scoped scheduler.
           } else if (pending.pendingCount > 0) {
