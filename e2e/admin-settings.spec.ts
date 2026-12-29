@@ -316,3 +316,109 @@ test('visual redesign audit 390x844', async ({ page }, info) => {
   await expect(page.getByRole('region', { name: 'Restaurant controls' })).toBeVisible();
   await captureAdminSequence(page, info, 'restaurant');
 });
+
+test('restaurant editor retains exact unsaved input after slow failed refresh and blocks stale save', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { writes } = await mockRestaurant(page);
+  let failure = 0;
+  let refreshRequests = 0;
+  await page.route('**/api/admin/settings**', async (route) => {
+    const request = route.request();
+    const view = new URL(request.url()).searchParams.get('view');
+    if (request.method() === 'GET' && view === 'restaurant' && failure) {
+      refreshRequests++;
+      await new Promise((r) => setTimeout(r, 1200));
+      return route.fulfill({ status: failure, json: { error: 'fixture_refresh_error' } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manage restaurant' }).click();
+  const panel = page.getByRole('complementary', { name: 'Restaurant' });
+  await panel.getByRole('button', { name: /Monday/ }).click();
+  const closes = panel.getByLabel('Closes', { exact: true });
+  await closes.fill('02:00');
+  failure = 503;
+  await expect.poll(() => refreshRequests, { timeout: 25_000 }).toBeGreaterThanOrEqual(2);
+  await expect(panel.getByRole('alert')).toBeVisible({ timeout: 5000 });
+  await page.screenshot({ path: info.outputPath('restaurant-failed-refresh.png') });
+  await expect(closes).toBeVisible({ timeout: 1000 });
+  await expect(closes).toHaveValue('02:00');
+  await expect(panel.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  expect(writes).toEqual([]);
+  failure = 0;
+  await panel.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+  await expect(closes).toHaveValue('02:00');
+  // A forbidden refresh must hide sensitive cached data rather than preserve it.
+  failure = 403;
+  await expect(panel.getByText('Restaurant information unavailable.')).toBeVisible({
+    timeout: 25_000,
+  });
+  await expect(closes).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test('confirmed weekly settings write does not wait for unrelated release refresh or recheck session', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { writes } = await mockRestaurant(page);
+  let started = false,
+    releaseReads = 0,
+    sessionReads = 0,
+    settingsReads = 0;
+  await page.route('**/api/admin/settings**', async (route) => {
+    const req = route.request();
+    const view = new URL(req.url()).searchParams.get('view');
+    if (started && req.method() === 'GET') {
+      if (view === 'public-delivery-release') {
+        releaseReads++;
+        await new Promise((r) => setTimeout(r, 3500));
+      }
+      if (view === 'restaurant') {
+        settingsReads++;
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    }
+    return route.fallback();
+  });
+  await page.route('**/api/admin/session', (route) => {
+    if (started && route.request().method() === 'GET') sessionReads++;
+    return route.fallback();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manage restaurant' }).click();
+  const panel = page.getByRole('complementary', { name: 'Restaurant' });
+  await panel.getByRole('button', { name: /Monday/ }).click();
+  await panel.getByLabel('Closes', { exact: true }).fill('02:00');
+  started = true;
+  const t = Date.now();
+  await panel.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(panel.getByRole('status').filter({ hasText: /Saved/ })).toBeVisible({
+    timeout: 1800,
+  });
+  const feedback = Date.now() - t;
+  await page.screenshot({ path: info.outputPath('restaurant-confirmed-update-pending.png') });
+  await expect(panel.getByRole('button', { name: /Monday/ })).toContainText('12:00–02:00', {
+    timeout: 10_000,
+  });
+  console.log(
+    'weekly confirmed feedback ms',
+    feedback,
+    'total settled ms',
+    Date.now() - t,
+    'release reads',
+    releaseReads,
+    'settings reads',
+    settingsReads,
+    'session reads',
+    sessionReads,
+  );
+  expect(releaseReads).toBe(0);
+  expect(sessionReads).toBe(0);
+  expect(settingsReads).toBe(1);
+});

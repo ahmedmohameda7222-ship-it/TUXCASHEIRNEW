@@ -7,6 +7,7 @@ import type {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, LayoutGrid, Plus } from 'lucide-react';
 import { useLocation } from 'wouter';
+import { AdminApiError } from '../lib/adminApi';
 import { useAdminSession } from '../auth/useAdminSession';
 import { PageScaffold } from '../components/layout/PageScaffold';
 import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDetail';
@@ -95,7 +96,7 @@ function message(error: unknown): string {
   return 'Publish could not be confirmed. Your edits are preserved; retry the same changes to verify the result.';
 }
 export function CatalogPage() {
-  const { scope } = useShopScope();
+  const { scope, principal } = useShopScope();
   if (scope.kind !== 'shop')
     return (
       <PageScaffold title="Catalog">
@@ -105,7 +106,18 @@ export function CatalogPage() {
         </div>
       </PageScaffold>
     );
-  return <CatalogWorkspace key={scope.shopId} shopId={scope.shopId} />;
+  return (
+    <CatalogWorkspace
+      key={JSON.stringify([
+        scope.shopId,
+        principal.businessId,
+        principal.employeeId,
+        principal.role,
+        [...principal.permissions].sort(),
+      ])}
+      shopId={scope.shopId}
+    />
+  );
 }
 function CatalogWorkspace({ shopId }: { shopId: string }) {
   const { principal, hasUnsavedDrafts } = useShopScope();
@@ -138,9 +150,12 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
   const canEditProduct =
     canEdit && fresh && !catalog.advancedQuery.isError && catalog.advancedBundle !== null;
   const dataReady = Boolean(workspace && catalog.advancedBundle);
-  const pendingRouteProduct = !dataReady
-    ? workspace?.products.find((p) => p.active && p.id === detailIdFromPath(location, BASE))
-    : undefined;
+  const routeProductId = detailIdFromPath(location, BASE);
+  const matchingEditor = activeTab?.kind === 'product' && activeTab.value.id === routeProductId;
+  const pendingRouteProduct =
+    !dataReady && !matchingEditor
+      ? workspace?.products.find((p) => p.active && p.id === routeProductId)
+      : undefined;
   const query = search.trim().toLocaleLowerCase();
   const allProducts = sortRows((workspace?.products ?? []).filter((p) => p.active));
   const visibleGroups = groups.filter(
@@ -431,6 +446,14 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
   }
   async function publish(tab: EditorTab, patch: CatalogDirectPatch) {
     if (pendingRef.current) throw new Error('Another catalog publication is in progress.');
+    if (
+      !canEdit ||
+      !fresh ||
+      !dataReady ||
+      catalog.advancedQuery.isError ||
+      tab.version !== workspace?.currentPublishVersion
+    )
+      throw new Error('Review the current catalog before publishing. Your edits are preserved.');
     pendingRef.current = true;
     setPendingId(tab.id);
     setNotice(null);
@@ -556,6 +579,26 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
       throw new Error('Invalid image upload');
     return { imageKey: result.imageKey, publicUrl: result.publicUrl };
   }
+  const denied = [catalog.workspaceQuery.error, catalog.advancedQuery.error].some(
+    (error) => error instanceof AdminApiError && [401, 403, 404].includes(error.status),
+  );
+  if (denied)
+    return (
+      <PageScaffold title="Catalog">
+        <div role="alert" className="admin-callout">
+          Catalog access unavailable.{' '}
+          <button
+            className="admin-secondary-button"
+            onClick={() => {
+              void catalog.workspaceQuery.refetch();
+              void catalog.advancedQuery.refetch();
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      </PageScaffold>
+    );
   if (!workspace)
     return (
       <PageScaffold title="Catalog">
@@ -945,7 +988,13 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                 key={`${tab.id}:${tab.resetGeneration ?? 0}`}
                 hidden={tab.id !== activeId || Boolean(pendingRouteProduct)}
               >
-                {!tab.isNew && workspace.currentPublishVersion > tab.version ? (
+                {tab.isNew && workspace.currentPublishVersion !== tab.version ? (
+                  <div className="admin-catalog-notice" role="status">
+                    Catalog changed while creating this item. Close and reopen to review the current
+                    values before publishing.
+                  </div>
+                ) : null}
+                {!tab.isNew && workspace.currentPublishVersion !== tab.version ? (
                   <div className="admin-catalog-notice" role="status">
                     A newer catalog version is available. Your edits are preserved.
                     <button
@@ -964,7 +1013,7 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                   <ProductEditor
                     product={tab.value}
                     categories={activeCategories}
-                    canEdit={canEditProduct}
+                    canEdit={canEditProduct && tab.version === workspace.currentPublishVersion}
                     canPrice={canPrice}
                     busy={pendingId === tab.id || Boolean(pendingId && pendingId !== tab.id)}
                     isNew={tab.isNew}
@@ -989,7 +1038,14 @@ function CatalogWorkspace({ shopId }: { shopId: string }) {
                     collection={tab.kind === 'category' ? 'categories' : 'modifiers'}
                     definition={tab.value}
                     isNew={tab.isNew}
-                    canEdit={canEdit && fresh && (tab.kind === 'category' || canPrice)}
+                    canEdit={
+                      canEdit &&
+                      fresh &&
+                      dataReady &&
+                      !catalog.advancedQuery.isError &&
+                      tab.version === workspace.currentPublishVersion &&
+                      (tab.kind === 'category' || canPrice)
+                    }
                     busy={pendingId !== null}
                     onDirtyChange={(value) => dirty(tab.id, value)}
                     onPublish={(patch) => publish(tab, patch)}

@@ -81,8 +81,19 @@ export function useCatalog(shopId: string | undefined) {
       ? `${session.state.session.principal.businessId}:${session.state.session.principal.employeeId}`
       : 'unauthenticated';
   const retained = useMemo(() => createRetainedCommandIds(namespace), [namespace]);
+  const authority =
+    session.state.status === 'authenticated'
+      ? JSON.stringify([
+          namespace,
+          session.state.session.principal.role,
+          [...session.state.session.principal.permissions].sort(),
+        ])
+      : namespace;
+  const workspaceKey = shopId
+    ? [...catalogQueryKey(shopId), 'workspace', authority]
+    : ['admin', 'catalog', 'no-shop'];
   const workspaceQuery = useQuery({
-    queryKey: shopId ? catalogQueryKey(shopId) : ['admin', 'catalog', 'no-shop'],
+    queryKey: workspaceKey,
     enabled: Boolean(shopId),
     refetchInterval: CATALOG_REFRESH_INTERVAL_MS,
     queryFn: async ({ signal }) => {
@@ -101,7 +112,7 @@ export function useCatalog(shopId: string | undefined) {
   });
   const version = workspaceQuery.data?.currentPublishVersion;
   const advancedQuery = useQuery({
-    queryKey: ['admin', 'catalog', shopId, 'advanced', version],
+    queryKey: ['admin', 'catalog', shopId, 'advanced', version, authority],
     enabled: Boolean(shopId && version !== undefined),
     staleTime: CATALOG_REFRESH_INTERVAL_MS,
     refetchInterval: 30_000,
@@ -111,7 +122,7 @@ export function useCatalog(shopId: string | undefined) {
         { signal },
       );
       if (result.currentPublishVersion !== version) {
-        void queryClient.invalidateQueries({ queryKey: catalogQueryKey(shopId!), exact: true });
+        void queryClient.invalidateQueries({ queryKey: workspaceKey, exact: true });
         throw new CatalogUiError('catalog_changed_during_read');
       }
       return result;
