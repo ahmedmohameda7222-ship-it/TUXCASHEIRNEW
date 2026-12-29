@@ -36,6 +36,11 @@ function FeaturedMenu() {
         .filter((p) => p !== undefined);
   const selected = items.length ? items : available.slice(0, 3);
   const signature = selected.map((p) => p.id).join(',');
+  // Native momentum needs runway in both directions. Keep a bounded number
+  // of duplicate cards rather than an unbounded list; large sets need only
+  // one full copy on each side. The middle copy is our equivalent-phase anchor.
+  const bufferCycles = selected.length > 1 ? Math.max(1, Math.ceil(12 / selected.length)) : 0;
+  const repeats = bufferCycles * 2 + 1;
   useEffect(() => {
     const rail = railRef.current;
     if (!rail || selected.length < 2) return;
@@ -54,6 +59,8 @@ function FeaturedMenu() {
     let resumeAt = 0;
     let suppressClick = false;
     let touchHeld = false;
+    let pendingTouchRecenter = false;
+    let lastTouchMotion = 0;
     let touchOrigin: { id: number; x: number; y: number } | null = null;
     let drag: {
       pointerId: number;
@@ -66,7 +73,7 @@ function FeaturedMenu() {
     // Keep an identical cycle on either side of the visible window, so the
     // wrap never changes which products are visible when swiping either way.
     const normalize = (value: number) =>
-      cycle > 0 ? cycle + (((value % cycle) + cycle) % cycle) : value;
+      cycle > 0 ? bufferCycles * cycle + (((value % cycle) + cycle) % cycle) : value;
     const write = (value: number) => {
       position = normalize(value);
       rail.scrollLeft = position;
@@ -77,6 +84,34 @@ function FeaturedMenu() {
     };
     const inDialog = (event: Event) =>
       event.target instanceof Element && Boolean(event.target.closest('dialog'));
+    const nearPhysicalEdge = () => {
+      const runway = rail.clientWidth * 3;
+      return (
+        rail.scrollLeft < runway || rail.scrollWidth - rail.clientWidth - rail.scrollLeft < runway
+      );
+    };
+    const settleTouch = () => {
+      if (
+        !pendingTouchRecenter ||
+        touchHeld ||
+        drag ||
+        document.hidden ||
+        document.querySelector('dialog[open]')
+      )
+        return;
+      const focused = document.activeElement;
+      if (
+        focused instanceof HTMLElement &&
+        rail.contains(focused) &&
+        focused.matches(':focus-visible')
+      )
+        return;
+      pendingTouchRecenter = false;
+      // Equivalent copy, same visible product and pixel phase. Do this only
+      // after the native gesture and inertial scrolling are over.
+      write(rail.scrollLeft);
+    };
+    const touchScrollEnd = () => settleTouch();
 
     const pointerDown = (event: PointerEvent) => {
       // Touch scrolling is native, including Safari's momentum and vertical
@@ -125,7 +160,13 @@ function FeaturedMenu() {
     };
     const touchStart = (event: TouchEvent) => {
       if (inDialog(event)) return;
+      const startsGesture = !touchHeld && event.touches.length === 1;
       touchHeld = true;
+      // A new finger naturally stops previous native momentum. Rebase only
+      // if necessary before its gesture begins, so fast repeated swipes can
+      // never start with a short physical runway. Do not snap while moving.
+      if (startsGesture && cycle > 0 && nearPhysicalEdge()) write(rail.scrollLeft);
+      lastTouchMotion = performance.now();
       suppressClick = false;
       const firstTouch = event.touches.length === 1 ? event.touches[0] : undefined;
       touchOrigin = firstTouch
@@ -143,7 +184,10 @@ function FeaturedMenu() {
       if (current && touchOrigin) {
         const dx = Math.abs(current.clientX - touchOrigin.x),
           dy = Math.abs(current.clientY - touchOrigin.y);
-        if (dx >= 6 && dx > dy) suppressClick = true;
+        if (dx >= 6 && dx > dy) {
+          suppressClick = true;
+          pendingTouchRecenter = true;
+        }
       }
       pause();
     };
@@ -151,6 +195,7 @@ function FeaturedMenu() {
       if (!touchHeld || event.touches.length > 0) return;
       touchHeld = false;
       touchOrigin = null;
+      lastTouchMotion = performance.now();
       position = rail.scrollLeft;
       pause();
     };
@@ -171,6 +216,7 @@ function FeaturedMenu() {
     rail.addEventListener('pointerdown', pointerDown);
     rail.addEventListener('touchstart', touchStart, { passive: true });
     rail.addEventListener('touchmove', touchMove, { passive: true });
+    rail.addEventListener('scrollend', touchScrollEnd);
     window.addEventListener('touchend', touchFinish, { passive: true });
     window.addEventListener('touchcancel', touchFinish, { passive: true });
     window.addEventListener('pointermove', pointerMove, { passive: false });
@@ -185,13 +231,21 @@ function FeaturedMenu() {
       if (nextCycle > 0 && rail.clientWidth > 0) {
         if (nextCycle !== cycle) {
           cycle = nextCycle;
-          write(rail.scrollLeft);
+          if (!touchHeld && !drag) write(rail.scrollLeft);
+          else {
+            position = rail.scrollLeft;
+            previousScroll = position;
+          }
         }
         // Native trackpad or keyboard scrolling must become the new position,
         // rather than being overwritten by the auto-scroll accumulator.
         if (rail.scrollLeft !== previousScroll) {
           position = rail.scrollLeft;
           previousScroll = position;
+          if (touchHeld || pendingTouchRecenter) {
+            pendingTouchRecenter = true;
+            lastTouchMotion = now;
+          }
           pause();
         }
         const focused = document.activeElement;
@@ -199,6 +253,9 @@ function FeaturedMenu() {
           focused instanceof HTMLElement &&
           rail.contains(focused) &&
           focused.matches(':focus-visible');
+        // Older mobile Safari has no scrollend. A quiet scrollLeft for this
+        // short interval after release proves native momentum has settled.
+        if (pendingTouchRecenter && !touchHeld && now - lastTouchMotion >= 250) settleTouch();
         if (
           last &&
           !drag &&
@@ -211,7 +268,8 @@ function FeaturedMenu() {
           // Native inertial scroll updates resumeAt until it settles. Only
           // then wrap to the identical middle cycle; do not fight momentum.
           if (!motion.matches) write(position + Math.min(now - last, 60) * 0.043);
-          else if (position < cycle || position >= cycle * 2) write(position);
+          else if (position < bufferCycles * cycle || position >= (bufferCycles + 1) * cycle)
+            write(position);
         }
       }
       last = now;
@@ -224,6 +282,7 @@ function FeaturedMenu() {
       rail.removeEventListener('pointerdown', pointerDown);
       rail.removeEventListener('touchstart', touchStart);
       rail.removeEventListener('touchmove', touchMove);
+      rail.removeEventListener('scrollend', touchScrollEnd);
       window.removeEventListener('touchend', touchFinish);
       window.removeEventListener('touchcancel', touchFinish);
       window.removeEventListener('pointermove', pointerMove);
@@ -233,7 +292,7 @@ function FeaturedMenu() {
       rail.removeEventListener('dragstart', preventNativeDrag);
       rail.removeEventListener('wheel', wheel);
     };
-  }, [signature, selected.length]);
+  }, [signature, selected.length, bufferCycles]);
   if (loading && !selected.length)
     return (
       <section className="featured" aria-label="Loading menu highlights">
@@ -246,9 +305,6 @@ function FeaturedMenu() {
       </section>
     );
   if (!selected.length) return null;
-  // Desktop displays up to four cards. Small collections need enough copies
-  // to wrap in either direction without hitting the physical scroll boundary.
-  const repeats = selected.length > 1 ? 2 + Math.ceil(4 / selected.length) : 1;
   const heading = bestSellers.length ? 'Best Sellers' : 'Menu highlights';
   return (
     <section className="featured">

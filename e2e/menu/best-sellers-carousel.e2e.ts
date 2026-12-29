@@ -56,7 +56,7 @@ test('mouse drags left and right, pauses while held, resumes and keeps product b
     const cycle =
       (element.children[2] as HTMLElement).offsetLeft -
       (element.children[0] as HTMLElement).offsetLeft;
-    element.scrollLeft = cycle + 100;
+    element.scrollLeft = Math.floor(element.children.length / 2 / 2) * cycle + 100;
   });
   const box = (await rail.boundingBox())!;
   const px = box.x + box.width / 2;
@@ -107,7 +107,7 @@ test('touch swipes work in both directions without autoplay in reduced motion', 
       const cycle =
         (element.children[2] as HTMLElement).offsetLeft -
         (element.children[0] as HTMLElement).offsetLeft;
-      element.scrollLeft = cycle + 100;
+      element.scrollLeft = Math.floor(element.children.length / 2 / 2) * cycle + 100;
     });
     const first = await x();
     await page.waitForTimeout(400);
@@ -212,7 +212,7 @@ test('native touch drag remains bidirectional with autoplay even if touch pointe
       rail.evaluate((el) => {
         const cycle =
           (el.children[2] as HTMLElement).offsetLeft - (el.children[0] as HTMLElement).offsetLeft;
-        el.scrollLeft = cycle + 100;
+        el.scrollLeft = Math.floor(el.children.length / 2 / 2) * cycle + 100;
       });
     const box = (await rail.boundingBox())!;
     const px = Math.round(box.x + box.width / 2),
@@ -304,7 +304,7 @@ test('WebKit mobile emulation: native horizontal rail and touch tap remain usabl
     await rail.evaluate((el) => {
       const cycle =
         (el.children[2] as HTMLElement).offsetLeft - (el.children[0] as HTMLElement).offsetLeft;
-      el.scrollLeft = cycle + 100;
+      el.scrollLeft = Math.floor(el.children.length / 2 / 2) * cycle + 100;
     });
     const box = (await rail.boundingBox())!;
     const px = Math.round(box.x + box.width / 2),
