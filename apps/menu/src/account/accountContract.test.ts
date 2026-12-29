@@ -156,3 +156,26 @@ it('preserves only safe explicitly customer-visible rejection and fulfillment st
   ).toThrow();
   expect(() => page({ ...base, status: 'PREPARING', rejectionReason: 'private' })).toThrow();
 });
+
+it('keeps duplicate display references distinct by owner-only request ID and rejects malformed IDs', () => {
+  const row = {
+    orderNumber: 'ON-1',
+    status: 'SUBMITTED',
+    createdAt: '2026-12-28T15:00:00Z',
+    updatedAt: '2026-12-28T15:00:00Z',
+    estimatedItemsSubtotalMinor: 12000,
+    items: [],
+  };
+  const today = { ...row, requestId: '11111111-1111-4111-8111-111111111111' };
+  const yesterday = {
+    ...row,
+    createdAt: '2026-12-27T15:00:00Z',
+    requestId: '22222222-2222-4222-8222-222222222222',
+  };
+  expect(
+    parseHistory({ schemaVersion: 1, orders: [today, yesterday], nextCursor: null }).orders,
+  ).toEqual([today, yesterday]);
+  expect(() =>
+    parseHistory({ schemaVersion: 1, orders: [{ ...row, requestId: 'ON-1' }], nextCursor: null }),
+  ).toThrow();
+});

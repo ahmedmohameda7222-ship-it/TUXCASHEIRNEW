@@ -237,7 +237,9 @@ test('current-password change cannot cross an account switch during verification
   await panel.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(panel.getByRole('heading', { name: 'My account' })).toBeVisible();
   await expect(panel.getByText('No saved addresses yet.', { exact: false })).toBeVisible();
+  await panel.getByRole('link', { name: 'View order history' }).click();
   await expect(panel.getByText('No account orders yet.')).toBeVisible();
+  await panel.getByRole('link', { name: 'Back to my account' }).click();
   await panel.getByRole('button', { name: 'Change password' }).click();
   await panel.getByLabel('Current password', { exact: true }).fill('fixture-password');
   await panel.getByLabel('New password', { exact: true }).fill('fixture-new-password');

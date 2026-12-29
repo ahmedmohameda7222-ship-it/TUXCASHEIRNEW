@@ -80,4 +80,21 @@ begin
  raise notice 'PASS daily online reference: pre-open, canonical close/replay, same-day reset, new opening continuity, rollback, stable old retry, POS independence, immutable owner IDs, guest token, outsider denial';
 end
 $counter$;
+-- Deterministic Cairo cutoff, including a forgotten close and its later completion.
+do $cutoff$
+declare s uuid:=gen_random_uuid(); w uuid:=gen_random_uuid(); old_day uuid:=gen_random_uuid(); pre text; after_cutoff text;
+begin
+ insert into public.shops(id,name) values(s,'Cutoff scope QA');
+ insert into public.workers(id,shop_id,display_name,pin_hash,active) values(w,s,'QA worker','fake',true);
+ insert into public.business_days(id,shop_id,status,started_at,started_by_worker_id)
+ values(old_day,s,'OPEN','2026-12-27 15:00:00 Africa/Cairo'::timestamptz,w);
+ pre:=private.tux_online_order_number_scope_v1(s,'2026-12-28 05:59:59 Africa/Cairo'::timestamptz);
+ after_cutoff:=private.tux_online_order_number_scope_v1(s,'2026-12-28 06:00:00 Africa/Cairo'::timestamptz);
+ if pre<>'2026-12-27:initial' or after_cutoff<>'2026-12-28:'||old_day::text then raise exception 'Cairo cutoff scope wrong: %, %',pre,after_cutoff;end if;
+ -- Historical scope proof only: the canonical transition trigger still executes.
+ update public.business_days set status='CLOSED',ended_at='2026-12-28 07:00:00 Africa/Cairo'::timestamptz,ended_by_worker_id=w where id=old_day;
+ if private.tux_online_order_number_scope_v1(s,'2026-12-28 07:00:01 Africa/Cairo'::timestamptz)<>after_cutoff then raise exception 'Late close reset upcoming generation twice';end if;
+ raise notice 'PASS Cairo 06:00 stale-day scope and late close preserve upcoming sequence';
+end
+$cutoff$;
 rollback;

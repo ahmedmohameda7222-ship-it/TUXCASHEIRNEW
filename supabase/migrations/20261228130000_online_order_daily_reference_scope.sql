@@ -38,6 +38,7 @@ alter table private.tux_online_order_public_tracking
 alter table private.tux_online_order_public_tracking drop constraint tux_online_order_public_tracking_shop_id_order_number_key;
 alter table private.tux_online_order_public_tracking
  add constraint tux_online_order_number_in_scope_unique unique(shop_id,number_scope,order_number);
+create index tux_online_tracking_shop_display_number on private.tux_online_order_public_tracking(shop_id,order_number);
 -- Existing numbers are not renumbered, including not-yet-reviewed orders.
 -- Seed the maximum for every historical generation instead of starting in
 -- the middle of today's open sequence. The old lifetime table remains intact.
@@ -57,6 +58,8 @@ create or replace function private.allocate_tux_online_order_tracking_v1(p_reque
 language plpgsql security definer set search_path=pg_catalog,public,private as $$
 declare v_number bigint; v_scope text;
 begin
+ if current_setting('transaction_isolation') <> 'read committed' then
+  raise exception 'TUX_ONLINE_NUMBER_UNSUPPORTED_ISOLATION';end if;
  -- Use the exact canonical Business Day transition fence. A request
  -- waiting for a close sees the newly committed generation, while a
  -- request holding this lock commits before the close can proceed.
@@ -247,5 +250,64 @@ begin
  return v_result;
 end $$;
 
+
+-- Admin exact-number search must page across days by immutable accepted order
+-- IDs. The service-only BFF already checks owner/shop membership before this
+-- bounded projection, and rechecks scope when loading actual order rows.
+create function public.search_tux_admin_online_order_references_v2(
+ p_shop_id uuid,p_order_number text,p_statuses text[] default null,p_business_day_id uuid default null,
+ p_from timestamptz default null,p_to timestamptz default null,
+ p_before_created_at timestamptz default null,p_before_id uuid default null,p_limit integer default 51
+) returns jsonb language plpgsql stable security definer set search_path=pg_catalog,public,private as $$
+declare v_number bigint;
+begin
+ if p_shop_id is null or p_order_number is null or p_order_number !~ '^ON-[1-9][0-9]{0,18}$'
+ or substring(p_order_number from 4)::numeric>9223372036854775807
+ or (p_before_created_at is null)<>(p_before_id is null)
+ or p_limit is null or p_limit<1 or p_limit>101
+ or coalesce(cardinality(p_statuses),0)>10
+ then raise exception 'TUX_ADMIN_ONLINE_REFERENCE_INVALID';end if;
+ v_number:=substring(p_order_number from 4)::bigint;
+ return (
+  select coalesce(jsonb_agg(jsonb_build_object('requestId',q.request_id,'acceptedOrderId',q.order_id,
+   'onlineOrderNumber',p_order_number,'customerRejectionReason',q.customer_rejection_reason)
+   order by q.created_at desc,q.order_id desc),'[]'::jsonb)
+  from (
+   select r.id request_id,o.id order_id,o.created_at,r.customer_rejection_reason
+   from private.tux_online_order_public_tracking t
+   join public.online_order_requests r on r.id=t.request_id and r.shop_id=t.shop_id
+   join public.orders o on o.id=r.accepted_order_id and o.shop_id=r.shop_id
+   where t.shop_id=p_shop_id and t.order_number=v_number and r.status='ACCEPTED' and o.source='ONLINE'
+   and (coalesce(cardinality(p_statuses),0)=0 or o.status=any(p_statuses))
+   and (p_business_day_id is null or o.business_day_id=p_business_day_id)
+   and (p_from is null or o.created_at>=p_from)
+   and (p_to is null or o.created_at<=p_to)
+   and (p_before_created_at is null or (o.created_at,o.id)<(p_before_created_at,p_before_id))
+   order by o.created_at desc,o.id desc limit p_limit
+  ) q
+ );
+end $$;
+revoke all on function public.search_tux_admin_online_order_references_v2(uuid,text,text[],uuid,timestamptz,timestamptz,timestamptz,uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.search_tux_admin_online_order_references_v2(uuid,text,text[],uuid,timestamptz,timestamptz,timestamptz,uuid,integer) to service_role;
+
+-- Old Admin exact-number search expected one match. Fail closed if that
+-- legacy caller supplies only an ambiguous number, rather than choosing an
+-- arbitrary request. UUID-scoped batch decoration retains all requested rows.
+create or replace function public.read_tux_admin_online_order_numbers_v1(p_shop_id uuid,p_request_ids uuid[],p_order_ids uuid[],p_order_number text default null)
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog,public,private as $$
+declare v_number bigint; v_has_ids boolean:=coalesce(cardinality(p_request_ids),0)+coalesce(cardinality(p_order_ids),0)>0;
+begin
+ if p_shop_id is null or coalesce(cardinality(p_request_ids),0)+coalesce(cardinality(p_order_ids),0)>200 or
+ (p_order_number is not null and (p_order_number !~ '^ON-[1-9][0-9]{0,18}$' or substring(p_order_number from 4)::numeric>9223372036854775807)) then raise exception 'TUX_ADMIN_ONLINE_REFERENCE_INVALID';end if;
+ if p_order_number is not null then v_number:=substring(p_order_number from 4)::bigint;end if;
+ if not v_has_ids and v_number is not null and
+ exists(select 1 from private.tux_online_order_public_tracking t where t.shop_id=p_shop_id and t.order_number=v_number offset 1) then return '[]'::jsonb;end if;
+ return (select coalesce(jsonb_agg(jsonb_build_object('requestId',r.id,'acceptedOrderId',r.accepted_order_id,'onlineOrderNumber','ON-'||t.order_number::text,'customerRejectionReason',r.customer_rejection_reason) order by r.created_at desc,r.id),'[]'::jsonb)
+ from public.online_order_requests r join private.tux_online_order_public_tracking t on t.request_id=r.id
+ where r.shop_id=p_shop_id and
+ ((v_has_ids and (r.id=any(coalesce(p_request_ids,'{}'::uuid[]))
+ or r.accepted_order_id=any(coalesce(p_order_ids,'{}'::uuid[]))))
+ or (not v_has_ids and v_number is not null and t.order_number=v_number)));
+end $$;
 
 commit;

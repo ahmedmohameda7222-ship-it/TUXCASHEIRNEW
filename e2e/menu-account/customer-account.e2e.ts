@@ -215,6 +215,20 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
         return respond(route, [profile]);
       }
     }
+    if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_order_tracking_v2') {
+      expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
+      expect(request.postDataJSON()).toEqual({
+        p_request_id: '90000000-0000-4000-8000-000000000001',
+      });
+      return respond(route, {
+        schemaVersion: 1,
+        requestId: '90000000-0000-4000-8000-000000000001',
+        createdAt: now,
+        updatedAt: now,
+        orderNumber: 'ON-5',
+        status: 'READY_FOR_PICKUP',
+      });
+    }
     if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
       historyRequests++;
@@ -309,24 +323,16 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(account.getByRole('heading', { name: 'My account' })).toBeVisible();
+  await account.getByRole('link', { name: 'View order history' }).click();
+  await expect(account.getByRole('heading', { name: 'Order history' })).toBeVisible();
   await expect(account.getByText('Ready for pickup')).toBeVisible();
   await expect(account.getByText('ON-4')).toBeVisible();
   await expect(account.getByText('Sorry, the kitchen is closed.', { exact: true })).toBeVisible();
-  await expect(account.getByText('01012345678')).toBeVisible();
-  expect(profileWrites).toBe(1);
-  expect(
-    await account
-      .getByRole('heading', { name: 'Order history' })
-      .evaluate((node) =>
-        Boolean(
-          node.compareDocumentPosition(
-            [...document.querySelectorAll('h2')].find((x) => x.textContent === 'Password')!,
-          ) & Node.DOCUMENT_POSITION_FOLLOWING,
-        ),
-      ),
-  ).toBe(true);
   await page.screenshot({ path: info.outputPath('account-history.png') });
   expect(historyRequests).toBeGreaterThan(0);
+  await account.getByRole('link', { name: 'Back to my account' }).click();
+  await expect(account.getByText('01012345678')).toBeVisible();
+  expect(profileWrites).toBe(1);
   await account.getByRole('button', { name: 'Edit', exact: true }).click();
   await account.getByLabel('Your name').fill('Changed name');
   await account.getByRole('button', { name: 'Save profile' }).click();
