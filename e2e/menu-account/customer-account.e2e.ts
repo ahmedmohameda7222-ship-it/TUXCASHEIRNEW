@@ -53,6 +53,18 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   let profileWrites = 0;
   let signupMetadata: Record<string, unknown> = {};
   let saved: Record<string, unknown>[] = [];
+  let holdAddressReads = false;
+  let staleReadSeen = false;
+  let staleReadDelivered = false;
+  let freshReadSeen = false;
+  let removalSeen = false;
+  let removalConfirmed = false;
+  let releaseStale!: () => void;
+  let releaseFresh!: () => void;
+  let releaseRemoval!: () => void;
+  const staleGate = new Promise<void>((resolve) => (releaseStale = resolve));
+  const freshGate = new Promise<void>((resolve) => (releaseFresh = resolve));
+  const removalGate = new Promise<void>((resolve) => (releaseRemoval = resolve));
   let passwordChanges = 0;
   let resetRequests = 0;
   let signedOut = false;
@@ -133,8 +145,21 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       resetRequests++;
       return respond(route, {});
     }
-    if (url.pathname === '/rest/v1/menu_customer_saved_addresses')
-      return respond(route, request.headers()['authorization'] === 'Bearer ' + jwt ? saved : []);
+    if (url.pathname === '/rest/v1/menu_customer_saved_addresses') {
+      const snapshot = request.headers()['authorization'] === 'Bearer ' + jwt ? saved : [];
+      if (holdAddressReads && !staleReadSeen && snapshot.some((row) => row.revision === 2)) {
+        staleReadSeen = true;
+        await staleGate;
+        await respond(route, snapshot);
+        staleReadDelivered = true;
+        return;
+      }
+      if (holdAddressReads && removalConfirmed) {
+        freshReadSeen = true;
+        await freshGate;
+      }
+      return respond(route, snapshot);
+    }
     if (url.pathname === '/rest/v1/rpc/save_tux_menu_customer_address_v1') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
       const p = request.postDataJSON();
@@ -154,7 +179,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     }
     if (url.pathname === '/rest/v1/rpc/remove_tux_menu_customer_address_v1') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
+      removalSeen = true;
+      if (holdAddressReads) await removalGate;
       saved = saved.filter((r) => r.id !== request.postDataJSON().p_id);
+      removalConfirmed = true;
       return respond(route, null);
     }
     if (
@@ -426,13 +454,31 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(savedAddress.longitude).toBeCloseTo(31.25, 5);
   await account.getByRole('button', { name: 'Edit address' }).click();
   await account.getByLabel('Apartment number (optional)').fill('3');
+  holdAddressReads = true;
   await account.getByRole('button', { name: 'Save address' }).click();
   await expect(account.getByText('Building 12, apartment 3')).toBeVisible();
   await account.getByRole('heading', { name: 'Saved addresses' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('account-saved-address.png'), fullPage: true });
-  await account.getByRole('button', { name: 'Remove address' }).click();
-  await account.getByRole('button', { name: 'Remove', exact: true }).click();
-  await expect(account.getByText('No saved addresses yet.', { exact: false })).toBeVisible();
+  try {
+    await expect.poll(() => staleReadSeen).toBe(true);
+    await account.getByRole('button', { name: 'Remove address' }).click();
+    await account.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect.poll(() => removalSeen).toBe(true);
+    // Keep the address visible until the authoritative mutation is confirmed.
+    await expect(account.getByText('Building 12, apartment 3')).toBeVisible();
+    releaseRemoval();
+    await expect.poll(() => freshReadSeen).toBe(true);
+    await expect(account.getByText('No saved addresses yet.', { exact: false })).toBeVisible();
+    releaseStale();
+    await expect.poll(() => staleReadDelivered).toBe(true);
+    await expect(account.getByText('Building 12, apartment 3')).toHaveCount(0);
+    await expect(account.getByText('No saved addresses yet.', { exact: false })).toBeVisible();
+  } finally {
+    holdAddressReads = false;
+    releaseRemoval();
+    releaseStale();
+    releaseFresh();
+  }
   await page.getByRole('link', { name: 'Menu', exact: true }).click();
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();
