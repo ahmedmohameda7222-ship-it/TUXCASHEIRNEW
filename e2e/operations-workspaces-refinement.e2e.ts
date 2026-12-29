@@ -243,7 +243,7 @@ test('End Day count hides expected, variance rows require reason, and close rema
   await expectPendingFixtureEndDay(page);
 });
 
-test('saved populated inbox expands, collapses and survives retry without losing pending authority', async ({
+test('legacy saved pickup inbox survives retry without losing pending authority', async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -276,7 +276,7 @@ test('saved populated inbox expands, collapses and survives retry without losing
         customerName: 'Ahmed Online عميل طويل الاسم للتجربة',
         normalizedPhone: '01012345678',
         deliveryAddress: null,
-        requestedShopId: shopId,
+        // Legacy local cache predates the requested-shop field.
         deliveryZoneId: null,
         deliveryZoneName: null,
         deliveryFeeMinor: null,
@@ -316,6 +316,46 @@ test('saved populated inbox expands, collapses and survives retry without losing
   await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toBeVisible();
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
   await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
+  const readStoredPickup = () =>
+    page.evaluate(async (shopId) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open('tux-operations-v2-online-order-inbox', 2);
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      try {
+        return await new Promise<Record<string, unknown>>((resolve, reject) => {
+          const tx = db.transaction('requests', 'readonly');
+          const read = tx
+            .objectStore('requests')
+            .get([shopId, '33333333-3333-4333-8333-333333333333']);
+          tx.oncomplete = () => resolve(read.result);
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    }, SHOP);
+  const legacy = await readStoredPickup();
+  expect(legacy).not.toHaveProperty('requestedShopId');
+  // On reconnect, strictly validated server authority replaces the retained
+  // legacy projection; actual offline order data was never erased.
+  await page.route('**/api/online-order-operations?*', (route) =>
+    route.fulfill({
+      json: {
+        schemaVersion: 1,
+        requests: [{ ...legacy, requestedShopId: SHOP, onlineOrderNumber: 'ON-1234' }],
+      },
+    }),
+  );
+  await inbox.getByRole('button', { name: 'Retry' }).click();
+  await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toHaveCount(0);
+  await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
+  await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
+  await expect
+    .poll(readStoredPickup)
+    .toMatchObject({ requestedShopId: SHOP, onlineOrderNumber: 'ON-1234' });
+  await shot(page, info, 'board-390-legacy-pickup-resynced');
 });
 
 test('workspace responsive matrix keeps statuses, ledger and physical rows reachable across widths', async ({

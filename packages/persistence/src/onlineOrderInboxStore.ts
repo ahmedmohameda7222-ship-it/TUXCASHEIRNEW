@@ -328,3 +328,48 @@ export function parseCachedOnlineOrderRequest(value: unknown): CachedOnlineOrder
     reservationOriginDeviceId,
   };
 }
+
+/**
+ * Compatibility for local projection rows written before pickup route fields
+ * were persisted. The caller must supply the already scoped local row key.
+ * A pickup has no route/fallback authority: its requested shop is the identical
+ * persisted canonical shop. Do not repair remote wire data, explicit malformed
+ * IDs, conflicting routes or DELIVERY; those need canonical server authority.
+ * This only returns a normalized read; it never rewrites local evidence.
+ */
+export function parseStoredOnlineOrderRequest(
+  value: unknown,
+  expectedShopId: ShopId,
+  expectedRequestId?: unknown,
+): CachedOnlineOrderRequest {
+  const source = record(value);
+  if (
+    source.shopId !== expectedShopId ||
+    (expectedRequestId !== undefined && source.requestId !== expectedRequestId)
+  ) {
+    throw new Error('Stored online-order authority does not match its scoped row.');
+  }
+  const absent = (field: unknown) => field === undefined || field === null;
+  if (
+    source.fulfillmentPreference === 'PICKUP' &&
+    absent(source.requestedShopId) &&
+    absent(source.deliveryAddress) &&
+    absent(source.deliveryZoneId) &&
+    absent(source.deliveryZoneName) &&
+    absent(source.deliveryFeeMinor) &&
+    absent(source.deliveryMinimumOrderMinor) &&
+    (absent(source.deliveryFallbackUsed) || source.deliveryFallbackUsed === false)
+  ) {
+    return parseCachedOnlineOrderRequest({
+      ...source,
+      requestedShopId: expectedShopId,
+      deliveryAddress: null,
+      deliveryZoneId: null,
+      deliveryZoneName: null,
+      deliveryFeeMinor: null,
+      deliveryMinimumOrderMinor: null,
+      deliveryFallbackUsed: false,
+    });
+  }
+  return parseCachedOnlineOrderRequest(source);
+}
