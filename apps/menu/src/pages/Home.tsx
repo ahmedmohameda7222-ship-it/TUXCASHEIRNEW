@@ -353,7 +353,7 @@ export default function Home() {
               <br />
               the chase.
             </h1>
-            <p>Smashed burgers and bold sauces. Order online for pickup at TUX.</p>
+            <p>Smashed burgers and bold sauces. Made for burger lovers.</p>
             <NavLink href="/menu" className="primary">
               Explore our menu <ArrowRight size={17} aria-hidden="true" />
             </NavLink>

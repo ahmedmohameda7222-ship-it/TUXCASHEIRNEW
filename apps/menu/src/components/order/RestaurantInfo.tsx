@@ -70,7 +70,7 @@ export function RestaurantInfo() {
               )}
               {contact.phone && (
                 <a className="outline" href={`tel:${contact.phone}`}>
-                  Contact {contact.name} · {contact.displayPhone}
+                  Contact · {contact.displayPhone}
                 </a>
               )}
             </div>

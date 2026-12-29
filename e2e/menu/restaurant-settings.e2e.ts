@@ -95,11 +95,11 @@ for (const width of [390, 1440]) {
 
     test('renders seven days, exact current published hours and special exceptions on home and Menu', async ({
       page,
-    }) => {
+    }, testInfo) => {
       await mockCatalog(page, { ...identity, ...schedule });
       await page.goto('/');
       const footer = page.locator('footer');
-      const hours = footer.getByRole('list', { name: 'Opening hours' });
+      const hours = footer.getByRole('list', { name: 'Opening hours', exact: true });
       await expect(hours).toBeVisible();
       await expect(hours.getByRole('listitem')).toHaveCount(7);
       await expect(hours.getByRole('listitem').nth(0)).toHaveText(/Sunday.*7:54 PM.*10:54 PM/);
@@ -113,18 +113,71 @@ for (const width of [390, 1440]) {
       await expect(footer.getByText('31 December 2099')).toBeVisible();
       await expect(footer.getByText('26 December 2099')).toHaveCount(0);
       await expect(footer.getByText(identity.displayName, { exact: true })).toBeVisible();
+      await footer.scrollIntoViewIfNeeded();
+      expect(await footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await footer.screenshot({ path: testInfo.outputPath('opening-hours-footer.png') });
       await page.getByRole('link', { name: 'Explore our menu' }).click();
-      await expect(footer.getByRole('list', { name: 'Opening hours' })).toBeVisible();
+      await expect(footer.getByRole('list', { name: 'Opening hours', exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Restaurant info →' }).click();
       const info = page.getByRole('dialog', { name: 'Restaurant information' });
       await expect(
-        info.getByRole('list', { name: 'Opening hours' }).getByRole('listitem'),
+        info.getByRole('list', { name: 'Opening hours', exact: true }).getByRole('listitem'),
       ).toHaveCount(7);
       await expect(info.getByText(identity.address)).toBeVisible();
+      expect(
+        await info.locator('.menu-modal-body').evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true);
+      await info.screenshot({ path: testInfo.outputPath('restaurant-information.png') });
       await expect(info.getByRole('link', { name: /Contact/ })).toHaveAttribute(
         'href',
         'tel:+201012345678',
       );
+    });
+
+    test('refresh displays changed published identity, hours and temporary closure without navigating', async ({
+      page,
+    }) => {
+      const currentShop = { ...identity, ...schedule };
+      const currentOrdering = { ...ordering };
+      await mockCatalog(page, currentShop, currentOrdering);
+      await page.goto('/menu', { waitUntil: 'networkidle' });
+      const footer = page.locator('footer');
+      await expect(footer.getByText(identity.displayName, { exact: true })).toBeVisible();
+      await expect(
+        footer
+          .getByRole('list', { name: 'Opening hours', exact: true })
+          .getByRole('listitem')
+          .nth(0),
+      ).toHaveText(/Sunday.*7:54 PM/);
+      currentShop.displayName = 'Updated shop';
+      currentShop.address = 'New published street';
+      currentShop.phone = '+201155555555';
+      currentShop.weeklyHours = [
+        {
+          serviceKind: 'OPEN',
+          dayOfWeek: 0,
+          opensLocal: '15:00',
+          closesLocal: '03:00',
+          active: true,
+        },
+      ];
+      currentShop.specialHours = [];
+      currentOrdering.available = false;
+      currentOrdering.temporaryClosed = true;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(footer.getByText('Updated shop', { exact: true })).toBeVisible();
+      await expect(footer.getByText('New published street')).toBeVisible();
+      await expect(
+        footer
+          .getByRole('list', { name: 'Opening hours', exact: true })
+          .getByRole('listitem')
+          .nth(0),
+      ).toHaveText(/Sunday.*3:00 PM.*3:00 AM/);
+      await expect(footer.getByRole('link', { name: 'Call us' })).toHaveAttribute(
+        'href',
+        'tel:+201155555555',
+      );
+      await expect(footer.getByText('Restaurant temporarily closed')).toBeVisible();
     });
 
     test('does not fabricate unpublished schedule, phone, directions or pickup availability', async ({

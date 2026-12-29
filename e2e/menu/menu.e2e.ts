@@ -196,7 +196,7 @@ test('uses catalog-public UUID identity, family, and priceMinor without stale fa
   await expect(page.getByText('Canonical Tuxify', { exact: true })).toHaveCount(0);
   await expect(page.getByText('EGP 190.5', { exact: true })).toBeVisible();
   await expect(page.getByText('Double Tux Burger', { exact: true })).toHaveCount(0);
-  expect(requests).toEqual([`${CATALOG_URL}?shopId=${SHOP_ID}&schemaVersion=2`]);
+  expect(requests).toEqual([`${CATALOG_URL}?shopId=${SHOP_ID}&schemaVersion=2&includeHours=1`]);
 });
 
 test('an open customer menu reflects a newly published price after tab focus', async ({ page }) => {

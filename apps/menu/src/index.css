@@ -1639,9 +1639,21 @@ img {
 
 /* Published shop information: the weekly schedule is readable at any width. */
 .footer-layout:not(.home-footer) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
   align-items: start;
   gap: 20px 36px;
+}
+.info-dialog .store-links {
+  grid-template-columns: minmax(0, 1fr);
+}
+.info-dialog .store-links a {
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.info-dialog .menu-modal-body > p {
+  overflow-wrap: anywhere;
 }
 .footer-layout > * {
   min-width: 0;
