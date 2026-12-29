@@ -615,7 +615,10 @@ async function closeMobileCartIfOpen(page: Page, testInfo: TestInfo): Promise<vo
   }
 }
 
-async function expectOrderPlaced(page: Page): Promise<void> {
+async function expectOrderPlaced(
+  page: Page,
+  expectedAllocation?: readonly number[],
+): Promise<void> {
   const status = page.getByRole('status').filter({ hasText: /Placed order POS-[1-9]\d*/ });
   await expect(status).toBeVisible();
   const facts = await page.evaluate(async (databaseName) => {
@@ -654,6 +657,12 @@ async function expectOrderPlaced(page: Page): Promise<void> {
     }
   }, DATABASE);
   expect(facts.latest).toBeDefined();
+  if (expectedAllocation) {
+    const payments = facts.latest?.payments as { allocatedMinor: number }[];
+    expect(payments.map((part) => part.allocatedMinor).sort((a, b) => a - b)).toEqual(
+      [...expectedAllocation].sort((a, b) => a - b),
+    );
+  }
   const number = facts.latest?.posOrderNumber;
   expect(Number.isSafeInteger(number)).toBe(true);
   const label = `POS-${number}`;
@@ -1411,7 +1420,9 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   await expect(splitMethod).toHaveAttribute('aria-pressed', 'true');
   await splitMethod.click();
   await expect(cart.getByLabel('Amount A')).toHaveValue('320.00');
-  await cart.locator('.adjustment-disclosure').filter({ hasText: 'Discount' }).click();
+  const discountToggle = cart.locator('.adjustment-disclosure').filter({ hasText: 'Discount' });
+  if ((await discountToggle.getAttribute('aria-expanded')) === 'false')
+    await discountToggle.click();
   await cart.getByRole('textbox', { name: 'Discount' }).fill('10');
   await cart.getByRole('textbox', { name: 'Discount' }).blur();
   await expect(cart.getByLabel('Amount B', { exact: true })).toHaveValue('70.00');
@@ -1423,9 +1434,9 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   await expect(cart.getByLabel('Amount A')).toHaveValue('');
   await cart.getByLabel('Amount B', { exact: true }).fill('70.01');
   await expect(cart.getByLabel('Amount A', { exact: true })).toHaveValue('319.99');
-  await page.screenshot({path: testInfo.outputPath('split-two-way-decimals.png')});
+  await page.screenshot({ path: testInfo.outputPath('split-two-way-decimals.png') });
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expectOrderPlaced(page);
+  await expectOrderPlaced(page, [31999, 7001]);
 });
 
 test('resize Current Order rail persists device-local width', async ({ page }, testInfo) => {
