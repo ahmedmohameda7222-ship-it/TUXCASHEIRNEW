@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { validateSavedAddress, type SavedAddressDraft } from './savedAddressContract';
 import './account.css';
 import { SavedAddressMap } from './SavedAddressMap';
@@ -23,6 +23,7 @@ export function SavedAddressForm({
   submitLabel?: string;
   embedded?: boolean;
 }) {
+  const locationDescription = useId();
   const geoapifyKey = (import.meta.env.VITE_MENU_GEOAPIFY_API_KEY as string | undefined)?.trim();
   const active = useRef(true);
   const lookup = useRef<AbortController | null>(null);
@@ -156,27 +157,35 @@ export function SavedAddressForm({
         />
       </label>
       {geoapifyKey && (
-        <p className="tux-account-caption">
-          Location detection sends your coordinates to{' '}
-          <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">
-            Geoapify
-          </a>{' '}
-          to suggest an address. Map selection requests map tiles for the area displayed. Your name,
-          contact number and entered address details are not sent to Geoapify. Address data:{' '}
-          <a
-            href="https://www.openstreetmap.org/copyright"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            © OpenStreetMap contributors
-          </a>
-          . You can edit the suggested address.
-        </p>
+        <>
+          <span id={locationDescription} className="sr-only">
+            Coordinates are sent to Geoapify to suggest your address.
+          </span>
+          <p className="tux-account-caption">
+            <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">
+              Powered by Geoapify
+            </a>
+            {' · '}
+            <a
+              href="https://www.openstreetmap.org/copyright"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              © OpenStreetMap contributors
+            </a>
+            {' · '}
+            <a href="/privacy" target="_blank" rel="noopener noreferrer">
+              Privacy policy
+            </a>
+          </p>
+        </>
       )}
       <button
         type="button"
         className="tux-account-outline"
         disabled={locating || busy || cooldown}
+        aria-describedby={geoapifyKey ? locationDescription : undefined}
+        title={geoapifyKey ? 'Use your location to suggest an address' : undefined}
         onClick={detect}
       >
         {locating

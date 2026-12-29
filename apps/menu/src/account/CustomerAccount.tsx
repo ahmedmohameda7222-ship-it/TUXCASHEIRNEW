@@ -54,7 +54,12 @@ type AccountState = {
   recovery: boolean;
   emailConfirmationPending: boolean;
   signIn(email: string, password: string): Promise<void>;
-  signUp(email: string, password: string, name: string, contactNumber: string): Promise<void>;
+  signUp(
+    email: string,
+    password: string,
+    name: string,
+    contactNumber: string,
+  ): Promise<{ confirmationPending: boolean }>;
   changePassword(currentPassword: string, password: string): Promise<void>;
   getSavedAddresses(expectedUserId: string): Promise<SavedAddress[]>;
   saveAddress(
@@ -112,6 +117,17 @@ const trustedConfig = accountConfiguration({
   VITE_SUPABASE_PUBLISHABLE_KEY: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
 });
 
+const legacyConfirmationPath = '/account/confirm';
+// Legacy provider redirects may contain a PKCE code after email confirmation.
+// Do not let that code replace an unrelated signed-in customer's main session;
+// sign in normally to check confirmation. Modern token-hash actions verify in isolation.
+if (
+  typeof window !== 'undefined' &&
+  window.location.pathname === legacyConfirmationPath &&
+  (window.location.search || window.location.hash)
+)
+  window.history.replaceState(window.history.state, '', legacyConfirmationPath);
+
 const googleCallbackPath = '/account/google';
 const googleIntentKey = 'tux-menu-google-intent-v1';
 const googleErrorMessage = 'Could not sign in with Google. Try again or use your email.';
@@ -162,6 +178,7 @@ async function getClient(): Promise<SupabaseClient | null> {
           flowType: 'pkce',
           detectSessionInUrl:
             window.location.pathname !== '/account/email-action' &&
+            window.location.pathname !== legacyConfirmationPath &&
             (!googleCallback || googleCallbackAllowed),
           persistSession: true,
           autoRefreshToken: true,
@@ -193,15 +210,41 @@ async function verifiedUser(client: SupabaseClient, expected: Session): Promise<
   return user;
 }
 const isVerified = (user: User) => Boolean(user.email && user.email_confirmed_at);
-async function readProfile(client: SupabaseClient, userId: string): Promise<AccountProfile | null> {
-  const { data, error } = await client
-    .from('menu_customer_profiles')
-    .select(profileColumns)
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error) throw new Error('Could not load your profile. Please retry.');
-  return parseProfile(data, userId);
+async function assertExpectedSession(client: SupabaseClient, expected: Session): Promise<void> {
+  const latest = await client.auth.getSession();
+  if (
+    latest.error ||
+    latest.data.session?.user.id !== expected.user.id ||
+    latest.data.session.access_token !== expected.access_token ||
+    latest.data.session.refresh_token !== expected.refresh_token
+  ) {
+    throw new Error('The selected account changed. Please sign in again.');
+  }
 }
+async function readProfile(
+  client: SupabaseClient,
+  expected: Session,
+): Promise<AccountProfile | null> {
+  const config = trustedConfig;
+  if (!config) throw new Error('Customer accounts are currently unavailable.');
+  await assertExpectedSession(client, expected);
+  const url = new URL(config.url + '/rest/v1/menu_customer_profiles');
+  url.searchParams.set('select', profileColumns);
+  url.searchParams.set('user_id', 'eq.' + expected.user.id);
+  // Pin the read to the exact verified bearer; the mutable SDK session may
+  // have been revoked or replaced while getUser was in flight.
+  const response = await fetch(url, {
+    headers: { apikey: config.key, Authorization: 'Bearer ' + expected.access_token },
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Could not load your profile. Please retry.');
+  const rows: unknown = await response.json();
+  await assertExpectedSession(client, expected);
+  if (!Array.isArray(rows) || rows.length > 1)
+    throw new Error('Could not load your profile. Please retry.');
+  return parseProfile(rows[0] ?? null, expected.user.id);
+}
+
 function redirectTo(path: '/account/confirm' | '/account/reset') {
   return new URL(path, window.location.origin).toString();
 }
@@ -319,8 +362,12 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         const user = await verifiedUser(client, expected);
+        if (!active) return;
+        await assertExpectedSession(client, expected);
+        if (!active) return;
         const verified = isVerified(user);
-        let profile = verified ? await readProfile(client, user.id) : null;
+        let profile = verified ? await readProfile(client, expected) : null;
+        if (!active) return;
         if (
           verified &&
           !profile &&
@@ -342,6 +389,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             /* fall back to manual profile */
           }
           if (initial) {
+            await assertExpectedSession(client, expected);
+            if (!active) return;
             const response = await fetch(
               trustedConfig.url + '/rest/v1/menu_customer_profiles?select=' + profileColumns,
               {
@@ -356,7 +405,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
                 body: JSON.stringify({ name: initial.name, contact_number: initial.contactNumber }),
               },
             );
-            if (response.status === 409) profile = await readProfile(client, user.id);
+            if (!active) return;
+            await assertExpectedSession(client, expected);
+            if (!active) return;
+            if (response.status === 409) profile = await readProfile(client, expected);
             else if (response.ok) {
               const rows: unknown = await response.json();
               if (Array.isArray(rows) && rows.length === 1)
@@ -451,8 +503,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         },
       });
       if (result.error) throw new Error('Could not start account registration. Please try later.');
-      setEmailConfirmationPending(true);
+      const confirmationPending = !result.data.session;
+      setEmailConfirmationPending(confirmationPending);
       if (result.data.session) setSession(result.data.session);
+      return { confirmationPending };
     },
     [requireClient],
   );
@@ -478,6 +532,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (error || !expected || expected.user.id !== expectedUserId)
         throw new Error('The selected account changed. Please sign in again.');
       const user = await verifiedUser(localClient, expected);
+      await assertExpectedSession(localClient, expected);
       if (!isVerified(user)) throw new Error('Confirm your email before using your account.');
       return { localClient, expected, user };
     },
@@ -489,14 +544,15 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       const profile = validatedProfile(name, contactNumber);
       if (!current?.verified) throw new Error('Confirm your email before completing your profile.');
       const { localClient, expected, user } = await verifiedSession(current.user.id);
-      const previous = await readProfile(localClient, user.id);
+      const previous = await readProfile(localClient, expected);
       const config = trustedConfig;
       if (!config) throw new Error('Customer accounts are currently unavailable.');
       // Pin the actual write to the verified token. Using the mutable SDK
       // session for INSERT could otherwise write A's profile into B's account
       // if another tab switched accounts while the request was in flight.
       const values = { name: profile.name, contact_number: profile.contactNumber };
-      const persist = (update: boolean) => {
+      const persist = async (update: boolean) => {
+        await assertExpectedSession(localClient, expected);
         const url = new URL(config.url + '/rest/v1/menu_customer_profiles');
         url.searchParams.set('select', profileColumns);
         if (update) url.searchParams.set('user_id', 'eq.' + user.id);
@@ -519,9 +575,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (!Array.isArray(savedRows) || savedRows.length !== 1)
         throw new Error('Could not save your profile. Please retry.');
       const saved = parseProfile(savedRows[0], user.id);
-      const latest = await localClient.auth.getSession();
-      if (latest.error || latest.data.session?.user.id !== user.id)
-        throw new Error('The selected account changed.');
+      await assertExpectedSession(localClient, expected);
       setIdentity((old) =>
         old?.token === expected.access_token && old.user.id === user.id
           ? { ...old, profile: saved }
@@ -537,13 +591,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (!current?.verified || current.user.id !== expectedUserId || !current.profile) {
         throw new Error('Complete the selected account profile before ordering.');
       }
-      const { localClient, expected, user } = await verifiedSession(expectedUserId);
-      if (!(await readProfile(localClient, user.id)))
+      const { localClient, expected } = await verifiedSession(expectedUserId);
+      if (!(await readProfile(localClient, expected)))
         throw new Error('Complete your account profile before ordering.');
-      const latest = await localClient.auth.getSession();
-      if (latest.error || latest.data.session?.user.id !== expectedUserId) {
-        throw new Error('The selected account changed. Sign in again.');
-      }
+      await assertExpectedSession(localClient, expected);
       // Return only the token actually verified for the expected subject, never
       // a token from a new session and never fall back silently to guest.
       return expected.access_token;
@@ -577,7 +628,11 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (!response.ok) throw new Error('Could not load your order history. Please retry.');
       const parsed = parseHistory(await response.json());
       const latest = await requireClient().auth.getSession();
-      if (latest.error || latest.data.session?.user.id !== expectedUserId)
+      if (
+        latest.error ||
+        latest.data.session?.user.id !== expectedUserId ||
+        latest.data.session?.access_token !== token
+      )
         throw new Error('The selected account changed.');
       return parsed;
     },
@@ -599,7 +654,11 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
       const latest = await requireClient().auth.getSession();
-      if (latest.error || latest.data.session?.user.id !== subject)
+      if (
+        latest.error ||
+        latest.data.session?.user.id !== subject ||
+        latest.data.session?.access_token !== token
+      )
         throw new Error('The selected account changed.');
       if (!response.ok)
         throw new Error(
@@ -739,7 +798,9 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AccountState>(
     () =>
       !client
-        ? disabled
+        ? trustedConfig
+          ? { ...disabled, loading: checking, error }
+          : disabled
         : {
             configured: true,
             googleEnabled: Boolean(googleReturnTo && !session),
@@ -777,6 +838,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
           },
     [
       client,
+      checking,
       googleError,
       session,
       signInWithGoogle,

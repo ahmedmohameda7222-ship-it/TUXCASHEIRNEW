@@ -1,3 +1,4 @@
+import { PasswordField } from './PasswordField';
 import { useState, type FormEvent } from 'react';
 import { useCustomerAccount } from './CustomerAccount';
 export function ChangePasswordCard() {
@@ -92,38 +93,29 @@ export function ChangePasswordCard() {
       {notice && <p role="status">{notice}</p>}
       {open && (
         <form className="tux-account-form tux-saved-address-form" onSubmit={(e) => void save(e)}>
-          <label>
-            Current password
-            <input
-              type="password"
-              autoComplete="current-password"
-              required
-              value={current}
-              onChange={(e) => setCurrent(e.target.value)}
-            />
-          </label>
-          <label>
-            New password
-            <input
-              type="password"
-              autoComplete="new-password"
-              minLength={8}
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </label>
-          <label>
-            Confirm password
-            <input
-              type="password"
-              autoComplete="new-password"
-              minLength={8}
-              required
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-            />
-          </label>
+          <PasswordField
+            label="Current password"
+            autoComplete="current-password"
+            required
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+          <PasswordField
+            label="New password"
+            autoComplete="new-password"
+            minLength={8}
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <PasswordField
+            label="Confirm password"
+            autoComplete="new-password"
+            minLength={8}
+            required
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+          />
           {error && (
             <p role="alert" className="tux-account-alert">
               {error}
