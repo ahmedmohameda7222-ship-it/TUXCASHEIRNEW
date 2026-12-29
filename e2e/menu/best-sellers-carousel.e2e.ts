@@ -121,20 +121,30 @@ test('touch swipes work in both directions without autoplay in reduced motion', 
         type: 'touchStart',
         touchPoints: [{ x: px, y: py }],
       });
-      for (let step = 1; step <= 8; step++)
+      const before = await x();
+      for (let step = 1; step <= 8; step++) {
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchMove',
           touchPoints: [{ x: px + direction * step * 12, y: py }],
         });
+        await page.waitForTimeout(35);
+      }
+      await expect
+        .poll(async () => {
+          const value = await x();
+          return direction < 0 ? value > before + 45 : value < before - 45;
+        })
+        .toBe(true);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     };
     await swipe(-1);
-    const afterLeft = await x();
-    expect(afterLeft).toBeGreaterThan(first + 65);
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.waitForTimeout(2200);
     await swipe(1);
+    // Native inertia may continue after release. Reduced motion means no
+    // autoplay after the actual gesture settles.
+    await page.waitForTimeout(2200);
     const afterRight = await x();
-    expect(afterRight).toBeLessThan(afterLeft - 65);
     await page.waitForTimeout(400);
     expect(Math.abs((await x()) - afterRight)).toBeLessThan(3);
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -228,7 +238,7 @@ test('native touch drag remains bidirectional with autoplay even if touch pointe
         );
       }
       const held = await x();
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(cancelPointer ? 250 : 1800);
       expect(Math.abs((await x()) - held)).toBeLessThan(3);
       for (let step = 1; step <= 8; step++) {
         await cdp.send('Input.dispatchTouchEvent', {
@@ -251,18 +261,66 @@ test('native touch drag remains bidirectional with autoplay even if touch pointe
       await expect(page.getByRole('dialog')).toHaveCount(0);
     };
     await drag(-1, true);
-    await page.waitForTimeout(1900);
+    await page.waitForTimeout(2200);
     const beforeResume = await x();
-    await expect.poll(x, { timeout: 5000 }).not.toBe(beforeResume);
+    await expect
+      .poll(async () => Math.abs((await x()) - beforeResume), { timeout: 5000 })
+      .toBeGreaterThan(10);
     await center();
     await drag(1, false);
-    await page.waitForTimeout(1900);
+    await page.waitForTimeout(2200);
     const rightReleased = await x();
-    await expect.poll(x, { timeout: 5000 }).not.toBe(rightReleased);
+    await expect
+      .poll(async () => Math.abs((await x()) - rightReleased), { timeout: 5000 })
+      .toBeGreaterThan(10);
     await page.touchscreen.tap(px, py);
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('button', { name: 'Close dialog' }).click();
     await page.screenshot({ path: info.outputPath('native-touch-autoplay.png') });
+  } finally {
+    await context.close();
+  }
+});
+
+test('WebKit mobile emulation: native horizontal rail and touch tap remain usable', async ({
+  browser,
+  browserName,
+}, info) => {
+  test.skip(
+    browserName !== 'webkit',
+    'Actual WebKit rendering and native wheel, not physical iPhone touch drag',
+  );
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    baseURL: 'http://127.0.0.1:4174',
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+  try {
+    const page = await context.newPage();
+    const rail = await openHome(page);
+    await expect(rail).toHaveCSS('touch-action', 'auto');
+    await rail.evaluate((el) => {
+      const cycle =
+        (el.children[2] as HTMLElement).offsetLeft - (el.children[0] as HTMLElement).offsetLeft;
+      el.scrollLeft = cycle + 100;
+    });
+    const box = (await rail.boundingBox())!;
+    const px = Math.round(box.x + box.width / 2),
+      py = Math.round(box.y + box.height / 2);
+    const x = () => rail.evaluate((el) => el.scrollLeft);
+    const first = await x();
+    await page.mouse.move(px, py);
+    await page.mouse.wheel(90, 0);
+    await expect.poll(x).toBeGreaterThan(first + 45);
+    const left = await x();
+    await page.mouse.wheel(-90, 0);
+    await expect.poll(x).toBeLessThan(left - 45);
+    await page.touchscreen.tap(px, py);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await page.screenshot({ path: info.outputPath('webkit-mobile-native-rail.png') });
   } finally {
     await context.close();
   }

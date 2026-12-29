@@ -355,7 +355,8 @@ img {
   overscroll-behavior-x: contain;
 }
 .feature-grid:not(.one-feature) {
-  touch-action: pan-y pinch-zoom;
+  touch-action: auto;
+  -webkit-overflow-scrolling: touch;
   cursor: grab;
 }
 .feature-grid:not(.one-feature) > .product {
