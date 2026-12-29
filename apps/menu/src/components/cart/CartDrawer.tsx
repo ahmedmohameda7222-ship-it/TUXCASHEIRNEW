@@ -9,6 +9,7 @@ import { useCustomerAccount } from '@/account/CustomerAccount';
 import { awaitWithAbort } from '@/lib/await-with-abort';
 import type { SavedAddress } from '@/account/savedAddressContract';
 import { DeliveryAddressPicker } from './DeliveryAddressPicker';
+import { CheckoutIngredientEditor } from './CheckoutIngredientEditor';
 import {
   deliveryQuoteKey,
   requestDeliveryQuote,
@@ -51,6 +52,35 @@ type PaymentMethod = PublishedPaymentMethodLabel | '';
 type SubmissionStatus = 'idle' | 'submitting' | 'success' | 'error';
 type OrderIntent = Omit<OnlineOrderRequestV1, 'idempotencyKey'>;
 const CHECKOUT_TIMEOUT_MS = 15_000;
+const NOTE_DRAFT_KEY = 'tux:menu:order-note-draft:v1';
+type NoteDraft = { scope: string; value: string; generation: string | null | undefined };
+function readNoteDraft(): NoteDraft | null {
+  try {
+    const draft: unknown = JSON.parse(sessionStorage.getItem(NOTE_DRAFT_KEY) ?? 'null');
+    if (!draft || typeof draft !== 'object') return null;
+    const candidate = draft as Partial<NoteDraft>;
+    if (
+      typeof candidate.scope !== 'string' ||
+      typeof candidate.value !== 'string' ||
+      candidate.value.length > 1000 ||
+      candidate.generation !== checkoutGeneration()
+    )
+      return null;
+    return candidate as NoteDraft;
+  } catch {
+    return null;
+  }
+}
+function persistNoteDraft(draft: NoteDraft | null) {
+  try {
+    if (draft && draft.value !== '' && draft.generation !== undefined)
+      sessionStorage.setItem(NOTE_DRAFT_KEY, JSON.stringify(draft));
+    else sessionStorage.removeItem(NOTE_DRAFT_KEY);
+  } catch {
+    // The current form still works when browser draft storage is unavailable.
+  }
+}
+
 const money = (amount: number) =>
   `EGP ${amount.toLocaleString('en-EG', { maximumFractionDigits: 2 })}`;
 
@@ -60,6 +90,7 @@ export function CartDrawer() {
     isCartOpen,
     setIsCartOpen,
     updateQuantity,
+    editIngredientRemovals,
     removeFromCart,
     clearCart,
     settleSubmittedCart,
@@ -110,7 +141,11 @@ export function CartDrawer() {
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [contactOwner, setContactOwner] = useState<string | null>(null);
-  const [noteDraft, setNoteDraft] = useState<{ scope: string; value: string } | null>(null);
+  const [noteDraft, setNoteDraftState] = useState<NoteDraft | null>(readNoteDraft);
+  const setNoteDraft = useCallback((next: NoteDraft | null) => {
+    persistNoteDraft(next);
+    setNoteDraftState(next);
+  }, []);
   const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>('idle');
   const [completionBlocked, setCompletionBlocked] = useState(false);
   const submitting = submissionStatus === 'submitting';
@@ -154,14 +189,20 @@ export function CartDrawer() {
   // different account or checkout mode; an uncertain order's original intent
   // remains separately identity-fenced in the existing retry journal.
   const noteScope = `${orderMode}:${account.userId ?? 'anonymous'}`;
-  const orderNote = noteDraft?.scope === noteScope ? noteDraft.value : '';
+  let noteGeneration: string | null | undefined;
+  try {
+    noteGeneration = checkoutGeneration();
+  } catch {
+    // No durable binding is possible if browser storage is disabled.
+  }
+  const noteMatches = noteDraft?.scope === noteScope && noteDraft.generation === noteGeneration;
+  const orderNote = !account.loading && noteMatches ? noteDraft.value : '';
   useEffect(() => {
-    if (account.loading) return;
-    setNoteDraft((current) => (current?.scope === noteScope ? current : null));
-  }, [noteScope, account.loading]);
+    if (!account.loading && noteDraft && !noteMatches) setNoteDraft(null);
+  }, [account.loading, noteDraft, noteMatches, setNoteDraft]);
   useEffect(() => {
     if (items.length === 0 && pendingAttempt === null) setNoteDraft(null);
-  }, [items.length, pendingAttempt]);
+  }, [items.length, pendingAttempt, setNoteDraft]);
   const activeAccountRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     activeAccountRef.current = accountModeUnavailable ? undefined : selectedAccountId;
@@ -246,7 +287,14 @@ export function CartDrawer() {
       setSplitInstaPay('');
       setQuoteReviewMinor(null);
     }
-  }, [items.length, isCartOpen, submissionStatus, completionBlocked, setSelectedAddress]);
+  }, [
+    items.length,
+    isCartOpen,
+    submissionStatus,
+    completionBlocked,
+    setSelectedAddress,
+    setNoteDraft,
+  ]);
 
   const [comboBeverageSelections, setComboBeverageSelections] = useState<Record<string, string>>(
     {},
@@ -559,6 +607,12 @@ export function CartDrawer() {
             deliveryQuote: {
               zoneId: validDeliveryQuote.zoneId,
               feeMinor: validDeliveryQuote.feeMinor,
+              ...(validDeliveryQuote.zoneVersion && validDeliveryQuote.configurationVersion
+                ? {
+                    zoneVersion: validDeliveryQuote.zoneVersion,
+                    configurationVersion: validDeliveryQuote.configurationVersion,
+                  }
+                : {}),
             },
           }
         : {}),
@@ -967,7 +1021,7 @@ export function CartDrawer() {
                 : rejectedCode === 'delivery_unavailable' ||
                     rejectedCode === 'delivery_closed' ||
                     rejectedCode === 'public_delivery_temporarily_disabled'
-                  ? 'Delivery is not available at this address right now. Choose pickup or another address.'
+                  ? 'Sorry, we don’t deliver to this address yet. Choose pickup or another address.'
                   : rejectedCode === 'customer_auth_required'
                     ? 'Delivery requires a signed-in verified account.'
                     : rejectedCode === 'invalid_phone' || rejectedCode === 'customer_phone_required'
@@ -999,7 +1053,7 @@ export function CartDrawer() {
           (isDelivery && validDeliveryQuote)) && (
           <div className="v14-cart-costs">
             <div>
-              <span>Items</span>
+              <span>Subtotal</span>
               <span>{money(checkoutEstimate.itemsSubtotalMinor / 100)}</span>
             </div>
             {checkoutEstimate.serviceChargeMinor > 0 && (
@@ -1270,12 +1324,22 @@ export function CartDrawer() {
           </>
         ) : (
           <div className="v14-cart-form">
-            {items.some((item) => item.removedIngredients?.length) && (
+            {items.some(
+              (item) =>
+                item.removedIngredients?.length ||
+                item.extras?.length ||
+                products.find((product) => product.id === (item.baseProductId ?? item.id))
+                  ?.removableIngredients?.length,
+            ) && (
               <section className="v14-cart-customization-summary" aria-label="Order customization">
                 <h3>Order customization</h3>
-                {items
-                  .filter((item) => item.removedIngredients?.length || item.extras?.length)
-                  .map((item) => (
+                {items.map((item) => {
+                  const available =
+                    products.find((product) => product.id === (item.baseProductId ?? item.id))
+                      ?.removableIngredients ?? [];
+                  if (!available.length && !item.removedIngredients?.length && !item.extras?.length)
+                    return null;
+                  return (
                     <div key={item.id}>
                       <strong>
                         {item.quantity} × {item.baseProductName ?? item.name}
@@ -1288,25 +1352,39 @@ export function CartDrawer() {
                           Without {entry.label}
                         </p>
                       ))}
+                      <CheckoutIngredientEditor
+                        available={available}
+                        selected={item.removedIngredients ?? []}
+                        disabled={submitting || pendingAttempt !== null}
+                        onChange={(removals) => editIngredientRemovals(item.id, removals)}
+                      />
                     </div>
-                  ))}
+                  );
+                })}
               </section>
             )}
 
             {accountReady ? (
               <p className="v14-cart-hint">Ordering with your account</p>
             ) : accountCanOpen ? (
-              <button
-                type="button"
-                disabled={submitting}
-                className="v14-cart-outline"
-                onClick={() => {
-                  setIsCartOpen(false);
-                  navigate('/account');
-                }}
-              >
-                {accountNeedsProfile ? 'Complete account' : 'Sign in or create account'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  className="v14-cart-outline"
+                  onClick={() => {
+                    setIsCartOpen(false);
+                    navigate('/account');
+                  }}
+                >
+                  {accountNeedsProfile ? 'Complete account' : 'Sign in or create account'}
+                </button>
+                {!accountNeedsProfile && (
+                  <p className="v14-cart-hint">
+                    Create an account to track your orders and view order history.
+                  </p>
+                )}
+              </>
             ) : null}
             <section aria-labelledby="checkout-contact-title">
               <h3 id="checkout-contact-title">Contact details</h3>
@@ -1364,7 +1442,13 @@ export function CartDrawer() {
                 aria-describedby="checkout-order-note-hint"
                 disabled={submitting || pendingAttempt !== null || accountModeUnavailable}
                 value={orderNote}
-                onChange={(event) => setNoteDraft({ scope: noteScope, value: event.target.value })}
+                onChange={(event) =>
+                  setNoteDraft({
+                    scope: noteScope,
+                    value: event.target.value,
+                    generation: noteGeneration,
+                  })
+                }
                 placeholder="Anything we should know about your order?"
               />
               <p className="v14-cart-hint" id="checkout-order-note-hint">
@@ -1442,7 +1526,7 @@ export function CartDrawer() {
                         ? 'The order does not meet the minimum for this delivery zone.'
                         : currentDeliveryError === 'delivery_unavailable' ||
                             currentDeliveryError === 'delivery_closed'
-                          ? 'Delivery is unavailable at this address right now.'
+                          ? 'Sorry, we don’t deliver to this address yet.'
                           : 'Could not verify delivery or its price. Select or refresh the address and try again.'}
                     </p>
                     <button

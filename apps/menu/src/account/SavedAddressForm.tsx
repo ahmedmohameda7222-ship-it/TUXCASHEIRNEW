@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { validateSavedAddress, type SavedAddressDraft } from './savedAddressContract';
 import './account.css';
+import { readAddressDraft, writeAddressDraft, clearAddressDraft } from './addressDraft';
 import { SavedAddressMap } from './SavedAddressMap';
 const blank: SavedAddressDraft = {
   address: '',
@@ -16,12 +17,14 @@ export function SavedAddressForm({
   onCancel,
   submitLabel = 'Save address',
   embedded = false,
+  draftKey,
 }: {
   initial?: SavedAddressDraft;
   onSave(draft: SavedAddressDraft): Promise<void>;
   onCancel(): void;
   submitLabel?: string;
   embedded?: boolean;
+  draftKey: string;
 }) {
   const locationDescription = useId();
   const geoapifyKey = (import.meta.env.VITE_MENU_GEOAPIFY_API_KEY as string | undefined)?.trim();
@@ -37,12 +40,93 @@ export function SavedAddressForm({
     };
   }, []);
   const [cooldown, setCooldown] = useState(false);
-  const [draft, setDraft] = useState<SavedAddressDraft>(initial ?? blank);
+  const [draft, setDraft] = useState<
+    SavedAddressDraft & { confirmed?: boolean; manualStreet?: boolean }
+  >(() => readAddressDraft(draftKey) ?? initial ?? blank);
+  const draftRef = useRef(draft);
+  const manual = useRef(draft.manualStreet ?? !!draft.address);
+  const debounce = useRef<number | null>(null);
+  const generation = useRef(0);
   const [busy, setBusy] = useState(false),
     [locating, setLocating] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
-  const update = (patch: Partial<SavedAddressDraft>) => setDraft((old) => ({ ...old, ...patch }));
+  const update = (
+    patch: Partial<SavedAddressDraft & { confirmed?: boolean; manualStreet?: boolean }>,
+  ) => {
+    const next = { ...draftRef.current, ...patch };
+    draftRef.current = next;
+    setDraft(next);
+    writeAddressDraft(draftKey, next);
+  };
+  useEffect(
+    () => () => {
+      if (debounce.current !== null) window.clearTimeout(debounce.current);
+    },
+    [],
+  );
+  const reverse = (latitude: number, longitude: number) => {
+    lookup.current?.abort();
+    if (debounce.current !== null) window.clearTimeout(debounce.current);
+    const request = ++generation.current;
+    if (cooldown) return;
+    debounce.current = window.setTimeout(async () => {
+      const current = () => active.current && request === generation.current;
+      const endpoint = geoapifyKey
+        ? 'https://api.geoapify.com/v1/geocode/reverse'
+        : import.meta.env.VITE_MENU_REVERSE_GEOCODE_URL;
+      if (!endpoint) return;
+      const controller = new AbortController();
+      lookup.current = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 7000);
+      try {
+        const url = new URL(endpoint, window.location.origin);
+        if (url.protocol !== 'https:' && url.origin !== window.location.origin) return;
+        url.searchParams.set('lat', String(latitude));
+        url.searchParams.set('lon', String(longitude));
+        if (geoapifyKey) {
+          url.searchParams.set('limit', '1');
+          url.searchParams.set('apiKey', geoapifyKey);
+        }
+        const response = await fetch(url, {
+          credentials: 'omit',
+          cache: 'no-store',
+          redirect: 'error',
+          referrerPolicy: geoapifyKey ? 'origin' : 'no-referrer',
+          signal: controller.signal,
+        });
+        if (!current()) return;
+        if (!response.ok) {
+          if (response.status === 429) {
+            setCooldown(true);
+            const retry = response.headers.get('Retry-After');
+            const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : 30;
+            cooldownTimer.current = window.setTimeout(
+              () => setCooldown(false),
+              Math.min(300, Math.max(30, seconds)) * 1000,
+            );
+          }
+          throw Error('Address lookup unavailable.');
+        }
+        const data = await response.json();
+        if (!current()) return;
+        const address = data?.features?.[0]?.properties?.formatted;
+        if (typeof address === 'string' && address.trim()) {
+          if (!manual.current || !draftRef.current.address.trim())
+            update({ address: address.trim().slice(0, 300) });
+          else
+            setNotice(
+              'Suggested address: ' + address.trim().slice(0, 300) + '. Check your entered street.',
+            );
+        } else throw Error('Address lookup unavailable.');
+      } catch {
+        if (current())
+          setNotice('Address lookup unavailable. Enter or check your address manually.');
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }, 450);
+  };
   const detect = () => {
     if (!navigator.geolocation) {
       setError('Location detection is not supported on this device.');
@@ -52,76 +136,13 @@ export function SavedAddressForm({
     setError('');
     setNotice('');
     navigator.geolocation.getCurrentPosition(
-      async ({ coords }) => {
+      ({ coords }) => {
         if (!active.current) return;
         const { latitude, longitude } = coords;
-        update({ latitude, longitude });
+        update({ latitude, longitude, confirmed: true });
         setNotice('Delivery location detected. Check your street and building details.');
-        const endpoint = geoapifyKey
-          ? 'https://api.geoapify.com/v1/geocode/reverse'
-          : import.meta.env.VITE_MENU_REVERSE_GEOCODE_URL;
-        const controller = new AbortController();
-        lookup.current = controller;
-        const timeout = window.setTimeout(() => controller.abort(), 7000);
-        const unavailable = () => {
-          if (active.current)
-            setNotice(
-              'Delivery location detected. Address lookup unavailable. Enter or check your address manually.',
-            );
-        };
-        try {
-          if (endpoint) {
-            const url = new URL(endpoint, window.location.origin);
-            if (url.protocol !== 'https:' && url.origin !== window.location.origin) {
-              unavailable();
-              return;
-            }
-            url.searchParams.set('lat', String(latitude));
-            url.searchParams.set('lon', String(longitude));
-            if (geoapifyKey) {
-              url.searchParams.set('limit', '1');
-              url.searchParams.set('apiKey', geoapifyKey);
-            }
-            const response = await fetch(url, {
-              credentials: 'omit',
-              cache: 'no-store',
-              redirect: 'error',
-              referrerPolicy: geoapifyKey ? 'origin' : 'no-referrer',
-              signal: controller.signal,
-            });
-            if (!response.ok) {
-              if (response.status === 429 && active.current) {
-                // A manual retry must wait; don't schedule background provider requests.
-                const retryAfter = response.headers.get('Retry-After');
-                const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : 30;
-                setCooldown(true);
-                if (cooldownTimer.current !== null) window.clearTimeout(cooldownTimer.current);
-                cooldownTimer.current = window.setTimeout(
-                  () => setCooldown(false),
-                  Math.min(300, Math.max(30, seconds)) * 1000,
-                );
-              }
-              unavailable();
-              return;
-            }
-            const data = await response.json();
-            const address = data?.features?.[0]?.properties?.formatted;
-            if (typeof address === 'string' && address.trim()) {
-              if (active.current)
-                setDraft((old) => ({
-                  ...old,
-                  address: old.address.trim() ? old.address : address.trim().slice(0, 300),
-                }));
-            } else unavailable();
-          }
-        } catch {
-          // No automatic retries. GPS coordinates remain available for manual address entry.
-          unavailable();
-        } finally {
-          window.clearTimeout(timeout);
-          if (lookup.current === controller) lookup.current = null;
-          if (active.current) setLocating(false);
-        }
+        setLocating(false);
+        reverse(latitude, longitude);
       },
       () => {
         if (!active.current) return;
@@ -137,7 +158,9 @@ export function SavedAddressForm({
     setBusy(true);
     setError('');
     try {
+      if (draft.confirmed === false) throw Error('Confirm your location on the map first.');
       await onSave(validateSavedAddress(draft));
+      clearAddressDraft(draftKey);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save your address.');
     } finally {
@@ -153,7 +176,10 @@ export function SavedAddressForm({
           required
           maxLength={300}
           value={draft.address}
-          onChange={(e) => update({ address: e.target.value })}
+          onChange={(e) => {
+            manual.current = !!e.target.value.trim();
+            update({ address: e.target.value, manualStreet: manual.current });
+          }}
         />
       </label>
       {geoapifyKey && (
@@ -162,18 +188,6 @@ export function SavedAddressForm({
             Coordinates are sent to Geoapify to suggest your address.
           </span>
           <p className="tux-account-caption">
-            <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">
-              Powered by Geoapify
-            </a>
-            {' · '}
-            <a
-              href="https://www.openstreetmap.org/copyright"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              © OpenStreetMap contributors
-            </a>
-            {' · '}
             <a href="/privacy" target="_blank" rel="noopener noreferrer">
               Privacy policy
             </a>
@@ -198,8 +212,13 @@ export function SavedAddressForm({
         latitude={draft.latitude}
         longitude={draft.longitude}
         disabled={locating || busy}
+        onPreview={(latitude, longitude) => {
+          update({ latitude, longitude, confirmed: false });
+          reverse(latitude, longitude);
+        }}
         onSelect={(latitude, longitude) => {
-          update({ latitude, longitude });
+          update({ latitude, longitude, confirmed: true });
+          reverse(latitude, longitude);
           setNotice('Delivery location selected. Check your street and building details.');
         }}
       />
@@ -245,7 +264,15 @@ export function SavedAddressForm({
       >
         {busy ? 'Saving…' : submitLabel}
       </button>
-      <button type="button" className="tux-account-outline" disabled={busy} onClick={onCancel}>
+      <button
+        type="button"
+        className="tux-account-outline"
+        disabled={busy}
+        onClick={() => {
+          clearAddressDraft(draftKey);
+          onCancel();
+        }}
+      >
         Cancel
       </button>
     </>

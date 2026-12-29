@@ -21,8 +21,17 @@ begin
  insert into auth.users(id,email,email_confirmed_at) values(u,'qa@example.test',now()); insert into public.menu_customer_profiles(user_id,name,contact_number) values(u,'QA','01012345678');
  insert into public.menu_customer_saved_addresses(id,auth_user_id,address,building_number,latitude,longitude) values(a,u,'Street','1',30.005,31.005);
  snapshot:=jsonb_build_object('deliveryAddressId',a,'deliveryAddressRevision',1,'zoneVersion',1,'configurationVersion',v);
- -- Previously enabled test only: never alter this trigger in production.
- alter table public.online_order_requests disable trigger reject_new_public_delivery_v2;
+ -- Default closed even for fully valid saved address and quote; never disable a trigger.
+ if public.read_tux_public_delivery_release_v1(s) then raise exception 'delivery default opened';end if;
+ if has_function_privilege('anon','public.set_admin_public_delivery_release_v1(uuid,uuid,bigint,boolean)','EXECUTE') or has_function_privilege('authenticated','public.set_admin_public_delivery_release_v1(uuid,uuid,bigint,boolean)','EXECUTE') then raise exception 'untrusted gate writer';end if;
+ begin
+ insert into public.online_order_requests(id,shop_id,requested_shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,customer_auth_user_id,delivery_address,delivery_latitude,delivery_longitude,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,delivery_fallback_used,delivery_routing_snapshot,requested_total_minor,payment_allocations,trusted_items,items_subtotal_minor)
+ values(request_id,s,s,gen_random_uuid(),repeat('a',64),repeat('b',64),'DELIVERY','CASH','QA','01012345678',u,'Street, Building 1',30.005,31.005,z,'Polygon',3000,0,false,snapshot,8000,'[{"method":"CASH","amountMinor":8000}]','[{}]',5000);
+ raise exception 'closed gate inserted'; exception when raise_exception then if sqlerrm<>'TUX_PUBLIC_DELIVERY_TEMPORARILY_DISABLED' then raise;end if;end;
+ r:=public.set_admin_public_delivery_release_v1(e,s,0,true);
+ if r->>'ok'<>'true' or (r->>'version')::bigint<>1 or not public.read_tux_public_delivery_release_v1(s) then raise exception 'gate did not open';end if;
+ r:=public.set_admin_public_delivery_release_v1(e,s,0,false);
+ if r->>'code' is distinct from 'stale_public_delivery_release' then raise exception 'stale close accepted';end if;
  insert into public.online_order_requests(id,shop_id,requested_shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,customer_auth_user_id,delivery_address,delivery_latitude,delivery_longitude,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,delivery_fallback_used,delivery_routing_snapshot,requested_total_minor,payment_allocations,trusted_items,items_subtotal_minor)
  values(request_id,s,s,gen_random_uuid(),repeat('a',64),repeat('b',64),'DELIVERY','CASH','QA','01012345678',u,'Street, Building 1',30.005,31.005,z,'Polygon',3000,0,false,snapshot,8000,'[{"method":"CASH","amountMinor":8000}]','[{}]',5000);
  begin update public.online_order_requests set delivery_fee_minor=9999 where id=request_id;raise exception 'unexpected mutation';exception when raise_exception then if sqlerrm<>'TUX_DELIVERY_QUOTE_CHANGED' then raise;end if;end;
@@ -48,7 +57,9 @@ begin
   insert into public.online_order_requests(id,shop_id,requested_shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,customer_auth_user_id,delivery_address,delivery_latitude,delivery_longitude,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,delivery_fallback_used,delivery_routing_snapshot,requested_total_minor,payment_allocations,trusted_items,items_subtotal_minor)
   values(gen_random_uuid(),s,s,gen_random_uuid(),repeat('a',64),repeat('b',64),'DELIVERY','CASH','QA','01012345678',u,'Street, Building 1',30.005,31.005,z,'Polygon',3000,0,false,snapshot,8000,'[{"method":"CASH","amountMinor":8000}]','[{}]',5000);
   raise exception 'stale quote inserted';exception when raise_exception then if sqlerrm<>'TUX_DELIVERY_QUOTE_CHANGED' then raise;end if;end;
- alter table public.online_order_requests enable trigger reject_new_public_delivery_v2;
+ r:=public.set_admin_public_delivery_release_v1(e,s,1,false);
+ if r->>'ok'<>'true' or public.read_tux_public_delivery_release_v1(s) then raise exception 'gate did not close';end if;
+ if not exists(select 1 from public.online_order_requests where id=request_id) then raise exception 'historical request deleted';end if;
  -- Rolling/native compatibility: omitted geometry invokes v2. A stale
  -- old client cannot overwrite geometry, while v3 explicit null removes it.
  r:=public.manage_admin_delivery_zone_v2(e,s,z,1,'Stale native',5000,true,false);

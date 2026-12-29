@@ -26,7 +26,8 @@ type RestaurantCommand = Extract<
       | 'shop.identity.update'
       | 'shop.weekly-hours.upsert'
       | 'shop.special-hours.upsert'
-      | 'shop.operational-state.update';
+      | 'shop.operational-state.update'
+      | 'shop.public-delivery-release.update';
   }
 >;
 type ActionResult = { ok: true } | { ok: false; code: string };
@@ -101,6 +102,20 @@ export function RestaurantControl({
         `/api/admin/settings?shopId=${encodeURIComponent(shopId)}&view=restaurant`,
       ),
   });
+  const canRelease =
+    session.state.status === 'authenticated' &&
+    session.state.session.principal.role === 'OWNER' &&
+    session.state.session.principal.permissions.includes('delivery.manage');
+  const releaseKey = ['admin', 'public-delivery-release', namespace, shopId] as const;
+  const release = useQuery({
+    queryKey: releaseKey,
+    enabled: canRelease,
+    refetchInterval: 15000,
+    queryFn: () =>
+      adminFetch<{ enabled: boolean; version: number }>(
+        `/api/admin/settings?shopId=${encodeURIComponent(shopId)}&view=public-delivery-release`,
+      ),
+  });
   const workspace = query.data?.shop.id === shopId ? query.data : undefined;
   const [mode, setMode] = useState<FormMode | null>(null);
   const [removeException, setRemoveException] = useState(false);
@@ -143,6 +158,7 @@ export function RestaurantControl({
       if (!result.ok) throw new Error(result.code);
     },
     onSuccess: async () => {
+      await cache.invalidateQueries({ queryKey: releaseKey });
       setNotice('Saved');
       setError(null);
       markDirty(false);
@@ -383,7 +399,7 @@ export function RestaurantControl({
             <h3>Availability</h3>
             <p className="tux-home-status">
               These controls override configured hours. Temporarily closing the shop stops new
-              orders; pausing online orders affects online ordering only. Existing orders remain in
+              orders; pausing online delivery leaves pickup available. Existing orders remain in
               Operations.
             </p>
             <label className="tux-restaurant-switch">
@@ -404,24 +420,50 @@ export function RestaurantControl({
                 }
               />
             </label>
-            <label className="tux-restaurant-switch">
-              <span>Pause online orders</span>
-              <input
-                type="checkbox"
-                role="switch"
-                checked={shop.onlineOrdersPaused}
-                disabled={busy || !shop.active}
-                onChange={(event) =>
-                  send({
-                    type: 'shop.operational-state.update',
-                    shopId,
-                    temporaryClosed: shop.temporaryClosed,
-                    onlineOrdersPaused: event.target.checked,
-                    expectedSettingsVersion: workspace.settingsVersion,
-                  })
-                }
-              />
-            </label>
+            {canRelease && (
+              <label className="tux-restaurant-switch">
+                <span>Pause online delivery</span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={release.data ? !release.data.enabled : true}
+                  disabled={busy || !shop.active || !release.data || release.isError}
+                  onChange={(event) => {
+                    if (release.data)
+                      send({
+                        type: 'shop.public-delivery-release.update',
+                        shopId,
+                        enabled: !event.target.checked,
+                        expectedVersion: release.data.version,
+                      });
+                  }}
+                />
+              </label>
+            )}
+            {canRelease && release.isError ? (
+              <p role="alert">Delivery availability could not be loaded.</p>
+            ) : null}
+            <details>
+              <summary>Emergency online controls</summary>
+              <label className="tux-restaurant-switch">
+                <span>Pause all online ordering</span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={shop.onlineOrdersPaused}
+                  disabled={busy || !shop.active}
+                  onChange={(event) =>
+                    send({
+                      type: 'shop.operational-state.update',
+                      shopId,
+                      temporaryClosed: shop.temporaryClosed,
+                      onlineOrdersPaused: event.target.checked,
+                      expectedSettingsVersion: workspace.settingsVersion,
+                    })
+                  }
+                />
+              </label>
+            </details>
           </section>
           <section className="tux-restaurant-section">
             <div className="tux-restaurant-heading">

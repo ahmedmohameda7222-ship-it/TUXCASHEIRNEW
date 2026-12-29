@@ -135,6 +135,12 @@ function mapDeliveryHours(value: unknown): DeliveryRoutingHours {
 class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
   constructor(private readonly client: SupabaseClient) {}
 
+  async readPublicDeliveryRelease(shopId: string): Promise<boolean> {
+    const { data, error } = await this.client.rpc('read_tux_public_delivery_release_v1', {
+      p_shop_id: shopId,
+    });
+    return !error && data === true;
+  }
   async claimPublicWorkBudget(
     kind: 'INTAKE' | 'QUOTE',
   ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
@@ -775,5 +781,7 @@ Deno.serve((request) => {
   return handleOrderIntakeRequest(request, new SupabaseOnlineOrderIntakeStore(client), {
     requireRequestedPaymentAllocation: true,
     requireWorkBudget: true,
+    requirePublicDeliveryRelease: true,
+    publicDeliveryEnabled: Deno.env.get('TUX_PUBLIC_DELIVERY_ENABLED') === 'true',
   });
 });

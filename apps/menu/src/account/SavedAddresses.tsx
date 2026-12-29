@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCustomerAccount } from './CustomerAccount';
+import {
+  draftStorageKey,
+  readAddressDraft,
+  newAddressDraftId,
+  clearNewAddressDraftId,
+} from './addressDraft';
 import { SavedAddressForm } from './SavedAddressForm';
 import type { SavedAddress, SavedAddressDraft } from './savedAddressContract';
 export function SavedAddresses({ subject }: { subject: string }) {
@@ -49,6 +55,7 @@ export function SavedAddresses({ subject }: { subject: string }) {
     // Invalidate any read started before the authoritative mutation resolved.
     generation.current++;
     setAddresses((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)]);
+    if (!editor.initial) clearNewAddressDraftId(subject);
     setEditor(null);
     setRevision((n) => n + 1);
   };
@@ -72,8 +79,10 @@ export function SavedAddresses({ subject }: { subject: string }) {
       <div className="tux-account-card-head">
         <h2>Saved addresses</h2>
         {!editor && addresses.length < 20 && (
-          <button type="button" onClick={() => setEditor({ id: crypto.randomUUID() })}>
-            Create new address
+          <button type="button" onClick={() => setEditor({ id: newAddressDraftId(subject) })}>
+            {readAddressDraft(draftStorageKey(subject, 'new', 0))
+              ? 'Resume address'
+              : 'Create new address'}
           </button>
         )}
       </div>
@@ -134,10 +143,18 @@ export function SavedAddresses({ subject }: { subject: string }) {
       ))}
       {editor && (
         <SavedAddressForm
-          key={editor.id}
+          key={subject + ':' + editor.id}
+          draftKey={draftStorageKey(
+            subject,
+            editor.initial?.id ?? 'new',
+            editor.initial?.revision ?? 0,
+          )}
           initial={editor.initial}
           onSave={save}
-          onCancel={() => setEditor(null)}
+          onCancel={() => {
+            if (!editor.initial) clearNewAddressDraftId(subject);
+            setEditor(null);
+          }}
         />
       )}
     </section>

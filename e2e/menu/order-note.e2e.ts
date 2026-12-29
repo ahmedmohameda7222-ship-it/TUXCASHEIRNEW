@@ -159,3 +159,21 @@ test('note input is bounded and a new order starts with no previous note', async
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   await expect(page.getByLabel('Order note (optional)')).toHaveValue('');
 });
+
+test('draft order note survives closing and reloading checkout without submit', async ({
+  page,
+}, info) => {
+  const checkout = await openCheckout(page);
+  await checkout.getByLabel('Order note (optional)').fill(NOTE);
+  await checkout.getByRole('button', { name: 'Close cart' }).click();
+  await page.reload();
+  await openBag(page);
+  await page.getByRole('button', { name: /^Checkout ·/ }).click();
+  await expect(page.getByLabel('Order note (optional)')).toHaveValue(NOTE);
+  await page.screenshot({ path: info.outputPath('restored-note.png') });
+  await page.getByLabel('Order note (optional)').fill('');
+  await page.reload();
+  await openBag(page);
+  await page.getByRole('button', { name: /^Checkout ·/ }).click();
+  await expect(page.getByLabel('Order note (optional)')).toHaveValue('');
+});

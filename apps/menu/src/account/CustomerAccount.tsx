@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { clearOwnerAddressDrafts } from './addressDraft';
 import {
   accountConfiguration,
   googleRedirect,
@@ -313,9 +314,13 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     if (!client) return;
     let active = true;
     let observed = false;
+    let lastDraftOwner: string | null = null;
     const { data } = client.auth.onAuthStateChange((event, next) => {
       if (!active) return;
       observed = true;
+      if (lastDraftOwner && next?.user.id !== lastDraftOwner)
+        clearOwnerAddressDrafts(lastDraftOwner);
+      lastDraftOwner = next?.user.id ?? null;
       if (event === 'PASSWORD_RECOVERY' && next) {
         if (!recoveryRef.current || !matchesRecovery(recoveryRef.current, next)) {
           const authority = {

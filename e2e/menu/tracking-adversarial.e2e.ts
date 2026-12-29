@@ -302,3 +302,29 @@ test('two guest orders have the same daily ON-1 display but isolated capabilitie
   await expect(statusLabel(page)).toHaveText('Ready for pickup');
   await expect(page.getByRole('button', { name: 'View receipt' })).toHaveCount(0);
 });
+
+test('confirmed tracking milestones are green including current and final', async ({
+  page,
+}, info) => {
+  let phase = 'SUBMITTED';
+  await prepare(page, (route, token) => reply(route, token, phase));
+  for (const [index, next] of [
+    'SUBMITTED',
+    'PREPARING',
+    'READY_FOR_PICKUP',
+    'COLLECTED',
+  ].entries()) {
+    if (index > 0) {
+      phase = next;
+      await page.clock.fastForward(11_000);
+    }
+    await expect(page.locator('.stage.current .circle')).toHaveCSS(
+      'background-color',
+      'rgb(27, 120, 70)',
+    );
+    await expect(page.locator('.stage.done')).toHaveCount(index);
+    await expect(page.locator('.stage.current')).toHaveCount(1);
+    await expect(page.locator('.stage.current')).toHaveAttribute('aria-current', 'step');
+    await page.screenshot({ path: info.outputPath('tracking-' + next + '.png') });
+  }
+});

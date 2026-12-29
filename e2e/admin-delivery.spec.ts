@@ -809,3 +809,82 @@ for (const viewport of [
     await page.screenshot({ path: info.outputPath('tiled-map-settled.png') });
   });
 }
+
+test('owner searches the map, confirms canonical restaurant location, and reloads the reference', async ({
+  page,
+}, info) => {
+  test.skip(!process.env.VITE_GEOAPIFY_API_KEY, 'Requires fixture map key at Vite build time');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockDelivery(page, ADMIN_PERMISSIONS);
+  let restaurant = {
+    id: shopId,
+    name: 'TUX Maadi',
+    active: true,
+    address: null as string | null,
+    contactPhone: null,
+    latitude: null as number | null,
+    longitude: null as number | null,
+  };
+  const settingsCommands: Record<string, unknown>[] = [];
+  await page.route('**/api/admin/settings**', async (route) => {
+    if (route.request().method() === 'POST') {
+      const data = route.request().postDataJSON() as Record<string, unknown>;
+      settingsCommands.push(data);
+      expect(route.request().headers()['x-tux-admin-csrf']).toBe(csrfToken);
+      restaurant = {
+        ...restaurant,
+        latitude: Number(data.latitude),
+        longitude: Number(data.longitude),
+        address: String(data.address),
+      };
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({
+      json: {
+        shop: restaurant,
+        settingsVersion: settingsCommands.length + 7,
+        weeklyHours: [],
+        specialHours: [],
+        publishedRestaurant: null,
+      },
+    });
+  });
+  await page.route('https://api.geoapify.com/v1/geocode/search**', (route) =>
+    route.fulfill({
+      json: {
+        features: [
+          { properties: { formatted: 'Synthetic test address, Cairo', lat: 30.1, lon: 31.2 } },
+        ],
+      },
+    }),
+  );
+  await page.goto('/delivery');
+  await expect(page.getByText('Restaurant location not set')).toBeVisible();
+  await page.getByLabel('Search map address').fill('Test address');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByRole('button', { name: 'Synthetic test address, Cairo' }).click();
+  const map = page.getByRole('group', { name: 'Delivery area map' });
+  await expect(map).toHaveAttribute('data-center', '31.2,30.1');
+  await page.getByRole('button', { name: 'Use map centre' }).click();
+  await page
+    .getByLabel('Restaurant address', { exact: true })
+    .fill('Synthetic test address, Cairo');
+  await page.getByRole('button', { name: 'Confirm restaurant location' }).click();
+  await expect.poll(() => settingsCommands.length).toBe(1);
+  expect(settingsCommands[0]).toMatchObject({
+    type: 'shop.identity.update',
+    confirmLocation: true,
+    publishRestaurant: true,
+    expectedSettingsVersion: 7,
+    latitude: 30.1,
+    longitude: 31.2,
+  });
+  await page.reload();
+  await expect(page.getByText('Synthetic test address, Cairo')).toBeVisible();
+  await expect(map).toHaveAttribute('data-center', '31.2,30.1');
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
+  await page.screenshot({
+    path: info.outputPath('confirmed-restaurant-location.png'),
+    fullPage: true,
+  });
+});

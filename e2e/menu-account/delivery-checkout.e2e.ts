@@ -715,7 +715,7 @@ test('Native PostgreSQL + actual Edge: address GPS fields, stale revision, out-o
       bag.getByText('Select your saved address again before placing your order.'),
     ).toBeVisible();
     await bag.getByRole('button', { name: /Changed outside zone/ }).click();
-    await expect(bag.getByText('Delivery is unavailable at this address right now.')).toBeVisible();
+    await expect(bag.getByText('Sorry, we don’t deliver to this address yet.')).toBeVisible();
     expect(await native.pending()).toHaveLength(0);
     await bag.getByRole('button', { name: /Native First Street/ }).click();
     await expect(bag.getByText('Native Zone · Delivery EGP 25')).toBeVisible();

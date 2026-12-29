@@ -1,0 +1,33 @@
+.checkout-ingredient-editor {
+  margin-top: 6px;
+}
+.checkout-ingredient-options {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 0;
+}
+.checkout-ingredient-options > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #e8e4de;
+  background: #fff;
+  border-radius: 10px;
+  text-align: left;
+  color: #242424;
+}
+.checkout-ingredient-options > button[data-removed='true'] {
+  color: #b02027;
+  background: #fff4f5;
+  border-color: #b02027;
+}
+.checkout-ingredient-options > button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.checkout-ingredient-options > button > span {
+  overflow-wrap: anywhere;
+}

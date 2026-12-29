@@ -925,6 +925,7 @@ img {
   margin: auto;
   width: min(calc(100% - 40px), 560px);
   max-width: none;
+  max-height: calc(100vh - 40px);
   max-height: calc(100dvh - 40px);
   padding: 0;
   border: 0;
@@ -957,7 +958,8 @@ img {
   padding: 16px 20px;
   overflow: auto;
   overscroll-behavior: contain;
-  flex: 1;
+  /* An auto flex basis avoids the intrinsic-height collapse of WebKit dialogs. */
+  flex: 1 1 auto;
   min-height: 0;
 }
 .menu-modal-body > .price {
@@ -1141,9 +1143,12 @@ img {
   border-color: #1b7846;
 }
 .stage.current .circle {
-  background: #ffc742;
-  border-color: #ffc742;
-  color: #171717;
+  background: #1b7846;
+  border-color: #1b7846;
+  color: white;
+}
+.stage.done:not(:last-child):before {
+  background: #1b7846;
 }
 .stage h3 {
   font-size: 16px;
@@ -1465,7 +1470,14 @@ img {
     margin: 0;
     width: 100%;
     border-radius: 20px 20px 0 0;
+    max-height: 94vh;
     max-height: 94dvh;
+  }
+  /* A definite height keeps the scrollable product body from collapsing
+     when older Safari computes auto height from its flex children. */
+  .product-dialog {
+    height: 94vh;
+    height: 94dvh;
   }
   .menu-modal-head {
     padding: 10px 16px;

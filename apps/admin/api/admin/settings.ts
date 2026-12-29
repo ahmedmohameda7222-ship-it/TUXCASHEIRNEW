@@ -146,9 +146,17 @@ const specialExpectedRowSchema = z
   })
   .strict();
 
-export const settingsViewSchema = z.enum(['workspace', 'restaurant']);
+export const settingsViewSchema = z.enum(['workspace', 'restaurant', 'public-delivery-release']);
 
 export const settingsCommandSchema = z.union([
+  z
+    .object({
+      type: z.literal('shop.public-delivery-release.update'),
+      shopId: uuidSchema,
+      enabled: z.boolean(),
+      expectedVersion: expectedSettingsVersionSchema,
+    })
+    .strict(),
   z
     .object({
       type: z.literal('settings.publish'),
@@ -180,6 +188,7 @@ export const settingsCommandSchema = z.union([
   z
     .object({
       type: z.literal('shop.identity.update'),
+      confirmLocation: z.literal(true).optional(),
       publishRestaurant: z.literal(true).optional(),
       shopId: uuidSchema,
       name: z.string().trim().min(1).max(160),
@@ -443,6 +452,19 @@ export default async function handler(
         return;
       }
       const principal = await loadPrincipal(request, client, false);
+      if (view.data === 'public-delivery-release') {
+        requirePermission(principal, 'delivery.manage', shopId.data);
+        if (principal.role !== 'OWNER') throw new AdminAuthorizationError('owner_access_forbidden');
+        sendJson(
+          response,
+          200,
+          await client.rpc('read_admin_public_delivery_release_v1', {
+            p_employee_id: principal.employeeId,
+            p_shop_id: shopId.data,
+          }),
+        );
+        return;
+      }
       if (view.data === 'restaurant') {
         requirePermission(principal, 'settings.manage', shopId.data);
         sendJson(
@@ -469,6 +491,20 @@ export default async function handler(
     const command = parsed.data as SettingsCommand;
 
     switch (command.type) {
+      case 'shop.public-delivery-release.update':
+        requirePermission(principal, 'delivery.manage', command.shopId);
+        if (principal.role !== 'OWNER') throw new AdminAuthorizationError('owner_access_forbidden');
+        sendJson(
+          response,
+          200,
+          await client.rpc('set_admin_public_delivery_release_v1', {
+            p_employee_id: principal.employeeId,
+            p_shop_id: command.shopId,
+            p_expected_version: command.expectedVersion,
+            p_enabled: command.enabled,
+          }),
+        );
+        return;
       case 'shop.operational-state.update':
         sendJson(response, 200, {
           ...(await updateShopOperationalState(client, command, principal)),

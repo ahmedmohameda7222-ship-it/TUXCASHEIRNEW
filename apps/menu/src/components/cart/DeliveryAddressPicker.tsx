@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { MapPin, Plus } from 'lucide-react';
 import { useCustomerAccount } from '@/account/CustomerAccount';
+import {
+  draftStorageKey,
+  readAddressDraft,
+  newAddressDraftId,
+  clearNewAddressDraftId,
+} from '@/account/addressDraft';
 import { SavedAddressForm } from '@/account/SavedAddressForm';
 import type { SavedAddress, SavedAddressDraft } from '@/account/savedAddressContract';
 export function DeliveryAddressPicker({
@@ -60,6 +66,7 @@ export function DeliveryAddressPicker({
       ],
     }));
     onSelect(saved);
+    clearNewAddressDraftId(userId);
     draftId.current = null;
     setCreating(false);
   };
@@ -115,10 +122,13 @@ export function DeliveryAddressPicker({
       )}
       {creating ? (
         <SavedAddressForm
+          key={userId}
           embedded
+          draftKey={draftStorageKey(userId, 'new', 0)}
           onSave={save}
           onCancel={() => {
             setCreating(false);
+            clearNewAddressDraftId(userId);
             draftId.current = null;
             setReload((n) => n + 1);
           }}
@@ -131,12 +141,14 @@ export function DeliveryAddressPicker({
             className="v14-cart-outline v14-delivery-create-address"
             disabled={disabled}
             onClick={() => {
-              draftId.current = crypto.randomUUID();
+              draftId.current = newAddressDraftId(userId);
               setCreating(true);
             }}
           >
             <Plus size={18} aria-hidden="true" />
-            Create new address
+            {readAddressDraft(draftStorageKey(userId, 'new', 0))
+              ? 'Resume address'
+              : 'Create new address'}
           </button>
         )
       )}

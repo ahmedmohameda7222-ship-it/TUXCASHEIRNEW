@@ -149,11 +149,13 @@ test('cross-device confirmation requires a click, scrubs URL, permits normal sig
     await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1-code-verifier')),
   ).toBeNull();
   await page.getByRole('button', { name: 'Confirm email' }).click();
-  await expect(page.getByRole('heading', { name: 'Account verified successfully' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Your account has been successfully verified' }),
+  ).toBeVisible();
   expect(auth.calls()).toBe(1);
   expect(await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toBeNull();
   await page.screenshot({ path: info.outputPath('confirm-email-success.png') });
-  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('link', { name: 'Back to login', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await page.goto(href('signup', tokenSignup));
   await page.getByRole('button', { name: 'Confirm email' }).click();
@@ -247,7 +249,9 @@ test('legacy confirmation callback never overwrites an existing main session or 
   await page.goto('/account/confirm?code=fixture-code');
   await expect(page).toHaveURL(/\/account\/confirm$/);
   await expect(page.getByRole('heading', { name: 'Confirm your account' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Account verified successfully' })).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { name: 'Your account has been successfully verified' }),
+  ).toHaveCount(0);
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await page.getByLabel('Email', { exact: true }).fill(b.user.email);
   await page.getByLabel('Password', { exact: true }).fill('fixture-password');
@@ -258,7 +262,9 @@ test('legacy confirmation callback never overwrites an existing main session or 
   await expect(
     page.getByText('Your current session has not been changed.', { exact: false }),
   ).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Account verified successfully' })).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { name: 'Your account has been successfully verified' }),
+  ).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toContain(
     idB,
   );
@@ -272,7 +278,9 @@ test('verified-email success does not route into another account signed in after
   const auth = await install(context);
   await page.goto(href('signup', tokenSignup));
   await page.getByRole('button', { name: 'Confirm email' }).click();
-  await expect(page.getByRole('heading', { name: 'Account verified successfully' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Your account has been successfully verified' }),
+  ).toBeVisible();
   expect(auth.calls()).toBe(1);
   const second = await context.newPage();
   await second.goto('/account');
@@ -283,7 +291,7 @@ test('verified-email success does not route into another account signed in after
   await expect(
     page.getByText('Another account is signed in. Sign out before signing in to this account.'),
   ).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Back to login', exact: true })).toHaveCount(0);
   expect(await second.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toContain(
     idB,
   );

@@ -64,6 +64,28 @@ begin
   exception when others then
     if sqlerrm not like 'TUX_ADMIN_SETTINGS%' then raise;end if;
   end;
+  -- Explicit geographic confirmation preserves unrelated publication fields and rejects unauthorized actors.
+  select bundle_json into old from public.operations_configuration_snapshots where shop_id=s order by version desc limit 1;
+  r:=public.save_admin_restaurant_control_v1(a,s,jsonb_build_object('type','shop.identity.update','shopId',s,
+    'confirmLocation',true,'expectedSettingsVersion',v+1,'name','TUX Maadi fixture','address','Confirmed synthetic address',
+    'contactPhone','01012345678','latitude',30.1,'longitude',31.2,'expectedIdentity',jsonb_build_object('name','TUX Maadi fixture','address','Maadi','contactPhone','01012345678','latitude',null,'longitude',null)));
+  if not coalesce((r->>'ok')::boolean,false) then raise exception 'Location confirmation failed: %',r;end if;
+  select bundle_json into next from public.operations_configuration_snapshots where shop_id=s order by version desc limit 1;
+  if next#>>'{snapshot,settings,shopIdentity,address}' is distinct from 'Confirmed synthetic address'
+    or next#>'{snapshot,settings,weeklyHours}' is distinct from old#>'{snapshot,settings,weeklyHours}'
+    or next#>'{snapshot,settings,specialHours}' is distinct from old#>'{snapshot,settings,specialHours}'
+    or not exists(select 1 from public.shops where id=s and latitude=30.1 and longitude=31.2) then
+    raise exception 'Location confirmation broke publication';end if;
+  r:=public.read_admin_public_delivery_release_v1(a,s);
+  if r is distinct from jsonb_build_object('enabled',false,'version',0) then raise exception 'Delivery release defaults not closed: %',r;end if;
+  begin
+    perform public.read_admin_public_delivery_release_v1(e,s);
+    raise exception 'Unauthorized staff release read succeeded';
+  exception when others then
+    if sqlerrm not like 'TUX_ADMIN_DELIVERY_PERMISSION_REQUIRED%' then raise;end if;
+  end;
+  if has_function_privilege('authenticated','public.read_admin_public_delivery_release_v1(uuid,uuid)','EXECUTE') or has_function_privilege('anon','public.read_admin_public_delivery_release_v1(uuid,uuid)','EXECUTE') then
+    raise exception 'Admin release read must be server-only';end if;
   if has_function_privilege('authenticated','public.save_admin_restaurant_control_v1(uuid,uuid,jsonb)','EXECUTE') then
     raise exception 'Restaurant RPC must be server-only';
   end if;
