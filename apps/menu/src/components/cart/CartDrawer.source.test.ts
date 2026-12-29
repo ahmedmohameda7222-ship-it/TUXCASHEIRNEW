@@ -10,6 +10,8 @@ describe('CartDrawer canonical combo intent', () => {
       'comboBeveragesByProduct[productId]?.some((option) => option.id === beverage)',
     );
     expect(source).toContain('comboBeverageProductId: beverage');
-    expect(source).toContain('Please select a beverage for every combo.');
+    expect(source).toContain('Select a beverage for every combo.');
+    expect(source).toMatch(/const checkoutBlocked =[\s\S]*?comboSelectionMissing/);
+    expect(source).toMatch(/const isCheckoutDisabled =[\s\S]*?comboSelectionMissing/);
   });
 });

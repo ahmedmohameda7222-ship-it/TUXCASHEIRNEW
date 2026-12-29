@@ -41,6 +41,7 @@ interface MenuContextValue {
   loading: boolean;
   error: string | null;
   refreshMenu: () => Promise<void>;
+  invalidateCheckoutPolicy: () => void;
 }
 
 const MenuContext = createContext<MenuContextValue | undefined>(undefined);
@@ -161,6 +162,18 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
     return pending;
   }, []);
 
+  // An authoritative rejection from the order endpoint supersedes a cached
+  // catalog. Fence any read started before that rejection and reverify.
+  const invalidateCheckoutPolicy = useCallback(() => {
+    setCheckoutPolicy(null);
+    if (pendingRef.current) {
+      queuedWakeRef.current = true;
+      controllerRef.current?.abort();
+    } else {
+      void refreshMenu();
+    }
+  }, [refreshMenu]);
+
   useEffect(() => {
     mountedRef.current = true;
     void refreshMenu();
@@ -231,6 +244,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       loading,
       error,
       refreshMenu,
+      invalidateCheckoutPolicy,
     }),
     [
       sections,
@@ -243,6 +257,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       loading,
       error,
       refreshMenu,
+      invalidateCheckoutPolicy,
     ],
   );
 

@@ -52,6 +52,18 @@ import {
 
 type PaymentMethod = PublishedPaymentMethodLabel | '';
 type SubmissionStatus = 'idle' | 'submitting' | 'success' | 'error';
+
+function isOrderingClosure(code: string | null): boolean {
+  return (
+    code !== null &&
+    [
+      'shop_temporarily_closed',
+      'online_orders_paused',
+      'fulfillment_outside_hours',
+      'online_ordering_outside_hours',
+    ].includes(code)
+  );
+}
 type OrderIntent = Omit<OnlineOrderRequestV1, 'idempotencyKey'>;
 const CHECKOUT_TIMEOUT_MS = 15_000;
 const NOTE_DRAFT_KEY = 'tux:menu:order-note-draft:v1';
@@ -89,6 +101,7 @@ const money = (amount: number) =>
 export function CartDrawer() {
   const {
     items,
+    storageStatus,
     isCartOpen,
     setIsCartOpen,
     updateQuantity,
@@ -97,8 +110,15 @@ export function CartDrawer() {
     clearCart,
     settleSubmittedCart,
   } = useCart();
-  const { extrasByProduct, comboBeveragesByProduct, products, checkoutPolicy, refreshMenu, shop } =
-    useMenu();
+  const {
+    extrasByProduct,
+    comboBeveragesByProduct,
+    products,
+    checkoutPolicy,
+    refreshMenu,
+    shop,
+    invalidateCheckoutPolicy,
+  } = useMenu();
   const contact = storeContact(shop);
   const account = useCustomerAccount();
   const [, navigate] = useLocation();
@@ -326,6 +346,26 @@ export function CartDrawer() {
   };
 
   const hasUnpriceableCartItem = items.some((item) => canonicalUnitPrice(item) === null);
+  const unavailablePersistedCombo = items.some((item) => {
+    const productId = item.baseProductId ?? item.id;
+    const product = products.find((entry) => entry.id === productId);
+    return (
+      product?.is_combo === true &&
+      (!product.is_active || (comboBeveragesByProduct[productId] ?? []).length === 0)
+    );
+  });
+  const comboSelectionMissing = items.some((item) => {
+    const productId = item.baseProductId ?? item.id;
+    const product = products.find((entry) => entry.id === productId);
+    const options = comboBeveragesByProduct[productId] ?? [];
+    return (
+      product?.is_combo === true &&
+      product.is_active &&
+      options.length > 0 &&
+      !options.some((option) => option.id === comboBeverageSelections[item.id])
+    );
+  });
+
   const staleIngredientChoice = items.some(
     (item) =>
       item.removedIngredients?.length &&
@@ -546,10 +586,13 @@ export function CartDrawer() {
   const isCustomerNameMissing = !customerName.trim() || customerName.trim().length > 100;
 
   const isCheckoutDisabled =
+    storageStatus !== 'ready' ||
     checkoutPolicyBlock !== null ||
     submissionStatus === 'submitting' ||
     items.length === 0 ||
     hasUnpriceableCartItem ||
+    unavailablePersistedCombo ||
+    comboSelectionMissing ||
     accountModeUnavailable ||
     contactScopeChanged ||
     pendingIdentityMismatch ||
@@ -629,7 +672,7 @@ export function CartDrawer() {
   };
 
   const handleCheckout = async () => {
-    if (items.length === 0 || submittingRef.current) return;
+    if (items.length === 0 || submittingRef.current || storageStatus !== 'ready') return;
     if (pendingIdentityMismatch || accountModeUnavailable || contactScopeChanged) return;
     if (!checkoutPolicy || checkoutPolicyBlock === 'unavailable') {
       alert('Online ordering is temporarily unavailable.');
@@ -672,32 +715,7 @@ export function CartDrawer() {
       );
       return;
     }
-    const unavailablePersistedCombo = items.some((item) => {
-      const productId = item.baseProductId ?? item.id;
-      const currentProduct = products.find((product) => product.id === productId);
-      const options = comboBeveragesByProduct[productId] ?? [];
-      return (
-        currentProduct?.is_combo === true && (!currentProduct.is_active || options.length === 0)
-      );
-    });
-    if (unavailablePersistedCombo) {
-      alert('A combo in your cart is no longer available. Please remove it and choose it again.');
-      return;
-    }
-    const comboSelectionMissing = items.some((item) => {
-      const productId = item.baseProductId ?? item.id;
-      const currentProduct = products.find((product) => product.id === productId);
-      const options = comboBeveragesByProduct[productId] ?? [];
-      const selected = comboBeverageSelections[item.id];
-      return (
-        currentProduct?.is_combo === true &&
-        (selected === undefined || !options.some((option) => option.id === selected))
-      );
-    });
-    if (comboSelectionMissing) {
-      alert('Please select a beverage for every combo.');
-      return;
-    }
+    if (unavailablePersistedCombo || comboSelectionMissing) return;
 
     await sendAttempt(false);
   };
@@ -823,10 +841,23 @@ export function CartDrawer() {
           }
         } catch (error) {
           if (error instanceof OnlineOrderRejected) {
+            if (isOrderingClosure(error.code)) invalidateCheckoutPolicy();
             // A prior timed-out request may still be executing at the server.
             // A rejection after an uncertain earlier submission cannot prove it did not arrive.
             if (!shared) {
-              generationRef.current = retirePendingCheckoutAttempt();
+              // A definitive rejection retires only this request, not the
+              // customer's draft. Rebind the note only if the very same
+              // account, generation and persisted cart still own it.
+              const keepNote =
+                activeAccountRef.current === attempt.customerAuthUserId &&
+                noteMatches &&
+                noteDraft &&
+                typeof attempt.cartSnapshot === 'string' &&
+                checkoutGeneration() === noteDraft.generation &&
+                localStorage.getItem('tux-cart') === attempt.cartSnapshot;
+              const nextGeneration = retirePendingCheckoutAttempt();
+              generationRef.current = nextGeneration;
+              if (keepNote) setNoteDraft({ ...noteDraft, generation: nextGeneration });
               setPendingAttempt(null);
               if (error.code === 'quote_changed' && error.currentTotalMinor !== undefined) {
                 setQuoteReviewMinor(error.currentTotalMinor);
@@ -954,9 +985,12 @@ export function CartDrawer() {
 
   const reviewing = stage === 'bag' && submissionStatus !== 'success';
   const checkoutBlocked =
+    storageStatus !== 'ready' ||
     checkoutPolicyBlock !== null ||
     (!hasAllowedPickup && !deliveryPublished) ||
     hasUnpriceableCartItem ||
+    unavailablePersistedCombo ||
+    comboSelectionMissing ||
     publishedMethods.length === 0;
   const openCheckout = () => {
     if (checkoutBlocked || items.length === 0) return;
@@ -966,7 +1000,14 @@ export function CartDrawer() {
   };
   const alerts = (
     <>
-      {checkoutPolicyBlock === 'unavailable' && (
+      {storageStatus !== 'ready' && (
+        <p role="alert" className="v14-cart-alert">
+          {storageStatus === 'invalid'
+            ? 'Your saved bag could not be restored safely. Clear the saved bag to start again.'
+            : 'Your bag cannot be saved in this browser. Enable browser storage and reload to order.'}
+        </p>
+      )}
+      {checkoutPolicyBlock === 'unavailable' && !isOrderingClosure(rejectedCode) && (
         <p role="alert" className="v14-cart-alert">
           Online ordering is temporarily unavailable.
         </p>
@@ -979,6 +1020,12 @@ export function CartDrawer() {
       {checkoutPolicy?.available && publishedMethods.length === 0 && (
         <p role="alert" className="v14-cart-alert">
           No pickup payment method is currently available.
+        </p>
+      )}
+      {comboSelectionMissing && (
+        <p role="alert" className="v14-cart-alert">
+          Select a beverage for every combo.
+          {stage === 'checkout' ? ' Return to your bag to update the selection.' : ''}
         </p>
       )}
       {hasUnpriceableCartItem && (
@@ -1010,37 +1057,48 @@ export function CartDrawer() {
       )}
       {submissionStatus === 'error' && !uncertainChanged && (
         <p role="alert" className="v14-cart-alert">
-          {rejectedCode === 'customer_auth_unavailable'
-            ? 'Sign in again using the account you selected. No new order was sent.'
-            : rejectedCode === 'delivery_quote_changed'
-              ? 'The delivery fee or zone changed. Review the refreshed quote before placing your order.'
-              : rejectedCode === 'delivery_address_changed' ||
-                  rejectedCode === 'delivery_address_unavailable' ||
-                  rejectedCode === 'delivery_address_required'
-                ? 'Select your saved address again before placing your order.'
-                : rejectedCode === 'delivery_unavailable' ||
-                    rejectedCode === 'delivery_closed' ||
-                    rejectedCode === 'public_delivery_temporarily_disabled'
-                  ? 'Sorry, we don’t deliver to this address yet. Choose pickup or another address.'
-                  : rejectedCode === 'customer_auth_required'
-                    ? 'Delivery requires a signed-in verified account.'
-                    : rejectedCode === 'invalid_phone' || rejectedCode === 'customer_phone_required'
-                      ? 'Enter a valid contact number and try again.'
-                      : rejectedCode === 'quote_changed'
-                        ? 'Your order total changed. Review the updated total before placing an order.'
-                        : rejectedCode === 'checkout_details_required'
-                          ? 'Checkout details changed. Reload the menu and review your payment choice.'
-                          : rejectedCode === 'checkout_changed_in_another_tab'
-                            ? 'Checkout changed in another tab. Refresh this page before placing another order.'
-                            : rejectedCode === 'checkout_lock_busy'
-                              ? 'Another tab is sending an order. Wait and retry after checking its status.'
-                              : rejectedCode === 'checkout_storage_unavailable'
-                                ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
-                                : rejectedCode === 'request_resolved'
-                                  ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
-                                  : rejectedCode
-                                    ? 'TUX could not accept this order. Check your details and try again.'
-                                    : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
+          {isOrderingClosure(rejectedCode)
+            ? rejectedCode === 'shop_temporarily_closed'
+              ? 'The restaurant is temporarily closed. Your bag is saved.'
+              : rejectedCode === 'online_orders_paused'
+                ? 'Online orders are paused. Your bag is saved.'
+                : rejectedCode === 'fulfillment_outside_hours'
+                  ? isDelivery
+                    ? 'Delivery is closed right now. Your bag is saved.'
+                    : 'Pickup is closed right now. Your bag is saved.'
+                  : 'Online ordering is closed right now. Your bag is saved.'
+            : rejectedCode === 'customer_auth_unavailable'
+              ? 'Sign in again using the account you selected. No new order was sent.'
+              : rejectedCode === 'delivery_quote_changed'
+                ? 'The delivery fee or zone changed. Review the refreshed quote before placing your order.'
+                : rejectedCode === 'delivery_address_changed' ||
+                    rejectedCode === 'delivery_address_unavailable' ||
+                    rejectedCode === 'delivery_address_required'
+                  ? 'Select your saved address again before placing your order.'
+                  : rejectedCode === 'delivery_unavailable' ||
+                      rejectedCode === 'delivery_closed' ||
+                      rejectedCode === 'public_delivery_temporarily_disabled'
+                    ? 'Sorry, we don’t deliver to this address yet. Choose pickup or another address.'
+                    : rejectedCode === 'customer_auth_required'
+                      ? 'Delivery requires a signed-in verified account.'
+                      : rejectedCode === 'invalid_phone' ||
+                          rejectedCode === 'customer_phone_required'
+                        ? 'Enter a valid contact number and try again.'
+                        : rejectedCode === 'quote_changed'
+                          ? 'Your order total changed. Review the updated total before placing an order.'
+                          : rejectedCode === 'checkout_details_required'
+                            ? 'Checkout details changed. Reload the menu and review your payment choice.'
+                            : rejectedCode === 'checkout_changed_in_another_tab'
+                              ? 'Checkout changed in another tab. Refresh this page before placing another order.'
+                              : rejectedCode === 'checkout_lock_busy'
+                                ? 'Another tab is sending an order. Wait and retry after checking its status.'
+                                : rejectedCode === 'checkout_storage_unavailable'
+                                  ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
+                                  : rejectedCode === 'request_resolved'
+                                    ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
+                                    : rejectedCode
+                                      ? 'TUX could not accept this order. Check your details and try again.'
+                                      : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
         </p>
       )}
     </>
@@ -1219,6 +1277,12 @@ export function CartDrawer() {
             <ShoppingBag size={36} strokeWidth={1.5} />
             <strong>Your bag is empty.</strong>
             <p>Find something delicious on the menu.</p>
+            {storageStatus !== 'ready' && alerts}
+            {storageStatus === 'invalid' && !pendingAttempt && (
+              <button type="button" className="v14-cart-outline" onClick={handleClearCart}>
+                Clear saved bag
+              </button>
+            )}
             <button className="v14-cart-primary" onClick={handleStartOrdering}>
               Explore our menu
             </button>
@@ -1321,7 +1385,7 @@ export function CartDrawer() {
               disabled={submitting}
               className="v14-cart-text v14-cart-clear"
             >
-              Clear cart
+              {storageStatus === 'invalid' ? 'Clear saved bag' : 'Clear cart'}
             </button>
           </>
         ) : (
