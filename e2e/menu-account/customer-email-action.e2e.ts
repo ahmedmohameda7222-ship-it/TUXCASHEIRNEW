@@ -149,11 +149,11 @@ test('cross-device confirmation requires a click, scrubs URL, permits normal sig
     await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1-code-verifier')),
   ).toBeNull();
   await page.getByRole('button', { name: 'Confirm email' }).click();
-  await expect(page.getByRole('heading', { name: 'Email confirmed' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Account verified successfully' })).toBeVisible();
   expect(auth.calls()).toBe(1);
   expect(await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toBeNull();
   await page.screenshot({ path: info.outputPath('confirm-email-success.png') });
-  await page.getByRole('link', { name: 'My account', exact: true }).last().click();
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await page.goto(href('signup', tokenSignup));
   await page.getByRole('button', { name: 'Confirm email' }).click();
@@ -171,13 +171,24 @@ test('fresh-device recovery pins the exact email session and never installs it i
   await expect(page.getByRole('heading', { name: 'Choose a new password' })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toBeNull();
   await page.getByLabel('New password', { exact: true }).fill('fixture-new-password');
+  await page.getByRole('button', { name: 'Show new password' }).click();
+  await expect(page.getByLabel('New password', { exact: true })).toHaveAttribute('type', 'text');
+  await expect(page.getByLabel('Confirm password', { exact: true })).toHaveAttribute(
+    'type',
+    'password',
+  );
+  await page.getByLabel('Confirm password', { exact: true }).fill('wrong-confirmation');
+  await page.getByRole('button', { name: 'Show confirm password' }).click();
+  await page.getByRole('button', { name: 'Update password' }).click();
+  await expect(page.getByRole('alert')).toContainText('Passwords do not match');
+  expect(auth.updates()).toBe(0);
   await page.getByLabel('Confirm password', { exact: true }).fill('fixture-new-password');
   await page.getByRole('button', { name: 'Update password' }).click();
   await expect(page.getByRole('heading', { name: 'Password updated' })).toBeVisible();
   expect(auth.updates()).toBe(1);
   expect(await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toBeNull();
   await page.screenshot({ path: info.outputPath('reset-password-success.png') });
-  await page.getByRole('link', { name: 'My account', exact: true }).last().click();
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await page.getByLabel('Email', { exact: true }).fill(a.user.email);
   await page.getByLabel('Password', { exact: true }).fill('fixture-old-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -225,5 +236,56 @@ test('another account signing in during a delayed old email action cannot receiv
     idB,
   );
   await page.screenshot({ path: info.outputPath('cross-account-denied.png') });
+  await second.close();
+});
+
+test('legacy confirmation callback never overwrites an existing main session or claims success', async ({
+  page,
+  context,
+}) => {
+  const auth = await install(context);
+  await page.goto('/account/confirm?code=fixture-code');
+  await expect(page).toHaveURL(/\/account\/confirm$/);
+  await expect(page.getByRole('heading', { name: 'Confirm your account' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Account verified successfully' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await page.getByLabel('Email', { exact: true }).fill(b.user.email);
+  await page.getByLabel('Password', { exact: true }).fill('fixture-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByText('Customer B', { exact: true })).toBeVisible();
+  await page.goto('/account/confirm?code=another-fixture-code');
+  await expect(page).toHaveURL(/\/account\/confirm$/);
+  await expect(
+    page.getByText('Your current session has not been changed.', { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Account verified successfully' })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toContain(
+    idB,
+  );
+  expect(auth.calls()).toBe(0);
+});
+
+test('verified-email success does not route into another account signed in afterward', async ({
+  page,
+  context,
+}) => {
+  const auth = await install(context);
+  await page.goto(href('signup', tokenSignup));
+  await page.getByRole('button', { name: 'Confirm email' }).click();
+  await expect(page.getByRole('heading', { name: 'Account verified successfully' })).toBeVisible();
+  expect(auth.calls()).toBe(1);
+  const second = await context.newPage();
+  await second.goto('/account');
+  await second.getByLabel('Email', { exact: true }).fill(b.user.email);
+  await second.getByLabel('Password', { exact: true }).fill('fixture-password');
+  await second.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(second.getByText('Customer B', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Another account is signed in. Sign out before signing in to this account.'),
+  ).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
+  expect(await second.evaluate(() => localStorage.getItem('tux-menu-customer-auth-v1'))).toContain(
+    idB,
+  );
   await second.close();
 });

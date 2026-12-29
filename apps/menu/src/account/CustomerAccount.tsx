@@ -54,7 +54,12 @@ type AccountState = {
   recovery: boolean;
   emailConfirmationPending: boolean;
   signIn(email: string, password: string): Promise<void>;
-  signUp(email: string, password: string, name: string, contactNumber: string): Promise<void>;
+  signUp(
+    email: string,
+    password: string,
+    name: string,
+    contactNumber: string,
+  ): Promise<{ confirmationPending: boolean }>;
   changePassword(currentPassword: string, password: string): Promise<void>;
   getSavedAddresses(expectedUserId: string): Promise<SavedAddress[]>;
   saveAddress(
@@ -112,6 +117,17 @@ const trustedConfig = accountConfiguration({
   VITE_SUPABASE_PUBLISHABLE_KEY: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
 });
 
+const legacyConfirmationPath = '/account/confirm';
+// Legacy provider redirects may contain a PKCE code after email confirmation.
+// Do not let that code replace an unrelated signed-in customer's main session;
+// sign in normally to check confirmation. Modern token-hash actions verify in isolation.
+if (
+  typeof window !== 'undefined' &&
+  window.location.pathname === legacyConfirmationPath &&
+  (window.location.search || window.location.hash)
+)
+  window.history.replaceState(window.history.state, '', legacyConfirmationPath);
+
 const googleCallbackPath = '/account/google';
 const googleIntentKey = 'tux-menu-google-intent-v1';
 const googleErrorMessage = 'Could not sign in with Google. Try again or use your email.';
@@ -162,6 +178,7 @@ async function getClient(): Promise<SupabaseClient | null> {
           flowType: 'pkce',
           detectSessionInUrl:
             window.location.pathname !== '/account/email-action' &&
+            window.location.pathname !== legacyConfirmationPath &&
             (!googleCallback || googleCallbackAllowed),
           persistSession: true,
           autoRefreshToken: true,
@@ -451,8 +468,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         },
       });
       if (result.error) throw new Error('Could not start account registration. Please try later.');
-      setEmailConfirmationPending(true);
+      const confirmationPending = !result.data.session;
+      setEmailConfirmationPending(confirmationPending);
       if (result.data.session) setSession(result.data.session);
+      return { confirmationPending };
     },
     [requireClient],
   );
