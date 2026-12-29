@@ -1,3 +1,9 @@
+export class AddressConflictError extends Error {
+  constructor() {
+    super('Address changed. Refresh your saved addresses and try again.');
+    this.name = 'AddressConflictError';
+  }
+}
 export type SavedAddressDraft = {
   address: string;
   buildingNumber: string;
