@@ -22,15 +22,18 @@ interface RpcPayload {
 }
 
 function unavailable(): Response {
-  return new Response(JSON.stringify({ schemaVersion: 1, error: { code: 'catalog_unavailable' } }), {
-    status: 503,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-      'access-control-allow-origin': '*',
-      'x-content-type-options': 'nosniff',
+  return new Response(
+    JSON.stringify({ schemaVersion: 1, error: { code: 'catalog_unavailable' } }),
+    {
+      status: 503,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'access-control-allow-origin': '*',
+        'x-content-type-options': 'nosniff',
+      },
     },
-  });
+  );
 }
 
 function createStore(client: SupabaseClient): PublicCatalogStore {
@@ -46,7 +49,8 @@ function createStore(client: SupabaseClient): PublicCatalogStore {
         const { data, error } = await client.rpc('read_catalog_public_v1', { p_shop_id: shopId });
         if (error) throw new Error('catalog public read RPC failed');
         if (data === null) return null;
-        if (typeof data !== 'object' || Array.isArray(data)) throw new Error('catalog public read RPC returned invalid payload');
+        if (typeof data !== 'object' || Array.isArray(data))
+          throw new Error('catalog public read RPC returned invalid payload');
         return data as RpcPayload;
       })();
     }
@@ -76,7 +80,12 @@ function createStore(client: SupabaseClient): PublicCatalogStore {
   return {
     getShop: async (shopId) => (await load(shopId))?.shop ?? null,
     listCategories: async (shopId) => (await load(shopId))?.categories ?? [],
-    listProducts: async (shopId) => (await load(shopId))?.products ?? [],
+    listProducts: async (shopId) =>
+      ((await load(shopId))?.products ?? []).map((row) =>
+        Deno.env.get('TUX_ONLINE_INGREDIENT_REMOVALS_ENABLED') === 'true'
+          ? row
+          : { ...row, removable_ingredients: undefined },
+      ),
     listModifiers: async (shopId) => (await load(shopId))?.modifiers ?? [],
     listProductModifierLinks: async (shopId) => (await load(shopId))?.productModifierLinks ?? [],
     listComboBeverageOptions: async (shopId) => (await load(shopId))?.comboBeverageOptions ?? [],
@@ -95,7 +104,7 @@ Deno.serve(async (request) => {
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET, OPTIONS',
-        'access-control-allow-headers': 'content-type',
+        'access-control-allow-headers': 'content-type, if-none-match',
       },
     });
   }

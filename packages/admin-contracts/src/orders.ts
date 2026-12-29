@@ -136,6 +136,7 @@ export type AdminOrderItem = {
   quantity: number;
   unitPriceMinor: number;
   itemNote: string | null;
+  removedIngredients?: readonly { label: string }[];
   modifiers: readonly AdminOrderItemModifier[];
   comboBeverages: readonly { productId: string; label: string }[];
   postedReturnQuantity?: number;

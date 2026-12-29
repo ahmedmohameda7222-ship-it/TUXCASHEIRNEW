@@ -1,4 +1,5 @@
 import { Minus, Plus, ShoppingBag } from 'lucide-react';
+import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
 import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
 import { menuMoney } from '@/lib/menu-presentation';
@@ -8,7 +9,14 @@ export function DesktopBag() {
   const units = items.map((item) => {
     const id = item.baseProductId ?? item.id;
     const current = products.find((product) => product.id === id);
-    if (!current?.is_active) return null;
+    if (
+      !current?.is_active ||
+      resolveMenuIngredientRemovals(
+        current.removableIngredients ?? [],
+        item.removedIngredients ?? [],
+      ) === null
+    )
+      return null;
     let amount = current.price;
     for (const selected of item.extras ?? []) {
       const extra = extrasByProduct[id]?.find((option) => option.id === selected.id);
@@ -45,6 +53,11 @@ export function DesktopBag() {
                   </span>
                 </div>
                 {item.extras?.length ? <p>{item.extras.map((e) => e.name).join(' · ')}</p> : null}
+                {item.removedIngredients?.map((entry) => (
+                  <p key={entry.id} className="ingredient-without">
+                    Without {entry.label}
+                  </p>
+                ))}
                 <div className="line-quantity">
                   <div className="stepper">
                     <button

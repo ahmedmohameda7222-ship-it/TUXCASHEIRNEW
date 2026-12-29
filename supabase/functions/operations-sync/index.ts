@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { parseCanonicalRecoveryRecords } from '@tux/domain';
 import { buildRemoteMaterializationPlanV1 } from '@tux/remote-materializer';
 import { closedDayConvergenceCandidate } from './closedDayConvergence.ts';
+import { logSyncFailure } from './privacyDiagnostics.ts';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -168,7 +169,7 @@ Deno.serve(async (request) => {
             : 'missing_or_stale_canonical_records';
         return jsonResponse(409, { error: 'canonical_snapshot_incomplete', reason });
       }
-      console.error('operations-sync canonical business day read failed', error);
+      logSyncFailure('canonical business day read failed', error);
       return jsonResponse(503, { error: 'canonical_business_day_unavailable' });
     }
     let openingAuthority = {};
@@ -289,7 +290,7 @@ Deno.serve(async (request) => {
         return jsonResponse(403, { error: 'device_not_authorized' });
       if (error.message?.includes('TUX_PROTOCOL_CONFLICT'))
         return jsonResponse(409, { error: 'sync_protocol_conflict' });
-      console.error('operations-sync conflict evidence submission failed', error);
+      logSyncFailure('conflict evidence submission failed', error);
       return jsonResponse(503, { error: 'offline_conflict_evidence_unavailable' });
     }
     return jsonResponse(200, data);
@@ -300,7 +301,7 @@ Deno.serve(async (request) => {
     // This call runs the canonical V1 deep parser before any remote mutation is planned.
     plan = buildRemoteMaterializationPlanV1(envelope);
   } catch (cause) {
-    console.error('operations-sync envelope validation failed', cause);
+    logSyncFailure('envelope validation failed', cause);
     return jsonResponse(400, {
       error: 'invalid_operations_sync_envelope',
       message: cause instanceof Error ? cause.message : 'Operations sync validation failed.',
@@ -336,7 +337,7 @@ Deno.serve(async (request) => {
         },
       );
       if (conflictError || typeof data?.conflictId !== 'string') {
-        console.error('operations-sync genuine conflict registration unavailable', conflictError);
+        logSyncFailure('genuine conflict registration unavailable', conflictError);
         return null;
       }
       return data.conflictId;
@@ -374,7 +375,7 @@ Deno.serve(async (request) => {
             .eq('auth_user_id', userData.user.id);
           return jsonResponse(200, { status: 'CONVERGED' });
         }
-        console.error('operations-sync closed-day convergence receipt failed', receiptError);
+        logSyncFailure('closed-day convergence receipt failed', receiptError);
       }
     }
     // A mismatched OPEN identity is a blocked dependency, not a transient generic 500.
@@ -500,13 +501,10 @@ Deno.serve(async (request) => {
       message.includes('TUX_INVENTORY_CANCEL_RESTOCK_MISMATCH') ||
       message.includes('TUX_ORDER_TRANSITION_PRECONDITION_MISMATCH')
     ) {
-      console.error('operations-sync rejected materialization plan', {
-        code: error.code,
-        message,
-      });
+      logSyncFailure('rejected materialization plan', error);
       return jsonResponse(400, { error: 'invalid_materialization_plan' });
     }
-    console.error('operations-sync RPC failed', error);
+    logSyncFailure('RPC failed', error);
     return jsonResponse(500, { error: 'remote_materialization_failed' });
   }
 
@@ -524,7 +522,7 @@ Deno.serve(async (request) => {
       },
     );
     if (touchError) {
-      console.error('operations-sync worker session lease attach failed', touchError);
+      logSyncFailure('worker session lease attach failed', touchError);
       return jsonResponse(503, { error: 'worker_session_lease_unavailable' });
     }
   }

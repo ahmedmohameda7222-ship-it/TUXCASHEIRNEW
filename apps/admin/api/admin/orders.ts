@@ -1,3 +1,4 @@
+import { parseIngredientRemovals } from '@tux/domain';
 import type {
   AdminOrderCancellationResult,
   AdminOrderDetail,
@@ -139,6 +140,7 @@ type ItemRow = {
   unit_price_minor: number | string;
   quantity: number | string;
   item_note: string | null;
+  snapshot_json?: unknown;
   line_position: number | string;
 };
 
@@ -620,7 +622,7 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
             'order_items',
             new URLSearchParams({
               select:
-                'id,product_id,product_name_snapshot,unit_price_minor,quantity,item_note,line_position',
+                'id,product_id,product_name_snapshot,unit_price_minor,quantity,item_note,line_position,snapshot_json',
               order_id: `eq.${input.orderId}`,
               shop_id: `eq.${input.shopId}`,
               order: 'line_position.asc,id.asc',
@@ -932,6 +934,15 @@ export function createOrderStore(client: AdminSupabaseClient): OrderStore {
           quantity: safeInteger(item.quantity),
           unitPriceMinor: safeInteger(item.unit_price_minor),
           itemNote: item.item_note,
+          ...(item.snapshot_json &&
+          typeof item.snapshot_json === 'object' &&
+          'removedIngredients' in item.snapshot_json
+            ? {
+                removedIngredients: parseIngredientRemovals(
+                  item.snapshot_json.removedIngredients,
+                ).map(({ label }) => ({ label })),
+              }
+            : {}),
           ...returnQuantities.get(item.id),
           modifiers: modifiers
             .filter((modifier) => modifier.order_item_id === item.id)

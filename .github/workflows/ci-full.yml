@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/ci-full.yml'
+      - 'supabase/functions/customer-account-delete/**'
+      - 'supabase/migrations/*_menu_customer_account_deletion.sql'
+      - 'e2e/menu-account/customer-delete.e2e.ts'
       - 'apps/admin/src/catalog/**'
       - 'apps/admin/server/catalog/**'
       - 'apps/admin/api/admin/catalog*'
@@ -200,6 +203,12 @@ jobs:
           deno test
           supabase/functions/catalog-public/catalog-public.deno.ts
           supabase/functions/catalog-admin/catalog-admin.deno.ts
+      - name: Customer account deletion Edge SDK and provider boundary
+        run: >-
+          deno test --allow-read --allow-env --allow-net=127.0.0.1
+          --config supabase/functions/customer-account-delete/deno.json
+          --lock supabase/functions/customer-account-delete/deno.lock
+          supabase/functions/customer-account-delete/customer-account-delete.deno.ts
       - name: Public online-order intake behavioral tests
         run: deno test scripts/order-intake.deno.ts
       - name: Authenticated online-order Operations behavioral tests

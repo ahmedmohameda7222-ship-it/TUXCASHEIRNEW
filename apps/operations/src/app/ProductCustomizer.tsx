@@ -106,6 +106,12 @@ export function ProductCustomizer({
     return Array.from({ length: requiredBeverageCount }, (_, index) => existing[index] ?? null);
   });
   const [note, setNote] = useState(line?.itemNote ?? '');
+  const [removedIds, setRemovedIds] = useState<readonly string[]>(
+    line?.removedIngredients?.map((entry) => entry.id) ?? [],
+  );
+  const staleRemovals = removedIds.filter(
+    (id) => !product?.removableIngredients?.some((entry) => entry.id === id),
+  );
   const [error, setError] = useState<string | null>(null);
   const extrasSectionRef = useRef<HTMLElement>(null);
 
@@ -146,7 +152,7 @@ export function ProductCustomizer({
   }
 
   const previewTotal = (() => {
-    if (needsExtraReview) return null;
+    if (needsExtraReview || staleRemovals.length) return null;
     try {
       const additions = modifierOptions.map(({ modifier }) =>
         multiplyMoney(modifier.priceMinor, modifierQuantity(modifier.id)),
@@ -160,7 +166,7 @@ export function ProductCustomizer({
     }
   })();
   function submit(): void {
-    if (product === null || needsExtraReview) return;
+    if (product === null || needsExtraReview || staleRemovals.length) return;
     if (product.isCombo && beverages.some((beverage) => beverage === null)) {
       setError('Choose one included drink for each combo.');
       return;
@@ -174,6 +180,9 @@ export function ProductCustomizer({
       modifiers: modifierSelections,
       comboBeverageProductIds,
       itemNote: note.trim().length === 0 ? null : note,
+      ...(product.removableIngredients?.length || line?.removedIngredients?.length
+        ? { removedIngredientIds: removedIds }
+        : {}),
     });
   }
 
@@ -320,6 +329,42 @@ export function ProductCustomizer({
             </section>
           ) : null}
 
+          {(!!product.removableIngredients?.length || staleRemovals.length > 0) && (
+            <section className="customizer-section" aria-label="Without ingredients">
+              <h3>Without ingredients</h3>
+              {staleRemovals.length > 0 && (
+                <p role="alert">
+                  Ingredient choices changed.{' '}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRemovedIds((current) =>
+                        current.filter((id) => !staleRemovals.includes(id)),
+                      )
+                    }
+                  >
+                    Clear unavailable choices
+                  </button>
+                </p>
+              )}
+              {product.removableIngredients?.map((entry) => (
+                <label key={entry.id} className="ingredient-removal-control">
+                  <input
+                    type="checkbox"
+                    checked={removedIds.includes(entry.id)}
+                    onChange={() =>
+                      setRemovedIds((current) =>
+                        current.includes(entry.id)
+                          ? current.filter((id) => id !== entry.id)
+                          : [...current, entry.id],
+                      )
+                    }
+                  />{' '}
+                  Without {entry.label}
+                </label>
+              ))}
+            </section>
+          )}
           <section className="customizer-section" aria-labelledby="item-note-title">
             <h3 id="item-note-title">Item note</h3>
             <textarea

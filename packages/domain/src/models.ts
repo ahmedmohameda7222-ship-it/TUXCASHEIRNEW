@@ -1,3 +1,4 @@
+import type { IngredientRemoval } from './ingredientRemovals.ts';
 import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.ts';
 import type { BusinessDayId } from './businessDay.ts';
 import type {
@@ -129,6 +130,7 @@ export interface OrderItemSnapshot {
   readonly modifiers: readonly OrderModifierSnapshot[];
   readonly comboBeverages: readonly ComboBeverageSnapshot[];
   readonly itemNote: string | null;
+  readonly removedIngredients?: readonly IngredientRemoval[];
 }
 
 export type OrderTypeBehavior = 'TAKE_AWAY' | 'DINE_IN' | 'DELIVERY' | 'OTHER';

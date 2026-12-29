@@ -25,6 +25,7 @@ export interface OnlineOrderItemV1 {
   quantity: number;
   addonProductIds: string[];
   modifierSelections: OnlineOrderModifierSelectionV1[];
+  removedIngredientIds?: string[];
   comboBeverageProductId: string | null;
   note: string | null;
 }
@@ -243,7 +244,17 @@ function parseModifierSelection(value: unknown, path: string): OnlineOrderModifi
 
 function parseItem(value: unknown, path: string): OnlineOrderItemV1 {
   const record = asRecord(value, path);
-  assertExactKeys(record, ITEM_KEYS, path);
+  assertExactKeys(record, ITEM_KEYS, path, ['removedIngredientIds']);
+  let removedIngredientIds: string[] = [];
+  if (record.removedIngredientIds !== undefined) {
+    if (!Array.isArray(record.removedIngredientIds) || record.removedIngredientIds.length > 12)
+      fail(`${path}.removedIngredientIds invalid`);
+    removedIngredientIds = record.removedIngredientIds
+      .map((id, i) => asUuid(id, `${path}.removedIngredientIds[${i}]`).toLowerCase())
+      .sort();
+    if (new Set(removedIngredientIds).size !== removedIngredientIds.length)
+      fail(`${path}.removedIngredientIds duplicate`);
+  }
 
   if (!Array.isArray(record.addonProductIds) || record.addonProductIds.length > 20) {
     fail(`${path}.addonProductIds must contain at most 20 entries`);
@@ -271,6 +282,7 @@ function parseItem(value: unknown, path: string): OnlineOrderItemV1 {
     quantity: asPositiveInteger(record.quantity, `${path}.quantity`, 100),
     addonProductIds,
     modifierSelections,
+    ...(removedIngredientIds.length ? { removedIngredientIds } : {}),
     comboBeverageProductId:
       record.comboBeverageProductId === null
         ? null

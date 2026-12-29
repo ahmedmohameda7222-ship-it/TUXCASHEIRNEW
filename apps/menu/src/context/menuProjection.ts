@@ -48,6 +48,17 @@ export function resolveMenuExtraSelections(
   return result;
 }
 
+export function resolveMenuIngredientRemovals(
+  available: readonly { id: string; label: string }[],
+  selected: readonly { id: string; label: string }[],
+): readonly { id: string; label: string }[] | null {
+  if (new Set(selected.map((entry) => entry.id)).size !== selected.length || selected.length > 12)
+    return null;
+  const resolved = available.filter((entry) =>
+    selected.some((value) => value.id === entry.id && value.label === entry.label),
+  );
+  return resolved.length === selected.length ? resolved : null;
+}
 export interface SupabaseProduct {
   id: string;
   slug: string;
@@ -65,6 +76,7 @@ export interface SupabaseProduct {
   is_published_active?: boolean;
   is_sold_out: boolean;
   is_combo: boolean;
+  removableIngredients?: readonly { id: string; label: string }[];
   sort_order: number;
 }
 
@@ -110,6 +122,9 @@ export function projectPublicCatalog(
       is_published_active: product.active,
       is_sold_out: product.soldOut,
       is_combo: product.isCombo,
+      ...(product.removableIngredients?.length
+        ? { removableIngredients: product.removableIngredients }
+        : {}),
       sort_order: product.sortOrder,
     }))
     .sort((left, right) => left.sort_order - right.sort_order);

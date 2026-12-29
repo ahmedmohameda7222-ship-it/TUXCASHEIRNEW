@@ -1,3 +1,8 @@
+import {
+  parseIngredientRemovals,
+  sameIngredientRemovals,
+  type IngredientRemoval,
+} from '@tux/domain';
 import { inventoryUnitOptions } from '@tux/domain';
 import type {
   AdminSessionPrincipal,
@@ -137,6 +142,7 @@ type ProductRow = {
   active: boolean;
   sold_out: boolean;
   is_combo: boolean;
+  removable_ingredients?: unknown;
   sort_order: number;
 };
 
@@ -203,6 +209,7 @@ type ComparableProduct = {
   active: boolean;
   soldOut: boolean;
   isCombo: boolean;
+  removableIngredients?: readonly IngredientRemoval[];
   sortOrder: number;
 };
 
@@ -308,6 +315,9 @@ function mapProduct(row: ProductRow): CatalogProductDetail {
     active: row.active,
     soldOut: row.sold_out,
     isCombo: row.is_combo,
+    ...(row.removable_ingredients === undefined
+      ? {}
+      : { removableIngredients: parseIngredientRemovals(row.removable_ingredients) }),
     sortOrder: row.sort_order,
   };
 }
@@ -392,6 +402,7 @@ function comparableLiveProduct(product: CatalogProductDetail): ComparableProduct
     active: product.active,
     soldOut: product.soldOut,
     isCombo: product.isCombo,
+    removableIngredients: product.removableIngredients ?? [],
     sortOrder: product.sortOrder,
   };
 }
@@ -412,6 +423,7 @@ function comparableDraftProduct(value: unknown): { id: string; product: Comparab
       active: readBoolean(value['active']),
       soldOut: readBoolean(value['soldOut']),
       isCombo: readBoolean(value['isCombo']),
+      removableIngredients: parseIngredientRemovals(value['removableIngredients']),
       sortOrder: readVersion(value['sortOrder']),
     },
   };
@@ -448,6 +460,7 @@ function productsEqual(a: ComparableProduct, b: ComparableProduct): boolean {
     a.active === b.active &&
     a.soldOut === b.soldOut &&
     a.isCombo === b.isCombo &&
+    sameIngredientRemovals(a.removableIngredients, b.removableIngredients) &&
     a.sortOrder === b.sortOrder
   );
 }
@@ -852,7 +865,7 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
           'products',
           new URLSearchParams({
             select:
-              'id,shop_id,category_id,slug,name,description,price_minor,image_key,family,best_seller,active,sold_out,is_combo,sort_order',
+              'id,shop_id,category_id,slug,name,description,price_minor,image_key,family,best_seller,active,sold_out,is_combo,sort_order,removable_ingredients',
             shop_id: `eq.${shopId}`,
             order: 'sort_order.asc,id.asc',
           }),
@@ -1066,7 +1079,7 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
           'products',
           new URLSearchParams({
             select:
-              'id,shop_id,category_id,slug,name,description,price_minor,image_key,family,best_seller,active,sold_out,is_combo,sort_order',
+              'id,shop_id,category_id,slug,name,description,price_minor,image_key,family,best_seller,active,sold_out,is_combo,sort_order,removable_ingredients',
             shop_id: `eq.${shopId}`,
             order: 'sort_order.asc,id.asc',
           }),
