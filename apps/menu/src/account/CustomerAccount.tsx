@@ -637,12 +637,14 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         throw new Error('Could not save your profile. Please retry.');
       const saved = parseProfile(savedRows[0], user.id);
       await assertExpectedSession(localClient, expected);
+      // The persisted response was parsed for this exact user and the same
+      // session was rechecked after the write. Adopt it without restarting
+      // account initialization or an unnecessary second network read.
       setIdentity((old) =>
         old?.token === expected.access_token && old.user.id === user.id
           ? { ...old, profile: saved }
           : old,
       );
-      setRevision((value) => value + 1);
     },
     [current, verifiedSession],
   );
@@ -686,6 +688,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
           }),
         },
       );
+      if (response.status === 401 || response.status === 403)
+        throw new Error('history_access_denied');
       if (!response.ok) throw new Error('Could not load your order history. Please retry.');
       const parsed = parseHistory(await response.json());
       const latest = await requireClient().auth.getSession();

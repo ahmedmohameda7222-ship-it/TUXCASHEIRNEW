@@ -182,3 +182,51 @@ test('real offline or hidden resume invalidates ordering until a new current cat
     release();
   }
 });
+
+test('background focus refresh keeps pickup split choices and confirmed total visible without authorizing stale checkout', async ({
+  page,
+}, info) => {
+  let reads = 0,
+    hold = false,
+    started = false,
+    release = () => {};
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const fixture = await openCheckout(page, async (route) => {
+    reads++;
+    if (hold) {
+      started = true;
+      await gate;
+    }
+    await reply(route);
+  });
+  const { checkout } = fixture;
+  try {
+    await checkout.getByRole('button', { name: 'Split payment' }).click();
+    await checkout.getByLabel('Cash amount (EGP)').fill('80');
+    await expect(checkout.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
+    await checkout.getByLabel('Order note (optional)').fill('No extra salt');
+    await page.clock.fastForward(1000);
+    const before = reads;
+    hold = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => started).toBe(true);
+    await expect(checkout.getByRole('button', { name: 'Place order · EGP 180' })).toBeDisabled();
+    await checkout.screenshot({ path: info.outputPath('refresh-held-checkout.png') });
+    await expect(checkout.getByRole('button', { name: 'Split payment' })).toBeVisible();
+    await expect(checkout.getByRole('button', { name: 'Cash', exact: true })).toBeVisible();
+    await expect(checkout.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
+    await expect(checkout.getByLabel('Order note (optional)')).toHaveValue('No extra salt');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(reads - before).toBe(1);
+    release();
+    await expect(checkout.getByRole('button', { name: 'Place order · EGP 180' })).toBeEnabled();
+    expect(fixture.orderPosts()).toBe(0);
+  } finally {
+    release();
+  }
+});

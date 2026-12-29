@@ -1267,3 +1267,53 @@ test('signed-out customer checks out as guest without an explicit mode choice an
     customer: { name: 'Guest customer', phone: '01012345678' },
   });
 });
+
+test('background catalog recheck retains the same delivery address and displayed fee while requiring a fresh quote', async ({
+  page,
+}, info) => {
+  const f = await fixture(page, [row(first, 'First Street')]);
+  const bag = await checkout(page);
+  await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await bag.getByRole('button', { name: /First Street/ }).click();
+  await expect(bag.getByText('Zone A · Delivery EGP 25')).toBeVisible();
+  await bag.getByRole('button', { name: 'Split payment', exact: true }).click();
+  await bag.getByLabel('Cash amount (EGP)').fill('105');
+  await expect(bag.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
+  let started = false,
+    release = () => {};
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  let reads = 0;
+  await page.route('https://catalog.test/**', async (route) => {
+    ++reads;
+    started = true;
+    await held;
+    await respond(route, {
+      ...catalog,
+      ordering: { ...catalog.ordering, fulfillmentPreferences: ['PICKUP', 'DELIVERY'] },
+    });
+  });
+  try {
+    await page.waitForTimeout(600);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => started).toBe(true);
+    await bag.screenshot({ path: info.outputPath('delivery-held-catalog.png') });
+    await expect(bag.getByRole('button', { name: /First Street/ })).toBeVisible();
+    await expect(bag.getByText('Zone A · Delivery EGP 25')).toBeVisible();
+    await expect(bag.getByRole('button', { name: 'Place order · EGP 205' })).toBeDisabled();
+    await expect(bag.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
+    const quoteCount = f.quotes.length;
+    f.delayFirst(1500);
+    release();
+    await expect.poll(() => f.quotes.length).toBe(quoteCount + 1);
+    await expect(bag.getByText('Zone A · Delivery EGP 25')).toBeVisible();
+    await expect(bag.getByRole('button', { name: 'Place order · EGP 205' })).toBeDisabled();
+    await expect(bag.getByRole('button', { name: 'Place order · EGP 205' })).toBeEnabled();
+    expect(f.quotes.length).toBe(quoteCount + 1);
+    expect(f.orders).toHaveLength(0);
+    expect(reads).toBe(1);
+  } finally {
+    release();
+  }
+});

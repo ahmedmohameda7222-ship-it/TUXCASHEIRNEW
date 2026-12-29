@@ -67,7 +67,8 @@ function OwnedHistory({ subject }: { subject: string }) {
   useEffect(() => {
     const current = ++generation.current;
     busy.current = true;
-    setHistory(null);
+    // OwnedHistory is keyed by the verified account subject. Retain its own
+    // last confirmed history while revalidating; identity changes unmount it.
     setHistoryBusy(true);
     setHistoryError('');
     void account
@@ -75,9 +76,12 @@ function OwnedHistory({ subject }: { subject: string }) {
       .then((page) => {
         if (generation.current === current) setHistory(page);
       })
-      .catch(() => {
-        if (generation.current === current)
-          setHistoryError('Could not load your order history. Please retry.');
+      .catch((cause) => {
+        if (generation.current !== current) return;
+        if (cause instanceof Error && cause.message === 'history_access_denied') {
+          setHistory(null);
+          setHistoryError('Order history is no longer available. Please sign in again or retry.');
+        } else setHistoryError('Could not load your order history. Please retry.');
       })
       .finally(() => {
         if (generation.current === current) {
@@ -115,9 +119,13 @@ function OwnedHistory({ subject }: { subject: string }) {
               }
             : previous,
         );
-    } catch {
-      if (generation.current === current)
-        setHistoryError('Could not load more orders. Please retry.');
+    } catch (cause) {
+      if (generation.current === current) {
+        if (cause instanceof Error && cause.message === 'history_access_denied') {
+          setHistory(null);
+          setHistoryError('Order history is no longer available. Please sign in again or retry.');
+        } else setHistoryError('Could not load more orders. Please retry.');
+      }
     } finally {
       if (generation.current === current) {
         busy.current = false;
@@ -149,8 +157,10 @@ function OwnedHistory({ subject }: { subject: string }) {
         {historyError && (
           <p role="alert" className="tux-account-alert">
             {historyError}
+            {visibleHistory && ' Showing the last confirmed orders.'}
           </p>
         )}
+        {historyBusy && visibleHistory && <p role="status">Refreshing orders…</p>}
         {historyBusy && !visibleHistory ? (
           <p role="status">Loading orders…</p>
         ) : visibleHistory?.orders.length === 0 ? (
