@@ -105,11 +105,6 @@ export function DeleteAccountCard({
             Your sign-in, contact profile and saved addresses will be deleted. You will lose access
             to your account order history and receipts.
           </p>
-          <p className="tux-account-caption">
-            We keep required financial, order and receipt records, including some original order
-            details. You can delete your account after any current order is finished and its
-            business day has closed.
-          </p>
           {!account.googleOnly && (
             <PasswordField
               label="Current password"

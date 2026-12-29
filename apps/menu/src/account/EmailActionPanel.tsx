@@ -7,6 +7,7 @@ import { accountConfiguration } from './accountContract';
 import { awaitWithAbort } from '@/lib/await-with-abort';
 import { captureEmailAction, type EmailAction } from './emailActionContract';
 import './account.css';
+import './account-result.css';
 
 // Static import runs during application initialization, before mounting providers.
 // The secret never reaches SDK URL detection, analytics, browser history or DOM.
@@ -243,7 +244,7 @@ export function EmailActionPanel() {
   return (
     <main className="tux-account">
       <section className="tux-account-card" aria-label="Email account security">
-        <h1>
+        <h1 className={success ? 'tux-account-verified-heading' : undefined}>
           {success === 'signup'
             ? 'Your account has been successfully verified'
             : success === 'recovery'
@@ -268,7 +269,9 @@ export function EmailActionPanel() {
           </p>
         )}
         {!config && !error && !success && (
-          <p role="alert">Customer accounts are currently unavailable.</p>
+          <p role="alert" className="tux-account-alert">
+            Customer accounts are currently unavailable.
+          </p>
         )}
         {config && action && !busy && !error && !success && (
           <>
@@ -313,7 +316,9 @@ export function EmailActionPanel() {
           </form>
         )}
         {!action && !grant && !success && !error && !busy && config && (
-          <p role="alert">{invalid}</p>
+          <p role="alert" className="tux-account-alert">
+            {invalid}
+          </p>
         )}
         {!busy &&
           (success && account.email ? (
