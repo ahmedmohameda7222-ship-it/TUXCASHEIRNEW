@@ -4,7 +4,7 @@ import { type CartExtra, type CartItem, type CartProduct, useCart } from '@/cont
 import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
 import { Plus, Minus, ImageOff, X } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { approvedPhotoFor } from '@/lib/approved-photos';
+import { approvedPhotoFor, approvedPhotoSourcesFor } from '@/lib/approved-photos';
 import { menuMoney } from '@/lib/menu-presentation';
 
 export function ProductPhoto({
@@ -16,8 +16,11 @@ export function ProductPhoto({
   eager?: boolean;
   className?: string;
 }) {
-  const src = approvedPhotoFor(product);
+  const sources = approvedPhotoSourcesFor(product);
+  const src = sources?.jpeg;
   const [failedSrc, setFailedSrc] = useState<string>();
+  const [failedWebp, setFailedWebp] = useState<string>();
+  const webp = sources?.webp === failedWebp ? undefined : sources?.webp;
   if (!src || failedSrc === src)
     return (
       <span className="photo-alt">
@@ -25,15 +28,33 @@ export function ProductPhoto({
         <span>Image unavailable</span>
       </span>
     );
-  return (
+  const image = (
     <img
       src={src}
       alt={product.name}
       className={className}
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
-      onError={() => setFailedSrc(src)}
+      onError={(event) => {
+        if (
+          webp &&
+          (!event.currentTarget.currentSrc ||
+            event.currentTarget.currentSrc === new URL(webp, document.baseURI).href)
+        ) {
+          setFailedWebp(webp);
+        } else {
+          setFailedSrc(src);
+        }
+      }}
     />
+  );
+  return webp ? (
+    <picture className="product-photo-sources">
+      <source type="image/webp" srcSet={webp} />
+      {image}
+    </picture>
+  ) : (
+    image
   );
 }
 

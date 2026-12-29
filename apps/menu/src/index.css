@@ -706,6 +706,14 @@ img {
   background: #292929;
   border-bottom: 1px solid var(--line);
 }
+.product-photo-sources {
+  display: block;
+  width: 100%;
+}
+.food-image > .product-photo-sources,
+.extra-photo > .product-photo-sources {
+  height: 100%;
+}
 .food-image img {
   width: 100%;
   height: 100%;

@@ -257,7 +257,15 @@ export function renderOrderReceiptHtml(
   .extra { font-size: ${narrow ? '8pt' : '10pt'}; }
   .totals { display: grid; gap: 1mm; margin-top: 1mm; }
   .totals .row { display: flex; justify-content: space-between; gap: 4mm; font-weight: 600; }
-  .totals .row > div:last-child { text-align: right; }
+  .totals .row > div:last-child { text-align: right; }${
+    narrow && options.presentation !== 'digital'
+      ? `
+  /* Narrow thermal totals may stack, but never split a monetary value. */
+  .totals .row { flex-wrap: wrap; row-gap: 1mm; align-items: baseline; }
+  .totals .row > div:last-child { flex: 0 0 auto; margin-inline-start: auto; white-space: nowrap; }
+`
+      : ''
+  }
   .total { font-size: ${narrow ? '12pt' : '13pt'}; font-weight: 900; }
   .footer { margin-top: 2mm; break-inside: avoid; }
   .thanks { text-align: center; font-size: 9pt; margin-bottom: 6mm; white-space: pre-line; }
