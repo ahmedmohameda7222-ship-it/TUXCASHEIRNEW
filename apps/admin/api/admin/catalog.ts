@@ -128,6 +128,21 @@ const directProductSchema = definitionBase
     bestSeller: z.boolean(),
     soldOut: z.boolean(),
     isCombo: z.boolean(),
+    removableIngredients: z
+      .array(
+        z
+          .object({
+            id: uuidSchema,
+            label: z.string().trim().min(1).max(80),
+            inventoryItemId: z
+              .string()
+              .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+              .nullable(),
+          })
+          .strict(),
+      )
+      .max(12)
+      .optional(),
   })
   .strict();
 const relationBase = z.object({ shopId: uuidSchema, productId: uuidSchema });

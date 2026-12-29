@@ -1,3 +1,4 @@
+import { parseIngredientRemovals } from './ingredientRemovals.ts';
 import { parseRequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
 import { assertOrderSnapshotIntegrity } from './order.js';
 import type { BusinessDay } from './businessDay.js';
@@ -735,6 +736,9 @@ function parseOrder(value: unknown): OrderSnapshot {
         },
       ),
       itemNote: nullableString(item['itemNote'], 'order item note'),
+      ...(item['removedIngredients'] === undefined
+        ? {}
+        : { removedIngredients: parseIngredientRemovals(item['removedIngredients']) }),
     };
   });
   const lifecycle = parseLifecycle(source['lifecycle']);

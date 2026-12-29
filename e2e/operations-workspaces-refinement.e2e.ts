@@ -9,16 +9,16 @@ import {
   SHOP,
 } from './worker-system-color-test-helpers';
 
-async function setup(page: Page, withInstaPay = false) {
+async function setup(page: Page, withInstaPay = false, removable = false) {
   await page
     .context()
     .route('**/*', (r) =>
       new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort(),
     );
   await seedBrowserFallback(page);
-  if (withInstaPay)
+  if (withInstaPay || removable)
     await page.evaluate(
-      async ({ dbName, shopId }) => {
+      async ({ dbName, shopId, withInstaPay, removable }) => {
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
           const request = indexedDB.open(dbName);
           request.onsuccess = () => resolve(request.result);
@@ -30,16 +30,25 @@ async function setup(page: Page, withInstaPay = false) {
           const read = store.get(shopId);
           read.onsuccess = () => {
             const snapshot = read.result;
-            snapshot.paymentMethods.push({
-              id: '50000000-0000-4000-8000-000000000002',
-              shopId,
-              displayName: 'InstaPay',
-              logicType: 'DIGITAL',
-              integrationReference: 'INSTAPAY',
-              requiresReconciliation: true,
-              sortOrder: 1,
-              active: true,
-            });
+            if (removable)
+              snapshot.products[0].removableIngredients = [
+                {
+                  id: '82000000-0000-4000-8000-000000000011',
+                  label: 'Onion',
+                  inventoryItemId: null,
+                },
+              ];
+            if (withInstaPay)
+              snapshot.paymentMethods.push({
+                id: '50000000-0000-4000-8000-000000000002',
+                shopId,
+                displayName: 'InstaPay',
+                logicType: 'DIGITAL',
+                integrationReference: 'INSTAPAY',
+                requiresReconciliation: true,
+                sortOrder: 1,
+                active: true,
+              });
             store.put(snapshot);
           };
           tx.oncomplete = () => resolve();
@@ -47,7 +56,7 @@ async function setup(page: Page, withInstaPay = false) {
         });
         db.close();
       },
-      { dbName: DATABASE, shopId: SHOP },
+      { dbName: DATABASE, shopId: SHOP, withInstaPay, removable },
     );
   await page.evaluate(
     async ({ dbName, shopId }) => {
@@ -549,10 +558,11 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
         : 'delayed revision read cannot overwrite online review claim or clear payment input',
     async ({ page }, info) => {
       const modern = scenario !== 'legacy';
-      await setup(page, modern);
+      await setup(page, modern, modern);
       const requestId = '33333333-3333-4333-8333-333333333338';
       const orderId = '66666666-6666-4666-8666-666666666668';
       const deviceId = '77777777-7777-4777-8777-777777777778';
+      const customerNote = 'من غير ملح زيادة\nCut in half <b>please</b>';
       const pending = {
         requestId,
         onlineOrderNumber: 'ON-1234',
@@ -586,12 +596,23 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
             unitPriceMinor: 12000,
             quantity: 1,
             modifiers: [],
+            ...(modern
+              ? {
+                  removedIngredients: [
+                    {
+                      id: '82000000-0000-4000-8000-000000000011',
+                      label: 'Onion',
+                      inventoryItemId: null,
+                    },
+                  ],
+                }
+              : {}),
             comboBeverage: null,
             note: null,
           },
         ],
         itemsSubtotalMinor: 12000,
-        orderNote: null,
+        orderNote: customerNote,
         createdAt: new Date().toISOString(),
         processingOrderId: null,
         processingStartedAt: null,
@@ -671,6 +692,11 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
       await expect(page.getByRole('tab', { name: /Rejected/ })).toHaveCount(0);
       await expect(inbox.getByText('ON-1234 · Race Fixture Customer')).toBeVisible();
+      await expect(inbox.locator('.board-note').filter({ hasText: 'Customer note:' })).toHaveText(
+        `Customer note: ${customerNote}`,
+      );
+      await expect(inbox.locator('.board-note b')).toHaveCount(0);
+      await noOverflow(page);
       await shot(page, info, `online-reference-inbox-${scenario}`);
       await page.evaluate(
         (shopId) =>
@@ -684,6 +710,10 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       await expect.poll(() => delayedStarted).toBe(true);
       await inbox.getByRole('button', { name: 'Review', exact: true }).click();
       await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
+      if (modern) await expect(inbox.locator('.ingredient-without')).toHaveText('Without Onion');
+      await expect(inbox.locator('.board-note').filter({ hasText: 'Customer note:' })).toHaveText(
+        `Customer note: ${customerNote}`,
+      );
       if (modern) {
         await expect(inbox.getByLabel('Fulfillment type')).toHaveCount(0);
         await expect(inbox.getByLabel('Cash received')).toHaveCount(0);
@@ -741,6 +771,8 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       expect(claims).toBe(1);
       const card = page.locator('.active-order-card').filter({ hasText: 'ON-1234' });
       await expect(card).toBeVisible();
+      if (modern) await expect(card.locator('.ingredient-without')).toHaveText('Without Onion');
+      await expect(card.locator('.board-note')).toHaveText(`Order note: ${customerNote}`);
       await expect(card.getByText('POS #1')).toHaveCount(0);
       await shot(page, info, `online-reference-board-${scenario}`);
       await page.getByPlaceholder('Search order #').fill('on-1234');
@@ -768,5 +800,9 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       }
       await page.getByRole('tab', { name: /Done/ }).click();
       await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
+      await page.locator('.history-row').filter({ hasText: 'ON-1234' }).click();
+      await expect(
+        page.locator('.board-drawer .board-note').filter({ hasText: 'Order note:' }),
+      ).toHaveText(`Order note: ${customerNote}`);
     },
   );

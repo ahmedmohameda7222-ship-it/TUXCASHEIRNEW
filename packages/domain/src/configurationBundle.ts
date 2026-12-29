@@ -1,3 +1,7 @@
+import {
+  parseIngredientRemovals,
+  assertIngredientRemovalRecipeMapping,
+} from './ingredientRemovals.ts';
 import type {
   ComboBeverageOption,
   DeliveryZone,
@@ -208,6 +212,9 @@ function parseProduct(value: unknown, shopId: ShopId, seen: Set<string>): Produc
     active: boolean(source['active'], 'product active'),
     soldOut: boolean(source['soldOut'], 'product soldOut'),
     isCombo: boolean(source['isCombo'], 'product isCombo'),
+    ...(source['removableIngredients'] === undefined
+      ? {}
+      : { removableIngredients: parseIngredientRemovals(source['removableIngredients']) }),
     sortOrder: sortOrder(source['sortOrder'], 'product'),
   };
 }
@@ -661,6 +668,14 @@ export function parseOperationsConfigurationBundle(
     assertReference(inventoryItemIds, line.inventoryItemId, 'recipe inventory item');
     assertUniquePair(recipePairs, line.productId, line.inventoryItemId, 'recipe line');
   }
+
+  for (const product of products)
+    assertIngredientRemovalRecipeMapping(
+      product.removableIngredients ?? [],
+      recipeLines
+        .filter((line) => line.productId === product.id)
+        .map((line) => line.inventoryItemId),
+    );
 
   if (settings !== null) {
     const zoneRulePairs = new Set<string>();

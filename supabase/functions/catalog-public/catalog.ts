@@ -33,6 +33,7 @@ export interface PublicProductRow extends Row {
   readonly active: boolean;
   readonly sold_out: boolean;
   readonly is_combo: boolean;
+  readonly removable_ingredients?: readonly { id: string; label: string }[];
   readonly sort_order: number;
 }
 
@@ -81,11 +82,27 @@ export interface PublicCatalogStore {
 const corsHeaders = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, OPTIONS',
-  'access-control-allow-headers': 'content-type',
+  'access-control-allow-headers': 'content-type, if-none-match',
+  'access-control-expose-headers': 'etag',
   'x-content-type-options': 'nosniff',
 } as const;
 
+// The response is public and independent of Origin or authorization, so
+// Access-Control-Allow-Origin '*' needs no Origin cache variation.
+const PUBLIC_CACHE_CONTROL = 'public, max-age=30, stale-while-revalidate=30';
+
 class CatalogUnavailableError extends Error {}
+
+function samePublicRevision(header: string | null, tag: string): boolean {
+  if (!header) return false;
+  if (header.trim() === '*') return true;
+  // Weak comparison is valid for conditional GET. Our ETags contain only
+  // a fixed SHA-256 hex string; never accept arbitrary unquoted revision IDs.
+  return header.split(',').some((value) => {
+    const candidate = value.trim();
+    return candidate === tag || candidate === `W/${tag}`;
+  });
+}
 
 function jsonResponse(
   status: number,
@@ -97,8 +114,7 @@ function jsonResponse(
     headers: {
       ...corsHeaders,
       'content-type': 'application/json; charset=utf-8',
-      'cache-control':
-        status === 200 ? 'public, max-age=30, stale-while-revalidate=30' : 'no-store',
+      'cache-control': status === 200 ? PUBLIC_CACHE_CONTROL : 'no-store',
       ...extraHeaders,
     },
   });
@@ -188,6 +204,14 @@ export async function buildPublicCatalogSnapshot(
         active: row.active,
         soldOut: row.sold_out,
         isCombo: row.is_combo,
+        ...(row.removable_ingredients?.length
+          ? {
+              removableIngredients: row.removable_ingredients.map(({ id, label }) => ({
+                id,
+                label,
+              })),
+            }
+          : {}),
         sortOrder: row.sort_order,
       };
     })
@@ -323,7 +347,17 @@ export async function handleCatalogPublicRequest(
       schemaVersion === '2'
         ? await buildPublicCatalogSnapshotV2(shopId, store)
         : await buildPublicCatalogSnapshot(shopId, store);
-    return jsonResponse(200, snapshot, { etag: `"${snapshot.revision}"` });
+    const tag = `"${snapshot.revision}"`;
+    // Never return 304 from a client-supplied revision alone. The shop and
+    // exact current public projection (including ordering policy) have been
+    // read, validated and hashed above; failures keep their original status.
+    if (samePublicRevision(request.headers.get('if-none-match'), tag)) {
+      return new Response(null, {
+        status: 304,
+        headers: { ...corsHeaders, etag: tag, 'cache-control': PUBLIC_CACHE_CONTROL },
+      });
+    }
+    return jsonResponse(200, snapshot, { etag: tag });
   } catch (error) {
     if (error instanceof CatalogUnavailableError) return errorResponse(503, 'catalog_unavailable');
     console.error('catalog-public read failed', error instanceof Error ? error.name : 'unknown');

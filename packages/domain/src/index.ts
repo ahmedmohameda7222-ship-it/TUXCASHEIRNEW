@@ -23,6 +23,7 @@ export {
   type OpenBusinessDay,
 } from './businessDay.js';
 export type * from './catalog.js';
+export * from './ingredientRemovals.js';
 export {
   applyBasisPoints,
   calculateCheckoutPricing,

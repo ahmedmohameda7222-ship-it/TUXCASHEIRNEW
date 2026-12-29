@@ -1612,3 +1612,15 @@ img {
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
+
+.ingredient-removals .ingredient-removal {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  min-height: 44px;
+}
+.ingredient-removals .ingredient-removal.selected {
+  color: #b02027;
+  border-color: #b02027;
+}
+.ingredient-removals .ingredient-removal span {
+  overflow-wrap: anywhere;
+}

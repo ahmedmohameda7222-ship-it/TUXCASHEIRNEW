@@ -16,6 +16,7 @@ export interface CartProduct {
   baseProductId?: string;
   baseProductName?: string;
   extras?: CartExtra[];
+  removedIngredients?: readonly { id: string; label: string }[];
 }
 
 export interface CartItem extends CartProduct {

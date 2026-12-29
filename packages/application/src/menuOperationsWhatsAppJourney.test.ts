@@ -60,6 +60,7 @@ const DEVICE_ID = parseEntityId<DeviceId>('dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const CONVERSATION_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const AT = instant('2026-09-08T17:30:00.000Z');
 const CANONICAL_PHONE = '01001234567';
+const CUSTOMER_NOTE = 'من غير ملح زيادة\nCut in half <b>please</b>';
 const temporaryDirectories: string[] = [];
 
 const CONFIGURATION: OperationsConfigurationSnapshot = {
@@ -233,15 +234,15 @@ function menuPayload() {
         note: null,
       },
     ],
-    orderNote: 'Call on arrival',
+    orderNote: CUSTOMER_NOTE,
   };
 }
 
-function intakeRequest(): Request {
+function intakeRequest(orderNote: string | null = CUSTOMER_NOTE): Request {
   return new Request('https://orders.test/functions/v1/order-intake', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(menuPayload()),
+    body: JSON.stringify({ ...menuPayload(), orderNote }),
   });
 }
 
@@ -357,6 +358,13 @@ describe('Menu → Operations → WhatsApp fake-provider journey', () => {
     const pending = intakeStore.inserted[0]!;
     expect(pending.normalizedPhone).toBe(CANONICAL_PHONE);
     expect(pending.itemsSubtotalMinor).toBe(19_000);
+    expect(pending.orderNote).toBe(CUSTOMER_NOTE);
+    expect(await firstIntake.text()).not.toContain('Cut in half');
+    expect(await retryIntake.text()).not.toContain('Cut in half');
+    const changedNote = await handleOrderIntakeRequest(intakeRequest('Changed note'), intakeStore);
+    expect(changedNote.status).toBe(409);
+    expect(intakeStore.inserted).toHaveLength(1);
+    expect(intakeStore.inserted[0]?.orderNote).toBe(CUSTOMER_NOTE);
 
     const directory = await mkdtemp(join(tmpdir(), 'tux-menu-ops-wa-'));
     temporaryDirectories.push(directory);
@@ -482,6 +490,8 @@ describe('Menu → Operations → WhatsApp fake-provider journey', () => {
       delivery: null,
     });
     expect(placed.value.order.deliveryFeeMinor).toBe(0);
+    expect(placed.value.order.orderNote).toBe(CUSTOMER_NOTE);
+    expect(replayed.value.order.orderNote).toBe(CUSTOMER_NOTE);
     expect(replayed.value.replayed).toBe(true);
 
     const remote = fakeWhatsAppRemote();
@@ -522,5 +532,14 @@ describe('Menu → Operations → WhatsApp fake-provider journey', () => {
     await readModel.close();
     await draftStore.close();
     await database.close();
+    const reopened = new SqliteOperationsDatabase(databasePath);
+    await reopened.initialize();
+    try {
+      const persisted = await reopened.transaction((tx) => tx.orders.listByBusinessDay(DAY_ID));
+      expect(persisted).toHaveLength(1);
+      expect(persisted[0]?.orderNote).toBe(CUSTOMER_NOTE);
+    } finally {
+      await reopened.close();
+    }
   });
 });
