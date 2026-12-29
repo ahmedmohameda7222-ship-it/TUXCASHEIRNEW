@@ -1033,7 +1033,7 @@ test('new product can select directly from added recipe and cannot select the sa
       .getByLabel('Base recipe ingredient')
       .first()
       .locator('option[value="' + cheese + '"]'),
-  ).toBeDisabled();
+  ).toHaveAttribute('disabled', '');
   await editor.getByRole('button', { name: 'Publish', exact: true }).click();
   await expect(editor).toBeHidden();
   const published = f.products.find((p) => p.name === 'New recipe burger');
