@@ -91,7 +91,11 @@ async function mockCatalog(
   let fail = false,
     delay = 0,
     readGate: Promise<void> | null = null,
+    advancedReadGate: Promise<void> | null = null,
     readFail = false;
+  let advancedReads = 0;
+  let authorizedShop = shopId;
+  let permissions = opts.permissions ?? perms;
   const uploaded: string[] = [];
   await page.route('**/api/admin/session', (r) =>
     r.fulfill({
@@ -100,10 +104,15 @@ async function mockCatalog(
           employeeId: '33333333-3333-4333-8333-333333333333',
           businessId: '44444444-4444-4444-8444-444444444444',
           role: 'OWNER',
-          permissions: opts.permissions ?? perms,
-          shopIds: opts.otherShop ? [shopId, shop2] : [shopId],
+          permissions,
+          shopIds: opts.otherShop ? [shopId, shop2] : [authorizedShop],
           shopSummaries: [
-            { id: shopId, name: 'TUX Maadi', active: true, temporaryClosed: false },
+            {
+              id: authorizedShop,
+              name: authorizedShop === shopId ? 'TUX Maadi' : 'TUX Zamalek',
+              active: true,
+              temporaryClosed: false,
+            },
             ...(opts.otherShop
               ? [{ id: shop2, name: 'TUX Zamalek', active: true, temporaryClosed: false }]
               : []),
@@ -124,6 +133,8 @@ async function mockCatalog(
         return;
       }
       if (url.searchParams.get('view') === 'advanced') {
+        advancedReads++;
+        if (advancedReadGate) await advancedReadGate;
         await r.fulfill({
           json: {
             currentPublishVersion: version,
@@ -142,9 +153,7 @@ async function mockCatalog(
                 id: ingredient,
                 shopId,
                 name: 'Meat',
-                weightedUnitCostMinor: (opts.permissions ?? perms).includes('inventory.view')
-                  ? 2500
-                  : null,
+                weightedUnitCostMinor: permissions.includes('inventory.view') ? 2500 : null,
                 unitLabel: 'g',
                 active: true,
                 trackingMode: 'RECIPE_TRACKED',
@@ -153,9 +162,7 @@ async function mockCatalog(
                 id: cheese,
                 shopId,
                 name: 'Cheese',
-                weightedUnitCostMinor: (opts.permissions ?? perms).includes('inventory.view')
-                  ? 1000
-                  : null,
+                weightedUnitCostMinor: permissions.includes('inventory.view') ? 1000 : null,
                 unitLabel: 'slice',
                 active: true,
                 trackingMode: 'RECIPE_TRACKED',
@@ -304,6 +311,24 @@ async function mockCatalog(
         if (readGate === gate) readGate = null;
         release();
       };
+    },
+    get advancedReads() {
+      return advancedReads;
+    },
+    holdAdvancedReads() {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      advancedReadGate = gate;
+      return () => {
+        if (advancedReadGate === gate) advancedReadGate = null;
+        release();
+      };
+    },
+    authority(nextPermissions: string[], nextShop = shopId) {
+      permissions = nextPermissions;
+      authorizedShop = nextShop;
     },
     readFailure(value: boolean) {
       readFail = value;
@@ -1062,4 +1087,54 @@ test('no-recipe product retains explicit kitchen-only removable names with no in
   expect(f.products.find((p) => p.id === product2)?.removableIngredients).toEqual([
     { id: expect.any(String), label: 'Sauce', inventoryItemId: null },
   ]);
+});
+
+test('current product editor stays visible during a slow advanced snapshot after publication', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const f = await mockCatalog(page);
+  const panel = await openBurger(page);
+  const field = panel.getByLabel('Price (EGP)');
+  await field.fill('175.00');
+  const initial = f.advancedReads;
+  const release = f.holdAdvancedReads();
+  try {
+    f.concurrentPrice(16000);
+    await expect(page.getByText('EGP 160.00', { exact: true })).toBeVisible({ timeout: 25_000 });
+    await expect.poll(() => f.advancedReads, { timeout: 10_000 }).toBeGreaterThan(initial);
+    await page.screenshot({ path: info.outputPath('catalog-slow-version-refresh.png') });
+    await expect(field).toBeVisible({ timeout: 1000 });
+    await expect(field).toHaveValue('175.00');
+    await expect(panel.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(panel.getByRole('button', { name: 'Reload latest values' })).toBeEnabled();
+  await expect(field).toHaveValue('175.00');
+  expect(f.commands).toEqual([]);
+});
+
+test('current catalog editor hides cached data after permission denial and another shop never inherits it', async ({
+  page,
+}) => {
+  const f = await mockCatalog(page);
+  const panel = await openBurger(page);
+  await panel.getByLabel('Price (EGP)').fill('175.00');
+  let deny = true;
+  await page.route('**/api/admin/catalog**', async (route) => {
+    if (deny && route.request().method() === 'GET')
+      return route.fulfill({ status: 403, json: { error: 'forbidden' } });
+    return route.fallback();
+  });
+  await expect(page.getByText('Catalog access unavailable.')).toBeVisible({ timeout: 25_000 });
+  await expect(panel.getByLabel('Price (EGP)')).toHaveCount(0);
+  await expect(page.getByText('Classic Smash', { exact: true })).toHaveCount(0);
+  deny = false;
+  f.authority(['catalog.view'], shop2);
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.goto('/catalog/products/' + productId);
+  await expect(page.getByText('This product is not available in the selected shop.')).toBeVisible();
+  await expect(page.getByText('Classic Smash', { exact: true })).toHaveCount(0);
+  expect(f.commands).toEqual([]);
 });
