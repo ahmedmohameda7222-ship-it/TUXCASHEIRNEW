@@ -544,7 +544,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(
     await page.evaluate(() => localStorage.getItem('tux-tracked-orders-v1') ?? ''),
   ).not.toContain('b'.repeat(64));
-  await expect(page.getByRole('button', { name: 'Contact TUX on WhatsApp' })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Contact ${catalog.shop.displayName} on WhatsApp` })).toBeVisible();
   await expect(page.getByText('Continue on WhatsApp')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('account-confirmation.png') });
   await page.getByRole('button', { name: 'Track your order' }).click();
