@@ -126,6 +126,15 @@ export function DeliveryAddressPicker({
           embedded
           draftKey={draftStorageKey(userId, 'new', 0)}
           onSave={save}
+          onReloadAfterConflict={async () => {
+            const addresses = await account.getSavedAddresses(userId);
+            if (activeUser.current !== userId) throw Error('The selected account changed.');
+            setList({ userId, addresses });
+            onSelect(null);
+            clearNewAddressDraftId(userId);
+            draftId.current = null;
+            setCreating(false);
+          }}
           onCancel={() => {
             setCreating(false);
             clearNewAddressDraftId(userId);
@@ -141,6 +150,10 @@ export function DeliveryAddressPicker({
             className="v14-cart-outline v14-delivery-create-address"
             disabled={disabled}
             onClick={() => {
+              // A new unsaved destination must never reuse the previous
+              // address or its quote. Explicitly reselect on cancel, or save to
+              // request a quote for the new destination.
+              onSelect(null);
               draftId.current = newAddressDraftId(userId);
               setCreating(true);
             }}

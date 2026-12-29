@@ -65,6 +65,7 @@ async function fixture(
   let rejectNext = false;
   let authorityHold: { wait: Promise<void>; release: () => void } | null = null;
   let blockedAuthorityReads = 0;
+  const addressFailures: { status: number; code: string }[] = [];
   const saved = [...addresses];
   await page.route('https://customer-auth.test/**', async (route) => {
     const request = route.request(),
@@ -148,6 +149,9 @@ async function fixture(
     if (url.pathname === '/rest/v1/rpc/save_tux_menu_customer_address_v1') {
       const p = request.postDataJSON();
       if (native) return respond(route, await native.saveAddress(p));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const failure = addressFailures.shift();
+      if (failure) return respond(route, { code: failure.code }, failure.status);
       expect(p).toMatchObject({
         p_expected_revision: 0,
         p_address: 'Edited detected street',
@@ -288,6 +292,7 @@ async function fixture(
     delayFirst: (ms: number) => {
       delayA = ms;
     },
+    failAddressSave: (status: number, code: string) => addressFailures.push({ status, code }),
     rejectNext: () => {
       rejectNext = true;
     },
@@ -358,6 +363,83 @@ test('signed-in account automatically selects saved addresses and only latest au
     ],
   });
   expect(f.orders[0]).not.toHaveProperty('deliveryLocation');
+});
+test('editing a new delivery address invalidates an existing and in-flight quote until saved or reselected', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 29.97, longitude: 31.25 });
+  const f = await fixture(page, [row(first, 'First Street')]);
+  const bag = await checkout(page);
+  await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await bag.getByRole('button', { name: /First Street/ }).click();
+  await expect(bag.getByText('Zone A · Delivery EGP 25')).toBeVisible();
+  await bag.getByRole('button', { name: 'Cash', exact: true }).click();
+  await expect(bag.getByRole('button', { name: 'Place order · EGP 205' })).toBeEnabled();
+  await bag.getByRole('button', { name: 'Create new address' }).click();
+  await expect(bag.getByRole('button', { name: /^Place order/ })).toBeDisabled();
+  await expect(bag.getByText('Zone A · Delivery EGP 25')).toHaveCount(0);
+  await expect(bag.getByRole('button', { name: /First Street/ })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await bag.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(bag.getByRole('button', { name: /^Place order/ })).toBeDisabled();
+
+  f.delayFirst(1000);
+  const oldQuoteCount = f.quotes.length;
+  await bag.getByRole('button', { name: /First Street/ }).click();
+  await expect.poll(() => f.quotes.length).toBeGreaterThan(oldQuoteCount);
+  await bag.getByRole('button', { name: 'Create new address' }).click();
+  await page.waitForTimeout(1200);
+  await expect(bag.getByText('Zone A · Delivery EGP 25')).toHaveCount(0);
+  await expect(bag.getByRole('button', { name: /^Place order/ })).toBeDisabled();
+  await bag.getByRole('button', { name: 'Detect my location' }).click();
+  await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Detected street');
+  await bag.getByLabel('Address', { exact: true }).fill('Edited detected street');
+  await bag.getByLabel('Building number').fill('22');
+  await bag.getByLabel(/Apartment number/).fill('5');
+  await bag.getByLabel(/Landmark/).fill('Blue gate');
+  let saveRequests = 0;
+  page.on('request', (request) => {
+    if (request.url().includes('/rpc/save_tux_menu_customer_address_v1')) saveRequests++;
+  });
+  const save = bag.getByRole('button', { name: 'Save and use address' });
+  f.failAddressSave(503, 'XX000');
+  await save.dblclick();
+  await expect(bag.getByText('Could not save or load your address. Please retry.')).toBeVisible();
+  expect(saveRequests).toBe(1);
+  await expect(bag.getByLabel('Building number')).toHaveValue('22');
+  await expect(bag.getByLabel('Address', { exact: true })).toBeEnabled();
+  await expect(bag.getByRole('button', { name: /^Place order/ })).toBeDisabled();
+  f.failAddressSave(500, '40001');
+  await save.dblclick();
+  await expect(bag.getByRole('button', { name: 'Reload saved addresses' })).toBeVisible();
+  expect(saveRequests).toBe(2);
+  await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Edited detected street');
+  await expect(save).toBeDisabled();
+  await bag.getByRole('button', { name: 'Reload saved addresses' }).click();
+  await expect(bag.getByRole('button', { name: /First Street/ })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await expect(bag.getByRole('button', { name: /^Place order/ })).toBeDisabled();
+  await bag.getByRole('button', { name: 'Create new address' }).click();
+  await bag.getByRole('button', { name: 'Detect my location' }).click();
+  await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Detected street');
+  await bag.getByLabel('Address', { exact: true }).fill('Edited detected street');
+  await bag.getByLabel('Building number').fill('22');
+  await bag.getByLabel(/Apartment number/).fill('5');
+  await bag.getByLabel(/Landmark/).fill('Blue gate');
+  await save.dblclick();
+  await expect(bag.getByText('Zone B · Delivery EGP 35')).toBeVisible();
+  await expect(bag.getByRole('button', { name: /Edited detected street/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(saveRequests).toBe(3);
+  expect(f.orders).toHaveLength(0);
 });
 test('no saved address prompts create using four fields and editable GPS result', async ({
   page,

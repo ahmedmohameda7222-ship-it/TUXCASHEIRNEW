@@ -151,6 +151,16 @@ export function SavedAddresses({ subject }: { subject: string }) {
           )}
           initial={editor.initial}
           onSave={save}
+          onReloadAfterConflict={async () => {
+            const rows = await account.getSavedAddresses(subject);
+            generation.current++;
+            hasSnapshot.current = true;
+            setAddresses(rows);
+            setLoading(false);
+            setError('');
+            if (!editor.initial) clearNewAddressDraftId(subject);
+            setEditor(null);
+          }}
           onCancel={() => {
             if (!editor.initial) clearNewAddressDraftId(subject);
             setEditor(null);

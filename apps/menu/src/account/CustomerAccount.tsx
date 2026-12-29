@@ -22,6 +22,7 @@ import {
 } from './accountContract';
 
 import {
+  AddressConflictError,
   parseSavedAddress,
   validateSavedAddress,
   type SavedAddress,
@@ -710,12 +711,15 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         latest.data.session?.access_token !== token
       )
         throw new Error('The selected account changed.');
-      if (!response.ok)
-        throw new Error(
-          response.status === 409
-            ? 'Address changed. Refresh your saved addresses and try again.'
-            : 'Could not save or load your address. Please retry.',
-        );
+      if (!response.ok) {
+        const problem: unknown = await response.json().catch(() => null);
+        const code =
+          problem && typeof problem === 'object' && 'code' in problem ? problem.code : null;
+        // The address mutation raises SQLSTATE 40001 for stale revisions.
+        // PostgREST may represent the rollback as a server error rather than 409.
+        if (response.status === 409 || code === '40001') throw new AddressConflictError();
+        throw new Error('Could not save or load your address. Please retry.');
+      }
       return response;
     },
     [getVerifiedAccessToken, requireClient],

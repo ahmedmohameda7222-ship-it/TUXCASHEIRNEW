@@ -1,5 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { validateSavedAddress, type SavedAddressDraft } from './savedAddressContract';
+import {
+  AddressConflictError,
+  validateSavedAddress,
+  type SavedAddressDraft,
+} from './savedAddressContract';
 import './account.css';
 import { CheckCircle2 } from 'lucide-react';
 import { readAddressDraft, writeAddressDraft, clearAddressDraft } from './addressDraft';
@@ -21,6 +25,7 @@ export function SavedAddressForm({
   initial,
   onSave,
   onCancel,
+  onReloadAfterConflict,
   submitLabel = 'Save address',
   embedded = false,
   draftKey,
@@ -28,6 +33,7 @@ export function SavedAddressForm({
   initial?: SavedAddressDraft;
   onSave(draft: SavedAddressDraft): Promise<void>;
   onCancel(): void;
+  onReloadAfterConflict(): Promise<void>;
   submitLabel?: string;
   embedded?: boolean;
   draftKey: string;
@@ -48,6 +54,7 @@ export function SavedAddressForm({
     };
   }, []);
   const [cooldown, setCooldown] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const [draft, setDraft] = useState<EditableDraft>(() => {
     const restored = readAddressDraft(draftKey) as EditableDraft | null;
     const value = restored ?? initial ?? blank;
@@ -66,6 +73,7 @@ export function SavedAddressForm({
   const manual = useRef(draft.manualStreet ?? !!draft.address);
   const debounce = useRef<number | null>(null);
   const generation = useRef(0);
+  const saveInFlight = useRef(false);
   const [busy, setBusy] = useState(false),
     [locating, setLocating] = useState(false),
     [error, setError] = useState(''),
@@ -180,7 +188,8 @@ export function SavedAddressForm({
   };
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (busy || locating) return;
+    if (saveInFlight.current || locating || conflict) return;
+    saveInFlight.current = true;
     setBusy(true);
     setError('');
     try {
@@ -192,8 +201,26 @@ export function SavedAddressForm({
       await onSave(valid);
       clearAddressDraft(draftKey);
     } catch (e) {
+      if (e instanceof AddressConflictError) setConflict(true);
       setError(e instanceof Error ? e.message : 'Could not save your address.');
     } finally {
+      saveInFlight.current = false;
+      setBusy(false);
+    }
+  };
+  const reloadAfterConflict = async () => {
+    if (saveInFlight.current) return;
+    saveInFlight.current = true;
+    setBusy(true);
+    cancelLookup();
+    try {
+      await onReloadAfterConflict();
+      // Keep local edits if the fresh list cannot be loaded.
+      clearAddressDraft(draftKey);
+    } catch {
+      setError('Could not reload your saved addresses. Your unsaved edits are still here.');
+    } finally {
+      saveInFlight.current = false;
       setBusy(false);
     }
   };
@@ -225,6 +252,7 @@ export function SavedAddressForm({
         Address
         <input
           autoComplete="street-address"
+          disabled={busy}
           required
           maxLength={300}
           value={draft.address}
@@ -294,6 +322,7 @@ export function SavedAddressForm({
         Building number
         <input
           required
+          disabled={busy}
           maxLength={50}
           value={draft.buildingNumber}
           onChange={(e) => update({ buildingNumber: e.target.value })}
@@ -303,6 +332,7 @@ export function SavedAddressForm({
         Apartment number (optional)
         <input
           maxLength={50}
+          disabled={busy}
           value={draft.apartmentNumber ?? ''}
           onChange={(e) => update({ apartmentNumber: e.target.value })}
         />
@@ -311,6 +341,7 @@ export function SavedAddressForm({
         Landmark or special directions (optional)
         <input
           maxLength={300}
+          disabled={busy}
           value={draft.landmark ?? ''}
           onChange={(e) => update({ landmark: e.target.value })}
         />
@@ -320,11 +351,24 @@ export function SavedAddressForm({
           {error}
         </p>
       )}
+      {conflict && (
+        <>
+          <p>Reloading discards your unsaved changes and shows the latest saved addresses.</p>
+          <button
+            type="button"
+            className="tux-account-outline"
+            disabled={busy}
+            onClick={() => void reloadAfterConflict()}
+          >
+            Reload saved addresses
+          </button>
+        </>
+      )}
       <button
         type={embedded ? 'button' : 'submit'}
         onClick={embedded ? () => void save() : undefined}
         className="tux-account-primary"
-        disabled={busy || locating}
+        disabled={busy || locating || conflict}
       >
         {busy ? 'Saving…' : submitLabel}
       </button>
