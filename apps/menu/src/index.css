@@ -1636,3 +1636,64 @@ img {
 .ingredient-removals .ingredient-removal span {
   overflow-wrap: anywhere;
 }
+
+/* Published shop information: the weekly schedule is readable at any width. */
+.footer-layout:not(.home-footer) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
+  align-items: start;
+  gap: 20px 36px;
+}
+.info-dialog .store-links {
+  grid-template-columns: minmax(0, 1fr);
+}
+.info-dialog .store-links a {
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.info-dialog .menu-modal-body > p {
+  overflow-wrap: anywhere;
+}
+.footer-layout > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.footer-layout #footer-opening-hours h2 {
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+.opening-hours {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  font-size: 13px;
+  list-style: none;
+}
+.opening-hours li {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(0, 1.65fr);
+  gap: 12px;
+}
+.opening-hours li > :last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.footer .opening-hours {
+  color: #ddd;
+}
+.special-hours-title {
+  margin-top: 12px;
+  margin-bottom: 4px;
+  font-weight: 650;
+}
+#footer-opening-hours {
+  scroll-margin-top: calc(var(--head-h) + 12px);
+}
+@media (max-width: 620px) {
+  .footer-layout:not(.home-footer) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+}

@@ -19,7 +19,7 @@ import {
 import { X, Plus, Minus, ShoppingBag, Check } from 'lucide-react';
 import { rememberTrackedOrder } from '@/lib/order-tracking';
 import './cart-v14.css';
-import { WHATSAPP_NUMBER } from '@/lib/constants';
+import { storeContact } from '@/lib/menu-presentation';
 import {
   checkoutAttemptIdentityMatches,
   checkoutGeneration,
@@ -97,8 +97,9 @@ export function CartDrawer() {
     clearCart,
     settleSubmittedCart,
   } = useCart();
-  const { extrasByProduct, comboBeveragesByProduct, products, checkoutPolicy, refreshMenu } =
+  const { extrasByProduct, comboBeveragesByProduct, products, checkoutPolicy, refreshMenu, shop } =
     useMenu();
+  const contact = storeContact(shop);
   const account = useCustomerAccount();
   const [, navigate] = useLocation();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -938,12 +939,12 @@ export function CartDrawer() {
   };
 
   const handleWhatsAppContinuation = () => {
-    if (!pendingRequestId || !canViewSuccess) return;
+    if (!pendingRequestId || !canViewSuccess || !contact.whatsapp) return;
     const message = encodeURIComponent(
-      `Hello TUX Burger, I need help with online order ${trackedOrderNumber ?? pendingRequestId}.`,
+      `Hello ${contact.name}, I need help with online order ${trackedOrderNumber ?? pendingRequestId}.`,
     );
     window.open(
-      `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`,
+      `https://wa.me/${contact.whatsapp}?text=${message}`,
       '_blank',
       'noopener,noreferrer',
     );
@@ -1178,13 +1179,15 @@ export function CartDrawer() {
                     Track your order
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="v14-cart-outline"
-                  onClick={handleWhatsAppContinuation}
-                >
-                  Contact TUX on WhatsApp
-                </button>
+                {contact.whatsapp && (
+                  <button
+                    type="button"
+                    className="v14-cart-outline"
+                    onClick={handleWhatsAppContinuation}
+                  >
+                    Contact {contact.name} on WhatsApp
+                  </button>
+                )}
               </>
             ) : (
               <>

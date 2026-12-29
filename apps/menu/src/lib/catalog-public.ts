@@ -28,6 +28,7 @@ function catalogUrl(shopId: string, schemaVersion: '1' | '2'): URL {
   const url = new URL(catalogPublicUrl());
   url.searchParams.set('shopId', shopId);
   url.searchParams.set('schemaVersion', schemaVersion);
+  if (schemaVersion === '2') url.searchParams.set('includeHours', '1');
   return url;
 }
 

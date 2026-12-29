@@ -41,6 +41,54 @@ describe('PublicCatalogSnapshotV2 ordering projection', () => {
     expect(parsePublicCatalogSnapshotV2(snapshot)).toEqual(snapshot);
   });
 
+  it('accepts explicit customer-safe hours and rejects malformed or private data', () => {
+    const snapshot = validSnapshotV2();
+    const shop = {
+      ...snapshot.shop,
+      timezone: 'Africa/Cairo',
+      weeklyHours: [
+        {
+          serviceKind: 'OPEN',
+          dayOfWeek: 0,
+          opensLocal: '19:54:50',
+          closesLocal: '03:00:00',
+          active: true,
+        },
+      ],
+      specialHours: [
+        {
+          serviceKind: 'OPEN',
+          serviceDate: '2027-01-02',
+          closed: true,
+          opensLocal: null,
+          closesLocal: null,
+        },
+      ],
+    };
+    expect(parsePublicCatalogSnapshotV2({ ...snapshot, shop }).shop).toEqual(shop);
+    expect(() =>
+      parsePublicCatalogSnapshotV2({
+        ...snapshot,
+        shop: { ...shop, weeklyHours: [{ ...shop.weeklyHours[0], opensLocal: '25:00' }] },
+      }),
+    ).toThrow(/opensLocal/);
+    expect(() =>
+      parsePublicCatalogSnapshotV2({
+        ...snapshot,
+        shop: { ...shop, specialHours: [{ ...shop.specialHours[0], serviceDate: '2027-02-29' }] },
+      }),
+    ).toThrow(/serviceDate/);
+    expect(() =>
+      parsePublicCatalogSnapshotV2({
+        ...snapshot,
+        shop: { ...shop, specialHours: [{ ...shop.specialHours[0], note: 'internal' }] },
+      }),
+    ).toThrow(/note/);
+    expect(() =>
+      parsePublicCatalogSnapshotV2({ ...snapshot, shop: { ...shop, timezone: 'UTC' } }),
+    ).toThrow(/timezone/);
+  });
+
   it('fails closed on internal payment integration metadata', () => {
     const snapshot = validSnapshotV2();
     expect(() =>

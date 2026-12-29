@@ -70,6 +70,47 @@ describe('catalog-public V2 HTTP contract', () => {
     expect(response.headers.get('etag')).toBe(`\"${body.revision}\"`);
   });
 
+  it('only serves hours to opt-in clients, and hours-only changes update their ETag', async () => {
+    const base = projection();
+    const live = {
+      ...base,
+      shop: {
+        ...base.shop,
+        timezone: 'Africa/Cairo' as const,
+        weeklyHours: [
+          {
+            serviceKind: 'OPEN' as const,
+            dayOfWeek: 0,
+            opensLocal: '19:54:50',
+            closesLocal: '03:00:00',
+            active: true,
+          },
+        ],
+        specialHours: [],
+      },
+    };
+    const old = await handleCatalogPublicRequest(request(2), store(live));
+    const url = new URL(request(2).url);
+    url.searchParams.set('includeHours', '1');
+    const fresh = await handleCatalogPublicRequest(new Request(url), store(live));
+    expect(old.status).toBe(200);
+    expect((await old.json()).shop).toEqual(base.shop);
+    expect(fresh.status).toBe(200);
+    expect((await fresh.json()).shop).toEqual(live.shop);
+    expect(old.headers.get('etag')).not.toBe(fresh.headers.get('etag'));
+    const edited = {
+      ...live,
+      shop: { ...live.shop, weeklyHours: [{ ...live.shop.weeklyHours[0]!, closesLocal: '04:00' }] },
+    };
+    const changed = await handleCatalogPublicRequest(
+      new Request(url, { headers: { 'if-none-match': fresh.headers.get('etag')! } }),
+      store(edited),
+    );
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get('etag')).not.toBe(fresh.headers.get('etag'));
+    expect((await changed.json()).shop.weeklyHours[0].closesLocal).toBe('04:00');
+  });
+
   it('serves imported modifier identities without rewriting keys and rejects orphan relations', async () => {
     const categoryId = '22222222-2222-4222-8222-222222222222';
     const productId = '33333333-3333-4333-8333-333333333333';

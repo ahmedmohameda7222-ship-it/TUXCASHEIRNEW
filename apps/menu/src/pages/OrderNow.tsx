@@ -5,13 +5,14 @@ import { ProductOrderCard } from '@/components/order/ProductOrderCard';
 import { RestaurantInfo } from '@/components/order/RestaurantInfo';
 import { DesktopBag } from '@/components/order/DesktopBag';
 import { getOrderProductElementId, isOrderProductElementId } from '@/lib/product-routes';
-import { STORE_HOURS } from '@/lib/menu-presentation';
+import { orderingStatus } from '@/lib/menu-presentation';
+import { OpeningHoursSummary } from '@/components/order/OpeningHours';
 
 export default function OrderNow({
   initialCategorySlug,
   family,
 }: { initialCategorySlug?: string; family?: string | null } = {}) {
-  const { sections, products, extrasByProduct, loading, error, checkoutPolicy } = useMenu();
+  const { sections, products, extrasByProduct, loading, error, checkoutPolicy, shop } = useMenu();
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [familyFilter, setFamilyFilter] = useState(family);
   const [query, setQuery] = useState('');
@@ -85,7 +86,6 @@ export default function OrderNow({
     .filter(({ items }) => items.length > 0);
   const available = checkoutPolicy?.available === true;
   const hasDelivery = available && checkoutPolicy.orderTypes.includes('Delivery');
-  const hasPickup = available && checkoutPolicy.orderTypes.includes('Pick up');
   return (
     <main className="shell menu-shell" data-page="menu">
       <div className="menu-heading">
@@ -96,17 +96,11 @@ export default function OrderNow({
           <div className="pickup-status">
             <strong>
               <span className={`dot${available ? '' : ' closed'}`} />
-              {loading
-                ? 'Checking pickup availability'
-                : hasPickup
-                  ? hasDelivery
-                    ? 'Accepting pickup and delivery orders'
-                    : 'Accepting pickup orders'
-                  : hasDelivery
-                    ? 'Accepting delivery orders'
-                    : 'Pickup currently unavailable'}
+              {orderingStatus(checkoutPolicy, loading)}
             </strong>
-            <p>{STORE_HOURS}</p>
+            <p>
+              <OpeningHoursSummary shop={shop} />
+            </p>
           </div>
           <div className="separator" />
           <span className="tiny delivery">

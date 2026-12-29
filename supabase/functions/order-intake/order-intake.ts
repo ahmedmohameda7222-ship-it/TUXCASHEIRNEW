@@ -751,7 +751,11 @@ function startsOnServiceDate(
 ): boolean {
   const opens = localTimeSecond(opensLocal);
   const closes = localTimeSecond(closesLocal);
-  return opens < closes ? secondOfDay >= opens && secondOfDay < closes : secondOfDay >= opens;
+  return opens === closes
+    ? false
+    : opens < closes
+      ? secondOfDay >= opens && secondOfDay < closes
+      : secondOfDay >= opens;
 }
 
 function carriesIntoNextDate(
@@ -769,13 +773,16 @@ function isPublishedServiceKindOpenAt(
   serviceKind: OnlineOrderPublishedWeeklyHours['serviceKind'],
   now: Date,
 ): boolean {
-  const weeklyHours = (authority.weeklyHours ?? []).filter(
-    (hours) => hours.serviceKind === serviceKind && hours.active,
+  const configuredWeeklyHours = (authority.weeklyHours ?? []).filter(
+    (hours) => hours.serviceKind === serviceKind,
   );
+  const weeklyHours = configuredWeeklyHours.filter((hours) => hours.active);
   const specialHours = (authority.specialHours ?? []).filter(
     (hours) => hours.serviceKind === serviceKind,
   );
-  if (weeklyHours.length === 0 && specialHours.length === 0) return true;
+  // Legacy no-row settings are unrestricted, but an explicitly inactive
+  // schedule is closed, including its last disabled row.
+  if (configuredWeeklyHours.length === 0 && specialHours.length === 0) return true;
 
   const clock = cairoLocalClock(now);
   const currentSpecial = specialHours.find((hours) => hours.serviceDate === clock.serviceDate);
@@ -852,8 +859,11 @@ function publishedCheckoutPolicyError(
   if (!isPublishedOnlineOrderingOpenAt(authority, now)) {
     return errorResponse(409, ONLINE_ORDERING_OUTSIDE_HOURS);
   }
-  const fulfillmentServiceKind = request.fulfillmentPreference === 'DELIVERY' ? 'DELIVERY' : 'OPEN';
-  if (!isPublishedServiceKindOpenAt(authority, fulfillmentServiceKind, now)) {
+  if (
+    !isPublishedServiceKindOpenAt(authority, 'OPEN', now) ||
+    (request.fulfillmentPreference === 'DELIVERY' &&
+      !isPublishedServiceKindOpenAt(authority, 'DELIVERY', now))
+  ) {
     return errorResponse(409, 'fulfillment_outside_hours');
   }
   if (authority.requireCustomerPhone === true && normalizedPhone === null) {

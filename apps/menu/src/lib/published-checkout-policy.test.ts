@@ -35,6 +35,8 @@ describe('published Menu checkout policy', () => {
       ),
     ).toEqual({
       available: true,
+      temporaryClosed: false,
+      onlineOrdersPaused: false,
       minimumOrderMinor: 0,
       serviceChargeBps: 500,
       taxBps: 1400,
@@ -74,6 +76,15 @@ describe('published Menu checkout policy', () => {
     const policy = projectPublishedCheckoutPolicy(ordering({ available: false }));
 
     expect(checkoutBlockReason(policy, 100)).toBe('unavailable');
+  });
+
+  it('does not present a paused or temporarily closed shop as accepting orders', () => {
+    expect(projectPublishedCheckoutPolicy(ordering({ temporaryClosed: true })).available).toBe(
+      false,
+    );
+    expect(projectPublishedCheckoutPolicy(ordering({ onlineOrdersPaused: true })).available).toBe(
+      false,
+    );
   });
 
   it('compares cart totals to the published minimum in integer minor units', () => {

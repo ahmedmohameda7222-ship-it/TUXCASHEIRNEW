@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { projectPublishedPublicOrdering } from './published-ordering';
+import { isMissingHoursProjection } from './catalog';
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_SHOP_ID = '99999999-9999-4999-8999-999999999999';
@@ -131,6 +132,32 @@ function bundle(options: { lifecycleState?: 'ACTIVE' | 'SUSPENDED'; withSettings
 }
 
 describe('published catalog-public ordering projection', () => {
+  it('falls back only for a missing opt-in RPC rather than other database errors', () => {
+    expect(
+      isMissingHoursProjection({
+        code: 'PGRST202',
+        message:
+          'Could not find function public.read_catalog_public_ordering_hours_v2 in the schema cache',
+      }),
+    ).toBe(true);
+    expect(isMissingHoursProjection({ code: 'PGRST202', message: 'Other function missing' })).toBe(
+      false,
+    );
+    expect(
+      isMissingHoursProjection({
+        code: '42883',
+        message: 'read_catalog_public_ordering_hours_v2 failed internally',
+      }),
+    ).toBe(false);
+    expect(
+      isMissingHoursProjection({
+        code: '42501',
+        message: 'read_catalog_public_ordering_hours_v2 permission denied',
+      }),
+    ).toBe(false);
+    expect(isMissingHoursProjection(null)).toBe(false);
+  });
+
   it('derives only customer-safe shop identity and supported browser checkout preferences', () => {
     const projection = projectPublishedPublicOrdering(bundle(), SHOP_ID);
 
@@ -141,6 +168,9 @@ describe('published catalog-public ordering projection', () => {
         phone: '+201000000000',
         latitude: 29.9602,
         longitude: 31.2569,
+        timezone: 'Africa/Cairo',
+        weeklyHours: [],
+        specialHours: [],
       },
       ordering: {
         available: true,

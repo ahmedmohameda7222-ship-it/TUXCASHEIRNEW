@@ -185,6 +185,25 @@ const onlineOpen = {
 };
 
 describe('order-intake fulfillment-specific service-hour authority', () => {
+  it('rejects delivery when an explicit restaurant schedule is closed, including last inactive row', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-05T10:30:00.000Z'));
+    try {
+      for (const shopHours of [
+        { ...onlineOpen, serviceKind: 'OPEN' as const, dayOfWeek: 0 },
+        { ...onlineOpen, serviceKind: 'OPEN' as const, active: false },
+      ]) {
+        const store = new MemoryStore(authority([onlineOpen, shopHours]));
+        const response = await handleOrderIntakeRequest(request('DELIVERY', '164'), store);
+        expect(response.status).toBe(409);
+        await expect(errorCode(response)).resolves.toBe('fulfillment_outside_hours');
+        expect(store.inserted).toHaveLength(0);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rejects DELIVERY while ONLINE is open but DELIVERY hours are closed', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-05T10:30:00.000Z')); // Monday 12:30 Cairo.
