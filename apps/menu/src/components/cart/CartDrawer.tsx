@@ -41,6 +41,8 @@ import {
   buildRequestedPaymentAllocations,
   checkoutContactNumber,
   parseEgpMinor,
+  resolveSplitPaymentInputs,
+  type SplitPaymentDraft,
 } from '@/lib/requested-payment';
 import {
   calculatePublishedCheckoutEstimate,
@@ -135,8 +137,7 @@ export function CartDrawer() {
   const [trackedOrderNumber, setTrackedOrderNumber] = useState<string | null>(null);
   const [successOwner, setSuccessOwner] = useState<string | null | undefined>(undefined);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('');
-  const [splitCash, setSplitCash] = useState('');
-  const [splitInstaPay, setSplitInstaPay] = useState('');
+  const [splitDraft, setSplitDraft] = useState<SplitPaymentDraft | null>(null);
   const [quoteReviewMinor, setQuoteReviewMinor] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
@@ -245,6 +246,7 @@ export function CartDrawer() {
       setDeliveryQuoteState(null);
       setDeliveryReviewRequired(false);
       setFulfillment('PICKUP');
+      setSplitDraft(null);
     }
   }, [selectedAccountId, account.loading, orderMode, setSelectedAddress]);
 
@@ -283,8 +285,7 @@ export function CartDrawer() {
       setSelectedAddress(null);
       setDeliveryReviewRequired(false);
       setPaymentMethod('');
-      setSplitCash('');
-      setSplitInstaPay('');
+      setSplitDraft(null);
       setQuoteReviewMinor(null);
     }
   }, [
@@ -518,6 +519,11 @@ export function CartDrawer() {
         : paymentMethod === 'Mixed Payment'
           ? 'MIXED'
           : null;
+  const splitTotalMinor = checkoutEstimate?.totalMinor ?? null;
+  const { cash: splitCash, instaPay: splitInstaPay } = resolveSplitPaymentInputs(
+    splitTotalMinor,
+    splitDraft,
+  );
   const paymentAllocations = buildRequestedPaymentAllocations(
     paymentPreference,
     checkoutEstimate?.totalMinor ?? null,
@@ -526,11 +532,9 @@ export function CartDrawer() {
   );
   const splitCashMinor = parseEgpMinor(splitCash);
   const splitInstaPayMinor = parseEgpMinor(splitInstaPay);
-  const splitSum = (splitCashMinor ?? 0) + (splitInstaPayMinor ?? 0);
-  const splitDifference =
-    checkoutEstimate && Number.isSafeInteger(splitSum)
-      ? checkoutEstimate.totalMinor - splitSum
-      : null;
+  const invalidSplitAmount = (value: string, minor: number | null) =>
+    value !== '' &&
+    (minor === null || minor <= 0 || (splitTotalMinor !== null && minor >= splitTotalMinor));
   const displayedCheckoutTotal = checkoutEstimate
     ? checkoutEstimate.totalMinor / 100
     : canonicalCartTotal;
@@ -567,8 +571,7 @@ export function CartDrawer() {
     setSelectedAddress(null);
     setDeliveryReviewRequired(false);
     setPaymentMethod('');
-    setSplitCash('');
-    setSplitInstaPay('');
+    setSplitDraft(null);
     setQuoteReviewMinor(null);
     setIsCartOpen(false);
     navigate('/order-now');
@@ -826,16 +829,14 @@ export function CartDrawer() {
               setPendingAttempt(null);
               if (error.code === 'quote_changed' && error.currentTotalMinor !== undefined) {
                 setQuoteReviewMinor(error.currentTotalMinor);
-                setSplitCash('');
-                setSplitInstaPay('');
+                setSplitDraft(null);
                 void refreshMenu();
                 if (isDelivery) setDeliveryRefresh((n) => n + 1);
               } else if (isDelivery && error.code === 'delivery_quote_changed') {
                 setDeliveryReviewRequired(true);
                 setDeliveryQuoteState(null);
                 setDeliveryRefresh((n) => n + 1);
-                setSplitCash('');
-                setSplitInstaPay('');
+                setSplitDraft(null);
               } else if (
                 isDelivery &&
                 [
@@ -862,8 +863,7 @@ export function CartDrawer() {
                 // displayed quote, rather than allowing repeated stale sends.
                 setDeliveryQuoteState(null);
                 setDeliveryRefresh((n) => n + 1);
-                setSplitCash('');
-                setSplitInstaPay('');
+                setSplitDraft(null);
               }
             } else if (
               error.code === 'quote_changed' ||
@@ -928,8 +928,7 @@ export function CartDrawer() {
         setStage('bag');
         setNoteDraft(null);
         setPaymentMethod('');
-        setSplitCash('');
-        setSplitInstaPay('');
+        setSplitDraft(null);
         setQuoteReviewMinor(null);
       });
     } catch {
@@ -1467,8 +1466,7 @@ export function CartDrawer() {
                   onClick={() => {
                     setFulfillment('PICKUP');
                     setPaymentMethod('');
-                    setSplitCash('');
-                    setSplitInstaPay('');
+                    setSplitDraft(null);
                     setQuoteReviewMinor(null);
                     setDeliveryReviewRequired(false);
                   }}
@@ -1493,8 +1491,7 @@ export function CartDrawer() {
                     onClick={() => {
                       setFulfillment('DELIVERY');
                       setPaymentMethod('');
-                      setSplitCash('');
-                      setSplitInstaPay('');
+                      setSplitDraft(null);
                       setQuoteReviewMinor(null);
                     }}
                   >
@@ -1597,10 +1594,10 @@ export function CartDrawer() {
                         maxLength={20}
                         value={splitCash}
                         disabled={submitting}
-                        aria-invalid={
-                          splitCash !== '' && (splitCashMinor === null || splitCashMinor <= 0)
+                        aria-invalid={invalidSplitAmount(splitCash, splitCashMinor)}
+                        onChange={(event) =>
+                          setSplitDraft({ method: 'CASH', value: event.target.value })
                         }
-                        onChange={(event) => setSplitCash(event.target.value)}
                       />
                     </label>
                     <label className="v14-cart-field">
@@ -1612,26 +1609,22 @@ export function CartDrawer() {
                         maxLength={20}
                         value={splitInstaPay}
                         disabled={submitting}
-                        aria-invalid={
-                          splitInstaPay !== '' &&
-                          (splitInstaPayMinor === null || splitInstaPayMinor <= 0)
+                        aria-invalid={invalidSplitAmount(splitInstaPay, splitInstaPayMinor)}
+                        onChange={(event) =>
+                          setSplitDraft({ method: 'INSTAPAY', value: event.target.value })
                         }
-                        onChange={(event) => setSplitInstaPay(event.target.value)}
                       />
                     </label>
                   </div>
                   <p className="v14-cart-split-summary" role="status">
                     {paymentAllocations !== null
                       ? 'Split matches the order total.'
-                      : (splitCash !== '' && splitCashMinor === null) ||
-                          (splitInstaPay !== '' && splitInstaPayMinor === null) ||
-                          splitDifference === null
-                        ? 'Enter both amounts, with up to two decimal places.'
-                        : splitDifference === 0
-                          ? 'Both payment amounts must be greater than zero.'
-                          : splitDifference > 0
-                            ? `Remaining ${money(splitDifference / 100)}`
-                            : `Over by ${money(-splitDifference / 100)}`}
+                      : splitTotalMinor === null
+                        ? 'Wait for the order total before splitting payment.'
+                        : invalidSplitAmount(splitCash, splitCashMinor) ||
+                            invalidSplitAmount(splitInstaPay, splitInstaPayMinor)
+                          ? 'Enter a positive amount below the total, with up to two decimal places.'
+                          : 'Enter either amount. The other is calculated automatically.'}
                   </p>
                 </fieldset>
               )}
