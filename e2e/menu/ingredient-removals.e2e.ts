@@ -77,6 +77,33 @@ for (const width of [390, 1440])
     await bag.getByRole('button', { name: /^Checkout ·/ }).click();
     const checkout = page.getByRole('dialog', { name: 'Checkout' });
     await expect(checkout.getByText('Without Onion', { exact: true })).toBeVisible();
+    const edits = checkout.getByRole('button', { name: 'Edit ingredients', exact: true });
+    await expect(edits).toHaveCount(2);
+    await edits.nth(1).click();
+    await checkout.getByRole('button', { name: 'Remove Onion', exact: true }).click();
+    await expect(checkout.getByText('Without Onion', { exact: true })).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath('checkout-ingredient-removed.png') });
+    // Adding the original product again must not merge into the line edited in checkout.
+    await checkout.getByRole('button', { name: 'Close cart' }).click();
+    await tile.click();
+    await detail.getByRole('button', { name: /^Add ·/ }).click();
+    await tile.click();
+    await detail.getByRole('button', { name: /^Add ·/ }).click();
+    await page
+      .getByRole('button', { name: width > 900 ? 'Cart' : 'View bag', exact: true })
+      .click();
+    await expect(bag.locator('.v14-cart-line')).toHaveCount(3);
+    await expect(bag.getByText('Without Onion', { exact: true })).toHaveCount(2);
+    await bag
+      .locator('.v14-cart-line')
+      .nth(2)
+      .getByRole('button', { name: 'Remove TUXIFY Double', exact: true })
+      .click();
+    await bag.getByRole('button', { name: /^Checkout ·/ }).click();
+    await checkout.getByRole('button', { name: 'Edit ingredients', exact: true }).nth(1).click();
+    await checkout.getByRole('button', { name: 'Restore Onion', exact: true }).click();
+    await expect(checkout.getByText('Without Onion', { exact: true })).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('checkout-ingredient-editor.png') });
     await checkout.getByLabel('Your name').fill('Fixture customer');
     await checkout.getByLabel('Contact number').fill('01000000000');
     await checkout.getByLabel('Order note (optional)').fill('Please pack separately');

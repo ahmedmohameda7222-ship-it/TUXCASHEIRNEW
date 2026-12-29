@@ -245,7 +245,7 @@ export function EmailActionPanel() {
       <section className="tux-account-card" aria-label="Email account security">
         <h1>
           {success === 'signup'
-            ? 'Account verified successfully'
+            ? 'Your account has been successfully verified'
             : success === 'recovery'
               ? 'Password updated'
               : grant
@@ -336,7 +336,7 @@ export function EmailActionPanel() {
               href="/account"
               className={success ? 'tux-account-primary' : 'tux-account-outline'}
             >
-              {success ? 'Sign in' : 'My account'}
+              {success === 'signup' ? 'Back to login' : success ? 'Sign in' : 'My account'}
             </Link>
           ))}
       </section>

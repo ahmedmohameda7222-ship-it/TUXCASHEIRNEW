@@ -28,6 +28,10 @@ interface CartContextType {
   addToCart: (product: CartProduct, quantity?: number) => void;
   removeFromCart: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
+  editIngredientRemovals: (
+    productId: string,
+    removals: NonNullable<CartProduct['removedIngredients']>,
+  ) => void;
   clearCart: () => void;
   settleSubmittedCart: (expectedSnapshot: string | null, mayClear: boolean) => void;
   totalItems: number;
@@ -63,15 +67,51 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('tux-cart', JSON.stringify(items));
   }, [items]);
 
+  const sameRemovals = (a: CartProduct, b: CartProduct) => {
+    const left = a.removedIngredients ?? [];
+    const right = b.removedIngredients ?? [];
+    return (
+      left.length === right.length &&
+      left.every((entry) =>
+        right.some((other) => entry.id === other.id && entry.label === other.label),
+      )
+    );
+  };
   const addToCart = (product: CartProduct, quantity: number = 1) => {
+    const duplicateLineId = `${product.id}__line__${crypto.randomUUID()}`;
     setItems((prevItems) => {
-      const existingItem = prevItems.find((item) => item.id === product.id);
+      const existingItem = prevItems.find((item) => {
+        const existingExtras = item.extras ?? [];
+        const newExtras = product.extras ?? [];
+        return (
+          (item.baseProductId ?? item.id) === (product.baseProductId ?? product.id) &&
+          existingExtras.length === newExtras.length &&
+          existingExtras.every((entry) => newExtras.some((extra) => extra.id === entry.id)) &&
+          sameRemovals(item, product)
+        );
+      });
       if (existingItem) {
         return prevItems.map((item) =>
-          item.id === product.id ? { ...item, quantity: item.quantity + quantity } : item,
+          item.id === existingItem.id ? { ...item, quantity: item.quantity + quantity } : item,
         );
       }
-      return [...prevItems, { ...product, quantity }];
+      // Checkout edits keep the line identity so combo selections survive. If a
+      // subsequent add targets its original ID but has different removals, never merge.
+      const collision = prevItems.some((item) => item.id === product.id);
+      return [
+        ...prevItems,
+        {
+          ...product,
+          ...(collision
+            ? {
+                id: duplicateLineId,
+                baseProductId: product.baseProductId ?? product.id,
+                baseProductName: product.baseProductName ?? product.name,
+              }
+            : {}),
+          quantity,
+        },
+      ];
     });
   };
 
@@ -86,6 +126,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
     setItems((prevItems) =>
       prevItems.map((item) => (item.id === productId ? { ...item, quantity } : item)),
+    );
+  };
+
+  const editIngredientRemovals: CartContextType['editIngredientRemovals'] = (
+    productId,
+    removals,
+  ) => {
+    setItems((previous) =>
+      previous.map((item) =>
+        item.id === productId ? { ...item, removedIngredients: [...removals] } : item,
+      ),
     );
   };
 
@@ -119,6 +170,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         addToCart,
         removeFromCart,
         updateQuantity,
+        editIngredientRemovals,
         clearCart,
         settleSubmittedCart,
         totalItems,

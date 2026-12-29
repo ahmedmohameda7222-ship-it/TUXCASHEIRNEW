@@ -49,7 +49,8 @@ describe('Plan 2 final Codex review regressions', () => {
     expect(operationalStateService).toContain('update_admin_shop_operational_state_v1');
     expect(shopsPage).toContain("type: 'shop.operational-state.update'");
     expect(shopsPage).toContain('Temporarily close shop');
-    expect(shopsPage).toContain('Pause online orders');
+    expect(shopsPage).toContain('Pause all online ordering');
+    expect(shopsPage).toContain('Pause online delivery');
     expect(migration).toContain('update_admin_shop_operational_state_v1');
     expect(migration).toContain('publish_shop_settings_v1');
   });

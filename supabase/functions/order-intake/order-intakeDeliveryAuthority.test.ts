@@ -367,3 +367,43 @@ describe('public delivery temporarily disabled', () => {
     expect(store.inserted).toHaveLength(0);
   });
 });
+
+describe('trusted delivery release', () => {
+  it('fails closed even with deployment opt-in when release setting is absent', async () => {
+    const store = new MemoryStore();
+    const response = await productionOrderIntake(request(true), store, {
+      publicDeliveryEnabled: true,
+      requirePublicDeliveryRelease: true,
+    });
+    expect(await errorCode(response)).toBe('public_delivery_temporarily_disabled');
+    expect(store.resolveDeliveryRoute).not.toHaveBeenCalled();
+    expect(store.inserted).toHaveLength(0);
+  });
+  it('requires an exact currently released quote version even if fee has not changed', async () => {
+    const store = Object.assign(new MemoryStore(), { readPublicDeliveryRelease: async () => true });
+    store.resolveDeliveryRoute.mockResolvedValue({
+      ok: true,
+      shopId: SHOP_ID,
+      zoneId: '66666666-6666-4666-8666-666666666191',
+      zoneName: 'Zone',
+      feeMinor: 3000,
+      minimumOrderMinor: 0,
+      fallbackUsed: false,
+      zoneVersion: 3,
+    });
+    const body = await request(true).json();
+    body.deliveryQuote.zoneVersion = 2;
+    body.deliveryQuote.configurationVersion = 19;
+    const response = await productionOrderIntake(
+      new Request('https://example.test', {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+      store,
+      { publicDeliveryEnabled: true, requirePublicDeliveryRelease: true },
+    );
+    expect(await errorCode(response)).toBe('delivery_quote_changed');
+    expect(store.inserted).toHaveLength(0);
+  });
+});

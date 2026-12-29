@@ -62,7 +62,12 @@ export interface OnlineOrderRequestV1 {
   deliveryLocation?: OnlineOrderDeliveryLocationV1;
   deliveryAddressId?: string;
   deliveryAddressRevision?: number;
-  deliveryQuote?: { zoneId: string; feeMinor: number };
+  deliveryQuote?: {
+    zoneId: string;
+    feeMinor: number;
+    zoneVersion?: number;
+    configurationVersion?: number;
+  };
 }
 
 export interface OnlineOrderIntakeSuccessV1 {
@@ -385,13 +390,18 @@ export function parseOnlineOrderRequestV1(value: unknown): OnlineOrderRequestV1 
     );
     if (revision < 1) fail('invalid saved address revision');
     const quote = asRecord(record.deliveryQuote, 'request.deliveryQuote');
-    assertExactKeys(quote, ['zoneId', 'feeMinor'], 'request.deliveryQuote');
+    assertExactKeys(quote, ['zoneId', 'feeMinor'], 'request.deliveryQuote', [
+      'zoneVersion',
+      'configurationVersion',
+    ]);
+    const versions = parseDeliveryQuoteVersions(quote, 'request.deliveryQuote');
     saved = {
       deliveryAddressId: asUuid(record.deliveryAddressId, 'request.deliveryAddressId'),
       deliveryAddressRevision: revision,
       deliveryQuote: {
         zoneId: asUuid(quote.zoneId, 'request.deliveryQuote.zoneId'),
         feeMinor: asNonNegativeInteger(quote.feeMinor, 'request.deliveryQuote.feeMinor'),
+        ...versions,
       },
     };
   }
@@ -536,7 +546,22 @@ export interface OnlineDeliveryQuoteRequestV1 {
   deliveryAddressRevision: number;
   items: OnlineOrderItemV1[];
 }
+function parseDeliveryQuoteVersions(
+  record: Record<string, unknown>,
+  path: string,
+): { zoneVersion?: number; configurationVersion?: number } {
+  if (record.zoneVersion === undefined && record.configurationVersion === undefined) return {};
+  const zoneVersion = asNonNegativeInteger(record.zoneVersion, `${path}.zoneVersion`);
+  const configurationVersion = asNonNegativeInteger(
+    record.configurationVersion,
+    `${path}.configurationVersion`,
+  );
+  if (zoneVersion < 1 || configurationVersion < 1) fail('invalid delivery quote version');
+  return { zoneVersion, configurationVersion };
+}
 export interface OnlineDeliveryQuoteV1 {
+  zoneVersion?: number;
+  configurationVersion?: number;
   schemaVersion: 1;
   deliveryAddressId: string;
   deliveryAddressRevision: number;
@@ -593,6 +618,7 @@ export function parseOnlineDeliveryQuoteV1(value: unknown): OnlineDeliveryQuoteV
       'allowedPaymentPreferences',
     ],
     'quoteResponse',
+    ['zoneVersion', 'configurationVersion'],
   );
   if (r.schemaVersion !== 1) fail('invalid quote response version');
   const deliveryAddressRevision = asNonNegativeInteger(
@@ -630,6 +656,7 @@ export function parseOnlineDeliveryQuoteV1(value: unknown): OnlineDeliveryQuoteV
     deliveryAddressRevision,
     zoneId: asUuid(r.zoneId, 'quoteResponse.zoneId'),
     zoneName: asBoundedString(r.zoneName, 'quoteResponse.zoneName', 160),
+    ...parseDeliveryQuoteVersions(r, 'quoteResponse'),
     feeMinor,
     itemsSubtotalMinor,
     serviceChargeMinor,

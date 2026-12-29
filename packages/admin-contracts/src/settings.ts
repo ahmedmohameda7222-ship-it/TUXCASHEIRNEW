@@ -235,6 +235,7 @@ export type ShopOperationalStateUpdateInput = {
 };
 
 export type ShopIdentityUpdateInput = {
+  confirmLocation?: true;
   publishRestaurant?: true;
   shopId: string;
   name: string;
@@ -368,6 +369,12 @@ export type SettingsCommand =
       expectedSettingsVersion: number;
       requesterPin?: string;
     })
+  | {
+      type: 'shop.public-delivery-release.update';
+      shopId: string;
+      enabled: boolean;
+      expectedVersion: number;
+    }
   | ({ type: 'shop.operational-state.update' } & ShopOperationalStateUpdateInput)
   | ({ type: 'shop.lifecycle.update' } & ShopLifecycleUpdateInput)
   | ({ type: 'shop.identity.update' } & ShopIdentityUpdateInput)

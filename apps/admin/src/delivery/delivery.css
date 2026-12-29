@@ -505,3 +505,56 @@ button.tux-delivery-zone-row:focus-visible {
   background: var(--tux-surface-panel);
   border-radius: 6px;
 }
+
+.delivery-location-overview {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-lg);
+  background: var(--tux-surface-panel);
+  margin-bottom: 16px;
+}
+.delivery-location-overview h2 {
+  font-size: 1.125rem;
+  font-weight: 650;
+  margin: 0;
+}
+.delivery-location-overview > p {
+  margin: 0;
+  color: var(--tux-text-secondary);
+}
+.delivery-location-overview .delivery-map {
+  width: min(100%, 580px);
+  justify-self: center;
+}
+.delivery-location-overview button,
+.delivery-map-controls button {
+  min-height: var(--tux-touch-target, 44px);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-control);
+  padding: 4px 10px;
+  background: var(--tux-surface-panel);
+}
+.delivery-map-controls label,
+.delivery-location-overview > div > label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.delivery-map-controls input,
+.delivery-location-overview input {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-control);
+  width: 100%;
+  background: var(--tux-surface-panel);
+  color: var(--tux-text);
+}
+.delivery-map-controls button {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}

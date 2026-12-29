@@ -87,6 +87,9 @@ export function DeliveryBoundaryEditor({
   zones = [],
   selectedZoneId,
   active = true,
+  restaurant,
+  overview = false,
+  onUseCenter,
 }: {
   value: DeliveryZonePolygon | null;
   onChange(value: DeliveryZonePolygon | null): void;
@@ -94,13 +97,22 @@ export function DeliveryBoundaryEditor({
   zones?: readonly AdminDeliveryZone[] | undefined;
   selectedZoneId?: string | undefined;
   active?: boolean;
+  restaurant?: DeliveryZonePoint | undefined;
+  overview?: boolean;
+  onUseCenter?: (point: DeliveryZonePoint) => void;
 }) {
   const others = zones.filter(
     (zone) => zone.id !== selectedZoneId && zone.boundary && validDeliveryPolygon(zone.boundary),
   );
   const allPoints = [...(value?.points ?? []), ...others.flatMap((zone) => zone.boundary!.points)];
-  const [view, setView] = useState<View>(() => fit(allPoints));
-  const mapped = Boolean(value);
+  const [view, setView] = useState<View>(() =>
+    allPoints.length
+      ? fit(restaurant ? [...allPoints, restaurant] : allPoints)
+      : restaurant
+        ? { center: restaurant, zoom: 15 }
+        : fit(allPoints),
+  );
+  const mapped = overview || Boolean(value);
   const [mode, setMode] = useState<'navigate' | 'draw'>('navigate');
   const [focusedZone, setFocusedZone] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -110,11 +122,29 @@ export function DeliveryBoundaryEditor({
   }, [expanded]);
   const [preview, setPreview] = useState<string | undefined>();
   const mapRef = useRef<HTMLDivElement>(null);
+  const [markerScale, setMarkerScale] = useState(1.7);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const size = () =>
+      setMarkerScale(Math.max(0.7, Math.min(3, 640 / Math.max(1, map.clientWidth))));
+    size();
+    const observer = new ResizeObserver(size);
+    observer.observe(map);
+    return () => observer.disconnect();
+  }, [mapped, expanded]);
   const pointers = useRef(new Map<number, Pixel>());
   const gesture = useRef<Gesture | null>(null);
   const [tileStatus, setTileStatus] = useState<Record<string, { tile: MapTile; ready: boolean }>>(
     {},
   );
+  const [search, setSearch] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchStatus, setSearchStatus] = useState('');
+  const [results, setResults] = useState<{ label: string; point: DeliveryZonePoint }[]>([]);
+  const searchAbort = useRef<AbortController | null>(null);
+  const searchCache = useRef(new Map<string, { label: string; point: DeliveryZonePoint }[]>());
+  useEffect(() => () => searchAbort.current?.abort(), []);
   const [lat, setLat] = useState(''),
     [lng, setLng] = useState('');
   const key = import.meta.env.VITE_GEOAPIFY_API_KEY as string | undefined;
@@ -278,24 +308,115 @@ export function DeliveryBoundaryEditor({
     );
   const panBy = (x: number, y: number) =>
     setView((v) => moveView(v, { x: 0, y: 0 }, { x: -x, y: -y }, v.zoom));
+  async function searchAddress() {
+    if (!key || search.trim().length < 3) return;
+    searchAbort.current?.abort();
+    const cacheKey = search.trim().toLowerCase();
+    const cached = searchCache.current.get(cacheKey);
+    if (cached) {
+      setResults(cached);
+      setSearching(false);
+      setSearchStatus(cached.length ? '' : 'No matching address.');
+      return;
+    }
+    const controller = new AbortController();
+    searchAbort.current = controller;
+    setSearching(true);
+    setSearchStatus('');
+    setResults([]);
+    try {
+      const url = new URL('https://api.geoapify.com/v1/geocode/search');
+      url.searchParams.set('text', search.trim());
+      url.searchParams.set('filter', 'countrycode:eg');
+      url.searchParams.set('limit', '5');
+      url.searchParams.set('apiKey', key);
+      const response = await fetch(url, {
+        signal: controller.signal,
+        credentials: 'omit',
+        referrerPolicy: 'origin',
+      });
+      if (!response.ok) throw new Error('Lookup unavailable');
+      const data = (await response.json()) as {
+        features?: { properties?: { formatted?: string; lat?: number; lon?: number } }[];
+      };
+      const next = (data.features ?? []).flatMap(({ properties: p }) =>
+        typeof p?.formatted === 'string' && typeof p.lat === 'number' && typeof p.lon === 'number'
+          ? [{ label: p.formatted, point: { latitude: p.lat, longitude: p.lon } }]
+          : [],
+      );
+      if (!controller.signal.aborted) {
+        if (searchCache.current.size >= 16)
+          searchCache.current.delete(searchCache.current.keys().next().value!);
+        searchCache.current.set(cacheKey, next);
+        setResults(next);
+        if (!next.length) setSearchStatus('No matching address.');
+      }
+    } catch {
+      if (!controller.signal.aborted) setSearchStatus('Address search unavailable.');
+    } finally {
+      if (!controller.signal.aborted) setSearching(false);
+    }
+  }
   const mapWorkspace = (
     <div className="delivery-map-workspace">
       {' '}
       {key && (
         <>
           <div className="delivery-map-controls">
-            <div className="delivery-map-mode" role="group" aria-label="Map editing mode">
+            <label>
+              Search address{' '}
+              <input
+                aria-label="Search map address"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void searchAddress();
+                  }
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              disabled={searching || search.trim().length < 3}
+              onClick={() => void searchAddress()}
+            >
+              {searching ? 'Searching…' : 'Search'}
+            </button>
+            {searchStatus && <span role="status">{searchStatus}</span>}
+            {results.map((r) => (
               <button
                 type="button"
-                aria-pressed={mode === 'navigate'}
-                onClick={() => setMode('navigate')}
+                key={r.label}
+                onClick={() => {
+                  setView({ center: r.point, zoom: 17 });
+                  setResults([]);
+                }}
               >
-                Navigate
+                {r.label}
               </button>
-              <button type="button" aria-pressed={mode === 'draw'} onClick={() => setMode('draw')}>
-                Draw boundary
-              </button>
-            </div>
+            ))}
+          </div>
+          <div className="delivery-map-controls">
+            {!overview && (
+              <div className="delivery-map-mode" role="group" aria-label="Map editing mode">
+                <button
+                  type="button"
+                  aria-pressed={mode === 'navigate'}
+                  onClick={() => setMode('navigate')}
+                >
+                  Navigate
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === 'draw'}
+                  onClick={() => setMode('draw')}
+                >
+                  Draw boundary
+                </button>
+              </div>
+            )}
             <div className="delivery-map-zoom" role="group" aria-label="Map zoom">
               <button
                 type="button"
@@ -314,9 +435,22 @@ export function DeliveryBoundaryEditor({
                 +
               </button>
             </div>
-            <button type="button" onClick={() => setView(fit(allPoints))}>
+            <button
+              type="button"
+              onClick={() => setView(fit(restaurant ? [...allPoints, restaurant] : allPoints))}
+            >
               Fit zones
             </button>
+            {restaurant && (
+              <button type="button" onClick={() => setView({ center: restaurant, zoom: 16 })}>
+                Restaurant
+              </button>
+            )}
+            {onUseCenter && (
+              <button type="button" onClick={() => onUseCenter(view.center)}>
+                Use map centre
+              </button>
+            )}
             {mode === 'draw' && (
               <button
                 type="button"
@@ -326,7 +460,7 @@ export function DeliveryBoundaryEditor({
                 Undo point
               </button>
             )}
-            {!expanded && (
+            {!expanded && !overview && (
               <button
                 type="button"
                 className="delivery-map-expand"
@@ -339,7 +473,9 @@ export function DeliveryBoundaryEditor({
           <p className="delivery-map-hint">
             {mode === 'draw'
               ? 'Tap to add a point. Drag to move the map.'
-              : 'Drag to move the map. Select Draw boundary to add points.'}{' '}
+              : overview
+                ? 'Drag the map or search for a place.'
+                : 'Drag to move the map. Select Draw boundary to add points.'}{' '}
             Use scroll or pinch to zoom.
           </p>
         </>
@@ -417,6 +553,29 @@ export function DeliveryBoundaryEditor({
               }
               style={{ transform: preview }}
             >
+              {restaurant && (
+                <g
+                  transform={`translate(${toScreen(restaurant)}) scale(${markerScale})`}
+                  pointerEvents="none"
+                  aria-label="Restaurant location"
+                >
+                  <path
+                    d="M0 0 L-12 -20 A14 14 0 1 1 12 -20 Z"
+                    fill="#222"
+                    stroke="#fff"
+                    strokeWidth="2"
+                  />
+                  <path
+                    d="M-5 -30 v8 M-8 -30 v4 q0 3 3 3 q3 0 3 -3 v-4 M-5 -22 v10 M5 -30 q-4 3 -4 9 h4 v9"
+                    stroke="#fff"
+                    strokeWidth="1.8"
+                    fill="none"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <title>Restaurant location</title>
+                </g>
+              )}
               {others.map((zone) => {
                 const color = zoneColor(zone.id);
                 const label = `${zone.name} · ${zone.active ? 'Available' : 'Unavailable'} · ${formatZoneFee(zone.feeMinor)} EGP`;
@@ -513,10 +672,12 @@ export function DeliveryBoundaryEditor({
       {key && (
         <div className="delivery-map-legend" aria-label="Mapped delivery zones">
           <span className="delivery-map-legend-title">Mapped zones</span>
-          <span className="delivery-map-legend-item">
-            <i style={{ borderColor: draftColor, background: draftColor }} data-active={active} />
-            This boundary (draft)
-          </span>
+          {!overview && (
+            <span className="delivery-map-legend-item">
+              <i style={{ borderColor: draftColor, background: draftColor }} data-active={active} />
+              This boundary (draft)
+            </span>
+          )}
           {others.map((zone) => (
             <button
               type="button"
@@ -553,6 +714,7 @@ export function DeliveryBoundaryEditor({
       )}
     </div>
   );
+  if (overview) return mapWorkspace;
   return (
     <fieldset className="delivery-boundary" disabled={disabled}>
       <legend>Zone coverage</legend>

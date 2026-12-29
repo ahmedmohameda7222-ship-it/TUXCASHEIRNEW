@@ -198,11 +198,11 @@ export async function nativeDeliveryFixture(input: {
         }),
       ],
     );
-    // This transaction is disposable and rolled back. Only the public release
-    // gate is bypassed locally; saved-address/financial guards stay enabled.
-    await q(
-      'alter table public.online_order_requests disable trigger reject_new_public_delivery_v2',
+    const release = await q<{ result: { ok: boolean } }>(
+      'select public.set_admin_public_delivery_release_v1($1,$2,0,true) as result',
+      [owner, input.shop],
     );
+    if (!release.rows[0]?.result.ok) throw Error('Could not enable native fixture release');
   } catch (error) {
     await q('rollback');
     await client.end();
@@ -322,6 +322,16 @@ export async function nativeDeliveryFixture(input: {
         productModifierLinks: [],
         comboBeverageOptions: [],
       };
+    },
+    async readPublicDeliveryRelease(shopId) {
+      return (
+        (
+          await q<{ enabled: boolean }>(
+            'select public.read_tux_public_delivery_release_v1($1) as enabled',
+            [shopId],
+          )
+        ).rows[0]?.enabled === true
+      );
     },
     async loadPublishedCheckoutAuthority(
       shopId,
@@ -998,6 +1008,7 @@ export async function nativeDeliveryFixture(input: {
     handle: (req: Request) =>
       handleOrderIntakeRequest(req, store, {
         publicDeliveryEnabled: true,
+        requirePublicDeliveryRelease: true,
         requireRequestedPaymentAllocation: true,
       }),
     pending: async () =>

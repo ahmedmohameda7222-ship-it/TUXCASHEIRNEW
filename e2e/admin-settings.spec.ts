@@ -52,6 +52,8 @@ async function mockRestaurant(page: Page) {
   const writes: Record<string, unknown>[] = [];
   const pinWrites: unknown[] = [];
   let signedOut = false;
+  const release = { enabled: true, version: 2 };
+  const releaseWrites: Record<string, unknown>[] = [];
   await page.route('**/api/admin/session', async (route) => {
     if (route.request().method() === 'POST') {
       pinWrites.push(route.request().postDataJSON());
@@ -70,7 +72,7 @@ async function mockRestaurant(page: Page) {
           businessId: 'business',
           role: 'OWNER',
           displayName: 'Ahmed',
-          permissions: ['settings.manage'],
+          permissions: ['settings.manage', 'delivery.manage'],
           shopIds: [shopId],
           shopSummaries: [
             {
@@ -88,12 +90,24 @@ async function mockRestaurant(page: Page) {
   await page.route('**/api/admin/settings**', async (route) => {
     const request = route.request();
     if (request.method() === 'GET') {
+      if (new URL(request.url()).searchParams.get('view') === 'public-delivery-release') {
+        await route.fulfill({ json: release });
+        return;
+      }
       expect(new URL(request.url()).searchParams.get('view')).toBe('restaurant');
       await route.fulfill({ json: workspace });
       return;
     }
     expect(request.headers()['x-tux-admin-csrf']).toBe(csrf);
     const c = request.postDataJSON() as Record<string, unknown>;
+    if (c.type === 'shop.public-delivery-release.update') {
+      releaseWrites.push(c);
+      expect(c.expectedVersion).toBe(release.version);
+      release.enabled = Boolean(c.enabled);
+      release.version++;
+      await route.fulfill({ json: { ok: true, ...release } });
+      return;
+    }
     writes.push(c);
     expect(c.expectedSettingsVersion).toBe(workspace.settingsVersion);
     if (c.type === 'shop.operational-state.update') {
@@ -134,12 +148,12 @@ async function mockRestaurant(page: Page) {
     workspace.settingsVersion++;
     await route.fulfill({ json: { ok: true } });
   });
-  return { writes, pinWrites };
+  return { writes, pinWrites, releaseWrites };
 }
 for (const width of [390, 1440]) {
   test(`restaurant and account controls on ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    const { writes, pinWrites } = await mockRestaurant(page);
+    const { writes, pinWrites, releaseWrites } = await mockRestaurant(page);
     await page.goto('/settings/shop');
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
@@ -166,7 +180,18 @@ for (const width of [390, 1440]) {
       await expect(page.getByRole('button', { name: 'User menu' })).toBeHidden();
     }
     await page.screenshot({ path: `test-results/restaurant-control-${width}.png`, fullPage: true });
-    await panel.getByLabel('Pause online orders').click();
+    await expect(panel.getByLabel('Pause online delivery')).not.toBeChecked();
+    await panel.getByLabel('Pause online delivery').click();
+    await expect.poll(() => releaseWrites.length).toBe(1);
+    expect(releaseWrites[0]).toMatchObject({
+      type: 'shop.public-delivery-release.update',
+      enabled: false,
+      expectedVersion: 2,
+    });
+    expect(writes).toHaveLength(0);
+    await expect(panel.getByLabel('Pause online delivery')).toBeChecked();
+    await panel.getByText('Emergency online controls').click();
+    await panel.getByLabel('Pause all online ordering').click();
     await expect.poll(() => writes.length).toBe(1);
     expect(writes[0]).toMatchObject({
       type: 'shop.operational-state.update',
@@ -174,7 +199,7 @@ for (const width of [390, 1440]) {
       onlineOrdersPaused: true,
       expectedSettingsVersion: 7,
     });
-    await expect(panel.getByLabel('Pause online orders')).toBeChecked();
+    await expect(panel.getByLabel('Pause all online ordering')).toBeChecked();
     await panel.getByRole('button', { name: 'Edit', exact: true }).click();
     await panel.getByLabel('Name', { exact: true }).fill('TUX Maadi Updated');
     await panel.getByRole('button', { name: 'Save', exact: true }).click();

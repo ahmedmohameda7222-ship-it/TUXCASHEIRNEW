@@ -233,7 +233,12 @@
   border: 1px solid #d5d3d0;
   border-radius: 12px;
   background: #ece9e4;
-  cursor: crosshair;
+  cursor: grab;
+  width: 100%;
+  height: clamp(280px, 42vh, 360px);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .tux-address-map-pin {
   position: absolute;
@@ -241,7 +246,9 @@
   font-size: 25px;
   line-height: 1;
   text-shadow: 0 1px 5px white;
-  transform: translate(-50%, -50%);
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -100%);
   pointer-events: none;
 }
 .tux-address-map-credit {
@@ -377,4 +384,24 @@
   overflow-wrap: anywhere;
   font-size: 16px;
   color: #171717;
+}
+
+.tux-address-map:active {
+  cursor: grabbing;
+}
+.tux-address-map-zoom {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  display: grid;
+  gap: 5px;
+}
+.tux-address-map-zoom button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid #ccc;
+  border-radius: 9px;
+  background: white;
+  color: #17222a;
+  font-size: 22px;
 }

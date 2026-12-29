@@ -2,6 +2,8 @@ import './delivery.css';
 import type {
   AdminDeliveryConfigMutationResult,
   AdminDeliveryWorkspace,
+  RestaurantControlWorkspace,
+  DeliveryZonePoint,
 } from '@tux/admin-contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -14,6 +16,7 @@ import { ResponsiveMasterDetail } from '../components/layout/ResponsiveMasterDet
 import { ConfirmationDialog } from '../components/overlay/AdminDialog';
 import { adminFetch, AdminApiError } from '../lib/adminApi';
 import { useShopScope, useUnsavedShopDraft } from '../shops/ShopScopeProvider';
+import { DeliveryBoundaryEditor } from './DeliveryBoundaryEditor';
 import { ZoneEditor } from './ZoneEditor';
 import {
   formatZoneFee,
@@ -29,6 +32,69 @@ export function DeliveryPage() {
   const [location, navigate] = useLocation();
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
   const canManage = principal.role === 'OWNER' && principal.permissions.includes('delivery.manage');
+  const restaurantQuery = useQuery({
+    queryKey: ['admin', 'delivery-restaurant', shopId],
+    enabled: Boolean(shopId && canManage && principal.permissions.includes('settings.manage')),
+    queryFn: () =>
+      adminFetch<RestaurantControlWorkspace>(
+        `/api/admin/settings?shopId=${encodeURIComponent(shopId!)}&view=restaurant`,
+      ),
+  });
+  const restaurant = restaurantQuery.data?.shop;
+  const reference =
+    restaurant && restaurant.latitude !== null && restaurant.longitude !== null
+      ? { latitude: restaurant.latitude, longitude: restaurant.longitude }
+      : undefined;
+  const [pin, setPin] = useState<DeliveryZonePoint | null>(null);
+  const [address, setAddress] = useState('');
+  const [locationError, setLocationError] = useState('');
+  useEffect(() => {
+    setAddress(restaurant?.address ?? '');
+    setPin(null);
+  }, [restaurant?.id, restaurant?.address]);
+  const locationMutation = useMutation({
+    mutationFn: async () => {
+      const current = restaurantQuery.data;
+      if (!current || !pin || !address.trim() || session.state.status !== 'authenticated')
+        throw new Error('Select a location and enter the address.');
+      const s = current.shop;
+      const result = await adminFetch<{ ok: boolean; code?: string }>(
+        '/api/admin/settings',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            type: 'shop.identity.update',
+            confirmLocation: true,
+            publishRestaurant: true,
+            shopId,
+            name: s.name,
+            contactPhone: s.contactPhone,
+            address: address.trim(),
+            latitude: pin.latitude,
+            longitude: pin.longitude,
+            expectedSettingsVersion: current.settingsVersion,
+            expectedIdentity: {
+              name: s.name,
+              address: s.address,
+              contactPhone: s.contactPhone,
+              latitude: s.latitude,
+              longitude: s.longitude,
+            },
+          }),
+        },
+        session.state.session.csrfToken,
+      );
+      if (!result.ok) throw new Error(result.code ?? 'Could not save restaurant location.');
+    },
+    onSuccess: async () => {
+      setLocationError('');
+      setPin(null);
+      await restaurantQuery.refetch();
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'restaurant-control'] });
+    },
+    onError: (err) =>
+      setLocationError(err instanceof Error ? err.message : 'Could not save restaurant location.'),
+  });
   const [selectedId, setSelectedId] = useState<string | null | undefined>();
   const [dirty, setDirty] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<ZoneDeletion | null>(null);
@@ -198,6 +264,54 @@ export function DeliveryPage() {
           </button>
         </p>
       ) : null}
+      {workspace && restaurant && selectedId === undefined ? (
+        <section className="delivery-location-overview">
+          <h2>Restaurant location and delivery areas</h2>
+          <p>{restaurant.address || 'Restaurant location not set'}</p>
+          <DeliveryBoundaryEditor
+            key={restaurant.id + String(restaurant.latitude) + String(restaurant.longitude)}
+            value={null}
+            onChange={() => {}}
+            disabled={false}
+            overview
+            restaurant={pin ?? reference}
+            zones={workspace.zones}
+            onUseCenter={setPin}
+          />
+          {pin && (
+            <div>
+              <label>
+                Restaurant address{' '}
+                <input
+                  aria-label="Restaurant address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                />
+              </label>
+              <p>
+                Latitude {pin.latitude.toFixed(6)}, longitude {pin.longitude.toFixed(6)}
+              </p>
+              <button
+                type="button"
+                disabled={locationMutation.isPending || !address.trim()}
+                onClick={() => locationMutation.mutate()}
+              >
+                Confirm restaurant location
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPin(null);
+                  setAddress(restaurant.address ?? '');
+                }}
+              >
+                Cancel location edit
+              </button>
+            </div>
+          )}
+          {locationError && <p role="alert">{locationError}</p>}
+        </section>
+      ) : null}
       {workspace ? (
         <ResponsiveMasterDetail
           className="delivery-zones-master"
@@ -266,6 +380,7 @@ export function DeliveryPage() {
                   key={selectedId ?? 'new'}
                   zone={selectedZone}
                   zones={workspace.zones}
+                  restaurant={reference}
                   pending={pending}
                   error={error}
                   onDirty={setDirty}

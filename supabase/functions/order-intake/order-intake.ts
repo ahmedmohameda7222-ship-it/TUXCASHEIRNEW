@@ -180,6 +180,7 @@ export interface OnlineOrderPublishedCheckoutAuthority {
 
 export interface OnlineOrderIntakeStore {
   loadCatalog(shopId: string): Promise<OnlineOrderCatalogAuthority | null>;
+  readPublicDeliveryRelease?(shopId: string): Promise<boolean>;
   /** Production uses a service-only, installation-wide admission budget. */
   claimPublicWorkBudget?(
     kind: 'INTAKE' | 'QUOTE',
@@ -894,12 +895,26 @@ function publishedCheckoutPolicyError(
   return paymentAvailable ? null : errorResponse(409, 'payment_method_unavailable');
 }
 
+async function publicDeliveryReleased(
+  store: OnlineOrderIntakeStore,
+  shopId: string,
+  required: boolean,
+): Promise<boolean> {
+  if (!required) return true;
+  try {
+    return (await store.readPublicDeliveryRelease?.(shopId)) === true;
+  } catch {
+    return false;
+  }
+}
+
 async function quoteDelivery(
   raw: unknown,
   httpRequest: Request,
   store: OnlineOrderIntakeStore,
   enabled: boolean,
   requireWorkBudget: boolean,
+  requirePublicDeliveryRelease: boolean,
 ): Promise<Response> {
   if (!enabled) return errorResponse(409, 'public_delivery_temporarily_disabled');
   const request: OnlineDeliveryQuoteRequestV1 = parseOnlineDeliveryQuoteRequestV1(raw);
@@ -909,6 +924,8 @@ async function quoteDelivery(
   if (budget) return budget;
   const auth = await store.authenticateCustomer(token);
   if ('status' in auth) return errorResponse(auth.status, 'customer_auth_required');
+  if (!(await publicDeliveryReleased(store, request.shopId, requirePublicDeliveryRelease)))
+    return errorResponse(409, 'public_delivery_temporarily_disabled');
   if (
     !store.loadOwnedDeliveryAddress ||
     !store.resolveDeliveryRoute ||
@@ -949,6 +966,8 @@ async function quoteDelivery(
   if (!route.ok) return errorResponse(409, route.code);
   if (route.shopId !== request.shopId || route.fallbackUsed)
     return errorResponse(409, 'delivery_unavailable');
+  if (requirePublicDeliveryRelease && (!route.zoneVersion || !authority.configurationVersion))
+    return errorResponse(503, 'delivery_configuration_unavailable');
   const preferences = ['CASH', 'INSTAPAY', 'MIXED'] as const;
   const allowedPaymentPreferences = preferences.filter(
     (paymentPreference) =>
@@ -980,6 +999,9 @@ async function quoteDelivery(
     zoneId: route.zoneId,
     zoneName: route.zoneName,
     feeMinor: route.feeMinor,
+    ...(route.zoneVersion
+      ? { zoneVersion: route.zoneVersion, configurationVersion: authority.configurationVersion }
+      : {}),
     ...pricing,
     totalMinor,
     allowedPaymentPreferences,
@@ -991,6 +1013,7 @@ export async function handleOrderIntakeRequest(
   store: OnlineOrderIntakeStore,
   options: {
     readonly publicDeliveryEnabled?: boolean;
+    readonly requirePublicDeliveryRelease?: boolean;
     readonly requireRequestedPaymentAllocation?: boolean;
     readonly requireWorkBudget?: boolean;
   } = {},
@@ -1035,6 +1058,7 @@ export async function handleOrderIntakeRequest(
         store,
         options.publicDeliveryEnabled === true,
         options.requireWorkBudget === true,
+        options.requirePublicDeliveryRelease === true,
       );
     parsed = parseOnlineOrderRequestV1(raw);
   } catch (error) {
@@ -1114,7 +1138,15 @@ export async function handleOrderIntakeRequest(
       );
     }
 
-    if (parsed.fulfillmentPreference === 'DELIVERY' && options.publicDeliveryEnabled !== true) {
+    if (
+      parsed.fulfillmentPreference === 'DELIVERY' &&
+      (options.publicDeliveryEnabled !== true ||
+        !(await publicDeliveryReleased(
+          store,
+          parsed.shopId,
+          options.requirePublicDeliveryRelease === true,
+        )))
+    ) {
       return errorResponse(409, 'public_delivery_temporarily_disabled');
     }
 
@@ -1222,7 +1254,11 @@ export async function handleOrderIntakeRequest(
         return errorResponse(409, 'delivery_unavailable');
       if (
         resolved.zoneId !== parsed.deliveryQuote.zoneId ||
-        resolved.feeMinor !== parsed.deliveryQuote.feeMinor
+        resolved.feeMinor !== parsed.deliveryQuote.feeMinor ||
+        (options.requirePublicDeliveryRelease === true &&
+          (!resolved.zoneVersion ||
+            parsed.deliveryQuote.zoneVersion !== resolved.zoneVersion ||
+            parsed.deliveryQuote.configurationVersion !== checkoutAuthority.configurationVersion))
       )
         return errorResponse(409, 'delivery_quote_changed');
       const policyError = publishedCheckoutPolicyError(

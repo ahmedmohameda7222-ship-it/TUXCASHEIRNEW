@@ -71,7 +71,29 @@ function createStore(client: SupabaseClient): PublicCatalogStore {
         if (typeof data !== 'object' || Array.isArray(data)) {
           throw new Error('catalog public ordering RPC returned invalid payload');
         }
-        return data as unknown as PublishedPublicOrderingProjection;
+        const projection = data as unknown as PublishedPublicOrderingProjection;
+        let released = false;
+        if (Deno.env.get('TUX_PUBLIC_DELIVERY_ENABLED') === 'true') {
+          try {
+            const release = await client.rpc('read_tux_public_delivery_release_v1', {
+              p_shop_id: shopId,
+            });
+            released = !release.error && release.data === true;
+          } catch {
+            released = false;
+          }
+        }
+        return released
+          ? projection
+          : {
+              ...projection,
+              ordering: {
+                ...projection.ordering,
+                fulfillmentPreferences: projection.ordering.fulfillmentPreferences.filter(
+                  (kind) => kind !== 'DELIVERY',
+                ),
+              },
+            };
       })();
     }
     return cachedOrdering;
