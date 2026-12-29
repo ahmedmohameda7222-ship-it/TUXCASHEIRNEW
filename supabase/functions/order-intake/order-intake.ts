@@ -1352,6 +1352,12 @@ export async function handleOrderIntakeRequest(
         return errorResponse(409, 'request_resolved');
       }
       if (raced) return errorResponse(409, 'idempotency_conflict');
+      // A publication may invalidate an otherwise valid selected ingredient
+      // between the Edge catalog read and the authoritative insert. The exact
+      // SQL denial means no row was inserted here; check raced receipts first
+      // so an already-committed identical request remains recoverable.
+      if (errorMessage(error) === 'TUX_INVALID_REMOVABLE_INGREDIENT')
+        return errorResponse(409, 'invalid_selection');
       throw new Error('pending insert failed', { cause: error });
     }
     return await successResponse(

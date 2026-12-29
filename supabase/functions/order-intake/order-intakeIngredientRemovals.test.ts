@@ -38,31 +38,29 @@ function fixture(enabled: boolean) {
   const store: OnlineOrderIntakeStore = {
     loadCatalog: vi.fn().mockResolvedValue(catalog),
     findByIdempotency: vi.fn().mockResolvedValue(null),
-    loadPublishedCheckoutAuthority: vi
-      .fn()
-      .mockResolvedValue({
-        shopId: SHOP,
-        configurationVersion: 1,
-        settingsVersion: 1,
-        lifecycleState: 'ACTIVE',
-        temporaryClosed: false,
-        onlineOrdersPaused: false,
-        minimumOrderMinor: 0,
-        serviceChargeBps: 0,
-        taxBps: 0,
-        requireCustomerPhone: false,
-        orderTypes: [{ behavior: 'TAKE_AWAY', active: true }],
-        paymentMethods: [
-          {
-            id: INVENTORY,
-            displayName: 'Cash',
-            logicType: 'CASH',
-            active: true,
-            channel: 'BOTH',
-            integrationReference: null,
-          },
-        ],
-      }),
+    loadPublishedCheckoutAuthority: vi.fn().mockResolvedValue({
+      shopId: SHOP,
+      configurationVersion: 1,
+      settingsVersion: 1,
+      lifecycleState: 'ACTIVE',
+      temporaryClosed: false,
+      onlineOrdersPaused: false,
+      minimumOrderMinor: 0,
+      serviceChargeBps: 0,
+      taxBps: 0,
+      requireCustomerPhone: false,
+      orderTypes: [{ behavior: 'TAKE_AWAY', active: true }],
+      paymentMethods: [
+        {
+          id: INVENTORY,
+          displayName: 'Cash',
+          logicType: 'CASH',
+          active: true,
+          channel: 'BOTH',
+          integrationReference: null,
+        },
+      ],
+    }),
     insertPending,
     readTrackingReceipt: vi
       .fn()
@@ -105,6 +103,38 @@ describe('trusted online ingredient selections', () => {
       itemsSubtotalMinor: 10000,
       trustedItems: [{ removedIngredients: [removal] }],
     });
+  });
+  it('returns a definite selection rejection if a concurrent publication invalidates the insert', async () => {
+    const f = fixture(true);
+    f.insertPending.mockRejectedValueOnce({ message: 'TUX_INVALID_REMOVABLE_INGREDIENT' });
+    const response = await handleOrderIntakeRequest(f.request([OPTION]), f.store);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      schemaVersion: 1,
+      error: { code: 'invalid_selection' },
+    });
+    expect(f.store.readTrackingReceipt).not.toHaveBeenCalled();
+  });
+  it('still returns the exact receipt if an equivalent request raced the selection rejection', async () => {
+    const f = fixture(true);
+    const committed = '77777777-7777-4777-8777-777777777777';
+    f.insertPending.mockImplementationOnce(async (record) => {
+      vi.mocked(f.store.findByIdempotency).mockResolvedValueOnce({
+        id: committed,
+        shopId: SHOP,
+        idempotencyKey: REQUEST,
+        requestSha256: record.requestSha256,
+        customerAuthUserId: null,
+        status: 'PENDING',
+      });
+      throw { message: 'TUX_INVALID_REMOVABLE_INGREDIENT' };
+    });
+    const response = await handleOrderIntakeRequest(f.request([OPTION]), f.store);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ requestId: committed, orderNumber: 'ON-1' });
+    expect(f.store.readTrackingReceipt).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: committed, idempotencyKey: REQUEST }),
+    );
   });
   it('rejects unknown, duplicate, disabled and forged selection metadata', async () => {
     for (const [allowed, ids, extra] of [

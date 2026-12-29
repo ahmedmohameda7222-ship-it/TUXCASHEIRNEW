@@ -83,6 +83,10 @@ revoke all on function private.assert_online_ingredient_removal_binding_v1(uuid,
 create function private.guard_online_ingredient_removals_v1() returns trigger language plpgsql security definer set search_path=pg_catalog,public,private as $$
 declare bundle jsonb;begin
  if exists(select 1 from jsonb_array_elements(new.trusted_items) x where coalesce(x.value->'removedIngredients','[]'::jsonb)<>'[]'::jsonb) then
+  -- Same ordering as saved-delivery intake: Auth ownership (if any), then
+  -- the canonical catalog publication lock, before inserting/numbering the order.
+  -- Re-read the authoritative snapshot only after the publisher commits/rolls back.
+  perform pg_advisory_xact_lock(hashtextextended('tux-admin-catalog:'||new.shop_id::text,0));
   select s.bundle_json into bundle from public.operations_configuration_snapshots s where s.shop_id=new.shop_id order by s.version desc limit 1;
   if not found then raise exception 'TUX_INVALID_REMOVABLE_INGREDIENT';end if;
   perform private.assert_order_line_ingredient_removals_v1(bundle,new.trusted_items);
