@@ -39,7 +39,9 @@ class NativeOrderIdentityUiTest {
                 "/api/admin/orders"->when{
                     uri.query.contains("view=kpis")->"""{"shopId":"qa-shop","orderCount":2,"activeOrderCount":1,"netSalesMinor":7000}"""
                     uri.query.contains("view=online-requests")->"""{"shopId":"qa-shop","rows":[{"id":"request","onlineOrderNumber":"ON-1234","customerName":"QA Rejected","normalizedPhone":"01012345678","status":"REJECTED","itemsSubtotalMinor":10000,"resolvedAt":"2026-12-28T00:00:00Z","customerRejectionReason":"Kitchen unavailable","rejectionReason":"private_internal_code"}],"nextCursor":null}"""
-                    else->"""{"shopId":"qa-shop","rows":[{"id":"order","displayOrderNo":17,"displayOrderLabel":"ON-7","status":"ACTIVE","totalMinor":10000}],"nextCursor":null}"""
+                    uri.query.contains("orderId=order-new")->"""{"id":"order-new","displayOrderLabel":"ON-7","status":"ACTIVE","totalMinor":10000,"createdAt":"2026-12-28T23:15:00Z","items":[{"productName":"Second day burger","quantity":1,"unitPriceMinor":10000}],"payments":[]}"""
+                    uri.query.contains("orderId=order-old")->"""{"id":"order-old","displayOrderLabel":"ON-7","status":"ACTIVE","totalMinor":10000,"createdAt":"2026-12-27T23:15:00Z","items":[{"productName":"First day burger","quantity":1,"unitPriceMinor":10000}],"payments":[]}"""
+                    else->"""{"shopId":"qa-shop","rows":[{"id":"order-new","displayOrderNo":17,"displayOrderLabel":"ON-7","status":"ACTIVE","totalMinor":10000,"customerName":"QA Customer","createdAt":"2026-12-28T23:15:00Z"},{"id":"order-old","displayOrderNo":18,"displayOrderLabel":"ON-7","status":"ACTIVE","totalMinor":10000,"customerName":"QA Customer","createdAt":"2026-12-27T23:15:00Z"}],"nextCursor":null}"""
                 }
                 "/api/admin/customers"->if(uri.query.contains("view=profile"))"""{"customer":{"id":"customer","displayName":"QA Customer","normalizedPhone":"01012345678","lifetimeSpendMinor":7000,"orders":[{"id":"order","displayOrderNo":17,"displayOrderLabel":"ON-7","status":"DONE","totalMinor":10000}]}}"""else """{"customers":[{"id":"customer","displayName":"QA Customer","normalizedPhone":"01012345678","orderCount":1,"lifetimeSpendMinor":7000}],"matchingCustomers":1}"""
                 "/api/admin/finance"->when{
@@ -130,8 +132,20 @@ class NativeOrderIdentityUiTest {
         submitPinWithVisibleKeyboard()
         compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("Orders").performClick()
-        scrollWorkspace(Destination.ORDERS,"ON-7")
+        scrollWorkspace(Destination.ORDERS,"29 Dec 2026, 01:15 Cairo")
         capture("14-online-identity")
+        compose.onNode(hasText("29 Dec 2026, 01:15 Cairo",substring=true) and hasClickAction()).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Second day burger").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Second day burger").assertIsDisplayed()
+        compose.onNodeWithText("29 Dec 2026, 01:15 Cairo").assertIsDisplayed()
+        compose.onNodeWithText("Back").performScrollTo().performClick()
+        scrollWorkspace(Destination.ORDERS,"28 Dec 2026, 01:15 Cairo")
+        compose.onNode(hasText("28 Dec 2026, 01:15 Cairo",substring=true) and hasClickAction()).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("First day burger").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("First day burger").assertIsDisplayed()
+        compose.onNodeWithText("28 Dec 2026, 01:15 Cairo").assertIsDisplayed()
+        compose.onNodeWithText("Back").performScrollTo().performClick()
+        scrollWorkspace(Destination.ORDERS,"29 Dec 2026, 01:15 Cairo")
         compose.onAllNodesWithText("#17").assertCountEquals(0)
         compose.onNodeWithTag("workspace-ready-ORDERS").performScrollToIndex(0)
         compose.onNodeWithText("Online orders").performClick()
