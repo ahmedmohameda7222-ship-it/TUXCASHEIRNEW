@@ -27,7 +27,7 @@ jobs:
           java -version
           sdk="$RUNNER_TEMP/tux-android-sdk"
           mkdir -p "$sdk/cmdline-tools" "$RUNNER_TEMP/tux-sdk-unzip"
-          curl --fail --location --retry 3 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
+          curl --fail --location --retry 3 --retry-all-errors 'https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip' -o "$RUNNER_TEMP/tux-sdk.zip"
           echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/tux-sdk.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/tux-sdk.zip" -d "$RUNNER_TEMP/tux-sdk-unzip"
           mv "$RUNNER_TEMP/tux-sdk-unzip/cmdline-tools" "$sdk/cmdline-tools/latest"
@@ -87,7 +87,7 @@ jobs:
           timeout -k 5s 15s "$ANDROID_HOME/emulator/emulator" -list-avds | tee native-evidence/avd-list.txt
           grep -Fxq tux-native-qa native-evidence/avd-list.txt
           timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" start-server
-          "$ANDROID_HOME/emulator/emulator" -avd tux-native-qa -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2048 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd tux-native-qa -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 3072 > emulator.log 2>&1 &
           emu=$!
           echo "$emu" > emulator.pid
           deadline=$((SECONDS+420))
@@ -161,6 +161,10 @@ jobs:
             local rc=0 name
             timeout -k 2s 15s "$adb_bin" -s "$serial" shell am force-stop com.tux.admin.nativeqa.test || return 1
             timeout -k 2s 15s "$adb_bin" -s "$serial" shell pm clear com.tux.admin.nativeqa || return 1
+            # The disposable Google APIs image can display a Pixel Launcher ANR
+            # over TUX, blocking physical touches and IME. Restart only that
+            # unrelated home process; keep all TUX/system ANR and IME assertions.
+            timeout -k 2s 15s "$adb_bin" -s "$serial" shell am force-stop com.google.android.apps.nexuslauncher || return 1
             timeout -k 2s 10s "$adb_bin" -s "$serial" logcat -c || true
             if ! timeout -k 5s 240s "$adb_bin" -s "$serial" shell am instrument -w -r -e class "com.tux.admin.$class#$method" com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner | tee "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
             if ! tr -d '\r' < "native-evidence/$prefix$method-instrumentation.txt" | grep -Eq '^OK \(1 test\)$'; then rc=1; fi
@@ -191,6 +195,7 @@ jobs:
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 08-online-accounts 08-online-account-detail 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
           run_case nativeGeographicZoneEditor 18-geographic-preview 19-geographic-valid 20-geographic-manual || result=1
+          run_case restaurantDeliveryPauseDoesNotPausePickup restaurant-delivery-separate-pause || result=1
           qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           # Real modern handset dimensions (~411 dp) with larger text, not a rescaled screenshot.
           timeout -k 2s 15s "$adb_bin" -s "$serial" shell wm size 1080x2400
@@ -204,6 +209,7 @@ jobs:
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 08-online-accounts 08-online-account-detail 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
           run_case nativeGeographicZoneEditor 18-geographic-preview 19-geographic-valid 20-geographic-manual || result=1
+          run_case restaurantDeliveryPauseDoesNotPausePickup restaurant-delivery-separate-pause || result=1
           qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           cat native-evidence/*-instrumentation.txt > native-evidence/instrumentation.txt
           test "$result" = 0

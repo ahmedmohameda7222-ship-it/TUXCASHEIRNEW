@@ -155,6 +155,17 @@ class NativeOrderIdentityUiTest {
         capture("15-rejected-reason")
         compose.onNodeWithTag("workspace-ready-ORDERS").performScrollToIndex(0)
         compose.onNode(hasSetTextAction()).performTextInput("on-1234")
+        // Search correctness is verified after the real user dismisses Gboard.
+        // On 320dp the open IME can consume the whole result viewport; keep the
+        // earlier physical IME/login assertions intact and use Android Back.
+        compose.waitForIdle()
+        val searchAutomation=InstrumentationRegistry.getInstrumentation().uiAutomation
+        searchAutomation.waitForIdle(300,5000)
+        fun searchImeVisible()=searchAutomation.windows.any{it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD}
+        if(searchImeVisible()){
+            ParcelFileDescriptor.AutoCloseInputStream(searchAutomation.executeShellCommand("input keyevent KEYCODE_BACK")).use{it.readBytes()}
+            compose.waitUntil(5000){!searchImeVisible()}
+        }
         scrollWorkspace(Destination.ORDERS,"ON-1234 · QA Rejected")
         compose.onNodeWithTag("workspace-ready-ORDERS").performScrollToIndex(0)
         compose.onNodeWithText("Clear").performClick()
