@@ -45,7 +45,7 @@ Do not place private server secrets or service-role credentials in Vite environm
 
 ## WhatsApp ordering
 
-The contact number remains in `src/lib/constants.ts`; the canonical order is submitted first through order-intake before any WhatsApp continuation.
+The Menu uses the restaurant phone published from Admin. WhatsApp continuation is offered only for a valid published Egyptian mobile number. The canonical order is submitted first through order-intake before any WhatsApp continuation. The V2 public catalog request opts in to published opening hours using `includeHours=1`; older responses without schedules remain browseable and show no invented times.
 
 ## Architecture boundary
 

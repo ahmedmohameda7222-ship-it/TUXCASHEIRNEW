@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   handleCatalogPublicRequest,
+  isMissingHoursProjection,
   type PublicCatalogStore,
   type PublicCategoryRow,
   type PublicComboBeverageRow,
@@ -39,7 +40,7 @@ function unavailable(): Response {
 function createStore(client: SupabaseClient): PublicCatalogStore {
   let cachedShopId: string | null = null;
   let cached: Promise<RpcPayload | null> | null = null;
-  let cachedOrderingShopId: string | null = null;
+  let cachedOrderingKey: string | null = null;
   let cachedOrdering: Promise<PublishedPublicOrderingProjection | null> | null = null;
 
   const load = (shopId: string): Promise<RpcPayload | null> => {
@@ -59,13 +60,26 @@ function createStore(client: SupabaseClient): PublicCatalogStore {
 
   const loadPublishedOrdering = (
     shopId: string,
+    includeHours = false,
   ): Promise<PublishedPublicOrderingProjection | null> => {
-    if (cachedOrdering === null || cachedOrderingShopId !== shopId) {
-      cachedOrderingShopId = shopId;
+    const cacheKey = `${shopId}:${includeHours}`;
+    if (cachedOrdering === null || cachedOrderingKey !== cacheKey) {
+      cachedOrderingKey = cacheKey;
       cachedOrdering = (async () => {
-        const { data, error } = await client.rpc('read_catalog_public_ordering_v2', {
-          p_shop_id: shopId,
-        });
+        let { data, error } = await client.rpc(
+          includeHours
+            ? 'read_catalog_public_ordering_hours_v2'
+            : 'read_catalog_public_ordering_v2',
+          { p_shop_id: shopId },
+        );
+        // During staged deployment only a missing-function response permits the
+        // legacy shape; authorization, invalid payloads and genuine failures
+        // remain errors rather than invented hours.
+        if (includeHours && isMissingHoursProjection(error)) {
+          ({ data, error } = await client.rpc('read_catalog_public_ordering_v2', {
+            p_shop_id: shopId,
+          }));
+        }
         if (error) throw new Error('catalog public ordering RPC failed');
         if (data === null) return null;
         if (typeof data !== 'object' || Array.isArray(data)) {

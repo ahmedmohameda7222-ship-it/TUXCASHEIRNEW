@@ -23,3 +23,8 @@ export class OnlineOrderMutationLock {
 }
 
 export const onlineOrderMutationLock = new OnlineOrderMutationLock();
+
+// Serialize the compare-and-write phase of inbox refreshes with authoritative
+// cache mutations within each restaurant. Remote snapshot fetches stay outside
+// this lock, so a delayed GET cannot block a worker's decision.
+export const onlineOrderInboxProjectionLock = new OnlineOrderMutationLock();

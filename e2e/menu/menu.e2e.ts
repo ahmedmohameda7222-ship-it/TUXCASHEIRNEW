@@ -196,7 +196,7 @@ test('uses catalog-public UUID identity, family, and priceMinor without stale fa
   await expect(page.getByText('Canonical Tuxify', { exact: true })).toHaveCount(0);
   await expect(page.getByText('EGP 190.5', { exact: true })).toBeVisible();
   await expect(page.getByText('Double Tux Burger', { exact: true })).toHaveCount(0);
-  expect(requests).toEqual([`${CATALOG_URL}?shopId=${SHOP_ID}&schemaVersion=2`]);
+  expect(requests).toEqual([`${CATALOG_URL}?shopId=${SHOP_ID}&schemaVersion=2&includeHours=1`]);
 });
 
 test('an open customer menu reflects a newly published price after tab focus', async ({ page }) => {
@@ -326,7 +326,9 @@ test('pickup-only checkout persists a PENDING canonical order before any WhatsAp
   await expect(
     page.getByText('Your order number is not available yet.', { exact: false }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Contact TUX on WhatsApp' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Contact TUX Test Shop on WhatsApp' }),
+  ).toBeVisible();
   expect(popupCount).toBe(0);
   await page.evaluate(() => {
     window.open = (url) => {
@@ -334,8 +336,9 @@ test('pickup-only checkout persists a PENDING canonical order before any WhatsAp
       return null;
     };
   });
-  await page.getByRole('button', { name: 'Contact TUX on WhatsApp' }).click();
+  await page.getByRole('button', { name: 'Contact TUX Test Shop on WhatsApp' }).click();
   const support = await page.evaluate(() => document.body.dataset.fixtureSupportUrl);
+  expect(new URL(support!).pathname).toBe('/201000000000');
   expect(new URL(support!).searchParams.get('text')).toContain(REQUEST_ID);
   expect(popupCount).toBe(0);
   expect(submitted).not.toBeNull();

@@ -1,4 +1,5 @@
 import { subscribeCanonicalRefresh, createCanonicalRefreshGate } from './canonicalRefresh';
+import type { OrdersBoardSnapshot } from '@tux/application';
 import { renderOrderReceiptHtml } from '@tux/printing';
 import {
   moneyMinor,
@@ -10,7 +11,11 @@ import {
 } from '@tux/domain';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { OperationsOrdersBoardClient, OperationsOrdersClient } from './sessionClient';
-import { OnlineOrderInboxPanelController } from './OnlineOrderInboxPanel';
+import {
+  OnlineOrderInboxPanelController,
+  OnlineOrderInboxView,
+  type OnlineOrderInboxControllerState,
+} from './OnlineOrderInboxPanel';
 import { RejectedOnlineOrderList, useRejectedOnlineOrders } from './RejectedOnlineOrders';
 import {
   OnlinePaymentAllocationList,
@@ -668,14 +673,22 @@ function ReturnDialog({
 export function OrdersBoardWorkspace({
   client,
   shopId,
+  businessDayId,
+  cachedSnapshot,
+  onSnapshot,
   ordersClient,
+  onlineInbox,
   focusOrderId,
   onFocusOrderHandled,
   onWhatsAppCustomer,
 }: {
   readonly client: OperationsOrdersBoardClient;
-  readonly shopId?: string;
+  readonly shopId: string;
+  readonly businessDayId: string;
+  readonly cachedSnapshot: OrdersBoardSnapshot | null;
+  readonly onSnapshot: (snapshot: OrdersBoardSnapshot) => void;
   readonly ordersClient: OperationsOrdersClient;
+  readonly onlineInbox?: OnlineOrderInboxControllerState;
   readonly focusOrderId?: OrderId | null;
   readonly onFocusOrderHandled?: () => void;
   readonly onWhatsAppCustomer?: (customer: {
@@ -683,20 +696,32 @@ export function OrdersBoardWorkspace({
     readonly displayPhone: string;
   }) => void;
 }) {
-  const [orders, setOrders] = useState<readonly OrderSnapshot[]>([]);
+  const initialSnapshot =
+    cachedSnapshot?.shopId === shopId && cachedSnapshot.businessDayId === businessDayId
+      ? cachedSnapshot
+      : null;
+  const [orders, setOrders] = useState<readonly OrderSnapshot[]>(initialSnapshot?.orders ?? []);
+  const [hasSnapshot, setHasSnapshot] = useState(initialSnapshot !== null);
+  const [boardReadState, setBoardReadState] = useState<'loading' | 'ready' | 'stale'>('loading');
+  const [boardReadError, setBoardReadError] = useState<string | null>(null);
+  const snapshotRef = useRef(initialSnapshot);
   const justAccepted = useRef(new Map<OrderId, OrderSnapshot>());
   function adoptBoardOrders(incoming: readonly OrderSnapshot[]): readonly OrderSnapshot[] {
     for (const order of incoming) justAccepted.current.delete(order.id);
     return [...incoming, ...justAccepted.current.values()];
   }
-  const [cancellationReasonMode, setCancellationReasonMode] =
-    useState<CancellationReasonMode>('LEGACY_FREE_TEXT');
+  const [cancellationReasonMode, setCancellationReasonMode] = useState<CancellationReasonMode>(
+    initialSnapshot?.cancellationReasonMode ?? 'LEGACY_FREE_TEXT',
+  );
   const [cancellationReasons, setCancellationReasons] = useState<
     readonly CancellationReasonOption[]
-  >([]);
-  const [returnReasonMode, setReturnReasonMode] =
-    useState<CancellationReasonMode>('LEGACY_FREE_TEXT');
-  const [returnReasons, setReturnReasons] = useState<readonly CancellationReasonOption[]>([]);
+  >(initialSnapshot?.cancellationReasons ?? []);
+  const [returnReasonMode, setReturnReasonMode] = useState<CancellationReasonMode>(
+    initialSnapshot?.returnReasonMode ?? 'LEGACY_FREE_TEXT',
+  );
+  const [returnReasons, setReturnReasons] = useState<readonly CancellationReasonOption[]>(
+    initialSnapshot?.returnReasons ?? [],
+  );
   const [tab, setTab] = useState<BoardTab>('ACTIVE');
   const rejected = useRejectedOnlineOrders(shopId);
   useEffect(() => {
@@ -718,29 +743,67 @@ export function OrdersBoardWorkspace({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function refresh(): Promise<void> {
-    const result = await client.loadBoard();
-    if (!result.ok) {
-      setError(result.error.message);
+  const boardBusy = busy || boardReadState !== 'ready';
+  type BoardResult = Awaited<ReturnType<OperationsOrdersBoardClient['loadBoard']>>;
+  async function readBoard(): Promise<BoardResult> {
+    try {
+      return await client.loadBoard();
+    } catch (cause) {
+      return {
+        ok: false,
+        error: {
+          code: 'LOCAL_PERSISTENCE_ERROR',
+          message: 'Could not refresh current orders.',
+          cause,
+        },
+      };
+    }
+  }
+  function recordSnapshot(snapshot: OrdersBoardSnapshot, nextOrders = snapshot.orders): void {
+    const next = { ...snapshot, orders: nextOrders };
+    snapshotRef.current = next;
+    onSnapshot(next);
+  }
+  function applyBoardResult(result: BoardResult): void {
+    if (
+      !result.ok ||
+      result.value.shopId !== shopId ||
+      result.value.businessDayId !== businessDayId ||
+      result.value.orders.some(
+        (order) => order.shopId !== shopId || order.businessDayId !== businessDayId,
+      )
+    ) {
+      setBoardReadState('stale');
+      setBoardReadError(
+        result.ok ? 'Current Business Day changed. Refresh before acting.' : result.error.message,
+      );
       return;
     }
-    setOrders(adoptBoardOrders(result.value.orders));
+    const nextOrders = adoptBoardOrders(result.value.orders);
+    recordSnapshot(result.value, nextOrders);
+    setHasSnapshot(true);
+    setBoardReadState('ready');
+    setBoardReadError(null);
+    setOrders(nextOrders);
     setCancellationReasonMode(result.value.cancellationReasonMode);
     setCancellationReasons(result.value.cancellationReasons);
     setReturnReasonMode(result.value.returnReasonMode);
     setReturnReasons(result.value.returnReasons);
-    setError(null);
     setSelected((current) =>
-      current === null
-        ? null
-        : (result.value.orders.find((order) => order.id === current.id) ?? null),
+      current === null ? null : (nextOrders.find((order) => order.id === current.id) ?? null),
     );
   }
-
   useEffect(() => {
-    void refresh();
-  }, [client]);
+    let active = true;
+    void readBoard().then((result) => {
+      if (active) applyBoardResult(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [client, shopId, businessDayId]);
   const canonicalReady =
+    boardReadState !== 'loading' &&
     !busy &&
     cancelTarget === null &&
     returnTarget === null &&
@@ -754,20 +817,8 @@ export function OrdersBoardWorkspace({
     const gate = createCanonicalRefreshGate({
       isReady: () => readiness.current.ready,
       revision: () => readiness.current.revision,
-      read: () => client.loadBoard(),
-      apply: (result) => {
-        if (!result.ok) return;
-        setOrders(adoptBoardOrders(result.value.orders));
-        setCancellationReasonMode(result.value.cancellationReasonMode);
-        setCancellationReasons(result.value.cancellationReasons);
-        setReturnReasonMode(result.value.returnReasonMode);
-        setReturnReasons(result.value.returnReasons);
-        setSelected((current) =>
-          current === null
-            ? null
-            : (result.value.orders.find((order) => order.id === current.id) ?? null),
-        );
-      },
+      read: readBoard,
+      apply: applyBoardResult,
     });
     canonicalGate.current = gate;
     const unsubscribe = subscribeCanonicalRefresh(shopId, 'ORDERS', gate.request);
@@ -776,7 +827,7 @@ export function OrdersBoardWorkspace({
       gate.dispose();
       canonicalGate.current = null;
     };
-  }, [client, shopId]);
+  }, [client, shopId, businessDayId]);
   useEffect(() => {
     canonicalGate.current?.resume();
   }, [canonicalReady]);
@@ -835,6 +886,9 @@ export function OrdersBoardWorkspace({
   function acceptedOnlineOrder(order: OrderSnapshot): void {
     justAccepted.current.set(order.id, order);
     readiness.current = { ...readiness.current, revision: readiness.current.revision + 1 };
+    const previous = snapshotRef.current;
+    if (previous !== null)
+      recordSnapshot(previous, [...previous.orders.filter((row) => row.id !== order.id), order]);
     setOrders((current) => [...current.filter((row) => row.id !== order.id), order]);
     setTab('ACTIVE');
     setQuery('');
@@ -847,6 +901,7 @@ export function OrdersBoardWorkspace({
     action: () => ReturnType<OperationsOrdersBoardClient['markDone']>,
     success: string,
   ): Promise<boolean> {
+    if (boardBusy) return false;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -858,6 +913,12 @@ export function OrdersBoardWorkspace({
     }
     if (justAccepted.current.has(result.value.id))
       justAccepted.current.set(result.value.id, result.value);
+    const previous = snapshotRef.current;
+    if (previous !== null)
+      recordSnapshot(
+        previous,
+        previous.orders.map((order) => (order.id === result.value.id ? result.value : order)),
+      );
     setOrders((current) =>
       current.map((order) => (order.id === result.value.id ? result.value : order)),
     );
@@ -880,6 +941,7 @@ export function OrdersBoardWorkspace({
     );
   }
   async function markDone(order: OrderSnapshot, finalPayment?: PaymentDraft): Promise<void> {
+    if (boardBusy) return;
     if (order.onlinePaymentIntent && !order.onlinePaymentSettlement && finalPayment === undefined) {
       setCollectionTarget(order);
       return;
@@ -920,6 +982,7 @@ export function OrdersBoardWorkspace({
   }
 
   async function reprint(orderId: OrderId): Promise<void> {
+    if (boardBusy) return;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -930,10 +993,12 @@ export function OrdersBoardWorkspace({
   }
 
   return (
-    <main className="orders-board-shell" aria-busy={busy}>
+    <main className="orders-board-shell" aria-busy={busy || boardReadState === 'loading'}>
       <header className="orders-board-toolbar">
         <div>
-          <p className="eyebrow">Current Business Day</p>
+          <p className="eyebrow" role={boardReadState === 'loading' ? 'status' : undefined}>
+            {boardReadState === 'loading' ? 'Checking current orders…' : 'Current Business Day'}
+          </p>
           <h1>Orders Board</h1>
         </div>
         <label className="board-search">
@@ -950,10 +1015,20 @@ export function OrdersBoardWorkspace({
         </label>
       </header>
 
-      <OnlineOrderInboxPanelController
-        onAccepted={acceptedOnlineOrder}
-        onRejected={() => void rejected.refresh()}
-      />
+      {onlineInbox ? (
+        <OnlineOrderInboxView
+          controller={onlineInbox}
+          onAccepted={acceptedOnlineOrder}
+          onRejected={() => void rejected.refresh()}
+        />
+      ) : (
+        <OnlineOrderInboxPanelController
+          shopId={shopId}
+          ordersClient={ordersClient}
+          onAccepted={acceptedOnlineOrder}
+          onRejected={() => void rejected.refresh()}
+        />
+      )}
 
       <div className="board-tabs" role="tablist" aria-label="Order status">
         {TABS.map(({ status, label }) => (
@@ -965,7 +1040,7 @@ export function OrdersBoardWorkspace({
             className={tab === status ? 'board-tab active' : 'board-tab'}
             onClick={() => setTab(status)}
           >
-            {label} <span>{counts[status]}</span>
+            {label} <span>{hasSnapshot ? counts[status] : '—'}</span>
           </button>
         ))}
         {rejected.requests.length > 0 ? (
@@ -985,6 +1060,20 @@ export function OrdersBoardWorkspace({
         ) : null}
       </div>
 
+      {boardReadState === 'stale' ? (
+        <p className="board-note" role="status">
+          {hasSnapshot ? 'Showing last saved orders. ' : 'Current orders unavailable. '}
+          {boardReadError ?? 'Could not refresh orders.'}{' '}
+          <button
+            type="button"
+            className="board-quiet-button"
+            onClick={() => canonicalGate.current?.request()}
+          >
+            Retry
+          </button>
+        </p>
+      ) : null}
+
       {error === null ? null : (
         <div className="board-inline-error" role="alert">
           {error}
@@ -1003,13 +1092,23 @@ export function OrdersBoardWorkspace({
           unavailable={rejected.unavailable}
           onRetry={() => void rejected.refresh()}
         />
-      ) : visible.length === 0 ? (
+      ) : visible.length === 0 && !hasSnapshot ? null : visible.length === 0 ? (
         <section className="board-empty">
-          <h2>{searching ? 'No matching order' : `No ${tab.toLowerCase()} orders`}</h2>
+          <h2>
+            {boardReadState !== 'ready'
+              ? searching
+                ? 'No matching saved order'
+                : `No saved ${tab.toLowerCase()} orders`
+              : searching
+                ? 'No matching order'
+                : `No ${tab.toLowerCase()} orders`}
+          </h2>
           <p>
-            {searching
-              ? 'No current Business Day order matches that order number.'
-              : 'This current Business Day view is clear.'}
+            {boardReadState !== 'ready'
+              ? 'Current Business Day orders have not been verified yet.'
+              : searching
+                ? 'No current Business Day order matches that order number.'
+                : 'This current Business Day view is clear.'}
           </p>
         </section>
       ) : !searching && tab === 'ACTIVE' ? (
@@ -1052,7 +1151,7 @@ export function OrdersBoardWorkspace({
                 <button
                   type="button"
                   className="board-primary-button"
-                  disabled={busy}
+                  disabled={boardBusy}
                   onClick={() =>
                     void (needsDispatch(order)
                       ? dispatch(order)
@@ -1070,7 +1169,7 @@ export function OrdersBoardWorkspace({
                 <button
                   type="button"
                   className={isOutForDelivery(order) ? 'board-danger-button' : 'board-quiet-button'}
-                  disabled={busy}
+                  disabled={boardBusy}
                   onClick={() =>
                     isOutForDelivery(order) ? setReturnTarget(order) : setCancelTarget(order)
                   }
@@ -1108,7 +1207,7 @@ export function OrdersBoardWorkspace({
       {undo === null ? null : (
         <div className="board-undo-toast" role="status">
           <span>{`Order ${orders.find((order) => order.id === undo.orderId) ? formatOrderReference(orders.find((order) => order.id === undo.orderId)!) : '—'} marked Done.`}</span>
-          <button type="button" disabled={busy} onClick={() => void undoDone()}>
+          <button type="button" disabled={boardBusy} onClick={() => void undoDone()}>
             Undo
           </button>
         </div>
@@ -1116,7 +1215,7 @@ export function OrdersBoardWorkspace({
       {selected === null ? null : (
         <DetailsDrawer
           order={selected}
-          busy={busy}
+          busy={boardBusy}
           onClose={() => setSelected(null)}
           onMarkDone={markDone}
           onDispatch={dispatch}
@@ -1124,7 +1223,7 @@ export function OrdersBoardWorkspace({
           onCancel={(order) => setCancelTarget(order)}
           onReturn={(order) => setReturnTarget(order)}
           onReprint={reprint}
-          onWhatsAppCustomer={onWhatsAppCustomer}
+          onWhatsAppCustomer={boardBusy ? undefined : onWhatsAppCustomer}
           intendedPlan={editedPlans.get(selected.id)}
           onEditPlan={(allocations) =>
             setEditedPlans((current) =>
@@ -1139,7 +1238,7 @@ export function OrdersBoardWorkspace({
           order={collectionTarget}
           plan={editedPlans.get(collectionTarget.id)}
           ordersClient={ordersClient}
-          busy={busy}
+          busy={boardBusy}
           error={error}
           onClose={() => setCollectionTarget(null)}
           onConfirm={(payment) => markDone(collectionTarget, payment)}
@@ -1148,7 +1247,7 @@ export function OrdersBoardWorkspace({
       {cancelTarget === null ? null : (
         <CancelDialog
           order={cancelTarget}
-          busy={busy}
+          busy={boardBusy}
           reasonMode={cancellationReasonMode}
           reasons={cancellationReasons}
           onClose={() => setCancelTarget(null)}
@@ -1168,7 +1267,7 @@ export function OrdersBoardWorkspace({
       {returnTarget === null ? null : (
         <ReturnDialog
           order={returnTarget}
-          busy={busy}
+          busy={boardBusy}
           reasonMode={returnReasonMode}
           reasons={returnReasons}
           onClose={() => setReturnTarget(null)}

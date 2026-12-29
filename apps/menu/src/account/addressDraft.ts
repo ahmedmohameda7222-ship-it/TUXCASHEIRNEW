@@ -1,4 +1,4 @@
-import type { SavedAddressDraft } from './savedAddressContract';
+import { validateSavedAddress, type SavedAddressDraft } from './savedAddressContract';
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const prefix = 'tux-address-draft:v1:';
 export const draftStorageKey = (owner: string, id: string, revision: number) =>
@@ -90,4 +90,36 @@ export function newAddressDraftId(owner: string): string {
 }
 export function clearNewAddressDraftId(owner: string) {
   clearAddressDraft(draftStorageKey(owner, 'new-id', 0));
+}
+
+/** A new-address RPC must have a recoverable identity and the exact submitted
+ * draft before it can commit. Existing-address revisions already provide CAS. */
+export function assertDurableNewAddressDraft(
+  owner: string,
+  id: string,
+  submitted: SavedAddressDraft,
+  storage: Store | undefined = session(),
+  now = Date.now(),
+) {
+  const message =
+    'Your browser is blocking address storage. Enable it and try again, or choose Pickup.';
+  try {
+    if (!storage) throw Error();
+    const key = draftStorageKey(owner, 'new', 0);
+    const persisted = readAddressDraft(key, storage, now) as
+      (SavedAddressDraft & { uncertainSave?: boolean }) | null;
+    if (!persisted || persisted.uncertainSave !== true) throw Error();
+    const expected = validateSavedAddress(submitted);
+    const stored = validateSavedAddress(persisted);
+    if (JSON.stringify(stored) !== JSON.stringify(expected)) throw Error();
+    const idKey = draftStorageKey(owner, 'new-id', 0);
+    const previousId = storage.getItem(idKey);
+    if (previousId !== null && previousId !== id) throw Error();
+    // Storage may have recovered since the editor originally generated its ID.
+    // Persist it now only after verifying the exact pending draft.
+    if (previousId === null) storage.setItem(idKey, id);
+    if (storage.getItem(idKey) !== id) throw Error();
+  } catch {
+    throw new Error(message);
+  }
 }

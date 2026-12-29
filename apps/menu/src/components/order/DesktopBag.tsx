@@ -4,7 +4,8 @@ import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
 import { menuMoney } from '@/lib/menu-presentation';
 export function DesktopBag() {
-  const { items, totalItems, removeFromCart, updateQuantity, setIsCartOpen } = useCart();
+  const { items, totalItems, removeFromCart, updateQuantity, setIsCartOpen, requestProductEdit } =
+    useCart();
   const { products, extrasByProduct, checkoutPolicy } = useMenu();
   const units = items.map((item) => {
     const id = item.baseProductId ?? item.id;
@@ -76,6 +77,13 @@ export function DesktopBag() {
                       <Plus size={16} />
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    className="tiny remove-item"
+                    onClick={() => requestProductEdit(item.id)}
+                  >
+                    Edit product
+                  </button>
                   <button
                     type="button"
                     className="tiny remove-item"

@@ -1,4 +1,4 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import catalog from '../menu/fixtures/approved-v14-catalog.json';
 const now = '2026-12-28T15:00:00Z';
 function userFixture(id: string, name: string) {
@@ -38,6 +38,37 @@ test('account A order response cannot be shown under account B after a cross-tab
   context,
   page,
 }) => {
+  await exerciseCheckoutSubjectSwitch(context, page, false);
+});
+
+test('definitely rejected account A checkout cannot rebind its private note to account B or its newer cart', async ({
+  context,
+  page,
+}) => {
+  await exerciseCheckoutSubjectSwitch(context, page, true);
+});
+
+test('an open product editor cannot commit after a cross-tab account switch', async ({
+  context,
+  page,
+}) => {
+  await exerciseCheckoutSubjectSwitch(context, page, false, true);
+});
+
+test('late confirmed profile save cannot expose account A after account B signs in', async ({
+  context,
+  page,
+}) => {
+  await exerciseCheckoutSubjectSwitch(context, page, false, false, true);
+});
+
+async function exerciseCheckoutSubjectSwitch(
+  context: BrowserContext,
+  page: Page,
+  definitelyRejected: boolean,
+  editing = false,
+  editingProfile = false,
+) {
   const a = userFixture('ca000000-0000-4000-8000-000000000001', 'Alpha'),
     b = userFixture('ca000000-0000-4000-8000-000000000002', 'Beta');
   let startB = () => {},
@@ -56,6 +87,15 @@ test('account A order response cannot be shown under account B after a cross-tab
     orderHeld = new Promise<void>((r) => {
       releaseOrder = r;
     });
+  let startProfile = () => {},
+    releaseProfile = () => {};
+  const profileStarted = new Promise<void>((r) => {
+    startProfile = r;
+  });
+  const profileHeld = new Promise<void>((r) => {
+    releaseProfile = r;
+  });
+  let profileWrites = 0;
   let heldLogout: { started: () => void; released: Promise<void> } | null = null;
   function holdNextLogout() {
     let start = () => {},
@@ -120,6 +160,20 @@ test('account A order response cannot be shown under account B after a cross-tab
         await hold.released;
       }
       return respond(route, {});
+    }
+    if (u.pathname === '/rest/v1/menu_customer_profiles' && request.method() === 'PATCH') {
+      expect(identity).toBe(a);
+      expect(u.searchParams.get('user_id')).toBe('eq.' + a.user.id);
+      expect(request.postDataJSON()).toEqual({
+        name: 'Alpha private changed name',
+        contact_number: '01012345678',
+      });
+      profileWrites++;
+      startProfile();
+      await profileHeld;
+      return respond(route, [
+        { user_id: a.user.id, name: 'Alpha private changed name', contact_number: '01012345678' },
+      ]);
     }
     if (u.pathname === '/rest/v1/menu_customer_profiles')
       return respond(route, [
@@ -192,6 +246,12 @@ test('account A order response cannot be shown under account B after a cross-tab
     sent++;
     startOrder();
     await orderHeld;
+    if (definitelyRejected)
+      return respond(
+        route,
+        { schemaVersion: 1, error: { code: 'fulfillment_outside_hours' } },
+        409,
+      );
     return respond(
       route,
       {
@@ -216,10 +276,43 @@ test('account A order response cannot be shown under account B after a cross-tab
   await panel.getByLabel('Password', { exact: true }).fill('fixture-password');
   await panel.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(panel.getByText('Alpha', { exact: true })).toBeVisible();
+  if (editingProfile) {
+    await panel.getByRole('button', { name: 'Edit', exact: true }).click();
+    await panel.getByLabel('Your name').fill('Alpha private changed name');
+    await panel.getByRole('button', { name: 'Save profile' }).click();
+    await profileStarted;
+    try {
+      releaseB();
+      await expect(otherPanel.getByText('Beta', { exact: true })).toBeVisible();
+      await expect(panel.getByText('Beta', { exact: true })).toBeVisible();
+      await expect(panel.getByText('Alpha private changed name', { exact: true })).toHaveCount(0);
+    } finally {
+      releaseProfile();
+    }
+    await page.waitForTimeout(500);
+    await expect(panel.getByText('Beta', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Alpha private changed name', { exact: true })).toHaveCount(0);
+    expect(profileWrites).toBe(1);
+    expect(sent).toBe(0);
+    return;
+  }
   await page.getByRole('link', { name: 'Menu', exact: true }).click();
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();
   await page.getByRole('button', { name: 'View bag' }).click();
+  if (editing) {
+    const bag = page.getByRole('dialog', { name: 'Your bag', exact: true });
+    const original = await page.evaluate(() => localStorage.getItem('tux-cart'));
+    await bag.getByRole('button', { name: 'Edit product', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'Edit TUXIFY Double' });
+    await editor.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+    releaseB();
+    await expect(otherPanel.getByText('Beta', { exact: true })).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('tux-cart'))).toEqual(original);
+    expect(sent).toBe(0);
+    return;
+  }
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Checkout' });
   await expect(dialog.getByText('Ordering with your account', { exact: true })).toBeVisible();
@@ -247,10 +340,28 @@ test('account A order response cannot be shown under account B after a cross-tab
   );
   releaseOrder();
   await response;
+  if (definitelyRejected) {
+    await expect(dialog.getByText('Pickup is closed right now.', { exact: false })).toBeVisible();
+    await expect(dialog.getByLabel('Order note (optional)')).toHaveValue('');
+    await expect
+      .poll(() =>
+        page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+      )
+      .toBeNull();
+    expect(await other.evaluate(() => localStorage.getItem('tux-cart'))).toEqual(bCart);
+    expect(
+      await page.evaluate(() => sessionStorage.getItem('tux:menu:order-note-draft:v1') ?? ''),
+    ).not.toContain('Private note for Alpha');
+    await expect(page.getByRole('heading', { name: 'Order received' })).toHaveCount(0);
+    expect(sent).toBe(1);
+    return;
+  }
   await expect(page.getByRole('heading', { name: 'Order received' })).toBeVisible();
   expect(sent).toBe(1);
   await expect(page.getByText('ON-87', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Contact TUX on WhatsApp' })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: `Contact ${catalog.shop.displayName} on WhatsApp` }),
+  ).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Track your order' })).toHaveCount(0);
   await expect(page.getByText('Previous checkout completed')).toBeVisible();
   expect(await other.evaluate(() => localStorage.getItem('tux-cart'))).toEqual(bCart);
@@ -323,4 +434,4 @@ test('account A order response cannot be shown under account B after a cross-tab
   }
   await expect(panel.getByText('Alpha', { exact: true })).toBeVisible();
   await expect(panel.getByText('Beta', { exact: true })).toHaveCount(0);
-});
+}

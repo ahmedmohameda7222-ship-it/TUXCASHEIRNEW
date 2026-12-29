@@ -45,6 +45,7 @@ const rejectionCodes = new Set([
   'saved_delivery_address_required',
   'delivery_address_unavailable',
   'delivery_address_changed',
+  'delivery_address_incomplete',
   'delivery_address_required',
   'customer_auth_required',
   'customer_auth_unavailable',

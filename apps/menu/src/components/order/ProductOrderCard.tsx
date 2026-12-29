@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { type MenuExtraOption, type SupabaseProduct, useMenu } from '@/context/MenuContext';
-import { type CartExtra, useCart } from '@/context/CartContext';
+import { type CartExtra, type CartItem, type CartProduct, useCart } from '@/context/CartContext';
+import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
 import { Plus, Minus, ImageOff, X } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { approvedPhotoFor } from '@/lib/approved-photos';
+import { approvedPhotoFor, approvedPhotoSourcesFor } from '@/lib/approved-photos';
 import { menuMoney } from '@/lib/menu-presentation';
 
 export function ProductPhoto({
@@ -15,8 +16,11 @@ export function ProductPhoto({
   eager?: boolean;
   className?: string;
 }) {
-  const src = approvedPhotoFor(product);
+  const sources = approvedPhotoSourcesFor(product);
+  const src = sources?.jpeg;
   const [failedSrc, setFailedSrc] = useState<string>();
+  const [failedWebp, setFailedWebp] = useState<string>();
+  const webp = sources?.webp === failedWebp ? undefined : sources?.webp;
   if (!src || failedSrc === src)
     return (
       <span className="photo-alt">
@@ -24,15 +28,33 @@ export function ProductPhoto({
         <span>Image unavailable</span>
       </span>
     );
-  return (
+  const image = (
     <img
       src={src}
       alt={product.name}
       className={className}
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
-      onError={() => setFailedSrc(src)}
+      onError={(event) => {
+        if (
+          webp &&
+          (!event.currentTarget.currentSrc ||
+            event.currentTarget.currentSrc === new URL(webp, document.baseURI).href)
+        ) {
+          setFailedWebp(webp);
+        } else {
+          setFailedSrc(src);
+        }
+      }}
     />
+  );
+  return webp ? (
+    <picture className="product-photo-sources">
+      <source type="image/webp" srcSet={webp} />
+      {image}
+    </picture>
+  ) : (
+    image
   );
 }
 
@@ -72,67 +94,10 @@ export function ProductOrderCard({
   bestSeller = false,
   tabIndex,
 }: ProductOrderCardProps) {
-  const { addToCart } = useCart();
-  const { products } = useMenu();
-  const { toast } = useToast();
   const [open, setOpen] = useState(false);
-  const [quantity, setQuantity] = useState(1);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [removedIds, setRemovedIds] = useState<string[]>([]);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const unavailable = categoryUnavailable || !product.is_active || product.price_minor <= 0;
-  const selectedExtras = extras.filter((extra) => selectedIds.includes(extra.id));
-  const removalUnavailable = removedIds.some(
-    (id) => !product.removableIngredients?.some((entry) => entry.id === id),
-  );
-  const unitPrice = product.price + selectedExtras.reduce((sum, extra) => sum + extra.price, 0);
-  useEffect(() => {
-    if (!open || !dialogRef.current) return;
-    const dialog = dialogRef.current;
-    const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.documentElement.style.overflow;
-    dialog.showModal();
-    document.documentElement.style.overflow = 'hidden';
-    return () => {
-      if (dialog.open) dialog.close();
-      document.documentElement.style.overflow = previousOverflow;
-      previousFocus?.focus({ preventScroll: true });
-    };
-  }, [open]);
   function show() {
-    if (unavailable) return;
-    setQuantity(1);
-    setSelectedIds([]);
-    setRemovedIds([]);
-    setOpen(true);
-  }
-  function add() {
-    if (unavailable) return;
-    const cartExtras: CartExtra[] = [...selectedExtras]
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .map(({ id, name, price }) => ({ id, name, price }));
-    const removedIngredients = (product.removableIngredients ?? [])
-      .filter((entry) => removedIds.includes(entry.id))
-      .sort((a, b) => a.id.localeCompare(b.id));
-    if (removedIngredients.length !== removedIds.length) return;
-    if (cartExtras.length || removedIngredients.length) {
-      addToCart(
-        {
-          ...product,
-          id: `${product.id}__extras__${cartExtras.map((e) => e.id).join('__')}${removedIngredients.length ? '__without__' + removedIngredients.map((e) => e.id).join('__') : ''}`,
-          ...(removedIngredients.length ? { removedIngredients } : {}),
-          baseProductId: product.id,
-          baseProductName: product.name,
-          price: unitPrice,
-          extras: cartExtras,
-          image_url: approvedPhotoFor(product),
-        },
-        quantity,
-      );
-    } else addToCart({ ...product, image_url: approvedPhotoFor(product) }, quantity);
-    setOpen(false);
-    toast({ title: 'Added to your bag', duration: 1500 });
+    if (!unavailable) setOpen(true);
   }
   return (
     <>
@@ -168,144 +133,314 @@ export function ProductOrderCard({
         </div>
       </button>
       {open && (
-        <dialog
-          ref={dialogRef}
-          className="product-dialog menu-dialog"
-          aria-label={product.name}
-          onCancel={(event) => {
-            event.preventDefault();
-            setOpen(false);
-          }}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setOpen(false);
-          }}
-        >
-          <div className="menu-modal-head">
-            <h2>{product.name}</h2>
-            <button
-              className="icon"
-              type="button"
-              aria-label="Close dialog"
-              onClick={() => setOpen(false)}
-            >
-              <X />
-            </button>
-          </div>
-          <div className="menu-modal-body">
-            <div className="product-picture">
-              <ProductPhoto product={product} eager />
-            </div>
-            <p>{product.description}</p>
-            <div className="price">{menuMoney(product.price)}</div>
-            {!!product.removableIngredients?.length && (
-              <section
-                className="extras-group ingredient-removals"
-                aria-label="Without ingredients"
-              >
-                <h3>
-                  Without <span className="tiny">· Optional</span>
-                </h3>
-                {product.removableIngredients.map((entry) => (
-                  <label
-                    key={entry.id}
-                    className={`mod-option ingredient-removal${removedIds.includes(entry.id) ? ' selected' : ''}`}
-                  >
-                    <Minus size={18} aria-hidden="true" />
-                    <span>Without {entry.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={removedIds.includes(entry.id)}
-                      onChange={() =>
-                        setRemovedIds((current) =>
-                          current.includes(entry.id)
-                            ? current.filter((id) => id !== entry.id)
-                            : [...current, entry.id],
-                        )
-                      }
-                    />
-                  </label>
-                ))}
-              </section>
-            )}
-            {extras.length > 0 && (
-              <>
-                <h3>
-                  Make it yours <span className="tiny">· Optional extras</span>
-                </h3>
-                {groupedExtras(extras).map((group) => (
-                  <section key={group.title} className="extras-group">
-                    <h4>{group.title}</h4>
-                    {group.items.map((extra) => {
-                      const standalone = products.find((item) => item.id === extra.id);
-                      const checked = selectedIds.includes(extra.id);
-                      return (
-                        <label className={`mod-option${checked ? ' selected' : ''}`} key={extra.id}>
-                          {standalone ? (
-                            <span className="extra-photo">
-                              <ProductPhoto product={standalone} />
-                            </span>
-                          ) : (
-                            <span className="extra-photo" />
-                          )}
-                          <span>{extra.name}</span>
-                          <b>+{menuMoney(extra.price)}</b>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setSelectedIds((current) =>
-                                checked
-                                  ? current.filter((id) => id !== extra.id)
-                                  : [...current, extra.id],
-                              )
-                            }
-                          />
-                        </label>
-                      );
-                    })}
-                  </section>
-                ))}
-              </>
-            )}
-            {removalUnavailable && (
-              <p role="alert" className="ingredient-without">
-                Ingredient choices changed. Close and reopen this product to review.
-              </p>
-            )}
-            {product.is_combo && (
-              <p className="note">Choose the included drink when you check out.</p>
-            )}
-          </div>
-          <div className="menu-modal-foot">
-            <div className="stepper">
-              <button
-                type="button"
-                aria-label="Decrease quantity"
-                disabled={quantity <= 1}
-                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              >
-                <Minus size={18} />
-              </button>
-              <span>{quantity}</span>
-              <button
-                type="button"
-                aria-label="Increase quantity"
-                onClick={() => setQuantity((q) => q + 1)}
-              >
-                <Plus size={18} />
-              </button>
-            </div>
-            <button
-              type="button"
-              className="primary"
-              disabled={unavailable || removalUnavailable}
-              onClick={add}
-            >
-              Add · {menuMoney(unitPrice * quantity)}
-            </button>
-          </div>
-        </dialog>
+        <ProductCustomizationDialog
+          product={product}
+          extras={extras}
+          categoryUnavailable={categoryUnavailable}
+          onClose={() => setOpen(false)}
+        />
       )}
     </>
+  );
+}
+
+type Ingredient = { id: string; label: string };
+export type ProductCustomization = {
+  extras: CartExtra[];
+  removedIngredients: Ingredient[];
+  quantity: number;
+  unitPrice: number;
+};
+
+export function customizedCartProduct(
+  product: SupabaseProduct,
+  choice: ProductCustomization,
+): CartProduct {
+  const { extras, removedIngredients, unitPrice } = choice;
+  if (!extras.length && !removedIngredients.length)
+    return { ...product, image_url: approvedPhotoFor(product) };
+  return {
+    ...product,
+    id: `${product.id}__extras__${extras.map((e) => e.id).join('__')}${removedIngredients.length ? '__without__' + removedIngredients.map((e) => e.id).join('__') : ''}`,
+    ...(removedIngredients.length ? { removedIngredients } : {}),
+    baseProductId: product.id,
+    baseProductName: product.name,
+    price: unitPrice,
+    extras,
+    image_url: approvedPhotoFor(product),
+  };
+}
+
+export function ProductCustomizationDialog({
+  product,
+  extras = [],
+  categoryUnavailable = false,
+  initialItem,
+  onClose,
+  onUpdate,
+}: {
+  product: SupabaseProduct;
+  extras?: readonly MenuExtraOption[];
+  categoryUnavailable?: boolean;
+  initialItem?: CartItem;
+  onClose: () => void;
+  onUpdate?: (choice: ProductCustomization) => Promise<void>;
+}) {
+  const { addToCart } = useCart();
+  const { products } = useMenu();
+  const { toast } = useToast();
+  const editing = initialItem !== undefined;
+  const [quantity, setQuantity] = useState(initialItem?.quantity ?? 1);
+  const [selectedIds, setSelectedIds] = useState<string[]>(
+    initialItem?.extras?.map((extra) => extra.id) ?? [],
+  );
+  const [removed, setRemoved] = useState<Ingredient[]>([
+    ...(initialItem?.removedIngredients ?? []),
+  ]);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const unavailable = categoryUnavailable || !product.is_active || product.price_minor <= 0;
+  const ingredients = product.removableIngredients ?? [];
+  const selectedExtras = extras.filter((extra) => selectedIds.includes(extra.id));
+  const extraUnavailable = selectedIds.length !== selectedExtras.length;
+  const validRemovals = resolveMenuIngredientRemovals(ingredients, removed);
+  const removalUnavailable = validRemovals === null;
+  const unitPrice = product.price + selectedExtras.reduce((sum, extra) => sum + extra.price, 0);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.documentElement.style.overflow;
+    dialog.showModal();
+    // The underlying bag already owns the scroll lock when editing.
+    if (!editing) document.documentElement.style.overflow = 'hidden';
+    return () => {
+      if (dialog.open) dialog.close();
+      if (!editing) document.documentElement.style.overflow = previousOverflow;
+      previousFocus?.focus({ preventScroll: true });
+    };
+  }, [editing]);
+  async function save() {
+    if (busy.current || unavailable || extraUnavailable || validRemovals === null) return;
+    const choice: ProductCustomization = {
+      extras: [...selectedExtras]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map(({ id, name, price }) => ({ id, name, price })),
+      removedIngredients: [...validRemovals].sort((a, b) => a.id.localeCompare(b.id)),
+      quantity,
+      unitPrice,
+    };
+    if (editing) {
+      if (!onUpdate) return;
+      busy.current = true;
+      setSaving(true);
+      setError(null);
+      try {
+        await onUpdate(choice);
+        onClose();
+        toast({ title: 'Product updated', duration: 1500 });
+      } catch (reason) {
+        setError(
+          reason instanceof Error ? reason.message : 'Could not update this product. Try again.',
+        );
+      } finally {
+        busy.current = false;
+        setSaving(false);
+      }
+    } else {
+      addToCart(customizedCartProduct(product, choice), quantity);
+      onClose();
+      toast({ title: 'Added to your bag', duration: 1500 });
+    }
+  }
+  function discardUnavailableChoices() {
+    setSelectedIds(selectedExtras.map((extra) => extra.id));
+    setRemoved(
+      ingredients
+        .filter((entry) => removed.some((old) => old.id === entry.id && old.label === entry.label))
+        .slice(0, 12),
+    );
+  }
+  const close = () => {
+    if (!busy.current) onClose();
+  };
+  return (
+    <dialog
+      ref={dialogRef}
+      className={`product-dialog menu-dialog${editing ? ' product-edit-dialog' : ''}`}
+      aria-label={editing ? `Edit ${product.name}` : product.name}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <div className="menu-modal-head">
+        <h2>{editing ? `Edit ${product.name}` : product.name}</h2>
+        <button
+          className="icon"
+          type="button"
+          aria-label="Close dialog"
+          disabled={saving}
+          onClick={close}
+        >
+          <X />
+        </button>
+      </div>
+      <div className="menu-modal-body">
+        <div className="product-picture">
+          <ProductPhoto product={product} eager />
+        </div>
+        <p>{product.description}</p>
+        <div className="price">{menuMoney(product.price)}</div>
+        {!!product.removableIngredients?.length && (
+          <section className="extras-group ingredient-removals" aria-label="Without ingredients">
+            <h3>
+              {editing ? 'Ingredients' : 'Without'} <span className="tiny">· Optional</span>
+            </h3>
+            {product.removableIngredients.map((entry) => (
+              <label
+                key={entry.id}
+                className={`mod-option ingredient-removal${removed.some((old) => old.id === entry.id && old.label === entry.label) ? ' selected' : ''}`}
+              >
+                {removed.some((old) => old.id === entry.id && old.label === entry.label) ? (
+                  <Plus size={18} aria-hidden="true" />
+                ) : (
+                  <Minus size={18} aria-hidden="true" />
+                )}
+                <span>Without {entry.label}</span>
+                <input
+                  type="checkbox"
+                  checked={removed.some((old) => old.id === entry.id && old.label === entry.label)}
+                  disabled={saving}
+                  onChange={() =>
+                    setRemoved((current) =>
+                      current.some((old) => old.id === entry.id && old.label === entry.label)
+                        ? current.filter((old) => old.id !== entry.id)
+                        : [...current.filter((old) => old.id !== entry.id), entry],
+                    )
+                  }
+                />
+              </label>
+            ))}
+          </section>
+        )}
+        {extras.length > 0 && (
+          <>
+            <h3>
+              {editing ? 'Extras' : 'Make it yours'} <span className="tiny">· Optional extras</span>
+            </h3>
+            {groupedExtras(extras).map((group) => (
+              <section key={group.title} className="extras-group">
+                <h4>{group.title}</h4>
+                {group.items.map((extra) => {
+                  const standalone = products.find((item) => item.id === extra.id);
+                  const checked = selectedIds.includes(extra.id);
+                  return (
+                    <label className={`mod-option${checked ? ' selected' : ''}`} key={extra.id}>
+                      {standalone ? (
+                        <span className="extra-photo">
+                          <ProductPhoto product={standalone} />
+                        </span>
+                      ) : (
+                        <span className="extra-photo" />
+                      )}
+                      <span>{extra.name}</span>
+                      <b>+{menuMoney(extra.price)}</b>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={saving}
+                        onChange={() =>
+                          setSelectedIds((current) =>
+                            checked
+                              ? current.filter((id) => id !== extra.id)
+                              : [...current, extra.id],
+                          )
+                        }
+                      />
+                    </label>
+                  );
+                })}
+              </section>
+            ))}
+          </>
+        )}
+        {extraUnavailable && (
+          <p role="alert" className="ingredient-without">
+            Extra choices changed.{' '}
+            {editing
+              ? 'Remove unavailable choices before updating.'
+              : 'Close and reopen this product to review.'}
+          </p>
+        )}
+        {removalUnavailable && (
+          <p role="alert" className="ingredient-without">
+            Ingredient choices changed.{' '}
+            {editing
+              ? 'Remove unavailable choices before updating.'
+              : 'Close and reopen this product to review.'}
+          </p>
+        )}
+        {editing && (extraUnavailable || removalUnavailable) && (
+          <button
+            type="button"
+            className="outline"
+            disabled={saving}
+            onClick={discardUnavailableChoices}
+          >
+            Remove unavailable choices
+          </button>
+        )}
+        {editing && unavailable && (
+          <p role="alert" className="ingredient-without">
+            This product is no longer available. Close the editor to remove it.
+          </p>
+        )}
+        {product.is_combo && <p className="note">Choose the included drink when you check out.</p>}
+      </div>
+      {error && (
+        <p role="alert" className="product-edit-error ingredient-without">
+          {error}
+        </p>
+      )}
+      <div className="menu-modal-foot">
+        <div className="stepper">
+          <button
+            type="button"
+            aria-label="Decrease quantity"
+            disabled={saving || quantity <= 1}
+            onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+          >
+            <Minus size={18} />
+          </button>
+          <span>{quantity}</span>
+          <button
+            type="button"
+            aria-label="Increase quantity"
+            disabled={saving || quantity >= 100}
+            onClick={() => setQuantity((q) => Math.min(100, q + 1))}
+          >
+            <Plus size={18} />
+          </button>
+        </div>
+        <button
+          type="button"
+          className="primary"
+          disabled={saving || unavailable || removalUnavailable || extraUnavailable}
+          onClick={() => void save()}
+        >
+          {saving
+            ? 'Updating…'
+            : `${editing ? 'Update product' : 'Add'} · ${menuMoney(unitPrice * quantity)}`}
+        </button>
+      </div>
+    </dialog>
   );
 }

@@ -64,7 +64,11 @@ import type {
 import { startBrowserAutomaticSync } from './automaticSync';
 import { browserSyncStatusStore } from './syncStatus';
 import { recoverMissingBusinessDayStart } from './businessDayStartRecovery';
-import { VercelBrowserRemoteGateway, WorkerSessionLeaseLostError } from './browserRemote';
+import {
+  DeviceSessionScopeChangedError,
+  VercelBrowserRemoteGateway,
+  WorkerSessionLeaseLostError,
+} from './browserRemote';
 import { activateBrowserRestaurant } from './browserShopScope';
 import { fenceStaleBrowserSession } from './browserSessionScope';
 import { BrowserOrderPrinter } from './browserOrderPrinter';
@@ -367,7 +371,12 @@ async function browserRuntime(): Promise<BrowserRuntime> {
               if (cause instanceof WorkerSessionLeaseLostError) {
                 // Canonical authority has explicitly ended this session. Fence
                 // the local client immediately so it cannot resume split-brain.
-                await session.signOut();
+                const finishTransition = remoteGateway.beginDeviceSessionTransition();
+                try {
+                  await session.signOut();
+                } finally {
+                  finishTransition();
+                }
                 stopRemoteRuntime();
                 activePreferenceIdentity = null;
                 activeMenuLayoutIdentity = null;
@@ -766,18 +775,76 @@ async function browserRuntime(): Promise<BrowserRuntime> {
           trackWorkerIdentity(result);
           return result;
         }
+        const generation = remoteGateway.deviceVerificationGeneration;
         const localState = await session.getState();
+        const active =
+          localState.ok && localState.value.status === 'ACTIVE' ? localState.value : null;
+        // If the local worker row cannot be read, do not share authority. The
+        // existing session and remote checks still run independently.
+        const workerSession =
+          active === null
+            ? null
+            : await readModel.getOpenWorkerSession(active.businessDayId).catch(() => null);
+        const scope =
+          active !== null && workerSession?.workerId === active.operator.id
+            ? JSON.stringify([
+                active.shopId,
+                active.businessDayId,
+                active.operator.id,
+                workerSession.id,
+              ])
+            : undefined;
+        const scopeChanged = () => generation !== remoteGateway.deviceVerificationGeneration;
+        const staleResult = (): OperationsSessionResult =>
+          err({
+            code: 'REMOTE_SYNC_ERROR',
+            message: 'Worker session changed during verification. Try again.',
+          });
+        if (scopeChanged()) return staleResult();
+        let deviceScopeChanged = false;
+        let fencedGeneration: number | null = null;
         const result = await fenceStaleBrowserSession(
           localState,
-          async () => (await remoteGateway.currentSession())?.shopId ?? null,
-          () => session.signOut(),
+          async () => {
+            try {
+              return (await remoteGateway.currentSession(scope))?.shopId ?? null;
+            } catch (cause) {
+              // A newer identity is not a network outage and must never
+              // authorize an old scoped background read as offline.
+              if (cause instanceof DeviceSessionScopeChangedError) deviceScopeChanged = true;
+              throw cause;
+            }
+          },
+          async () => {
+            if (scopeChanged()) return staleResult();
+            // A definitive missing/different cookie still closes the local session.
+            const finish = remoteGateway.beginDeviceSessionTransition();
+            try {
+              const closed = await session.signOut();
+              return closed;
+            } finally {
+              finish();
+              // Own transition increments once at begin and once at finish.
+              // An unrelated interleaved login/logout must not be adopted.
+              fencedGeneration = generation + 2;
+            }
+          },
         );
+        if (deviceScopeChanged || (fencedGeneration === null && scopeChanged()))
+          return staleResult();
+        if (fencedGeneration !== null) {
+          if (fencedGeneration !== remoteGateway.deviceVerificationGeneration) return staleResult();
+          stopRemoteRuntime();
+          trackWorkerIdentity(result);
+          return result;
+        }
         if (result.ok && result.value.status === 'ACTIVE') {
           const shopId = result.value.shopId;
           try {
             if (navigator.onLine) await checkDayBeforeLogin(shopId);
             else await assertSafeOfflineDay(database, result.value.shopId);
           } catch (cause) {
+            if (scopeChanged()) return staleResult();
             // Foreground canonical recovery can drain the outbox before the
             // automatic scheduler reports a rejected event. Stop the retired
             // scheduler first, then publish the persisted issue, never a stale
@@ -814,6 +881,7 @@ async function browserRuntime(): Promise<BrowserRuntime> {
               message: cause instanceof Error ? cause.message : 'Business Day recovery required.',
             });
           }
+          if (scopeChanged()) return staleResult();
           startRemoteRuntime(result.value.shopId);
         } else if (localState.ok && localState.value.status === 'ACTIVE') {
           // A stale/revoked active session was fenced, not a local End Day close.
@@ -821,19 +889,24 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         } else if (result.ok && result.value.status !== 'CONFIGURATION_REQUIRED') {
           const scope = result.value.shopId;
           const pending = await database.transaction((tx) => tx.outbox.getDeliveryStatus(scope));
+          if (scopeChanged()) return staleResult();
           if (pending.pendingCount > 0 && activeSyncShopId === scope) {
             // Device authority was established before local close; retain its scoped scheduler.
           } else if (pending.pendingCount > 0) {
             try {
               const verified = await remoteGateway.currentSession();
+              if (scopeChanged()) return staleResult();
               if (verified?.shopId === scope) startRemoteRuntime(scope);
               else stopRemoteRuntime();
-            } catch {
+            } catch (cause) {
+              if (scopeChanged() || cause instanceof DeviceSessionScopeChangedError)
+                return staleResult();
               stopRemoteRuntime();
               window.addEventListener('online', retryPendingClose, { once: true });
             }
           } else stopRemoteRuntime();
         } else stopRemoteRuntime();
+        if (scopeChanged()) return staleResult();
         trackWorkerIdentity(result);
         return result;
       };
@@ -962,6 +1035,15 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         });
       };
 
+      const withDeviceSessionTransition = async <T>(work: () => Promise<T>): Promise<T> => {
+        const finish = remoteGateway.beginDeviceSessionTransition();
+        try {
+          return await work();
+        } finally {
+          finish();
+        }
+      };
+
       return {
         database,
         session,
@@ -1025,10 +1107,10 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         ),
         purchases,
         endDay,
-        closeDay,
+        closeDay: (input) => withDeviceSessionTransition(() => closeDay(input)),
         getState,
-        submitPin,
-        signOut,
+        submitPin: (pin) => withDeviceSessionTransition(() => submitPin(pin)),
+        signOut: () => withDeviceSessionTransition(signOut),
         shouldCloseDayOnSignOut,
       };
     })();

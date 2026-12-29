@@ -330,7 +330,9 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
   await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
   await expect(inbox.getByRole('button', { name: 'Review inbox' })).toHaveCount(0);
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
-  await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeVisible();
+  await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
+  await expect(inbox.getByRole('button', { name: 'Reject', exact: true })).toBeDisabled();
+  await expect(inbox.getByRole('button', { name: 'Accept order', exact: true })).toBeDisabled();
   await shot(page, info, 'board-390-saved-populated');
   const offlineRetry = page.waitForResponse(
     (response) =>
@@ -343,7 +345,8 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
   await expect(inbox.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
   await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toBeVisible();
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
-  await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
+  await expect(inbox.getByRole('button', { name: 'Reject', exact: true })).toBeDisabled();
+  await expect(inbox.getByRole('button', { name: 'Accept order', exact: true })).toBeDisabled();
   const readStoredPickup = () =>
     page.evaluate(async (shopId) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -382,7 +385,12 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
     .poll(readStoredPickup, { timeout: 25000 })
     .toMatchObject({ requestedShopId: SHOP, onlineOrderNumber: 'ON-1234' });
   await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toHaveCount(0);
-  await expect(inbox.getByText('ON-1234 · Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
+  await expect(inbox.getByText('ON-1234', { exact: true })).toBeVisible();
+  await expect(
+    inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة', { exact: true }),
+  ).toBeVisible();
+  await expect(inbox.getByRole('button', { name: 'Reject', exact: true })).toBeEnabled();
+  await expect(inbox.getByRole('button', { name: 'Accept order', exact: true })).toBeDisabled();
   await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
   await shot(page, info, 'board-390-legacy-pickup-resynced');
 });
@@ -624,7 +632,7 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       ? 'rejected online order tab appears from canonical history and survives reload'
       : scenario === 'modern'
         ? 'modern online order displays exact intent, edits pre-collection and settles only on Done'
-        : 'delayed revision read cannot overwrite online review claim or clear payment input',
+        : 'legacy incomplete online order cannot invent payment and stays rejectable across delayed reads',
     async ({ page }, info) => {
       const modern = scenario !== 'legacy';
       await setup(page, modern, modern);
@@ -756,59 +764,62 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
           json: { schemaVersion: 1, requests: [claims ? processing : pending] },
         });
       });
+      const refreshInbox = () =>
+        page.evaluate(
+          (shopId) =>
+            window.dispatchEvent(
+              new CustomEvent('tux:canonical-projection-changed', {
+                detail: { shopId, kind: 'ONLINE_ORDERS' },
+              }),
+            ),
+          SHOP,
+        );
+      await refreshInbox();
+      const boardNav = page.getByRole('button', { name: 'Orders Board', exact: true });
+      await expect(boardNav.locator('.nav-unread-badge')).toHaveText('1');
+      await expect(page.getByText('Race Fixture Customer', { exact: true })).toHaveCount(0);
       await go(page, 'Orders Board');
       const inbox = page.getByRole('region', { name: 'Incoming web orders' });
       await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
       await expect(page.getByRole('tab', { name: /Rejected/ })).toHaveCount(0);
-      await expect(inbox.getByText('ON-1234 · Race Fixture Customer')).toBeVisible();
+      await expect(inbox.getByText('ON-1234', { exact: true })).toBeVisible();
+      await expect(inbox.getByText('Race Fixture Customer', { exact: true })).toBeVisible();
+      await expect(inbox.getByText('1 × Single Smashed Patty', { exact: true })).toBeVisible();
+      await expect(inbox.getByText('01012345678', { exact: true })).toBeVisible();
       await expect(inbox.locator('.board-note').filter({ hasText: 'Customer note:' })).toHaveText(
         `Customer note: ${customerNote}`,
       );
       await expect(inbox.locator('.board-note b')).toHaveCount(0);
-      await noOverflow(page);
-      await shot(page, info, `online-reference-inbox-${scenario}`);
-      await page.evaluate(
-        (shopId) =>
-          window.dispatchEvent(
-            new CustomEvent('tux:canonical-projection-changed', {
-              detail: { shopId, kind: 'ONLINE_ORDERS' },
-            }),
-          ),
-        SHOP,
-      );
-      await expect.poll(() => delayedStarted).toBe(true);
-      await inbox.getByRole('button', { name: 'Review', exact: true }).click();
-      await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
-      if (modern) await expect(inbox.locator('.ingredient-without')).toHaveText('Without Onion');
-      await expect(inbox.locator('.board-note').filter({ hasText: 'Customer note:' })).toHaveText(
-        `Customer note: ${customerNote}`,
-      );
+      await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
+      await expect(inbox.getByRole('button', { name: 'Close review', exact: true })).toHaveCount(0);
+      await expect(inbox.getByLabel('Fulfillment type')).toHaveCount(0);
+      await expect(inbox.getByLabel('Payment method')).toHaveCount(0);
       if (modern) {
-        await expect(inbox.getByLabel('Fulfillment type')).toHaveCount(0);
-        await expect(inbox.getByLabel('Cash received')).toHaveCount(0);
+        await expect(inbox.locator('.ingredient-without')).toHaveText('Without Onion');
         await expect(inbox.getByText('Split payment', { exact: false }).first()).toBeVisible();
       } else {
-        const fulfillment = inbox.getByLabel('Fulfillment type');
-        await fulfillment.selectOption({ label: 'Take Away' });
-        await inbox.getByLabel('Payment method').selectOption({ label: 'Cash' });
-        await inbox.getByLabel('Cash received').fill('140');
+        await expect(
+          inbox.getByText('The original order details cannot be confirmed.', { exact: false }),
+        ).toBeVisible();
+        await expect(inbox.getByRole('button', { name: 'Accept order' })).toBeDisabled();
       }
-      const delayedResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/online-order-operations?') && response.status() === 200,
-      );
-      releaseDelayed();
-      await delayedResponse;
-      // Check again after the stale response has been consumed.
-      if (!modern) await expect(inbox.getByLabel('Cash received')).toHaveValue('140');
-      await expect(inbox.getByText('In review', { exact: true })).toBeVisible();
-      if (scenario === 'rejected') {
+      await noOverflow(page);
+      await shot(page, info, `online-reference-inbox-${scenario}`);
+      await refreshInbox();
+      await expect.poll(() => delayedStarted).toBe(true);
+      if (scenario !== 'modern') {
         await inbox.getByRole('button', { name: 'Reject', exact: true }).click();
+        await expect(inbox.getByRole('button', { name: 'Confirm Reject' })).toBeDisabled();
         await inbox.getByLabel('Rejection reason').fill('Kitchen unavailable');
         await inbox.getByRole('button', { name: 'Confirm Reject' }).click();
+        await expect.poll(() => claims).toBe(1);
+        releaseDelayed();
         await expect(page.getByRole('alert')).toBeVisible();
         await expect(inbox.getByLabel('Rejection reason')).toHaveValue('Kitchen unavailable');
         await inbox.getByRole('button', { name: 'Confirm Reject' }).click();
+        await expect(inbox.getByText('0 waiting', { exact: true })).toBeVisible();
+        await expect(boardNav.locator('.nav-unread-badge')).toHaveCount(0);
+        expect(claims).toBe(1);
         const tab = page.getByRole('tab', { name: /Rejected/ });
         await expect(tab).toBeVisible();
         await expect(page.getByRole('tab').last()).toHaveText(/Rejected/);
@@ -833,10 +844,14 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
         await expect(page.getByText('Kitchen unavailable', { exact: true })).toBeVisible();
         return;
       }
-      const accept = inbox.getByRole('button', { name: modern ? 'Accept order' : 'Accept in POS' });
+      const accept = inbox.getByRole('button', { name: 'Accept order', exact: true });
       await expect(accept).toBeEnabled();
       await accept.click();
+      await expect.poll(() => claims).toBe(1);
+      releaseDelayed();
       await expect(page.getByText('ON-1234 accepted. Preparing.')).toBeVisible();
+      await expect(inbox.getByText('0 waiting', { exact: true })).toBeVisible();
+      await expect(boardNav.locator('.nav-unread-badge')).toHaveCount(0);
       expect(claims).toBe(1);
       const card = page.locator('.active-order-card').filter({ hasText: 'ON-1234' });
       await expect(card).toBeVisible();
@@ -886,3 +901,125 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       ).toHaveText(`Order note: ${customerNote}`);
     },
   );
+
+test('online order badge shows four waiting across tabs, saved count offline, and zero after refresh', async ({
+  page,
+}, info) => {
+  await setup(page, true, true);
+  const requests = Array.from({ length: 4 }, (_, index) => ({
+    requestId: `33333333-3333-4333-8333-33333333333${index + 1}`,
+    onlineOrderNumber: `ON-${12 + index}`,
+    shopId: SHOP,
+    status: 'PENDING',
+    catalogRevision: 'a'.repeat(64),
+    fulfillmentPreference: 'DELIVERY',
+    paymentPreference: 'MIXED',
+    requestedTotalMinor: 15000,
+    paymentAllocations: [
+      { method: 'CASH', amountMinor: 4000 },
+      { method: 'INSTAPAY', amountMinor: 11000 },
+    ],
+    customerName: `Online Fixture ${index + 1}`,
+    normalizedPhone: '01012345678',
+    deliveryAddress: '12 El-Saada Street',
+    requestedShopId: SHOP,
+    deliveryZoneId: '90000000-0000-4000-8000-000000000001',
+    deliveryZoneName: 'Fixture Zone',
+    deliveryFeeMinor: 3000,
+    deliveryMinimumOrderMinor: 0,
+    deliveryFallbackUsed: false,
+    trustedItems: [
+      {
+        productId: '40000000-0000-4000-8000-000000000001',
+        productName: 'Single Smashed Patty',
+        unitPriceMinor: 12000,
+        quantity: 1,
+        modifiers: [],
+        comboBeverage: null,
+        note: null,
+      },
+    ],
+    itemsSubtotalMinor: 12000,
+    orderNote: index === 3 ? 'Leave at the side door. '.repeat(8) + 'بدون بصل' : 'Call on arrival',
+    createdAt: new Date().toISOString(),
+    processingOrderId: null,
+    processingStartedAt: null,
+    processingExpiresAt: null,
+    processingDeviceId: null,
+    reservationOriginDeviceId: null,
+  }));
+  let mode: 'ready' | 'offline' | 'empty' = 'ready';
+  await page.route('**/api/online-order-operations*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('status') === 'REJECTED')
+      return route.fulfill({ json: { schemaVersion: 1, requests: [] } });
+    expect(route.request().method()).toBe('GET');
+    if (mode === 'offline') return route.fulfill({ status: 503, json: { error: 'offline' } });
+    return route.fulfill({
+      json: { schemaVersion: 1, requests: mode === 'empty' ? [] : requests },
+    });
+  });
+  const refresh = () =>
+    page.evaluate(
+      (shopId) =>
+        window.dispatchEvent(
+          new CustomEvent('tux:canonical-projection-changed', {
+            detail: { shopId, kind: 'ONLINE_ORDERS' },
+          }),
+        ),
+      SHOP,
+    );
+  const nav = page.getByRole('button', { name: 'Orders Board', exact: true });
+  await refresh();
+  await expect(nav.locator('.nav-unread-badge')).toHaveText('4');
+  await expect(page.getByText('Online Fixture 1', { exact: true })).toHaveCount(0);
+  await go(page, 'Orders Board');
+  const inbox = page.getByRole('region', { name: 'Incoming web orders' });
+  await expect(inbox.getByText('4 waiting', { exact: true })).toBeVisible();
+  await expect(inbox.locator('.online-order-card')).toHaveCount(4);
+  const card = inbox.locator('.online-order-card').filter({ hasText: 'ON-12' });
+  await expect(card.getByText('12 El-Saada Street', { exact: true })).toBeVisible();
+  await expect(card.getByText('Fixture Zone', { exact: true })).toBeVisible();
+  await expect(card.getByText('EGP 30.00', { exact: true })).toBeVisible();
+  await expect(card.getByText('EGP 150.00', { exact: true })).toBeVisible();
+  await noOverflow(page);
+  await shot(page, info, 'four-visible-incoming-delivery-cards');
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 960 });
+    await noOverflow(page);
+    await expect(inbox.locator('.online-order-card')).toHaveCount(4);
+    const cardBox = await card.boundingBox();
+    expect(cardBox).not.toBeNull();
+    console.log('INCOMING_CARD_HEIGHT', width, cardBox?.height);
+    if (width === 390) expect(cardBox!.height).toBeLessThanOrEqual(615);
+    for (const name of ['Accept order', 'Reject']) {
+      const button = card.getByRole('button', { name, exact: true });
+      await expect(button).toBeEnabled();
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await shot(page, info, `incoming-card-${width}`);
+    await card.getByRole('button', { name: 'Accept order' }).scrollIntoViewIfNeeded();
+    await expect(card.getByRole('button', { name: 'Accept order' })).toBeInViewport();
+    const lastCard = inbox.locator('.online-order-card').filter({ hasText: 'ON-15' });
+    await expect(lastCard.getByText('Customer note:', { exact: false })).toContainText('بدون بصل');
+    await lastCard.getByRole('button', { name: 'Reject', exact: true }).scrollIntoViewIfNeeded();
+    await expect(lastCard.getByRole('button', { name: 'Reject', exact: true })).toBeInViewport();
+    await noOverflow(page);
+    await card.scrollIntoViewIfNeeded();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  mode = 'offline';
+  await refresh();
+  await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toBeVisible();
+  await expect(nav.locator('.nav-unread-badge')).toHaveText('4');
+  await expect(nav).toHaveAttribute('aria-description', /saved count/);
+  await expect(card.getByRole('button', { name: 'Accept order' })).toBeDisabled();
+  await expect(card.getByRole('button', { name: 'Reject', exact: true })).toBeDisabled();
+  await go(page, 'Orders');
+  await expect(nav.locator('.nav-unread-badge')).toHaveText('4');
+  mode = 'empty';
+  await refresh();
+  await expect(nav.locator('.nav-unread-badge')).toHaveCount(0);
+  await go(page, 'Orders Board');
+  await expect(inbox.getByText('0 waiting', { exact: true })).toBeVisible();
+  await expect(inbox.locator('.online-order-card')).toHaveCount(0);
+});

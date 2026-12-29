@@ -23,15 +23,84 @@ export interface CartItem extends CartProduct {
   quantity: number;
 }
 
+export type CartStorageStatus = 'ready' | 'unavailable' | 'invalid';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function isPrice(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+// Cart data is browser-owned and may survive many app versions. Validate before
+// any rendering/arithmetic; never overwrite a malformed snapshot implicitly.
+function isSavedCart(value: unknown): value is CartItem[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item: unknown) =>
+        isRecord(item) &&
+        isText(item.id) &&
+        isText(item.name) &&
+        isPrice(item.price) &&
+        Number.isSafeInteger(item.quantity) &&
+        typeof item.quantity === 'number' &&
+        item.quantity > 0 &&
+        item.quantity <= 100 &&
+        (item.baseProductId === undefined || isText(item.baseProductId)) &&
+        (item.baseProductName === undefined || isText(item.baseProductName)) &&
+        (item.extras === undefined ||
+          (Array.isArray(item.extras) &&
+            item.extras.every(
+              (extra: unknown) =>
+                isRecord(extra) && isText(extra.id) && isText(extra.name) && isPrice(extra.price),
+            ))) &&
+        (item.removedIngredients === undefined ||
+          (Array.isArray(item.removedIngredients) &&
+            item.removedIngredients.every(
+              (entry: unknown) => isRecord(entry) && isText(entry.id) && isText(entry.label),
+            ))),
+    )
+  );
+}
+
+function readSavedCart(): { items: CartItem[]; status: CartStorageStatus } {
+  let saved: string | null;
+  try {
+    saved = localStorage.getItem('tux-cart');
+  } catch {
+    return { items: [], status: 'unavailable' };
+  }
+  if (saved === null) return { items: [], status: 'ready' };
+  try {
+    const value: unknown = JSON.parse(saved);
+    if (isSavedCart(value)) return { items: value, status: 'ready' };
+  } catch {
+    // Don't erase unknown or damaged legacy data without the customer's action.
+  }
+  return { items: [], status: 'invalid' };
+}
+
 interface CartContextType {
   items: CartItem[];
+  storageStatus: CartStorageStatus;
   addToCart: (product: CartProduct, quantity?: number) => void;
   removeFromCart: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
-  editIngredientRemovals: (
-    productId: string,
-    removals: NonNullable<CartProduct['removedIngredients']>,
+  replaceCartProduct: (
+    expectedCartSnapshot: string,
+    lineId: string,
+    product: CartProduct,
+    quantity: number,
   ) => void;
+  productEditRequest: string | null;
+  requestProductEdit: (lineId: string) => void;
+  clearProductEditRequest: () => void;
   clearCart: () => void;
   settleSubmittedCart: (expectedSnapshot: string | null, mayClear: boolean) => void;
   totalItems: number;
@@ -43,20 +112,17 @@ interface CartContextType {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>(() => {
-    const savedCart = localStorage.getItem('tux-cart');
-    if (savedCart) {
-      try {
-        return JSON.parse(savedCart);
-      } catch (e) {
-        console.error('Failed to parse cart from local storage', e);
-        return [];
-      }
-    }
-    return [];
-  });
+  const [initialCart] = useState(readSavedCart);
+  const [items, setItems] = useState<CartItem[]>(initialCart.items);
+  const [storageStatus, setStorageStatus] = useState<CartStorageStatus>(initialCart.status);
 
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [productEditRequest, setProductEditRequest] = useState<string | null>(null);
+  const requestProductEdit = (lineId: string) => {
+    setProductEditRequest(lineId);
+    setIsCartOpen(true);
+  };
+  const clearProductEditRequest = () => setProductEditRequest(null);
   const adoptedCart = useRef<CartItem[] | null>(null);
 
   useEffect(() => {
@@ -64,8 +130,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       adoptedCart.current = null;
       return;
     }
-    localStorage.setItem('tux-cart', JSON.stringify(items));
-  }, [items]);
+    if (storageStatus !== 'ready') return;
+    try {
+      localStorage.setItem('tux-cart', JSON.stringify(items));
+    } catch {
+      // The bag remains usable for browsing, but a missing durable cart may
+      // not authorize a new checkout or duplicate recovery attempt.
+      setStorageStatus('unavailable');
+    }
+  }, [items, storageStatus]);
 
   const sameRemovals = (a: CartProduct, b: CartProduct) => {
     const left = a.removedIngredients ?? [];
@@ -129,19 +202,51 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const editIngredientRemovals: CartContextType['editIngredientRemovals'] = (
-    productId,
-    removals,
+  // The caller holds the same checkout lock used for order submission.
+  // Persist the replacement before releasing it, never merge or rename lines.
+  const replaceCartProduct: CartContextType['replaceCartProduct'] = (
+    expectedCartSnapshot,
+    lineId,
+    product,
+    quantity,
   ) => {
-    setItems((previous) =>
-      previous.map((item) =>
-        item.id === productId ? { ...item, removedIngredients: [...removals] } : item,
-      ),
+    const changed = 'Your bag changed. Close this editor and review your bag again.';
+    if (
+      storageStatus !== 'ready' ||
+      JSON.stringify(items) !== expectedCartSnapshot ||
+      localStorage.getItem('tux-cart') !== expectedCartSnapshot ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 100
+    )
+      throw new Error(changed);
+    const line = items.find((item) => item.id === lineId);
+    if (!line || (line.baseProductId ?? line.id) !== (product.baseProductId ?? product.id))
+      throw new Error(changed);
+    const next = items.map((item) =>
+      item.id === lineId
+        ? {
+            ...product,
+            id: line.id,
+            baseProductId: line.baseProductId ?? line.id,
+            baseProductName: product.baseProductName ?? product.name,
+            quantity,
+          }
+        : item,
     );
+    try {
+      localStorage.setItem('tux-cart', JSON.stringify(next));
+    } catch {
+      setStorageStatus('unavailable');
+      throw new Error('Your bag could not be saved. Enable browser storage and try again.');
+    }
+    adoptedCart.current = next;
+    setItems(next);
   };
 
   const clearCart = () => {
     localStorage.setItem('tux-cart', JSON.stringify([]));
+    setStorageStatus('ready');
     setItems([]);
   };
 
@@ -154,8 +259,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     const fresh: unknown = JSON.parse(persisted ?? '[]');
-    if (!Array.isArray(fresh)) throw new Error('checkout_cart_storage_invalid');
-    const next = fresh as CartItem[];
+    if (!isSavedCart(fresh)) throw new Error('checkout_cart_storage_invalid');
+    const next = fresh;
     adoptedCart.current = next;
     setItems(next); // Do not write the adopted snapshot back over later tab edits.
   };
@@ -167,10 +272,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     <CartContext.Provider
       value={{
         items,
+        storageStatus,
         addToCart,
         removeFromCart,
         updateQuantity,
-        editIngredientRemovals,
+        replaceCartProduct,
+        productEditRequest,
+        requestProductEdit,
+        clearProductEditRequest,
         clearCart,
         settleSubmittedCart,
         totalItems,

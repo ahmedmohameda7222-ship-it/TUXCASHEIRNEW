@@ -9,7 +9,7 @@ import type {
 } from '@tux/admin-contracts';
 import { useAdminSession } from '../auth/useAdminSession';
 import { ConfirmationDialog } from '../components/overlay/AdminDialog';
-import { adminFetch } from '../lib/adminApi';
+import { AdminApiError, adminFetch } from '../lib/adminApi';
 import { useUnsavedShopDraft } from '../shops/ShopScopeProvider';
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -48,7 +48,11 @@ type SpecialFields = {
   closesLocal: string;
   note: string;
 };
-const time = (v: string | null | undefined) => v ?? '';
+// Browser time controls use hours/minutes. Historical second-precision rows
+// retain their exact authoritative value until their displayed minute changes.
+const time = (v: string | null | undefined) => v?.slice(0, 5) ?? '';
+const savedTime = (value: string, previous: string | null | undefined) =>
+  previous && time(previous) === value ? previous : value;
 
 function sameWeekly(a: AdminWeeklyHoursConfiguration, b: AdminWeeklyHoursConfiguration) {
   return (
@@ -78,42 +82,61 @@ const specialLabel = (row: AdminSpecialHoursConfiguration) =>
     ? 'Closed'
     : `${row.opensLocal?.slice(0, 5)}–${row.closesLocal?.slice(0, 5)}${row.opensLocal && row.closesLocal && row.closesLocal < row.opensLocal ? ' (next day)' : ''}`;
 
-export function RestaurantControl({
+type RestaurantControlProps = { shopId: string; onDirtyChange?(dirty: boolean): void };
+export function RestaurantControl(props: RestaurantControlProps) {
+  const { state } = useAdminSession();
+  if (
+    state.status !== 'authenticated' ||
+    !state.session.principal.permissions.includes('settings.manage')
+  )
+    return <p role="alert">Restaurant information unavailable.</p>;
+  const principal = state.session.principal;
+  const authority = JSON.stringify([
+    principal.businessId,
+    principal.employeeId,
+    principal.role,
+    [...principal.permissions].sort(),
+    props.shopId,
+  ]);
+  return <ScopedRestaurantControl key={authority} {...props} authority={authority} />;
+}
+function ScopedRestaurantControl({
   shopId,
   onDirtyChange,
-}: {
-  shopId: string;
-  onDirtyChange?(dirty: boolean): void;
-}) {
+  authority,
+}: RestaurantControlProps & { authority: string }) {
   const session = useAdminSession();
   const cache = useQueryClient();
   const namespace =
     session.state.status === 'authenticated'
       ? `${session.state.session.principal.businessId}:${session.state.session.principal.employeeId}`
       : 'unauthenticated';
-  const key = ['admin', 'restaurant-control', namespace, shopId] as const;
+  const key = ['admin', 'restaurant-control', namespace, shopId, authority] as const;
   const query = useQuery({
     queryKey: key,
     enabled: session.state.status === 'authenticated',
     refetchInterval: 15000,
     refetchIntervalInBackground: false,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       adminFetch<RestaurantControlWorkspace>(
         `/api/admin/settings?shopId=${encodeURIComponent(shopId)}&view=restaurant`,
+        { signal },
       ),
   });
   const canRelease =
     session.state.status === 'authenticated' &&
     session.state.session.principal.role === 'OWNER' &&
     session.state.session.principal.permissions.includes('delivery.manage');
-  const releaseKey = ['admin', 'public-delivery-release', namespace, shopId] as const;
+  const releaseKey = ['admin', 'public-delivery-release', namespace, shopId, authority] as const;
   const release = useQuery({
     queryKey: releaseKey,
     enabled: canRelease,
     refetchInterval: 15000,
-    queryFn: () =>
+    refetchIntervalInBackground: false,
+    queryFn: ({ signal }) =>
       adminFetch<{ enabled: boolean; version: number }>(
         `/api/admin/settings?shopId=${encodeURIComponent(shopId)}&view=public-delivery-release`,
+        { signal },
       ),
   });
   const workspace = query.data?.shop.id === shopId ? query.data : undefined;
@@ -136,6 +159,7 @@ export function RestaurantControl({
     note: '',
   });
   const [base, setBase] = useState<RestaurantControlWorkspace | null>(null);
+  const draftVersionStale = base !== null && base.settingsVersion !== workspace?.settingsVersion;
   const [weeklyRow, setWeeklyRow] = useState<AdminWeeklyHoursConfiguration | null>(null);
   const [specialRow, setSpecialRow] = useState<AdminSpecialHoursConfiguration | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -157,16 +181,24 @@ export function RestaurantControl({
       );
       if (!result.ok) throw new Error(result.code);
     },
-    onSuccess: async () => {
-      await cache.invalidateQueries({ queryKey: releaseKey });
-      setNotice('Saved');
+    onSuccess: async (_result, command) => {
+      setNotice('Saved. Updating current values…');
       setError(null);
       markDirty(false);
       setMode(null);
       setBase(null);
-      await cache.invalidateQueries({ queryKey: key });
-      // Acknowledge only confirmed data; the canonical session provides shell identity.
-      await session.refresh().catch(() => undefined);
+      const readKey = command.type === 'shop.public-delivery-release.update' ? releaseKey : key;
+      const refreshShell =
+        command.type === 'shop.identity.update' || command.type === 'shop.operational-state.update';
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: readKey, exact: true }),
+        ...(refreshShell ? [session.refresh().catch(() => undefined)] : []),
+      ]);
+      setNotice(
+        cache.getQueryState(readKey)?.status === 'success'
+          ? 'Saved'
+          : 'Saved. Current values could not refresh.',
+      );
     },
     onError: (failure) => {
       const code = failure instanceof Error ? failure.message : '';
@@ -183,7 +215,17 @@ export function RestaurantControl({
     },
   });
   function send(command: RestaurantCommand) {
-    if (busyRef.current) return;
+    if (
+      busyRef.current ||
+      !workspace ||
+      query.isError ||
+      draftVersionStale ||
+      (command.type === 'shop.public-delivery-release.update' &&
+        (release.isError || !release.data || command.expectedVersion !== release.data.version)) ||
+      (command.type !== 'shop.public-delivery-release.update' &&
+        command.expectedSettingsVersion !== workspace.settingsVersion)
+    )
+      return;
     busyRef.current = true;
     setNotice(null);
     setError(null);
@@ -281,6 +323,8 @@ export function RestaurantControl({
       shopId,
       hoursId: r?.id ?? null,
       ...weekly,
+      opensLocal: savedTime(weekly.opensLocal, r?.opensLocal),
+      closesLocal: savedTime(weekly.closesLocal, r?.closesLocal),
       expectedSettingsVersion: base.settingsVersion,
       expectedRow: r
         ? {
@@ -304,8 +348,8 @@ export function RestaurantControl({
       serviceDate: special.serviceDate,
       serviceKind: special.serviceKind,
       closed: special.closed,
-      opensLocal: special.closed ? null : special.opensLocal,
-      closesLocal: special.closed ? null : special.closesLocal,
+      opensLocal: special.closed ? null : savedTime(special.opensLocal, r?.opensLocal),
+      closesLocal: special.closed ? null : savedTime(special.closesLocal, r?.closesLocal),
       note: special.note.trim() || null,
       active,
       expectedSettingsVersion: base.settingsVersion,
@@ -323,7 +367,10 @@ export function RestaurantControl({
   }
   const busy = mutation.isPending;
   if (query.isPending) return <p role="status">Loading restaurant…</p>;
-  if (query.isError || !workspace)
+  if (
+    !workspace ||
+    (query.error instanceof AdminApiError && [401, 403, 404].includes(query.error.status))
+  )
     return (
       <div role="alert">
         <p>Restaurant information unavailable.</p>
@@ -378,7 +425,7 @@ export function RestaurantControl({
       <button
         className="admin-primary-button"
         type="button"
-        disabled={!valid || busy}
+        disabled={!valid || busy || query.isError || draftVersionStale}
         onClick={submit}
       >
         {busy ? 'Saving…' : 'Save'}
@@ -393,6 +440,23 @@ export function RestaurantControl({
       </div>
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
+      {query.isError ? (
+        <div role="alert">
+          Could not refresh restaurant. Showing last confirmed data; your edits are preserved.{' '}
+          <button
+            className="admin-secondary-button"
+            type="button"
+            onClick={() => void query.refetch()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {draftVersionStale ? (
+        <p role="alert">
+          Restaurant changed while editing. Cancel and reopen to review current values.
+        </p>
+      ) : null}
       {!mode ? (
         <>
           <section className="tux-restaurant-section">
@@ -408,7 +472,7 @@ export function RestaurantControl({
                 type="checkbox"
                 role="switch"
                 checked={shop.temporaryClosed}
-                disabled={busy || !shop.active}
+                disabled={busy || query.isError || !shop.active}
                 onChange={(event) =>
                   send({
                     type: 'shop.operational-state.update',
@@ -427,7 +491,9 @@ export function RestaurantControl({
                   type="checkbox"
                   role="switch"
                   checked={release.data ? !release.data.enabled : true}
-                  disabled={busy || !shop.active || !release.data || release.isError}
+                  disabled={
+                    busy || query.isError || !shop.active || !release.data || release.isError
+                  }
                   onChange={(event) => {
                     if (release.data)
                       send({
@@ -451,7 +517,7 @@ export function RestaurantControl({
                   type="checkbox"
                   role="switch"
                   checked={shop.onlineOrdersPaused}
-                  disabled={busy || !shop.active}
+                  disabled={busy || query.isError || !shop.active}
                   onChange={(event) =>
                     send({
                       type: 'shop.operational-state.update',
@@ -503,6 +569,10 @@ export function RestaurantControl({
                 Add
               </button>
             </div>
+            <p className="tux-home-status">
+              Shop hours govern Pickup and Delivery. Online and Delivery hours may further restrict
+              availability. Missing days in a configured schedule are closed.
+            </p>
             {workspace.weeklyHours.length || missingWeekly.length ? (
               <ul>
                 {[...workspace.weeklyHours]
@@ -688,7 +758,7 @@ export function RestaurantControl({
             <span>Opens</span>
             <input
               type="time"
-              step="1"
+              step="60"
               value={weekly.opensLocal}
               disabled={busy}
               onChange={(e) => {
@@ -701,7 +771,7 @@ export function RestaurantControl({
             <span>Closes</span>
             <input
               type="time"
-              step="1"
+              step="60"
               value={weekly.closesLocal}
               disabled={busy}
               onChange={(e) => {
@@ -766,7 +836,7 @@ export function RestaurantControl({
                 <span>Opens</span>
                 <input
                   type="time"
-                  step="1"
+                  step="60"
                   value={special.opensLocal}
                   disabled={busy}
                   onChange={(e) => {
@@ -779,7 +849,7 @@ export function RestaurantControl({
                 <span>Closes</span>
                 <input
                   type="time"
-                  step="1"
+                  step="60"
                   value={special.closesLocal}
                   disabled={busy}
                   onChange={(e) => {
@@ -817,7 +887,7 @@ export function RestaurantControl({
             <button
               className="admin-destructive-button"
               type="button"
-              disabled={busy}
+              disabled={busy || query.isError || draftVersionStale}
               onClick={() => setRemoveException(true)}
             >
               Remove exception

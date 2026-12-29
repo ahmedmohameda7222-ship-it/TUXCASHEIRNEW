@@ -4,8 +4,9 @@ import truckImg from '@assets/TUX-Caravan.jpg';
 import { useMenu } from '@/context/MenuContext';
 import { ProductOrderCard } from '@/components/order/ProductOrderCard';
 import { NavLink } from '@/components/NavLink';
-import { heroPhoto } from '@/lib/approved-photos';
-import { STORE_HOURS, storeContact } from '@/lib/menu-presentation';
+import { homeHeroAsset } from '@/lib/approved-photos';
+import { storeContact } from '@/lib/menu-presentation';
+import { OpeningHoursSummary } from '@/components/order/OpeningHours';
 
 const preferredFeaturedIds = [
   '105132ac-a954-5eb6-88cd-48638f660b37',
@@ -343,7 +344,7 @@ export default function Home() {
       <section
         className="brand-hero"
         aria-label="TUXIFY Double burger"
-        style={{ backgroundImage: `url(${heroPhoto})` }}
+        style={{ backgroundImage: homeHeroAsset().background }}
       >
         <div className="brand-hero__content shell">
           <div className="brand-hero__copy">
@@ -352,7 +353,7 @@ export default function Home() {
               <br />
               the chase.
             </h1>
-            <p>Smashed burgers and bold sauces. Order online for pickup at TUX.</p>
+            <p>Smashed burgers and bold sauces. Made for burger lovers.</p>
             <NavLink href="/menu" className="primary">
               Explore our menu <ArrowRight size={17} aria-hidden="true" />
             </NavLink>
@@ -365,7 +366,7 @@ export default function Home() {
           <div className="store-photo">
             <img
               src={truckImg}
-              alt="TUX food caravan in Zahraa El-Maadi"
+              alt="TUX food caravan"
               loading="lazy"
               decoding="async"
               fetchPriority="low"
@@ -373,38 +374,46 @@ export default function Home() {
           </div>
           <div className="store-content">
             <span className="section-kicker">Find us</span>
-            <h2>See you at TUX.</h2>
+            <h2>See you at {contact.name}.</h2>
             <div className="store-details">
               <div>
                 <strong>Location</strong>
-                <span>{contact.address}</span>
+                <span>{contact.address ?? 'Location not published'}</span>
               </div>
               <div>
                 <strong>Opening hours</strong>
-                <span>{STORE_HOURS}</span>
+                <OpeningHoursSummary shop={shop} />
               </div>
               <div>
                 <strong>Contact</strong>
-                <a href={`tel:${contact.phone}`}>{contact.displayPhone}</a>
+                {contact.phone ? (
+                  <a href={`tel:${contact.phone}`}>{contact.displayPhone}</a>
+                ) : (
+                  <span>Contact number not published</span>
+                )}
               </div>
             </div>
             <div className="store-actions">
-              <a
-                className="primary"
-                href={contact.directions}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Get directions
-              </a>
-              <a
-                className="outline"
-                href={`https://wa.me/${contact.whatsapp}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                WhatsApp
-              </a>
+              {contact.directions && (
+                <a
+                  className="primary"
+                  href={contact.directions}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Get directions
+                </a>
+              )}
+              {contact.whatsapp && (
+                <a
+                  className="outline"
+                  href={`https://wa.me/${contact.whatsapp}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  WhatsApp
+                </a>
+              )}
             </div>
           </div>
         </section>

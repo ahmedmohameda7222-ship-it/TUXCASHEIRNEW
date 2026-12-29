@@ -53,8 +53,24 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   let profile: { user_id: string; name: string; contact_number: string } | null = null;
   let historyRequests = 0;
   let profileWrites = 0;
+  let rejectNextProfileSave = false;
+  let holdPostProfileRead = false;
+  let postProfileVerification = 0;
+  let releasePostProfileRead = () => {};
+  const postProfileReadGate = new Promise<void>((resolve) => {
+    releasePostProfileRead = resolve;
+  });
   let signupMetadata: Record<string, unknown> = {};
   let saved: Record<string, unknown>[] = [];
+  let addressSaveRequests = 0;
+  let holdAddressSaveAck = false;
+  let releaseAddressSaveAck!: () => void;
+  const addressSaveAck = new Promise<void>((resolve) => {
+    releaseAddressSaveAck = resolve;
+  });
+  let failNextAddressSave = false;
+  let conflictNextAddressSave = false;
+  let failNextAddressRead = false;
   let holdAddressReads = false;
   let staleReadSeen = false;
   let staleReadDelivered = false;
@@ -157,8 +173,12 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       return respond(route, {});
     }
     if (url.pathname === '/rest/v1/menu_customer_saved_addresses') {
+      if (failNextAddressRead) {
+        failNextAddressRead = false;
+        return respond(route, { code: 'XX000' }, 503);
+      }
       const snapshot = request.headers()['authorization'] === 'Bearer ' + jwt ? saved : [];
-      if (holdAddressReads && !staleReadSeen && snapshot.some((row) => row.revision === 2)) {
+      if (holdAddressReads && !staleReadSeen && snapshot.some((row) => row.revision === 3)) {
         staleReadSeen = true;
         await staleGate;
         await respond(route, snapshot);
@@ -174,6 +194,17 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     if (url.pathname === '/rest/v1/rpc/save_tux_menu_customer_address_v1') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
       const p = request.postDataJSON();
+      addressSaveRequests++;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      if (failNextAddressSave) {
+        failNextAddressSave = false;
+        return respond(route, { code: 'XX000' }, 500);
+      }
+      if (conflictNextAddressSave) {
+        conflictNextAddressSave = false;
+        saved = saved.map((row) => ({ ...row, revision: 2, apartment_number: '7' }));
+        return respond(route, { code: '40001' }, 409);
+      }
       const row = {
         id: p.p_id,
         auth_user_id: uid,
@@ -186,7 +217,12 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
         longitude: p.p_longitude,
       };
       saved = [row, ...saved.filter((r) => r.id !== row.id)];
-      return respond(route, row);
+      if (holdAddressSaveAck) await addressSaveAck;
+      try {
+        return await respond(route, row);
+      } catch {
+        return;
+      }
     }
     if (url.pathname === '/rest/v1/rpc/remove_tux_menu_customer_address_v1') {
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
@@ -228,6 +264,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       });
     }
     if (url.pathname === '/auth/v1/user') {
+      if (method === 'GET' && profileWrites === 2 && holdPostProfileRead) {
+        ++postProfileVerification;
+        await postProfileReadGate;
+      }
       if (method === 'PUT') {
         const p = request.postDataJSON();
         if (p.current_password !== 'example-fixture-password')
@@ -246,6 +286,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       expect(request.headers()['authorization']).toBe('Bearer ' + jwt);
       if (method === 'GET') return respond(route, profile ? [profile] : []);
       if (method === 'POST' || method === 'PATCH') {
+        if (rejectNextProfileSave) {
+          rejectNextProfileSave = false;
+          return respond(route, { message: 'fixture failure' }, 500);
+        }
         profileWrites++;
         const body = request.postDataJSON();
         expect(Object.keys(body).sort()).toEqual(['contact_number', 'name']);
@@ -374,8 +418,26 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(profileWrites).toBe(1);
   await account.getByRole('button', { name: 'Edit', exact: true }).click();
   await account.getByLabel('Your name').fill('Changed name');
+  rejectNextProfileSave = true;
   await account.getByRole('button', { name: 'Save profile' }).click();
-  await expect(account.getByText('Changed name')).toBeVisible();
+  await expect(account.getByText('Could not save your profile. Please try again.')).toBeVisible();
+  await expect(account.getByLabel('Your name')).toHaveValue('Changed name');
+  expect(profileWrites).toBe(1);
+  holdPostProfileRead = true;
+  await account.getByRole('button', { name: 'Save profile' }).click();
+  try {
+    await expect.poll(() => profileWrites).toBe(2);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: info.outputPath('profile-confirmed-save.png') });
+    await expect(account.getByText('Changed name')).toBeVisible();
+    // Returning from edit mounts SavedAddresses, which makes one necessary
+    // same-owner verified read. That must not restart full account loading.
+    await expect(account.getByText('Checking your account…', { exact: true })).toHaveCount(0);
+    expect(postProfileVerification).toBe(1);
+  } finally {
+    holdPostProfileRead = false;
+    releasePostProfileRead();
+  }
   expect(profileWrites).toBe(2);
   await account.getByRole('button', { name: 'Change password' }).click();
   await page.screenshot({ path: info.outputPath('account-change-password.png'), fullPage: true });
@@ -405,6 +467,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByRole('button', { name: 'Create new address' }).click();
   await account.getByLabel('Address', { exact: true }).fill('Test Street');
   await account.getByLabel('Building number').fill('12');
+  await account.getByLabel('Apartment number').fill('2');
   await page.reload();
   await account.getByRole('button', { name: 'Resume address' }).click();
   await expect(account.getByLabel('Building number')).toHaveValue('12');
@@ -477,16 +540,56 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   }
   await expect(account.getByRole('button', { name: 'Confirm location' })).toBeEnabled();
   await account.getByRole('button', { name: 'Confirm location' }).click();
+  await expect(map).toHaveCount(0);
+  await expect(account.getByText('Address confirmed', { exact: true })).toBeVisible();
+  await expect(account.getByLabel('Address', { exact: true })).toHaveValue('Test Street');
+  expect(saved).toHaveLength(0);
+  await page.reload();
+  await account.getByRole('button', { name: 'Resume address' }).click();
+  await expect(map).toHaveCount(0);
+  await expect(account.getByRole('button', { name: 'Change location' })).toBeVisible();
+  await account.getByRole('button', { name: 'Change location' }).click();
+  await expect(map).toBeVisible();
+  await account.getByRole('button', { name: 'Confirm location' }).click();
+  await expect(map).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('account-address-editor.png'), fullPage: true });
-  await expect(account.getByText('Delivery location selected.', { exact: false })).toBeVisible();
-  await account.getByRole('button', { name: 'Save address' }).click();
+  await expect(account.getByText('Address confirmed', { exact: true })).toBeVisible();
+  failNextAddressSave = true;
+  await account.getByRole('button', { name: 'Save address' }).dblclick();
+  await expect(
+    account.getByText('Could not save or load your address. Please retry.'),
+  ).toBeVisible();
+  expect(addressSaveRequests).toBe(1);
+  expect(saved).toHaveLength(0);
+  await expect(account.getByLabel('Building number')).toHaveValue('12');
+  await expect(account.getByLabel('Address', { exact: true })).toBeEnabled();
+  await account.getByRole('button', { name: 'Save address' }).dblclick();
   await expect(account.getByText('Test Street')).toBeVisible();
+  expect(addressSaveRequests).toBe(2);
   const savedAddress = saved[0];
   if (!savedAddress) throw new Error('Expected a saved address after confirmation.');
   expect(savedAddress.latitude).toBeCloseTo(29.95, 5);
   expect(savedAddress.longitude).toBeCloseTo(31.25, 5);
   await account.getByRole('button', { name: 'Edit address' }).click();
-  await account.getByLabel('Apartment number (optional)').fill('3');
+  await account.getByLabel('Apartment number').fill('5');
+  conflictNextAddressSave = true;
+  await account.getByRole('button', { name: 'Save address' }).click();
+  await expect(
+    account.getByText('Address changed. Refresh your saved addresses and try again.'),
+  ).toBeVisible();
+  await expect(account.getByLabel('Apartment number')).toHaveValue('5');
+  await expect(account.getByRole('button', { name: 'Reload saved addresses' })).toBeVisible();
+  failNextAddressRead = true;
+  await account.getByRole('button', { name: 'Reload saved addresses' }).click();
+  await expect(
+    account.getByText('Could not reload your saved addresses. Your unsaved edits are still here.'),
+  ).toBeVisible();
+  await expect(account.getByLabel('Apartment number')).toHaveValue('5');
+  await account.getByRole('button', { name: 'Reload saved addresses' }).click();
+  await expect(account.getByText('Building 12, apartment 7')).toBeVisible();
+  await account.getByRole('button', { name: 'Edit address' }).click();
+  await expect(account.getByLabel('Apartment number')).toHaveValue('7');
+  await account.getByLabel('Apartment number').fill('3');
   holdAddressReads = true;
   await account.getByRole('button', { name: 'Save address' }).click();
   await expect(account.getByText('Building 12, apartment 3')).toBeVisible();
@@ -544,7 +647,9 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(
     await page.evaluate(() => localStorage.getItem('tux-tracked-orders-v1') ?? ''),
   ).not.toContain('b'.repeat(64));
-  await expect(page.getByRole('button', { name: 'Contact TUX on WhatsApp' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: `Contact ${catalog.shop.displayName} on WhatsApp` }),
+  ).toBeVisible();
   await expect(page.getByText('Continue on WhatsApp')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('account-confirmation.png') });
   await page.getByRole('button', { name: 'Track your order' }).click();
@@ -553,7 +658,35 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await page.screenshot({ path: info.outputPath('account-tracking.png'), fullPage: true });
   await expect(page.getByText('ON-5', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'My account', exact: true }).click();
-  await account.getByRole('button', { name: 'Sign out', exact: true }).click();
+  // A committed but unacknowledged private address must never survive an account switch
+  // as another customer's editable draft.
+  await account.getByRole('button', { name: 'Create new address' }).click();
+  await account.getByLabel('Address', { exact: true }).fill('Private address fixture');
+  await account.getByLabel('Building number').fill('11');
+  await account.getByLabel('Apartment number').fill('1');
+  await account.getByRole('button', { name: 'Detect my location' }).click();
+  await expect(account.getByText('Delivery location detected.', { exact: false })).toBeVisible();
+  await page.clock.install();
+  holdAddressSaveAck = true;
+  try {
+    await account.getByRole('button', { name: 'Save address' }).click();
+    await expect.poll(() => saved.length).toBe(1);
+    await page.clock.fastForward(15_500);
+    await expect(account.getByRole('button', { name: 'Retry save' })).toBeEnabled();
+    await expect(account.getByLabel('Address', { exact: true })).toHaveValue(
+      'Private address fixture',
+    );
+    await account.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        Object.entries(sessionStorage).filter(([key]) => key.startsWith('tux-address-draft:v1:')),
+      ),
+    ).toEqual([]);
+  } finally {
+    releaseAddressSaveAck();
+  }
+  await expect(account.getByText('Private address fixture')).toHaveCount(0);
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(account.getByRole('link', { name: 'Back to menu' })).toHaveCount(0);
   await expect(account.getByRole('link', { name: 'Continue as guest' })).toHaveCount(1);

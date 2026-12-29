@@ -14,11 +14,10 @@ describe('online-order payment availability', () => {
     expect(paymentSource).toContain('zoneRule?.allowed !== false');
   });
 
-  it('only offers active payment methods that the ONLINE acceptance authority can accept', () => {
-    expect(panelSource).toContain('paymentMethodSupportsChannel');
-    expect(panelSource).toContain('paymentMethodAllowedForDeliveryZone');
-    expect(panelSource).toMatch(/paymentMethodSupportsChannel\(method,\s*'ONLINE'\)/);
-    expect(panelSource).toContain('workspace.configuration.settings?.paymentMethodZoneRules');
-    expect(panelSource).toMatch(/method\.active\s*&&/);
+  it('uses customer intent directly and never selects a replacement payment method', () => {
+    expect(panelSource).toContain('requestedPayment(request)');
+    expect(panelSource).toContain("payment: { mode: 'NONE' }");
+    expect(panelSource).not.toContain('Select authoritative payment');
+    expect(panelSource).not.toContain('setPaymentMethodId');
   });
 });

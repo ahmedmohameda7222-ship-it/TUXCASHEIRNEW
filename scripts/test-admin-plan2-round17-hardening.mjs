@@ -123,8 +123,8 @@ begin
   from public.operations_configuration_snapshots
   where shop_id = '${shopId}' and version = 1;
 
-  -- Swap the explicit closure to OPEN. Delivery has no configured hours and therefore remains
-  -- rollout-open, while Pickup must disappear from the projection.
+  -- Swap the explicit closure to OPEN. Restaurant hours are now the common
+  -- gate for both public fulfillment types, even when DELIVERY is unconfigured.
   update public.operations_configuration_snapshots
   set bundle_json = jsonb_set(
     v_bundle,
@@ -144,8 +144,9 @@ begin
   where shop_id = '${shopId}' and version = 1;
 
   v_result := public.read_catalog_public_ordering_v2('${shopId}');
-  if v_result #> '{ordering,fulfillmentPreferences}' <> '["DELIVERY"]'::jsonb then
-    raise exception 'round 17 OPEN closure was still advertised for Pickup: %', v_result;
+  if v_result #> '{ordering,fulfillmentPreferences}' <> '[]'::jsonb
+     or (v_result #>> '{ordering,available}')::boolean is not false then
+    raise exception 'OPEN closure was still advertised for public checkout: %', v_result;
   end if;
 
   -- No OPEN/DELIVERY hours configured must preserve rollout compatibility for active order types.

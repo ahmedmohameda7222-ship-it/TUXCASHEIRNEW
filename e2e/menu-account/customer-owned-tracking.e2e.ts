@@ -42,6 +42,16 @@ test('owned order tracking survives a fresh device and does not expose a differe
   let status = 'SUBMITTED',
     reads = 0,
     guestReads = 0;
+  let historyFailure: number | null = null;
+  let profileFailure: number | null = null;
+  let authFailure: number | null = null;
+  let historyReads = 0;
+  let holdHistory = false,
+    historyStarted = false,
+    releaseHistory = () => {};
+  const historyGate = new Promise<void>((r) => {
+    releaseHistory = r;
+  });
   const respond = (route: Route, value: unknown, code = 200) =>
     route.fulfill({
       status: code,
@@ -81,7 +91,19 @@ test('owned order tracking survives a fresh device and does not expose a differe
             ? b
             : null;
       if (!identity) return respond(route, {}, 401);
-      if (url.pathname === '/auth/v1/user') return respond(route, identity.user);
+      if (url.pathname === '/auth/v1/user') {
+        if (authFailure !== null) {
+          const code = authFailure;
+          authFailure = null;
+          return respond(route, { message: 'fixture denied' }, code);
+        }
+        return respond(route, identity.user);
+      }
+      if (url.pathname === '/rest/v1/menu_customer_profiles' && profileFailure !== null) {
+        const code = profileFailure;
+        profileFailure = null;
+        return respond(route, { message: 'fixture denied' }, code);
+      }
       if (url.pathname === '/rest/v1/menu_customer_profiles')
         return respond(route, [
           {
@@ -90,7 +112,17 @@ test('owned order tracking survives a fresh device and does not expose a differe
             contact_number: '01012345678',
           },
         ]);
-      if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1')
+      if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1') {
+        ++historyReads;
+        if (historyFailure !== null) {
+          const code = historyFailure;
+          historyFailure = null;
+          return respond(route, {}, code);
+        }
+        if (holdHistory) {
+          historyStarted = true;
+          await historyGate;
+        }
         return respond(route, {
           schemaVersion: 1,
           orders:
@@ -118,6 +150,7 @@ test('owned order tracking survives a fresh device and does not expose a differe
               : [],
           nextCursor: null,
         });
+      }
       if (url.pathname === '/rest/v1/rpc/read_tux_menu_customer_order_tracking_v1') {
         expect(request.postDataJSON()).toEqual({ p_order_number: 'ON-1' });
         return respond(route, null);
@@ -228,6 +261,51 @@ test('owned order tracking survives a fresh device and does not expose a differe
     await expect(previousReceipt.getByText('Double Smash Burger', { exact: true })).toHaveCount(0);
     await page1.getByRole('button', { name: 'Close receipt' }).click();
     await page1.screenshot({ path: info.outputPath('history-duplicate-on-mobile.png') });
+    holdHistory = true;
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect.poll(() => historyStarted).toBe(true);
+    try {
+      await page1.screenshot({ path: info.outputPath('history-refresh-held.png') });
+      await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(2);
+      await expect(previousOrder.getByRole('button', { name: 'View receipt' })).toBeVisible();
+      await expect(page1.getByRole('button', { name: 'Refresh', exact: true })).toBeDisabled();
+    } finally {
+      holdHistory = false;
+      releaseHistory();
+    }
+    await expect(page1.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
+    historyFailure = 503;
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page1.getByRole('alert')).toContainText('Showing the last confirmed orders.');
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(2);
+    historyFailure = 403;
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page1.getByRole('alert')).toContainText('Order history is no longer available.');
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(0);
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(2);
+
+    let previousHistoryReads = historyReads;
+    profileFailure = 503;
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page1.getByRole('alert')).toContainText('Showing the last confirmed orders.');
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(2);
+    expect(historyReads).toBe(previousHistoryReads);
+    profileFailure = 403;
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page1.getByRole('alert')).toContainText('Order history is no longer available.');
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(0);
+    expect(historyReads).toBe(previousHistoryReads);
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(2);
+    previousHistoryReads = historyReads;
+    authFailure = 403;
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(0);
+    expect(historyReads).toBe(previousHistoryReads);
+    await expect(page1.getByRole('alert')).toContainText('Order history is no longer available.');
+    await page1.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page1.getByRole('heading', { name: 'ON-1', exact: true })).toHaveCount(2);
 
     await page1.locator('a[href="/track-order?request=' + requestToday + '"]').click();
     await expect(page1.locator('.status-label')).toHaveText('Submitted');

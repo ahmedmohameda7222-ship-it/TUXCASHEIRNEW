@@ -44,13 +44,14 @@ export function SavedAddresses({ subject }: { subject: string }) {
       active = false;
     };
   }, [subject, revision, account.getSavedAddresses]);
-  const save = async (draft: SavedAddressDraft) => {
+  const save = async (draft: SavedAddressDraft, reconcile = false) => {
     if (!editor) return;
     const saved = await account.saveAddress(
       subject,
       editor.id,
       editor.initial?.revision ?? 0,
       draft,
+      reconcile,
     );
     // Invalidate any read started before the authoritative mutation resolved.
     generation.current++;
@@ -151,6 +152,16 @@ export function SavedAddresses({ subject }: { subject: string }) {
           )}
           initial={editor.initial}
           onSave={save}
+          onReloadAfterConflict={async () => {
+            const rows = await account.getSavedAddresses(subject);
+            generation.current++;
+            hasSnapshot.current = true;
+            setAddresses(rows);
+            setLoading(false);
+            setError('');
+            if (!editor.initial) clearNewAddressDraftId(subject);
+            setEditor(null);
+          }}
           onCancel={() => {
             if (!editor.initial) clearNewAddressDraftId(subject);
             setEditor(null);

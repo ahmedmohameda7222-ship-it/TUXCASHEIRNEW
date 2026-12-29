@@ -66,7 +66,11 @@ export type {
   RejectedOnlineOrderRequest,
   RejectedOnlineOrderSnapshot,
 } from './rejectedOnlineOrders';
-export { OnlineOrderMutationLock, onlineOrderMutationLock } from './onlineOrderMutationLock';
+export {
+  OnlineOrderMutationLock,
+  onlineOrderMutationLock,
+  onlineOrderInboxProjectionLock,
+} from './onlineOrderMutationLock';
 export { unavailableOrderPrinter } from './orderPrinter';
 export { unavailableOrderRewardAuthority } from './orderRewards';
 export type {

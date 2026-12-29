@@ -11,8 +11,21 @@ describe('Direct catalog publishing and shop isolation', () => {
     expect(hook).toContain("type: 'publish.direct'");
     expect(hook).not.toContain("type: 'draft.create'");
   });
-  it('resets open tabs and filters returned records on a shop transition', () => {
-    expect(catalog).toContain('<CatalogWorkspace key={scope.shopId} shopId={scope.shopId}');
+  it('resets open tabs and filters returned records on a shop or authority transition', () => {
+    expect(catalog.replace(/\s+/g, '')).toContain(
+      '<CatalogWorkspacekey={JSON.stringify([scope.shopId,principal.businessId,principal.employeeId,principal.role,[...principal.permissions].sort(),])}shopId={scope.shopId}',
+    );
+    const compactHook = hook.replace(/\s+/g, '');
+    expect(hook).toContain(
+      '${session.state.session.principal.businessId}:${session.state.session.principal.employeeId}',
+    );
+    expect(compactHook).toContain(
+      'JSON.stringify([namespace,session.state.session.principal.role,[...session.state.session.principal.permissions].sort(),])',
+    );
+    expect(compactHook).toContain("[...catalogQueryKey(shopId),'workspace',authority]");
+    expect(compactHook).toContain(
+      "queryKey:['admin','catalog',shopId,'advanced',version,authority]",
+    );
     expect(hook).toContain('result.products.filter((x) => x.shopId === shopId)');
     expect(hook).toContain('result.categories.filter((x) => x.shopId === shopId)');
     expect(hook).toContain('result.drafts.filter((x) => x.shopId === shopId)');

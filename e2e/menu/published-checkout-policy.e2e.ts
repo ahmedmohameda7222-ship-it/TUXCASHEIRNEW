@@ -177,7 +177,9 @@ test('stale published delivery-only capability cannot enable website checkout', 
   await openCart(page, { ...openOrdering, fulfillmentPreferences: ['DELIVERY'] });
   // Delivery-only authority blocks entry to checkout itself; no fulfillment option can be submitted.
   await expect(page.getByText('Delivery currently unavailable', { exact: true })).toBeVisible();
-  await expect(page.getByText('Pickup currently unavailable', { exact: true })).toBeVisible();
+  await expect(
+    page.locator('.pickup-status').getByText('Pickup currently unavailable', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole('alert')).toContainText(
     'Online ordering is temporarily unavailable.',
   );

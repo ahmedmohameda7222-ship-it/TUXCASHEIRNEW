@@ -1,0 +1,4 @@
+/* Confirmed account-security results only; never style pending or failed actions as success. */
+.tux-account .tux-account-card .tux-account-verified-heading {
+  color: #23723a;
+}

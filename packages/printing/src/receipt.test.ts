@@ -249,3 +249,19 @@ it('prints a modern online acceptance as unpaid with its ON reference and reques
   expect(html).not.toContain('Paid by');
   expect(html).not.toContain('Cash Received');
 });
+
+it('allows narrow thermal total rows to wrap as whole label and amount units only', () => {
+  const narrow = renderOrderReceiptHtml(order, { paperWidthMm: 58 });
+  const wide = renderOrderReceiptHtml(order, { paperWidthMm: 80 });
+  const digital = renderOrderReceiptHtml(order, { paperWidthMm: 58, presentation: 'digital' });
+  const rowRule = '.totals .row { flex-wrap: wrap; row-gap: 1mm; align-items: baseline; }';
+  const valueRule =
+    '.totals .row > div:last-child { flex: 0 0 auto; margin-inline-start: auto; white-space: nowrap; }';
+  expect(narrow).toContain(rowRule);
+  expect(narrow).toContain(valueRule);
+  for (const html of [wide, digital]) {
+    expect(html).not.toContain(rowRule);
+    expect(html).not.toContain(valueRule);
+  }
+  expect(narrow).toContain('<div>TOTAL</div><div>E£120.00</div>');
+});

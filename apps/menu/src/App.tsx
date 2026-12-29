@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { preload } from 'react-dom';
 import { Switch, Route, Router as WouterRouter, useLocation } from 'wouter';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from '@/components/ui/toaster';
@@ -20,6 +21,7 @@ import { CustomerAccountPanel } from '@/account/CustomerAccountPanel';
 import { OrderHistoryPage } from '@/account/OrderHistoryPage';
 import { EmailActionPanel } from '@/account/EmailActionPanel';
 import { resolveCanonicalCategoryRoute } from '@/lib/product-routes';
+import { homeHeroAsset } from '@/lib/approved-photos';
 
 const queryClient = new QueryClient();
 function CanonicalCategoryRoute({ slug }: { slug: string }) {
@@ -38,6 +40,12 @@ function CatalogAvailabilityBanner() {
 function Router() {
   const [location] = useLocation();
   const { totalItems } = useCart();
+  // Prioritize the actual LCP photo only on Home; never force the image on
+  // direct Tracking, account, verification or Menu deep links.
+  if (location === '/') {
+    const hero = homeHeroAsset();
+    preload(hero.preload, { as: 'image', type: hero.type, fetchPriority: 'high' });
+  }
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [location]);

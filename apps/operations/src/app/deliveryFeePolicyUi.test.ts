@@ -27,9 +27,10 @@ describe('published checkout policy UI authority', () => {
     expect(ordersCart).toContain('pricing.totalMinor');
   });
 
-  it('uses the selected active zone price for existing online delivery requests without override', () => {
+  it('uses the immutable original online delivery fee without override', () => {
     expect(onlineInbox).not.toContain('allowDeliveryFeeOverride');
     expect(onlineInbox).not.toContain('setFinalDeliveryFee');
-    expect(onlineInbox).toContain('selectedZone?.feeMinor');
+    expect(onlineInbox).toContain('request.deliveryFeeMinor');
+    expect(onlineInbox).toContain('finalDeliveryFeeMinor: originalFee');
   });
 });

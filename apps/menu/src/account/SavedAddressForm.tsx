@@ -1,8 +1,20 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { validateSavedAddress, type SavedAddressDraft } from './savedAddressContract';
+import {
+  AddressConflictError,
+  AddressSaveUncertainError,
+  validateSavedAddress,
+  type SavedAddressDraft,
+} from './savedAddressContract';
 import './account.css';
+import { CheckCircle2 } from 'lucide-react';
 import { readAddressDraft, writeAddressDraft, clearAddressDraft } from './addressDraft';
 import { SavedAddressMap } from './SavedAddressMap';
+type EditableDraft = SavedAddressDraft & {
+  confirmed?: boolean;
+  manualStreet?: boolean;
+  mapOpen?: boolean;
+  uncertainSave?: boolean;
+};
 const blank: SavedAddressDraft = {
   address: '',
   buildingNumber: '',
@@ -15,13 +27,15 @@ export function SavedAddressForm({
   initial,
   onSave,
   onCancel,
+  onReloadAfterConflict,
   submitLabel = 'Save address',
   embedded = false,
   draftKey,
 }: {
   initial?: SavedAddressDraft;
-  onSave(draft: SavedAddressDraft): Promise<void>;
+  onSave(draft: SavedAddressDraft, reconcile?: boolean): Promise<void>;
   onCancel(): void;
+  onReloadAfterConflict(): Promise<void>;
   submitLabel?: string;
   embedded?: boolean;
   draftKey: string;
@@ -30,6 +44,8 @@ export function SavedAddressForm({
   const geoapifyKey = (import.meta.env.VITE_MENU_GEOAPIFY_API_KEY as string | undefined)?.trim();
   const active = useRef(true);
   const lookup = useRef<AbortController | null>(null);
+  const selectedRef = useRef<HTMLDivElement>(null);
+  const scrollToSelection = useRef(false);
   const cooldownTimer = useRef<number | null>(null);
   useEffect(() => {
     active.current = true;
@@ -40,20 +56,33 @@ export function SavedAddressForm({
     };
   }, []);
   const [cooldown, setCooldown] = useState(false);
-  const [draft, setDraft] = useState<
-    SavedAddressDraft & { confirmed?: boolean; manualStreet?: boolean }
-  >(() => readAddressDraft(draftKey) ?? initial ?? blank);
+  const [conflict, setConflict] = useState(false);
+  const [draft, setDraft] = useState<EditableDraft>(() => {
+    const restored = readAddressDraft(draftKey) as EditableDraft | null;
+    const value = restored ?? initial ?? blank;
+    const hasLocation = value.latitude !== null && value.longitude !== null;
+    const confirmed = (restored?.confirmed ?? hasLocation) && hasLocation;
+    return { ...value, confirmed, mapOpen: restored?.mapOpen ?? !confirmed };
+  });
   const draftRef = useRef(draft);
+  useEffect(() => {
+    if (!draft.mapOpen && scrollToSelection.current) {
+      scrollToSelection.current = false;
+      selectedRef.current?.scrollIntoView({ block: 'nearest' });
+      selectedRef.current?.focus({ preventScroll: true });
+    }
+  }, [draft.mapOpen]);
   const manual = useRef(draft.manualStreet ?? !!draft.address);
   const debounce = useRef<number | null>(null);
   const generation = useRef(0);
+  const saveInFlight = useRef(false);
   const [busy, setBusy] = useState(false),
     [locating, setLocating] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState(
+      draft.uncertainSave ? new AddressSaveUncertainError().message : '',
+    ),
     [notice, setNotice] = useState('');
-  const update = (
-    patch: Partial<SavedAddressDraft & { confirmed?: boolean; manualStreet?: boolean }>,
-  ) => {
+  const update = (patch: Partial<EditableDraft>) => {
     const next = { ...draftRef.current, ...patch };
     draftRef.current = next;
     setDraft(next);
@@ -65,10 +94,14 @@ export function SavedAddressForm({
     },
     [],
   );
-  const reverse = (latitude: number, longitude: number) => {
+  const cancelLookup = () => {
     lookup.current?.abort();
     if (debounce.current !== null) window.clearTimeout(debounce.current);
-    const request = ++generation.current;
+    generation.current++;
+  };
+  const reverse = (latitude: number, longitude: number) => {
+    cancelLookup();
+    const request = generation.current;
     if (cooldown) return;
     debounce.current = window.setTimeout(async () => {
       const current = () => active.current && request === generation.current;
@@ -114,10 +147,6 @@ export function SavedAddressForm({
         if (typeof address === 'string' && address.trim()) {
           if (!manual.current || !draftRef.current.address.trim())
             update({ address: address.trim().slice(0, 300) });
-          else
-            setNotice(
-              'Suggested address: ' + address.trim().slice(0, 300) + '. Check your entered street.',
-            );
         } else throw Error('Address lookup unavailable.');
       } catch {
         if (current())
@@ -139,7 +168,12 @@ export function SavedAddressForm({
       ({ coords }) => {
         if (!active.current) return;
         const { latitude, longitude } = coords;
-        update({ latitude, longitude, confirmed: true });
+        update({
+          latitude,
+          longitude,
+          confirmed: true,
+          ...(manual.current ? {} : { address: '' }),
+        });
         setNotice('Delivery location detected. Check your street and building details.');
         setLocating(false);
         reverse(latitude, longitude);
@@ -154,25 +188,89 @@ export function SavedAddressForm({
   };
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (busy || locating) return;
+    if (saveInFlight.current || locating || conflict) return;
+    saveInFlight.current = true;
     setBusy(true);
     setError('');
+    const wasUncertain = Boolean(draftRef.current.uncertainSave);
     try {
-      if (draft.confirmed === false) throw Error('Confirm your location on the map first.');
-      await onSave(validateSavedAddress(draft));
+      const latest = draftRef.current;
+      // A pre-upgrade uncertain draft may omit the newly required apartment.
+      // Do not replay a now-invalid payload or unlock it for a silent rewrite.
+      if (wasUncertain && !latest.apartmentNumber?.trim()) {
+        setConflict(true);
+        setError('This address now needs an apartment number. Reload your saved addresses first.');
+        return;
+      }
+      if (latest.confirmed === false && latest.latitude !== null && latest.longitude !== null)
+        throw Error('Confirm your location on the map first.');
+      const valid = validateSavedAddress(latest);
+      cancelLookup();
+      // Persist the exact submitted draft before any asynchronous work. A reload
+      // or interrupted response must reconcile this operation, not mint a new id.
+      update({ uncertainSave: true });
+      await onSave(valid, wasUncertain);
       clearAddressDraft(draftKey);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save your address.');
+      if (active.current) {
+        if (e instanceof AddressConflictError) {
+          setConflict(true);
+          update({ uncertainSave: false });
+        } else {
+          update({ uncertainSave: wasUncertain || e instanceof AddressSaveUncertainError });
+        }
+        setError(e instanceof Error ? e.message : 'Could not save your address.');
+      }
     } finally {
+      saveInFlight.current = false;
+      setBusy(false);
+    }
+  };
+  const reloadAfterConflict = async () => {
+    if (saveInFlight.current) return;
+    saveInFlight.current = true;
+    setBusy(true);
+    cancelLookup();
+    try {
+      await onReloadAfterConflict();
+      // Keep local edits if the fresh list cannot be loaded.
+      clearAddressDraft(draftKey);
+    } catch {
+      setError('Could not reload your saved addresses. Your unsaved edits are still here.');
+    } finally {
+      saveInFlight.current = false;
       setBusy(false);
     }
   };
   const fields = (
     <>
+      {!draft.mapOpen && draft.confirmed && (
+        <div className="tux-address-selected" ref={selectedRef} tabIndex={-1}>
+          <div className="tux-address-selected-heading" role="status">
+            <CheckCircle2 size={20} aria-hidden="true" />
+            <strong>{draft.address.trim() ? 'Address confirmed' : 'Location selected'}</strong>
+          </div>
+          <p>Enter your building details and save your address.</p>
+          <button
+            type="button"
+            className="tux-account-outline"
+            disabled={busy || locating || draft.uncertainSave}
+            onClick={() => {
+              cancelLookup();
+              update({ mapOpen: true, confirmed: false });
+              setNotice('');
+              setError('');
+            }}
+          >
+            Change location
+          </button>
+        </div>
+      )}
       <label>
         Address
         <input
           autoComplete="street-address"
+          disabled={busy || draft.uncertainSave}
           required
           maxLength={300}
           value={draft.address}
@@ -182,7 +280,7 @@ export function SavedAddressForm({
           }}
         />
       </label>
-      {geoapifyKey && (
+      {draft.mapOpen && geoapifyKey && (
         <>
           <span id={locationDescription} className="sr-only">
             Coordinates are sent to Geoapify to suggest your address.
@@ -194,51 +292,66 @@ export function SavedAddressForm({
           </p>
         </>
       )}
-      <button
-        type="button"
-        className="tux-account-outline"
-        disabled={locating || busy || cooldown}
-        aria-describedby={geoapifyKey ? locationDescription : undefined}
-        title={geoapifyKey ? 'Use your location to suggest an address' : undefined}
-        onClick={detect}
-      >
-        {locating
-          ? 'Detecting location…'
-          : cooldown
-            ? 'Location lookup cooling down'
-            : 'Detect my location'}
-      </button>
-      <SavedAddressMap
-        latitude={draft.latitude}
-        longitude={draft.longitude}
-        disabled={locating || busy}
-        onPreview={(latitude, longitude) => {
-          update({ latitude, longitude, confirmed: false });
-          reverse(latitude, longitude);
-        }}
-        onSelect={(latitude, longitude) => {
-          update({ latitude, longitude, confirmed: true });
-          reverse(latitude, longitude);
-          setNotice('Delivery location selected. Check your street and building details.');
-        }}
-      />
-      {notice && <p role="status">{notice}</p>}
-      {draft.latitude !== null && draft.longitude !== null && !notice && (
-        <p>Delivery location saved.</p>
+      {draft.mapOpen && (
+        <>
+          <button
+            type="button"
+            className="tux-account-outline"
+            disabled={locating || busy || cooldown || draft.uncertainSave}
+            aria-describedby={geoapifyKey ? locationDescription : undefined}
+            title={geoapifyKey ? 'Use your location to suggest an address' : undefined}
+            onClick={detect}
+          >
+            {locating
+              ? 'Detecting location…'
+              : cooldown
+                ? 'Location lookup cooling down'
+                : 'Detect my location'}
+          </button>
+          <SavedAddressMap
+            latitude={draft.latitude}
+            longitude={draft.longitude}
+            disabled={locating || busy || draft.uncertainSave}
+            onPreview={(latitude, longitude) => {
+              update({
+                latitude,
+                longitude,
+                confirmed: false,
+                ...(manual.current ? {} : { address: '' }),
+              });
+              setNotice('');
+              reverse(latitude, longitude);
+            }}
+            onSelect={(latitude, longitude) => {
+              scrollToSelection.current = true;
+              update({ latitude, longitude, confirmed: true, mapOpen: false });
+              setError('');
+              setNotice('');
+              // The selected coordinates are authoritative for this draft. Abort any
+              // earlier lookup; only a fresh lookup for this exact position may fill a blank street.
+              cancelLookup();
+              if (!manual.current && !draftRef.current.address.trim()) reverse(latitude, longitude);
+            }}
+          />
+        </>
       )}
+      {notice && <p role="status">{notice}</p>}
       <label>
         Building number
         <input
           required
+          disabled={busy || draft.uncertainSave}
           maxLength={50}
           value={draft.buildingNumber}
           onChange={(e) => update({ buildingNumber: e.target.value })}
         />
       </label>
       <label>
-        Apartment number (optional)
+        Apartment number
         <input
+          required
           maxLength={50}
+          disabled={busy || draft.uncertainSave}
           value={draft.apartmentNumber ?? ''}
           onChange={(e) => update({ apartmentNumber: e.target.value })}
         />
@@ -247,6 +360,7 @@ export function SavedAddressForm({
         Landmark or special directions (optional)
         <input
           maxLength={300}
+          disabled={busy || draft.uncertainSave}
           value={draft.landmark ?? ''}
           onChange={(e) => update({ landmark: e.target.value })}
         />
@@ -256,18 +370,31 @@ export function SavedAddressForm({
           {error}
         </p>
       )}
+      {conflict && (
+        <>
+          <p>Reloading discards your unsaved changes and shows the latest saved addresses.</p>
+          <button
+            type="button"
+            className="tux-account-outline"
+            disabled={busy}
+            onClick={() => void reloadAfterConflict()}
+          >
+            Reload saved addresses
+          </button>
+        </>
+      )}
       <button
         type={embedded ? 'button' : 'submit'}
         onClick={embedded ? () => void save() : undefined}
         className="tux-account-primary"
-        disabled={busy || locating}
+        disabled={busy || locating || conflict}
       >
-        {busy ? 'Saving…' : submitLabel}
+        {busy ? 'Saving…' : draft.uncertainSave ? 'Retry save' : submitLabel}
       </button>
       <button
         type="button"
         className="tux-account-outline"
-        disabled={busy}
+        disabled={busy || draft.uncertainSave}
         onClick={() => {
           clearAddressDraft(draftKey);
           onCancel();

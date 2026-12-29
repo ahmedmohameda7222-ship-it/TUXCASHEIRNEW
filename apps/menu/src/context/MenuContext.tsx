@@ -38,9 +38,13 @@ interface MenuContextValue {
   comboBeveragesByProduct: Readonly<Record<string, readonly SupabaseProduct[]>>;
   shop: PublicCatalogShopV2 | null;
   checkoutPolicy: PublishedCheckoutPolicy | null;
+  // Last verified display model only. The authority above must be present to submit.
+  displayCheckoutPolicy: PublishedCheckoutPolicy | null;
+  checkoutPolicyEpoch: number;
   loading: boolean;
   error: string | null;
   refreshMenu: () => Promise<void>;
+  invalidateCheckoutPolicy: () => void;
 }
 
 const MenuContext = createContext<MenuContextValue | undefined>(undefined);
@@ -59,6 +63,9 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
   >({});
   const [shop, setShop] = useState<PublicCatalogShopV2 | null>(null);
   const [checkoutPolicy, setCheckoutPolicy] = useState<PublishedCheckoutPolicy | null>(null);
+  const [displayCheckoutPolicy, setDisplayCheckoutPolicy] =
+    useState<PublishedCheckoutPolicy | null>(null);
+  const [checkoutPolicyEpoch, setCheckoutPolicyEpoch] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -105,16 +112,17 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
         setComboBeveragesByProduct(projection.comboBeveragesByProduct);
         if (snapshot.schemaVersion === 2) {
           setShop(snapshot.shop);
-          setCheckoutPolicy(
-            projectPublishedCheckoutPolicy(
-              snapshot.ordering,
-              import.meta.env.VITE_MENU_PUBLIC_DELIVERY_ENABLED === 'true',
-            ),
+          const policy = projectPublishedCheckoutPolicy(
+            snapshot.ordering,
+            import.meta.env.VITE_MENU_PUBLIC_DELIVERY_ENABLED === 'true',
           );
+          setCheckoutPolicy(policy);
+          setDisplayCheckoutPolicy(policy);
         } else {
           // V1 is browse-only. Do not invent checkout permissions.
           setShop(null);
           setCheckoutPolicy(null);
+          setDisplayCheckoutPolicy(null);
         }
         hasLoadedSnapshotRef.current = true;
         setError(null);
@@ -135,6 +143,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
           setShop(null);
         }
         setCheckoutPolicy(null);
+        setCheckoutPolicyEpoch((value) => value + 1);
         setError('Menu temporarily unavailable. Please try again.');
       } finally {
         window.clearTimeout(deadline);
@@ -161,6 +170,19 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
     return pending;
   }, []);
 
+  // An authoritative rejection from the order endpoint supersedes a cached
+  // catalog. Fence any read started before that rejection and reverify.
+  const invalidateCheckoutPolicy = useCallback(() => {
+    setCheckoutPolicy(null);
+    setCheckoutPolicyEpoch((value) => value + 1);
+    if (pendingRef.current) {
+      queuedWakeRef.current = true;
+      controllerRef.current?.abort();
+    } else {
+      void refreshMenu();
+    }
+  }, [refreshMenu]);
+
   useEffect(() => {
     mountedRef.current = true;
     void refreshMenu();
@@ -172,6 +194,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       // Cached product cards and prices remain browsable, but no stale policy
       // can authorize checkout after a lost connection or hidden tab.
       setCheckoutPolicy(null);
+      setCheckoutPolicyEpoch((value) => value + 1);
       if (reason === 'offline') {
         setError('Menu temporarily unavailable. Reconnect to verify online ordering.');
         setLoading(false);
@@ -198,6 +221,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
         catchupRef.current = false;
         lastWakeAtRef.current = now;
         setCheckoutPolicy(null);
+        setCheckoutPolicyEpoch((value) => value + 1);
         if (hasLoadedSnapshotRef.current) setError('Checking current menu availability…');
         if (pendingRef.current) {
           // Never allow a pre-wake response to restore checkout. Abort it and
@@ -228,9 +252,12 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       comboBeveragesByProduct,
       shop,
       checkoutPolicy,
+      displayCheckoutPolicy,
+      checkoutPolicyEpoch,
       loading,
       error,
       refreshMenu,
+      invalidateCheckoutPolicy,
     }),
     [
       sections,
@@ -240,9 +267,12 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       comboBeveragesByProduct,
       shop,
       checkoutPolicy,
+      displayCheckoutPolicy,
+      checkoutPolicyEpoch,
       loading,
       error,
       refreshMenu,
+      invalidateCheckoutPolicy,
     ],
   );
 

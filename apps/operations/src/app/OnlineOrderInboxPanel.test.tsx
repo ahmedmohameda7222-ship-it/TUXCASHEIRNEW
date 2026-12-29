@@ -2,46 +2,12 @@ import { instant, parseEntityId, type DeliveryZoneId, type ShopId } from '@tux/d
 import type { CachedOnlineOrderRequest } from '@tux/persistence';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { OnlineOrderInboxPanel } from './OnlineOrderInboxPanel';
+import { OnlineOrderInboxPanel, incomingOnlineOrders } from './OnlineOrderInboxPanel';
 
 const SHOP_ID = parseEntityId<ShopId>('11111111-1111-4111-8111-111111111111');
 const ZONE_ID = parseEntityId<DeliveryZoneId>('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
 const REQUEST_ID = '33333333-3333-4333-8333-333333333333';
 const PROCESSING_ORDER_ID = '66666666-6666-4666-8666-666666666666';
-
-const acceptanceWorkspace = {
-  businessDayId: '22222222-2222-4222-8222-222222222222',
-  operator: { id: '99999999-9999-4999-8999-999999999999', displayName: 'Current Worker' },
-  configuration: {
-    orderTypes: [
-      {
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        shopId: SHOP_ID,
-        name: 'Delivery',
-        behavior: 'DELIVERY',
-        active: true,
-      },
-    ],
-    deliveryZones: [
-      {
-        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        shopId: SHOP_ID,
-        name: 'Nasr City',
-        feeMinor: 3_000,
-        active: true,
-      },
-    ],
-    paymentMethods: [
-      {
-        id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-        shopId: SHOP_ID,
-        displayName: 'Cash',
-        logicType: 'CASH',
-        active: true,
-      },
-    ],
-  },
-} as never;
 
 function request(status: 'PENDING' | 'PROCESSING'): CachedOnlineOrderRequest {
   return {
@@ -91,14 +57,35 @@ function request(status: 'PENDING' | 'PROCESSING'): CachedOnlineOrderRequest {
   };
 }
 
+describe('direct modern incoming order', () => {
+  it('shows all customer intent and direct decision buttons before claiming', () => {
+    const modern = {
+      ...request('PENDING'),
+      requestedTotalMinor: 33000,
+      paymentAllocations: [{ method: 'CASH' as const, amountMinor: 33000 }],
+    };
+    const html = renderToStaticMarkup(
+      <OnlineOrderInboxPanel
+        snapshot={{ requests: [modern], syncState: 'SYNCED', errorMessage: null }}
+        busyRequestId={null}
+        onReject={vi.fn()}
+        onAccept={vi.fn()}
+      />,
+    );
+    expect(html).toContain('Accept order');
+    expect(html).toContain('Reject');
+    expect(html).toContain('2 × Double TUX');
+    expect(html).toContain('Nasr City, Cairo');
+    expect(html).toContain('EGP 330.00');
+    expect(html).not.toContain('>Review<');
+  });
+});
 describe('OnlineOrderInboxPanel', () => {
-  it('shows a PENDING web request as reviewable without pretending it is already a POS order', () => {
+  it('shows a PENDING web request as directly actionable without pretending it is already a POS order', () => {
     const html = renderToStaticMarkup(
       <OnlineOrderInboxPanel
         snapshot={{ requests: [request('PENDING')], syncState: 'SYNCED', errorMessage: null }}
         busyRequestId={null}
-        onClaim={vi.fn()}
-        onRelease={vi.fn()}
         onReject={vi.fn()}
       />,
     );
@@ -109,12 +96,14 @@ describe('OnlineOrderInboxPanel', () => {
     expect(html).toContain('Delivery');
     expect(html).toContain('Cash requested');
     expect(html).toContain('Customer note: Call on arrival');
-    expect(html).toContain('Review');
+    expect(html).toContain('Reject');
+    expect(html).toContain('Accept order');
+    expect(html).not.toContain('>Review<');
     expect(html).not.toContain('In review');
     expect(html).not.toContain('Order #');
   });
 
-  it('renders customer note as text, never executable markup, before review', () => {
+  it('renders customer note as text, never executable markup, before decision', () => {
     const requestWithNote = {
       ...request('PENDING'),
       orderNote: 'من غير ملح\n<img src=x onerror=alert(1)> ',
@@ -123,8 +112,6 @@ describe('OnlineOrderInboxPanel', () => {
       <OnlineOrderInboxPanel
         snapshot={{ requests: [requestWithNote], syncState: 'SYNCED', errorMessage: null }}
         busyRequestId={null}
-        onClaim={vi.fn()}
-        onRelease={vi.fn()}
         onReject={vi.fn()}
       />,
     );
@@ -132,33 +119,30 @@ describe('OnlineOrderInboxPanel', () => {
     expect(html).not.toContain('<img src=x');
   });
 
-  it('shows PROCESSING authority, requested item details, controls, and missing authoritative facts before acceptance', () => {
+  it('shows claimed incomplete request without allowing manual payment or fulfillment overrides', () => {
     const html = renderToStaticMarkup(
       <OnlineOrderInboxPanel
         snapshot={{ requests: [request('PROCESSING')], syncState: 'SYNCED', errorMessage: null }}
         busyRequestId={null}
-        acceptanceWorkspaces={{ [REQUEST_ID]: acceptanceWorkspace }}
-        onClaim={vi.fn()}
-        onRelease={vi.fn()}
         onReject={vi.fn()}
         onAccept={vi.fn()}
       />,
     );
 
-    expect(html).toContain('In review');
+    expect(html).toContain('Waiting for decision');
     expect(html).toContain('Requested items');
     expect(html).toContain('2 × Double TUX');
     expect(html).toContain('1 × Extra Cheese');
     expect(html).toContain('Combo drink: Cola');
     expect(html).toContain('Item note: Cut in half');
-    expect(html.indexOf('Requested items')).toBeLessThan(html.indexOf('Accept in POS'));
-    expect(html.indexOf('Double TUX')).toBeLessThan(html.indexOf('Accept in POS'));
-    expect(html).toContain('Close review');
+    expect(html.indexOf('Requested items')).toBeLessThan(html.indexOf('Accept order'));
+    expect(html.indexOf('Double TUX')).toBeLessThan(html.indexOf('Accept order'));
+    expect(html).not.toContain('Close review');
     expect(html).toContain('Reject');
-    expect(html).toContain('Accept in POS');
-    expect(html).toContain('Confirm before accepting');
-    expect(html).toContain('delivery zone and fee');
-    expect(html).toContain('Payment method');
+    expect(html).toContain('Accept order');
+    expect(html).toContain('The original order details cannot be confirmed');
+    expect(html).toContain('Delivery fee');
+    expect(html).not.toContain('<select');
     expect(html).not.toContain('current operator and business day');
   });
 
@@ -171,8 +155,6 @@ describe('OnlineOrderInboxPanel', () => {
           errorMessage: 'Online orders could not refresh. Showing the saved inbox.',
         }}
         busyRequestId={null}
-        onClaim={vi.fn()}
-        onRelease={vi.fn()}
         onReject={vi.fn()}
       />,
     );
@@ -192,8 +174,6 @@ describe('compact incoming inbox summary', () => {
           errorMessage: 'Online orders could not refresh. Showing the saved inbox.',
         }}
         busyRequestId={null}
-        onClaim={vi.fn()}
-        onRelease={vi.fn()}
         onReject={vi.fn()}
         onRetry={vi.fn()}
       />,
@@ -205,7 +185,7 @@ describe('compact incoming inbox summary', () => {
     expect(html).not.toContain('0 in review');
     expect(html).not.toContain('REMOTE UNAVAILABLE');
   });
-  it('reports pending separately from processing and exposes expandable details', () => {
+  it('counts both pending and processing decisions together and exposes all details', () => {
     const html = renderToStaticMarkup(
       <OnlineOrderInboxPanel
         snapshot={{
@@ -217,14 +197,29 @@ describe('compact incoming inbox summary', () => {
           errorMessage: null,
         }}
         busyRequestId={null}
-        onClaim={vi.fn()}
-        onRelease={vi.fn()}
         onReject={vi.fn()}
       />,
     );
-    expect(html).toContain('1 waiting');
-    expect(html).toContain('1 in review');
+    expect(html).toContain('2 waiting');
+    expect(html).not.toContain('in review');
     expect(html).not.toContain('Review inbox');
     expect(html).toContain('Online Customer');
   });
+});
+
+it('counts only unresolved requests belonging to the active shop', () => {
+  const two = [
+    request('PENDING'),
+    { ...request('PROCESSING'), requestId: '44444444-4444-4444-8444-444444444444' },
+  ];
+  const remote = {
+    ...request('PENDING'),
+    requestId: '55555555-5555-4555-8555-555555555555',
+    shopId: parseEntityId<ShopId>('22222222-2222-4222-8222-222222222222'),
+  };
+  const snapshot = { requests: [...two, remote], syncState: 'SYNCED' as const, errorMessage: null };
+  expect(incomingOnlineOrders(snapshot, new Set(), SHOP_ID)).toHaveLength(2);
+  expect(
+    incomingOnlineOrders(snapshot, new Set(two.map((item) => item.requestId)), SHOP_ID),
+  ).toHaveLength(0);
 });

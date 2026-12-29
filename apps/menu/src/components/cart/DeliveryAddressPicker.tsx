@@ -24,6 +24,7 @@ export function DeliveryAddressPicker({
   const [list, setList] = useState<{ userId: string; addresses: SavedAddress[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<SavedAddress | null>(null);
   const [reload, setReload] = useState(0);
   const draftId = useRef<string | null>(null);
   const activeUser = useRef(userId);
@@ -49,14 +50,23 @@ export function DeliveryAddressPicker({
     if (
       addresses &&
       selected &&
-      !addresses.some((a) => a.id === selected.id && a.revision === selected.revision)
+      !addresses.some(
+        (a) =>
+          a.id === selected.id && a.revision === selected.revision && !!a.apartmentNumber?.trim(),
+      )
     )
       onSelect(null);
   }, [addresses, selected, onSelect]);
-  const save = async (draft: SavedAddressDraft) => {
+  const save = async (draft: SavedAddressDraft, reconcile = false) => {
     if (disabled || activeUser.current !== userId || !draftId.current)
       throw Error('Sign in again before saving this address.');
-    const saved = await account.saveAddress(userId, draftId.current, 0, draft);
+    const saved = await account.saveAddress(
+      userId,
+      draftId.current,
+      editing?.revision ?? 0,
+      draft,
+      reconcile,
+    );
     if (activeUser.current !== userId) return;
     setList((previous) => ({
       userId,
@@ -66,8 +76,9 @@ export function DeliveryAddressPicker({
       ],
     }));
     onSelect(saved);
-    clearNewAddressDraftId(userId);
+    if (!editing) clearNewAddressDraftId(userId);
     draftId.current = null;
+    setEditing(null);
     setCreating(false);
   };
   return (
@@ -105,7 +116,15 @@ export function DeliveryAddressPicker({
               className="v14-delivery-address-card"
               aria-pressed={selected?.id === a.id && selected.revision === a.revision}
               disabled={disabled || creating}
-              onClick={() => onSelect(a)}
+              onClick={() => {
+                if (a.apartmentNumber?.trim()) onSelect(a);
+                else {
+                  onSelect(null);
+                  draftId.current = a.id;
+                  setEditing(a);
+                  setCreating(true);
+                }
+              }}
             >
               <MapPin size={20} aria-hidden="true" />
               <span>
@@ -115,6 +134,9 @@ export function DeliveryAddressPicker({
                   {a.apartmentNumber ? `, Apt ${a.apartmentNumber}` : ''}
                 </small>
                 {a.landmark && <small>{a.landmark}</small>}
+                {!a.apartmentNumber?.trim() && (
+                  <small>Apartment number required · Edit address</small>
+                )}
               </span>
             </button>
           ))}
@@ -122,13 +144,25 @@ export function DeliveryAddressPicker({
       )}
       {creating ? (
         <SavedAddressForm
-          key={userId}
+          key={userId + ':' + (editing?.id ?? 'new')}
           embedded
-          draftKey={draftStorageKey(userId, 'new', 0)}
+          initial={editing ?? undefined}
+          draftKey={draftStorageKey(userId, editing?.id ?? 'new', editing?.revision ?? 0)}
           onSave={save}
+          onReloadAfterConflict={async () => {
+            const addresses = await account.getSavedAddresses(userId);
+            if (activeUser.current !== userId) throw Error('The selected account changed.');
+            setList({ userId, addresses });
+            onSelect(null);
+            if (!editing) clearNewAddressDraftId(userId);
+            draftId.current = null;
+            setEditing(null);
+            setCreating(false);
+          }}
           onCancel={() => {
             setCreating(false);
-            clearNewAddressDraftId(userId);
+            if (!editing) clearNewAddressDraftId(userId);
+            setEditing(null);
             draftId.current = null;
             setReload((n) => n + 1);
           }}
@@ -141,7 +175,12 @@ export function DeliveryAddressPicker({
             className="v14-cart-outline v14-delivery-create-address"
             disabled={disabled}
             onClick={() => {
+              // A new unsaved destination must never reuse the previous
+              // address or its quote. Explicitly reselect on cancel, or save to
+              // request a quote for the new destination.
+              onSelect(null);
               draftId.current = newAddressDraftId(userId);
+              setEditing(null);
               setCreating(true);
             }}
           >

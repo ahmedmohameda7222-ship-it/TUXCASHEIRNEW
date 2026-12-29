@@ -5,10 +5,14 @@ describe('persisted combo checkout authority', () => {
   it('blocks a persisted combo when the current catalog has no eligible beverage left', () => {
     const source = readFileSync(new URL('./CartDrawer.tsx', import.meta.url), 'utf8');
 
-    expect(source).toContain('comboBeveragesByProduct, products');
-    expect(source).toContain('products.find((product) => product.id === productId)');
-    expect(source).toContain('currentProduct?.is_combo');
-    expect(source).toContain('options.length === 0');
+    const unavailableCombo = source.match(
+      /const unavailablePersistedCombo = items.some\([\s\S]*?\n {2}\}\);/,
+    )?.[0];
+    expect(unavailableCombo).toContain('products.find((entry) => entry.id === productId)');
+    expect(unavailableCombo).toContain('product?.is_combo === true');
+    expect(unavailableCombo).toContain('(comboBeveragesByProduct[productId] ?? []).length === 0');
+    expect(source).toMatch(/const checkoutBlocked =[\s\S]*?unavailablePersistedCombo/);
+    expect(source).toMatch(/const isCheckoutDisabled =[\s\S]*?unavailablePersistedCombo/);
   });
 
   it('reprices persisted cart lines from current canonical product and extra prices before display', () => {

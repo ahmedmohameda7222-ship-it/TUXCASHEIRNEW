@@ -2,6 +2,7 @@ import { subscribeCanonicalRefresh } from './canonicalRefresh';
 import {
   type OperationsSessionState,
   type OrdersCustomerPrefill,
+  type OrdersBoardSnapshot,
   type WhatsAppCustomerOrderContext,
 } from '@tux/application';
 import {
@@ -24,6 +25,7 @@ import { BulkStockWorkspace } from './BulkStockWorkspace';
 import { EndDayFlow } from './EndDayFlow';
 import { ExpensesWorkspace } from './ExpensesWorkspace';
 import { OrdersBoardWorkspace } from './OrdersBoardWorkspace';
+import { useOnlineOrderInboxController } from './OnlineOrderInboxPanel';
 import { OrdersWorkspace } from './OrdersWorkspace';
 import { WhatsAppWorkspace } from './WhatsAppWorkspace';
 import {
@@ -283,6 +285,15 @@ function ActiveShell({
   }, [session.businessDayStartedAt]);
   const [theme, setTheme] = useState<ThemePreference>(initialTheme);
   const [area, setArea] = useState<OperationsArea>('ORDERS');
+  // One memory-only snapshot for the current authenticated worker/day/shop.
+  // Changing identity retires it immediately; never reuse it on a later login.
+  const boardScope = JSON.stringify([session.shopId, session.businessDayId, session.operator.id]);
+  const boardCache = useRef<{ scope: string; snapshot: OrdersBoardSnapshot | null }>({
+    scope: boardScope,
+    snapshot: null,
+  });
+  if (boardCache.current.scope !== boardScope)
+    boardCache.current = { scope: boardScope, snapshot: null };
   useEffect(() => {
     setMoreOpen(false);
   }, [area]);
@@ -342,6 +353,8 @@ function ActiveShell({
   );
   const [whatsappState, setWhatsAppState] = useState(() => whatsappController.getState());
   const whatsappUnreadBadge = formatUnreadBadge(whatsappState.totalUnread);
+  const onlineInbox = useOnlineOrderInboxController({ ordersClient, shopId: session.shopId });
+  const onlineOrderBadge = formatUnreadBadge(onlineInbox.count ?? 0);
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
@@ -632,6 +645,11 @@ function ActiveShell({
             type="button"
             className={area === 'ORDERS_BOARD' ? 'nav-item nav-item-active' : 'nav-item'}
             aria-label="Orders Board"
+            aria-description={
+              onlineInbox.count && onlineInbox.count > 0
+                ? `${onlineInbox.count} incoming online orders waiting${onlineInbox.snapshot.syncState === 'SYNCED' ? '' : ' (saved count)'}`
+                : undefined
+            }
             aria-current={area === 'ORDERS_BOARD' ? 'page' : undefined}
             onClick={() => {
               setMoreOpen(false);
@@ -643,6 +661,11 @@ function ActiveShell({
             <span className="mobile-board-label" aria-hidden="true">
               Board
             </span>
+            {onlineOrderBadge !== null && (
+              <span className="nav-unread-badge" aria-hidden="true">
+                {onlineOrderBadge}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -894,9 +917,16 @@ function ActiveShell({
         />
       ) : area === 'ORDERS_BOARD' ? (
         <OrdersBoardWorkspace
+          key={boardScope}
           client={ordersBoardClient}
           shopId={session.shopId}
+          businessDayId={session.businessDayId}
+          cachedSnapshot={boardCache.current.snapshot}
+          onSnapshot={(snapshot) => {
+            if (boardCache.current.scope === boardScope) boardCache.current.snapshot = snapshot;
+          }}
           ordersClient={ordersClient}
+          onlineInbox={onlineInbox}
           focusOrderId={pendingOrdersBoardFocusId}
           onFocusOrderHandled={() => setPendingOrdersBoardFocusId(null)}
           onWhatsAppCustomer={({ normalizedPhone, displayPhone }) =>

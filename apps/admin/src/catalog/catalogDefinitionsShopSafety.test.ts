@@ -12,8 +12,10 @@ describe('Catalog category and modifier scope safety', () => {
     expect(editor).toContain('useUnsavedShopDraft(dirty)');
   });
 
-  it('remounts the definitions editor on a concrete shop transition', () => {
+  it('remounts the definitions editor on a concrete shop or authority transition', () => {
     const page = readFileSync(resolve(import.meta.dirname, 'CatalogPage.tsx'), 'utf8');
-    expect(page).toContain('<CatalogWorkspace key={scope.shopId} shopId={scope.shopId}');
+    expect(page.replace(/\s+/g, '')).toContain(
+      '<CatalogWorkspacekey={JSON.stringify([scope.shopId,principal.businessId,principal.employeeId,principal.role,[...principal.permissions].sort(),])}shopId={scope.shopId}',
+    );
   });
 });
