@@ -635,7 +635,11 @@ function ActiveShell({
             type="button"
             className={area === 'ORDERS_BOARD' ? 'nav-item nav-item-active' : 'nav-item'}
             aria-label="Orders Board"
-            aria-description={onlineInbox.count && onlineInbox.count > 0 ? `${onlineInbox.count} incoming online orders waiting${onlineInbox.snapshot.syncState === 'SYNCED' ? '' : ' (saved count)'}` : undefined}
+            aria-description={
+              onlineInbox.count && onlineInbox.count > 0
+                ? `${onlineInbox.count} incoming online orders waiting${onlineInbox.snapshot.syncState === 'SYNCED' ? '' : ' (saved count)'}`
+                : undefined
+            }
             aria-current={area === 'ORDERS_BOARD' ? 'page' : undefined}
             onClick={() => {
               setMoreOpen(false);
@@ -647,7 +651,11 @@ function ActiveShell({
             <span className="mobile-board-label" aria-hidden="true">
               Board
             </span>
-            {onlineOrderBadge !== null && <span className="nav-unread-badge" aria-hidden="true">{onlineOrderBadge}</span>}
+            {onlineOrderBadge !== null && (
+              <span className="nav-unread-badge" aria-hidden="true">
+                {onlineOrderBadge}
+              </span>
+            )}
           </button>
           <button
             type="button"
