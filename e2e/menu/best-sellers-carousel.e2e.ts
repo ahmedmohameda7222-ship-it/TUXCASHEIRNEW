@@ -288,7 +288,7 @@ test('WebKit mobile emulation: native horizontal rail and touch tap remain usabl
 }, info) => {
   test.skip(
     browserName !== 'webkit',
-    'Actual WebKit rendering and native wheel, not physical iPhone touch drag',
+    'Actual WebKit rendering, native scroller geometry and touch tap, not physical iPhone drag',
   );
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -311,11 +311,14 @@ test('WebKit mobile emulation: native horizontal rail and touch tap remain usabl
       py = Math.round(box.y + box.height / 2);
     const x = () => rail.evaluate((el) => el.scrollLeft);
     const first = await x();
-    await page.mouse.move(px, py);
-    await page.mouse.wheel(90, 0);
+    // Playwright does not implement a mobile WebKit wheel or drag. Verify
+    // the native scroll container moves and renders in both directions,
+    // then use its supported actual touchscreen tap.
+    expect(await rail.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await rail.evaluate((el) => el.scrollBy({ left: 90, behavior: 'instant' }));
     await expect.poll(x).toBeGreaterThan(first + 45);
     const left = await x();
-    await page.mouse.wheel(-90, 0);
+    await rail.evaluate((el) => el.scrollBy({ left: -90, behavior: 'instant' }));
     await expect.poll(x).toBeLessThan(left - 45);
     await page.touchscreen.tap(px, py);
     await expect(page.getByRole('dialog')).toBeVisible();
