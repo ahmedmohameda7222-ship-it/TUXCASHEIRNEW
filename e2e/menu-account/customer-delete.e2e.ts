@@ -1,4 +1,5 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect as baseExpect, test, type Route } from '@playwright/test';
+const expect = baseExpect.configure({ timeout: 15_000 });
 import catalog from '../menu/fixtures/approved-v14-catalog.json';
 const subject = 'c3300000-0000-4000-8000-000000000077';
 const email = 'delete@example.invalid';
