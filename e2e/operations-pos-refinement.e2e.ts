@@ -172,7 +172,7 @@ test('checkout footer leaves content usable and validation focuses payment befor
         await page.setViewportSize({ width, height });
       }
       await amountA.blur();
-      await expect(cart.locator('.split-remainder')).toContainText('EGP 12,345.67');
+      await expect(cart.getByLabel('Amount B', { exact: true })).toHaveValue('12345.67');
       await expect(cart.locator('.split-allocation-status')).toContainText('EGP 0.00');
       await page.screenshot({
         path: info.outputPath(`split-${width}-${scale}x.png`),
@@ -367,7 +367,7 @@ test('zero-payable order and boundary split do not invent extra payment rules', 
     await expect(cart.locator('.split-editor')).toContainText(
       'Full total is allocated to one method.',
     );
-    await expect(cart.locator('.split-remainder')).toContainText('EGP 120.00');
+    await expect(cart.getByLabel('Amount B', { exact: true })).toHaveValue('120.00');
     await cart.getByRole('button', { name: 'Cash', exact: true }).click();
     await expect(cart.locator('.split-editor')).toHaveCount(0);
     await cart.getByRole('button', { name: /Add discount/i }).click();

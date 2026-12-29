@@ -326,7 +326,22 @@ test('signed-in account automatically selects saved addresses and only latest au
   await expect(bag.getByRole('button', { name: 'Place order · EGP 215' })).toBeDisabled();
   await bag.getByRole('button', { name: 'Split payment', exact: true }).click();
   await bag.getByLabel('Cash amount (EGP)').fill('115');
+  await expect(bag.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
+  await bag.getByLabel('InstaPay amount (EGP)').fill('99');
+  await expect(bag.getByLabel('Cash amount (EGP)')).toHaveValue('116');
   await bag.getByLabel('InstaPay amount (EGP)').fill('100');
+  await expect(bag.getByLabel('Cash amount (EGP)')).toHaveValue('115');
+  // A different address changes the authoritative delivery fee/total, so
+  // preserve the last typed InstaPay value and recompute Cash for the new quote.
+  await bag.getByRole('button', { name: /First Street/ }).click();
+  await expect(bag.getByText('Zone A · Delivery EGP 25')).toBeVisible();
+  await bag.getByRole('button', { name: 'Split payment', exact: true }).click();
+  await expect(bag.getByLabel('Cash amount (EGP)')).toHaveValue('105');
+  await expect(bag.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
+  await bag.getByRole('button', { name: /Second Street/ }).click();
+  await expect(bag.getByText('Zone B · Delivery EGP 35')).toBeVisible();
+  await bag.getByRole('button', { name: 'Split payment', exact: true }).click();
+  await expect(bag.getByLabel('Cash amount (EGP)')).toHaveValue('115');
   await bag.getByRole('button', { name: 'Place order · EGP 215' }).click();
   await expect(page.getByText('ON-9', { exact: true })).toBeVisible();
   expect(f.orders).toHaveLength(1);
@@ -495,7 +510,7 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
     expect(f.orders).toHaveLength(1);
     await bag.getByRole('button', { name: 'Split payment', exact: true }).click();
     await bag.getByLabel('Cash amount (EGP)').fill('115');
-    await bag.getByLabel('InstaPay amount (EGP)').fill('110');
+    await expect(bag.getByLabel('InstaPay amount (EGP)')).toHaveValue('110');
     await expect(bag.getByRole('button', { name: 'Place order · EGP 225' })).toBeDisabled();
     await bag.getByRole('button', { name: 'Confirm updated total' }).click();
     // Persist the order but discard its HTTP response, then replay the same key.
