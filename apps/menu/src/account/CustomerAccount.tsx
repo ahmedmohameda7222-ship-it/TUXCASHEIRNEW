@@ -218,11 +218,20 @@ export async function assertCustomerSessionAbsent(): Promise<void> {
   if (result.error || result.data.session) throw new Error('customer_session_present');
 }
 
+// Preserve the existing customer-facing errors while distinguishing an
+// authoritative loss of account access from an ordinary transport failure.
+class AccountAuthorityDeniedError extends Error {}
+
 async function verifiedUser(client: SupabaseClient, expected: Session): Promise<User> {
   const { data, error } = await client.auth.getUser(expected.access_token);
   const user = data.user;
-  if (error || !user || user.id !== expected.user.id)
+  if (error) {
+    if (error.status === 401 || error.status === 403)
+      throw new AccountAuthorityDeniedError('Your session expired. Sign in again.');
     throw new Error('Your session expired. Sign in again.');
+  }
+  if (!user || user.id !== expected.user.id)
+    throw new AccountAuthorityDeniedError('Your session expired. Sign in again.');
   return user;
 }
 const isVerified = (user: User) => Boolean(user.email && user.email_confirmed_at);
@@ -234,7 +243,7 @@ async function assertExpectedSession(client: SupabaseClient, expected: Session):
     latest.data.session.access_token !== expected.access_token ||
     latest.data.session.refresh_token !== expected.refresh_token
   ) {
-    throw new Error('The selected account changed. Please sign in again.');
+    throw new AccountAuthorityDeniedError('The selected account changed. Please sign in again.');
   }
 }
 async function readProfile(
@@ -253,12 +262,18 @@ async function readProfile(
     headers: { apikey: config.key, Authorization: 'Bearer ' + expected.access_token },
     cache: 'no-store',
   });
+  if (response.status === 401 || response.status === 403)
+    throw new AccountAuthorityDeniedError('Could not load your profile. Please retry.');
   if (!response.ok) throw new Error('Could not load your profile. Please retry.');
   const rows: unknown = await response.json();
   await assertExpectedSession(client, expected);
   if (!Array.isArray(rows) || rows.length > 1)
     throw new Error('Could not load your profile. Please retry.');
-  return parseProfile(rows[0] ?? null, expected.user.id);
+  try {
+    return parseProfile(rows[0] ?? null, expected.user.id);
+  } catch (cause) {
+    throw new AccountAuthorityDeniedError('Could not load your profile. Please retry.', { cause });
+  }
 }
 
 function redirectTo(path: '/account/confirm' | '/account/reset') {
@@ -546,14 +561,19 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     async (expectedUserId: string) => {
       const localClient = requireClient();
       if (recoveryRef.current)
-        throw new Error('Finish password recovery before using your account.');
+        throw new AccountAuthorityDeniedError(
+          'Finish password recovery before using your account.',
+        );
       const { data, error } = await localClient.auth.getSession();
       const expected = data.session;
       if (error || !expected || expected.user.id !== expectedUserId)
-        throw new Error('The selected account changed. Please sign in again.');
+        throw new AccountAuthorityDeniedError(
+          'The selected account changed. Please sign in again.',
+        );
       const user = await verifiedUser(localClient, expected);
       await assertExpectedSession(localClient, expected);
-      if (!isVerified(user)) throw new Error('Confirm your email before using your account.');
+      if (!isVerified(user))
+        throw new AccountAuthorityDeniedError('Confirm your email before using your account.');
       return { localClient, expected, user };
     },
     [requireClient],
@@ -652,11 +672,13 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   const getVerifiedAccessToken = useCallback(
     async (expectedUserId: string) => {
       if (!current?.verified || current.user.id !== expectedUserId || !current.profile) {
-        throw new Error('Complete the selected account profile before ordering.');
+        throw new AccountAuthorityDeniedError(
+          'Complete the selected account profile before ordering.',
+        );
       }
       const { localClient, expected } = await verifiedSession(expectedUserId);
       if (!(await readProfile(localClient, expected)))
-        throw new Error('Complete your account profile before ordering.');
+        throw new AccountAuthorityDeniedError('Complete your account profile before ordering.');
       await assertExpectedSession(localClient, expected);
       // Return only the token actually verified for the expected subject, never
       // a token from a new session and never fall back silently to guest.
@@ -667,7 +689,14 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
 
   const getHistory = useCallback(
     async (expectedUserId: string, cursor?: HistoryCursor) => {
-      const token = await getVerifiedAccessToken(expectedUserId);
+      let token: string;
+      try {
+        token = await getVerifiedAccessToken(expectedUserId);
+      } catch (cause) {
+        if (cause instanceof AccountAuthorityDeniedError)
+          throw new Error('history_access_denied', { cause });
+        throw cause;
+      }
       if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
       // Explicit bearer pins the RPC to the verified subject even if another tab
       // changes the SDK session while this request is in flight.
@@ -698,7 +727,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         latest.data.session?.user.id !== expectedUserId ||
         latest.data.session?.access_token !== token
       )
-        throw new Error('The selected account changed.');
+        throw new Error('history_access_denied');
       return parsed;
     },
     [getVerifiedAccessToken, requireClient],
