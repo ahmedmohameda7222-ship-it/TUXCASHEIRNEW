@@ -84,6 +84,43 @@ async function until(fn, message, ms = 180000) {
   } while (Date.now() < end);
   throw Error(message, { cause: last });
 }
+// Startup may open a transient Checking for updates or System updated window
+// before the actual Operations PIN window. Never bind a PIN assertion to the
+// first BrowserWindow: re-identify the live renderer by its real PIN control.
+async function pinWindow(application, { observeChecking = false } = {}) {
+  let pin;
+  let checkingObserved = false;
+  await until(
+    async () => {
+      for (const candidate of application.windows()) {
+        if (candidate.isClosed()) continue;
+        try {
+          if (
+            observeChecking &&
+            !checkingObserved &&
+            (await candidate.getByRole('heading', { name: 'Checking for updates' }).isVisible())
+          ) {
+            await candidate.screenshot({ path: join(dir, '02-public-current-checking.png') });
+            checkingObserved = true;
+          }
+          if (await candidate.getByLabel(/Enter PIN to (Sign In|Start Day)/).isVisible()) {
+            pin = candidate;
+            return true;
+          }
+        } catch (error) {
+          // A transient window may be destroyed between isClosed and a locator
+          // operation. A live window with an unexpected error still fails.
+          if (!candidate.isClosed() && !/closed|Target page/i.test(String(error))) throw error;
+        }
+      }
+      return false;
+    },
+    'Actual Operations PIN window not reachable after startup',
+    60000,
+  );
+  assert.ok(pin && !pin.isClosed());
+  return { pin, checkingObserved };
+}
 function metadata() {
   const asar = join(installed, 'resources', 'app.asar');
   uncache(asar);
@@ -177,8 +214,7 @@ try {
   assert.deepEqual(draftTables(db), []);
   assert.equal(await canUpdateBeforeStartup(db), false);
   app = await electron.launch({ executablePath: exe, timeout: 60000, env });
-  const initialPin = await app.firstWindow({ timeout: 60000 });
-  await initialPin.getByLabel(/Enter PIN to (Sign In|Start Day)/).waitFor({ timeout: 60000 });
+  const { pin: initialPin } = await pinWindow(app);
   const initial = await app.evaluate(({ app }) => ({
     version: app.getVersion(),
     userData: app.getPath('userData'),
@@ -242,9 +278,32 @@ try {
   assert.equal(await fileSha256(downloaded), process.env.APPROVED_SHA256);
   stop();
   await until(() => count() === 0, 'Updated process did not stop');
+  // The new binary is now running its normal current-version startup check.
+  // Read only the bounded typed diagnostic written by the published binary.
+  const diagnosticPath = join(profile, 'updates', 'startup-status.json');
+  const previousCheck = JSON.parse(await readFile(diagnosticPath, 'utf8'));
+  assert.equal(previousCheck.version, next);
   app = await electron.launch({ executablePath: exe, timeout: 60000, env });
-  const w = await app.firstWindow({ timeout: 60000 });
-  await w.getByLabel(/Enter PIN to (Sign In|Start Day)/).waitFor({ timeout: 60000 });
+  const { pin: w, checkingObserved } = await pinWindow(app, { observeChecking: true });
+  const currentCheck = JSON.parse(await readFile(diagnosticPath, 'utf8'));
+  assert.equal(currentCheck.version, next);
+  assert.equal(currentCheck.status, 'CURRENT', 'Current-version startup must verify the live feed');
+  assert.ok(
+    Date.parse(currentCheck.checkedAt) > Date.parse(previousCheck.checkedAt),
+    'Current-version relaunch must perform a fresh update check',
+  );
+  assert.equal(existsSync(attempt), false);
+  assert.equal(await fileSha256(downloaded), process.env.APPROVED_SHA256);
+  // A checking window must not remain open or hide the actual PIN renderer.
+  for (const candidate of app.windows()) {
+    if (!candidate.isClosed()) {
+      assert.equal(
+        await candidate.getByRole('heading', { name: 'Checking for updates' }).isVisible(),
+        false,
+      );
+    }
+  }
+  console.log('Current-version live feed check completed; correct PIN window selected.');
   const actual = await app.evaluate(({ app }) => ({
     version: app.getVersion(),
     userData: app.getPath('userData'),
@@ -273,6 +332,9 @@ try {
     databasePreserved: true,
     backupPreserved: true,
     pinReachable: true,
+    currentVersionFreshFeedCheck: true,
+    currentVersionCheckingWindowObserved: checkingObserved,
+    currentVersionCheckingWindowClosed: true,
     scope: 'Hosted Windows CI; synthetic local data; not a physical store or Authenticode test',
   };
   await writeFile(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');
