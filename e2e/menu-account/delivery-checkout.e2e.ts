@@ -477,7 +477,7 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
   try {
     const f = await fixture(page, [], native);
     const bag = await checkout(page);
-    await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toHaveCount(0);
+    await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toBeVisible();
     await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
     await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
     await bag.getByRole('button', { name: 'Delivery', exact: true }).click();

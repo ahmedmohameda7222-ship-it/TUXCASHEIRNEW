@@ -93,6 +93,10 @@ export async function nativeDeliveryFixture(input: {
   };
   await q('begin');
   try {
+    // The global customer directory deliberately fails closed unless there is
+    // exactly one active restaurant. The loopback fixture transaction is
+    // rolled back, including temporary suspension of pre-seeded QA shops.
+    await q('update public.shops set active=false where active');
     await q("insert into public.businesses(id,name) values($1,'Native QA')", [business]);
     await q("insert into public.shops(id,name) values($1,'Native QA')", [input.shop]);
     await q('insert into public.business_shops(business_id,shop_id) values($1,$2)', [
