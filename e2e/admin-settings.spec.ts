@@ -278,7 +278,10 @@ test('create an overnight Sunday window with minutes and explicit day selection'
   await page.getByRole('button', { name: 'Manage restaurant' }).click();
   const panel = page.getByRole('complementary', { name: 'Restaurant' });
   await panel.getByRole('button', { name: 'Add', exact: true }).first().click();
-  await panel.getByLabel('Day', { exact: true }).selectOption('0');
+  const day = panel.getByRole('combobox', { name: 'Day', exact: true });
+  await day.selectOption('1');
+  await day.selectOption('0');
+  await expect(day).toHaveValue('0');
   await panel.getByLabel('Opens', { exact: true }).fill('15:00');
   await panel.getByLabel('Closes', { exact: true }).fill('03:00');
   await expect(panel.getByLabel('Opens', { exact: true })).toHaveAttribute('step', '60');
