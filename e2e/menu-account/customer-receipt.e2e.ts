@@ -288,12 +288,11 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByLabel('Confirm password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Create account', exact: true }).click();
-  await expect(
-    account.getByText('Check your email for a confirmation link', { exact: false }),
-  ).toBeVisible();
+  await expect(account.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+  await expect(account.getByText(email, { exact: true })).toBeVisible();
   // Fixture simulates confirmed user returned by authoritative Auth /user;
   // this does not assert real delivery or email confirmation.
-  await account.getByRole('button', { name: 'Already have an account? Sign in' }).click();
+  await account.getByRole('button', { name: 'Sign in', exact: true }).click();
   await account.getByLabel('Email', { exact: true }).fill(email);
   await account.getByLabel('Password', { exact: true }).fill('example-fixture-password');
   await account.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -409,11 +408,9 @@ test('customer receipt actual Menu UI: approved-only, printer design, pending/pa
   await page.getByRole('button', { name: 'View bag' }).click();
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   const checkout = page.getByRole('dialog', { name: 'Checkout' });
-  await expect(checkout.getByRole('button', { name: /Continue as guest/ })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await checkout.getByRole('button', { name: /Use my account/ }).click();
+  await expect(checkout.getByRole('button', { name: /Continue as guest/ })).toHaveCount(0);
+  await expect(checkout.getByText('Ordering with your account', { exact: true })).toBeVisible();
+  await expect(checkout.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await expect(checkout.getByLabel('Your name')).toHaveValue('Changed name');
   await expect(checkout.getByLabel('Contact number')).toHaveValue('01012345678');
   await checkout.getByRole('button', { name: 'Cash', exact: true }).click();
