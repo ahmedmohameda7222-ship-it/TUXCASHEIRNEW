@@ -42,7 +42,13 @@ const baseProduct: CatalogProductDetail = {
 };
 async function mockCatalog(
   page: Page,
-  opts: { permissions?: string[]; otherShop?: boolean; legacy?: boolean; richRows?: boolean } = {},
+  opts: {
+    permissions?: string[];
+    otherShop?: boolean;
+    legacy?: boolean;
+    richRows?: boolean;
+    removals?: CatalogProductDetail['removableIngredients'];
+  } = {},
 ) {
   let version = 48,
     categories = [baseCategory],
@@ -53,7 +59,7 @@ async function mockCatalog(
             name: 'Classic Smash with extra cheese and double caramelized onions برجر كلاسيك دبل جبنة وبصل مكرمل',
             priceMinor: 2147483647,
           }
-        : baseProduct,
+        : { ...baseProduct, ...(opts.removals ? { removableIngredients: opts.removals } : {}) },
       { ...baseProduct, id: product2, name: 'Double Smash', priceMinor: 18500, sortOrder: 20 },
       {
         ...baseProduct,
@@ -927,20 +933,19 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('removable ingredient configuration publishes only exact existing base recipe binding', async ({
+test('removable ingredient selection autofills name and exact base recipe binding without duplicates', async ({
   page,
 }, info) => {
   const f = await mockCatalog(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const editor = await openBurger(page);
   const section = editor.getByRole('region', { name: 'Removable ingredients' });
-  await expect(section).toBeVisible();
-  await section.getByRole('button', { name: 'Add removable ingredient' }).click();
-  await section.getByLabel('Ingredient name').fill('Meat');
-  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-  await expect(editor.getByRole('alert')).toContainText('Invalid removable ingredient');
-  expect(f.commands).toHaveLength(0);
-  await section.getByLabel('Base recipe ingredient').selectOption(ingredient);
+  await expect(section.getByLabel('Ingredient name')).toHaveCount(0);
+  await section.getByLabel('Add removable recipe ingredient').selectOption(ingredient);
+  await expect(section.getByLabel('Base recipe ingredient')).toHaveValue(ingredient);
+  await expect(section.getByLabel('Add removable recipe ingredient')).toHaveCount(0);
+  await expect(section.getByRole('button', { name: 'Remove ingredient Meat' })).toBeVisible();
+  await section.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('admin-removal-mapping.png') });
   await editor.getByRole('button', { name: 'Publish', exact: true }).click();
   await expect(editor).toBeHidden();
@@ -954,4 +959,107 @@ test('removable ingredient configuration publishes only exact existing base reci
       ],
     },
   });
+  await page.getByRole('button', { name: /Classic Smash/ }).click();
+  await expect(section.getByLabel('Base recipe ingredient')).toHaveValue(ingredient);
+});
+test('removable ingredient recipe changes preserve a custom label until remapped and never silently downgrade stock binding', async ({
+  page,
+}) => {
+  const removalId = '88888888-8888-4888-8888-888888888888';
+  const f = await mockCatalog(page, {
+    removals: [{ id: removalId, label: 'Beef patty', inventoryItemId: ingredient }],
+  });
+  const editor = await openBurger(page);
+  const section = editor.getByRole('region', { name: 'Removable ingredients' });
+  await expect(section.getByLabel('Ingredient name')).toHaveCount(0);
+  await expect(section.getByLabel('Base recipe ingredient')).toHaveValue(ingredient);
+  await expect(section.getByText('Customer sees: Beef patty')).toBeVisible();
+  await editor.getByLabel('Price (EGP)').fill('160');
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(f.products.find((p) => p.id === productId)?.removableIngredients).toEqual([
+    { id: removalId, label: 'Beef patty', inventoryItemId: ingredient },
+  ]);
+  await page.getByRole('button', { name: /Classic Smash/ }).click();
+  await editor.getByRole('button', { name: 'Remove Meat', exact: true }).click();
+  await expect(section.getByText('This ingredient is no longer in the recipe.')).toBeVisible();
+  await expect(section.getByRole('button', { name: 'Add removable ingredient' })).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('Invalid removable ingredient');
+  expect(f.commands).toHaveLength(1);
+  await editor.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await editor.getByLabel('Select ingredient').selectOption(cheese);
+  await editor.getByLabel('Cheese quantity in slice').fill('1');
+  await section.getByLabel('Base recipe ingredient').selectOption(cheese);
+  await expect(section.getByText('Customer sees: Beef patty')).toHaveCount(0);
+  await expect(section.getByRole('button', { name: 'Remove ingredient Cheese' })).toBeVisible();
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(f.products.find((p) => p.id === productId)?.removableIngredients).toEqual([
+    { id: removalId, label: 'Cheese', inventoryItemId: cheese },
+  ]);
+  expect(f.recipeLines).toEqual([
+    { shopId, productId, inventoryItemId: cheese, quantityMicros: 1000000 },
+  ]);
+});
+test('new product can select directly from added recipe and cannot select the same ingredient twice', async ({
+  page,
+}) => {
+  const f = await mockCatalog(page);
+  await page.goto('/catalog/products');
+  await page.getByRole('button', { name: /TUX Burger/ }).click();
+  await page.getByRole('button', { name: 'Add product' }).click();
+  const editor = page.getByRole('complementary', { name: 'Catalog editor' });
+  await editor.getByLabel('Name', { exact: true }).fill('New recipe burger');
+  await editor.getByLabel('Price (EGP)').fill('150');
+  const section = editor.getByRole('region', { name: 'Removable ingredients' });
+  await editor.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await editor.getByLabel('Select ingredient').selectOption(ingredient);
+  await editor.getByLabel('Meat quantity in g').fill('0.5');
+  await editor.getByRole('button', { name: 'Add ingredient', exact: true }).click();
+  await editor.getByLabel('Select ingredient').selectOption(cheese);
+  await editor.getByLabel('Cheese quantity in slice').fill('1');
+  await section.getByLabel('Add removable recipe ingredient').selectOption(ingredient);
+  await expect(
+    section
+      .getByLabel('Add removable recipe ingredient')
+      .locator('option[value="' + ingredient + '"]'),
+  ).toHaveCount(0);
+  await section.getByLabel('Add removable recipe ingredient').selectOption(cheese);
+  await expect(section.getByLabel('Ingredient name')).toHaveCount(0);
+  await expect(section.getByLabel('Add removable recipe ingredient')).toHaveCount(0);
+  await expect(
+    section
+      .getByLabel('Base recipe ingredient')
+      .first()
+      .locator('option[value="' + cheese + '"]'),
+  ).toHaveAttribute('disabled', '');
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(editor).toBeHidden();
+  const published = f.products.find((p) => p.name === 'New recipe burger');
+  expect(published?.removableIngredients).toEqual([
+    { id: expect.any(String), label: 'Meat', inventoryItemId: ingredient },
+    { id: expect.any(String), label: 'Cheese', inventoryItemId: cheese },
+  ]);
+  expect(f.recipeLines.filter((row) => row.productId === published?.id)).toHaveLength(2);
+});
+test('no-recipe product retains explicit kitchen-only removable names with no inventory mapping', async ({
+  page,
+}) => {
+  const f = await mockCatalog(page);
+  await page.goto('/catalog/products');
+  await page.getByRole('button', { name: /TUX Burger/ }).click();
+  await page.getByRole('button', { name: /Double Smash/ }).click();
+  const editor = page.getByRole('complementary', { name: 'Catalog editor' });
+  const section = editor.getByRole('region', { name: 'Removable ingredients' });
+  await expect(
+    section.getByText(/kitchen instructions only, with no stock adjustment/),
+  ).toBeVisible();
+  await section.getByRole('button', { name: 'Add removable ingredient' }).click();
+  await section.getByLabel('Ingredient name').fill('Sauce');
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(f.products.find((p) => p.id === product2)?.removableIngredients).toEqual([
+    { id: expect.any(String), label: 'Sauce', inventoryItemId: null },
+  ]);
 });
