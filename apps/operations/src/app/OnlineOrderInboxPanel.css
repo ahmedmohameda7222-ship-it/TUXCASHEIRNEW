@@ -447,3 +447,64 @@
 .online-order-card .online-order-actions .board-primary-button:last-child {
   margin-left: 0;
 }
+
+/* Compact mobile review without hiding intent, truncating notes, moving
+   decisions ahead of the details, or shrinking the 44px action targets. */
+@media (max-width: 430px) {
+  .online-order-card {
+    gap: 8px;
+    padding: 10px;
+  }
+  .online-order-card > header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    gap: 2px 8px;
+  }
+  .online-order-card > header > div {
+    display: contents;
+  }
+  .online-order-card .online-order-reference {
+    grid-area: 1 / 1;
+    overflow-wrap: anywhere;
+  }
+  .online-order-card time {
+    grid-area: 1 / 2;
+    align-self: center;
+    font-size: 0.75rem;
+  }
+  .online-order-card .online-order-customer,
+  .online-order-card .online-order-status {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
+  .online-order-facts > div {
+    gap: 2px;
+    align-content: start;
+  }
+  .online-order-card .online-order-delivery,
+  .online-order-card [aria-label='Requested items'],
+  .online-order-card .online-order-payment-summary {
+    padding: 8px;
+  }
+  .online-order-card .online-order-delivery {
+    gap: 4px 8px;
+  }
+  .online-order-card .online-order-payment-summary h3 {
+    margin-bottom: 4px;
+  }
+  .online-order-card .online-payment-allocation {
+    gap: 2px;
+  }
+  .online-order-card .board-note {
+    padding: 6px 8px;
+    margin-top: 0;
+  }
+  .online-order-card .online-order-payment-summary .board-note {
+    margin-top: 4px;
+  }
+}
+@media (min-width: 360px) and (max-width: 430px) {
+  .online-order-card .online-order-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
