@@ -117,6 +117,11 @@ function productConfiguration(order: OrderSnapshot): ReactNode {
       {item.comboBeverages.length > 0 ? (
         <p>{item.comboBeverages.map((beverage) => beverage.label).join(' · ')}</p>
       ) : null}
+      {item.removedIngredients?.map((entry) => (
+        <p className="ingredient-without" key={entry.id}>
+          Without {entry.label}
+        </p>
+      ))}
       {item.itemNote === null ? null : <p className="board-note">Item note: {item.itemNote}</p>}
     </li>
   ));

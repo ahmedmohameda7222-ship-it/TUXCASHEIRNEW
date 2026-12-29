@@ -264,6 +264,11 @@ export function OrderDetailPage({ order }: { order: AdminOrderDetail }) {
                     >
                       Base unit · {money(item.unitPriceMinor)}
                     </small>
+                    {item.removedIngredients?.map((entry) => (
+                      <small className="admin-ingredient-without" key={entry.label}>
+                        Without {entry.label}
+                      </small>
+                    ))}
                     {item.itemNote ? <small>{item.itemNote}</small> : null}
                     {item.modifiers.map((modifier, index) => (
                       <small key={modifier.id ?? `${item.id}:modifier:${index}`}>

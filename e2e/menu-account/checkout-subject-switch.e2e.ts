@@ -132,7 +132,10 @@ test('account A order response cannot be shown under account B after a cross-tab
     if (u.pathname === '/rest/v1/menu_customer_saved_addresses') return respond(route, []);
     if (u.pathname === '/rest/v1/rpc/read_tux_menu_customer_history_v1')
       return respond(route, { schemaVersion: 1, orders: [], nextCursor: null });
-    if (u.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1') {
+    if (u.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v2') {
+      expect(request.postDataJSON()).toEqual({
+        p_request_id: 'ca000000-0000-4000-8000-000000000003',
+      });
       expect(identity).toBe(a);
       receiptReads++;
       startReceipt();
@@ -140,6 +143,7 @@ test('account A order response cannot be shown under account B after a cross-tab
       try {
         await respond(route, {
           schemaVersion: 1,
+          requestId: 'ca000000-0000-4000-8000-000000000003',
           orderNumber: 'ON-87',
           status: 'ACTIVE',
           order: {
@@ -221,6 +225,7 @@ test('account A order response cannot be shown under account B after a cross-tab
   await expect(dialog.getByText('Ordering with your account', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await expect(dialog.getByLabel('Your name')).toHaveValue('Alpha');
+  await dialog.getByLabel('Order note (optional)').fill('Private note for Alpha');
   await dialog.getByRole('button', { name: 'Cash', exact: true }).click();
   await dialog.getByRole('button', { name: /^Place order ·/ }).click();
   await orderStarted;
@@ -228,6 +233,7 @@ test('account A order response cannot be shown under account B after a cross-tab
   await expect(otherPanel.getByText('Beta', { exact: true })).toBeVisible();
   // The first tab's live Auth SDK receives the B sign-in event while A's POST is pending.
   await expect(dialog.getByLabel('Your name')).toHaveValue('Beta');
+  await expect(dialog.getByLabel('Order note (optional)')).toHaveValue('');
   // B independently changes the cart without submitting while A still holds the checkout lock.
   await other.getByRole('link', { name: 'Menu', exact: true }).click();
   for (let i = 0; i < 2; i++) {
@@ -282,7 +288,7 @@ test('account A order response cannot be shown under account B after a cross-tab
   trackedStatus = 'PREPARING';
   await page.getByRole('button', { name: 'Refresh status' }).click();
   await expect(page.locator('.status-label')).toHaveText('Approved · Preparing');
-  await page.getByRole('button', { name: 'Receipt', exact: true }).click();
+  await page.getByRole('button', { name: 'View receipt', exact: true }).click();
   await receiptStarted;
   await expect(page.getByRole('dialog', { name: 'Order receipt' })).toBeVisible();
   // While A's receipt is held, another tab signs out and logs into B.

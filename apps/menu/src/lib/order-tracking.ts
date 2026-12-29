@@ -7,6 +7,8 @@ import { orderIntakeUrl } from './order-intake';
 export interface TrackedOrder {
   orderNumber: string;
   trackingToken: string;
+  requestId?: string;
+  rememberedAt?: string;
 }
 export const TRACKABLE_STATUSES = [
   'SUBMITTED',
@@ -22,6 +24,8 @@ export const TRACKABLE_STATUSES = [
 export type TrackingStatus = OnlineOrderTrackingStatus;
 export interface OrderTrackingResult {
   orderNumber: string;
+  requestId?: string;
+  createdAt?: string;
   status: TrackingStatus;
   updatedAt: string;
   rejectionReason?: string | null;
@@ -38,7 +42,12 @@ const isTracked = (value: unknown): value is TrackedOrder =>
   /^ON-[1-9]\d{0,15}$/.test(value.orderNumber) &&
   'trackingToken' in value &&
   typeof value.trackingToken === 'string' &&
-  /^[0-9a-f]{64}$/.test(value.trackingToken);
+  /^[0-9a-f]{64}$/.test(value.trackingToken) &&
+  (!('requestId' in value) ||
+    (typeof value.requestId === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.requestId))) &&
+  (!('rememberedAt' in value) ||
+    (typeof value.rememberedAt === 'string' && Number.isFinite(Date.parse(value.rememberedAt))));
 function guestTrackedOrders(): TrackedOrder[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
@@ -56,6 +65,9 @@ function guestTrackedOrders(): TrackedOrder[] {
   }
   return [...remembered];
 }
+export function forgetAccountTrackedOrders(subject: string): void {
+  accountRemembered = accountRemembered.filter((entry) => entry.customerAuthUserId !== subject);
+}
 export function trackedOrders(customerAuthUserId: string | null = null): TrackedOrder[] {
   const guest = guestTrackedOrders();
   if (customerAuthUserId === null) return guest;
@@ -66,6 +78,14 @@ export function trackedOrders(customerAuthUserId: string | null = null): Tracked
     ...guest,
   ].slice(0, 20);
 }
+export function isAccountTrackedOrder(customerAuthUserId: string, trackingToken: string): boolean {
+  return accountRemembered.some(
+    (entry) =>
+      entry.customerAuthUserId === customerAuthUserId &&
+      entry.order.trackingToken === trackingToken,
+  );
+}
+
 export function rememberTrackedOrder(
   order: TrackedOrder,
   customerAuthUserId: string | null = null,

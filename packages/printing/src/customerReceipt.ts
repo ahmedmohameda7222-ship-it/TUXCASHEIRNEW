@@ -33,6 +33,7 @@ export interface CustomerReceiptOrder {
     readonly quantity: number;
     readonly unitPriceMinor: number;
     readonly itemNote: string | null;
+    readonly removedIngredients?: readonly { readonly label: string }[];
     readonly modifiers: readonly {
       readonly label: string;
       readonly quantity: number;
@@ -147,6 +148,21 @@ export function parseCustomerReceipt(
       quantity: amount(i.quantity, 1),
       unitPriceMinor: amount(i.unitPriceMinor),
       itemNote: optionalString(i.itemNote),
+      ...(i.removedIngredients === undefined
+        ? {}
+        : {
+            removedIngredients: list(i.removedIngredients, (value) => {
+              const r = record(value);
+              if (
+                Object.keys(r).length !== 1 ||
+                typeof r.label !== 'string' ||
+                r.label.length < 1 ||
+                r.label.length > 80
+              )
+                fail();
+              return { label: string(r.label) };
+            }),
+          }),
       modifiers: list(i.modifiers, (value) => {
         const m = record(value);
         return {

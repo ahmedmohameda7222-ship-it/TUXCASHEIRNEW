@@ -163,7 +163,7 @@ test('rate-limited tracking respects cooldown during manual and lifecycle wake a
   );
   await expect(page.getByText('Too many checks. Try again shortly.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh status' })).toBeDisabled();
-  await page.getByLabel('Choose an order').selectOption('ON-2');
+  await page.getByLabel('Choose an order').selectOption({ label: 'ON-2' });
   await expect(page.getByRole('button', { name: 'Refresh status' })).toBeDisabled();
   await page.evaluate(() => {
     window.dispatchEvent(new Event('focus'));
@@ -198,7 +198,7 @@ test('switching tracked order ignores a delayed obsolete response', async ({ pag
     true,
   );
   try {
-    await page.getByLabel('Choose an order').selectOption('ON-2');
+    await page.getByLabel('Choose an order').selectOption({ label: 'ON-2' });
     await expect(statusLabel(page)).toHaveText('Ready for pickup');
   } finally {
     release();
@@ -231,4 +231,74 @@ test('immutable rejected status stops periodic background checks', async ({ page
   await expect(statusLabel(page)).toHaveText('Order rejected');
   await page.clock.fastForward(60_000);
   expect(checks).toHaveLength(1);
+});
+
+test('two guest orders have the same daily ON-1 display but isolated capabilities and UI selection', async ({
+  page,
+}) => {
+  await page.addInitScript(
+    ({ tokenA, tokenB }) => {
+      localStorage.setItem(
+        'tux-tracked-orders-v1',
+        JSON.stringify([
+          { orderNumber: 'ON-1', trackingToken: tokenA, rememberedAt: '2026-12-27T15:00:00Z' },
+          { orderNumber: 'ON-1', trackingToken: tokenB, rememberedAt: '2026-12-28T15:00:00Z' },
+        ]),
+      );
+    },
+    { tokenA, tokenB },
+  );
+  await page.route(/^https:\/\//, (route) => route.abort());
+  await page.route(`${catalogUrl}**`, (route) => route.fulfill({ json: catalog, headers: cors }));
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let firstRead = false;
+  await page.route(`${ordersUrl}**`, async (route) => {
+    if (route.request().method() === 'OPTIONS')
+      return route.fulfill({ status: 204, headers: cors });
+    const body = route.request().postDataJSON();
+    if (body.trackingToken === tokenA) {
+      firstRead = true;
+      await gate;
+    }
+    try {
+      await route.fulfill({
+        json: {
+          schemaVersion: 1,
+          orderNumber: 'ON-1',
+          status: body.trackingToken === tokenA ? 'CANCELLED' : 'READY_FOR_PICKUP',
+          updatedAt: new Date().toISOString(),
+        },
+        headers: cors,
+      });
+    } catch {
+      /* old capability read aborted */
+    }
+  });
+  await page.goto('/track-order');
+  await expect.poll(() => firstRead).toBe(true);
+  const select = page.getByLabel('Choose an order');
+  await expect(select.locator('option')).toHaveCount(2);
+  expect(await select.locator('option').allTextContents()).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('27 Dec 2026'),
+      expect.stringContaining('28 Dec 2026'),
+    ]),
+  );
+  expect(
+    await select
+      .locator('option')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('value'))),
+  ).toEqual(['0', '1']);
+  try {
+    await select.selectOption('1');
+    await expect(statusLabel(page)).toHaveText('Ready for pickup');
+  } finally {
+    release();
+  }
+  await expect(page.locator('.tracking-number')).toHaveText('ON-1');
+  await expect(statusLabel(page)).toHaveText('Ready for pickup');
+  await expect(page.getByRole('button', { name: 'View receipt' })).toHaveCount(0);
 });

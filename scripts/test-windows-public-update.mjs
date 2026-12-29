@@ -5,11 +5,12 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { extractFile, uncache } from '@electron/asar';
-import { _electron as electron } from '@playwright/test';
+import { _electron as electron, chromium } from '@playwright/test';
 import { validateUpdateManifest } from '../apps/operations-desktop/src/main/startupUpdater.ts';
 import { canUpdateBeforeStartup } from '../apps/operations-desktop/src/main/startupUpdateDatabase.ts';
 import { downloadPriorInstaller, isNewerVersion } from './windows-public-update-baseline.mjs';
@@ -56,6 +57,7 @@ function ps(script) {
     env: { ...env, TUX_TEST_EXE: exe },
     encoding: 'utf8',
     windowsHide: true,
+    timeout: 10000,
   });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
@@ -83,6 +85,126 @@ async function until(fn, message, ms = 180000) {
     await delay(400);
   } while (Date.now() < end);
   throw Error(message, { cause: last });
+}
+function isOperationsRenderer(url) {
+  return (
+    typeof url === 'string' &&
+    url.startsWith('file:') &&
+    url.includes('/apps/operations/dist/index.html')
+  );
+}
+async function unusedLoopbackPort() {
+  const listener = createServer();
+  await new Promise((ok, fail) => {
+    listener.once('error', fail);
+    listener.listen(0, '127.0.0.1', ok);
+  });
+  const port = listener.address().port;
+  await new Promise((ok) => listener.close(ok));
+  return port;
+}
+/** Normal executable relaunch on an isolated hosted runner. The Electron
+ * Playwright launcher can bind the transient checking BrowserWindow rather
+ * than the actual renderer; use only the real file target after checking. */
+async function verifyCurrentVersionPin(profile, attempt, downloaded) {
+  const diagnosticPath = join(profile, 'updates', 'startup-status.json');
+  const previous = JSON.parse(await readFile(diagnosticPath, 'utf8'));
+  assert.equal(previous.version, next);
+  const port = await unusedLoopbackPort();
+  const child = spawn(
+    exe,
+    [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1'],
+    { env, windowsHide: false, stdio: 'ignore' },
+  );
+  let exit;
+  child.once('exit', (code, signal) => {
+    exit = { code, signal };
+  });
+  child.once('error', (error) => {
+    exit = { error: error.code };
+  });
+  const endpoint = `http://127.0.0.1:${port}`;
+  let checkingTargetObserved = false;
+  let mainTarget = false;
+  let diagnostic;
+  let browser;
+  try {
+    await until(
+      async () => {
+        if (exit) throw Error('Installed app exited before final PIN startup');
+        try {
+          const d = JSON.parse(await readFile(diagnosticPath, 'utf8'));
+          diagnostic = { version: d.version, status: d.status, checkedAt: d.checkedAt };
+        } catch {
+          // Diagnostic does not exist until the update check completes.
+        }
+        try {
+          const res = await fetch(endpoint + '/json/list', {
+            signal: AbortSignal.timeout(1000),
+            redirect: 'error',
+          });
+          const targets = await res.json();
+          if (targets.some((t) => t.type === 'page' && String(t.url).startsWith('data:text/html')))
+            checkingTargetObserved = true;
+          mainTarget = targets.some((t) => t.type === 'page' && isOperationsRenderer(t.url));
+        } catch {
+          // The loopback endpoint may not yet be ready.
+        }
+        return (
+          mainTarget &&
+          diagnostic?.version === next &&
+          diagnostic.status === 'CURRENT' &&
+          Date.parse(diagnostic.checkedAt) > Date.parse(previous.checkedAt)
+        );
+      },
+      'Current-version startup did not complete its fresh signed-feed check and open the Operations renderer',
+      60000,
+    );
+    // Attach only after the actual renderer exists, not to the first
+    // transient BrowserWindow. The published binary is not modified.
+    browser = await chromium.connectOverCDP(endpoint, { timeout: 10000 });
+    const pages = browser.contexts().flatMap((c) => c.pages());
+    const pin = pages.find((p) => isOperationsRenderer(p.url()));
+    assert.ok(pin && !pin.isClosed());
+    await pin.getByLabel(/Enter PIN to (Sign In|Start Day)/).waitFor({ timeout: 15000 });
+    const runningVersion = await Promise.race([
+      pin.evaluate(() => window.tuxDesktop.app.getVersion()),
+      delay(10000).then(() => {
+        throw Error('Installed app version IPC did not respond');
+      }),
+    ]);
+    assert.equal(runningVersion, next);
+    assert.equal(metadata().version, next);
+    assert.equal(
+      pages.some((p) => !p.isClosed() && p.url().startsWith('data:text/html')),
+      false,
+    );
+    assert.equal(existsSync(attempt), false);
+    assert.equal(await fileSha256(downloaded), process.env.APPROVED_SHA256);
+    await pin.screenshot({ path: join(dir, '02-public-updated-pin.png'), timeout: 10000 });
+    console.log('Current-version live signed feed checked; ordinary native PIN renderer verified.');
+    return { checkingTargetObserved, checkedAt: diagnostic.checkedAt };
+  } finally {
+    try {
+      await writeFile(
+        join(dir, 'current-startup-observation.json'),
+        JSON.stringify(
+          {
+            mainTarget,
+            checkingTargetObserved,
+            diagnostic: diagnostic ?? null,
+            exit: exit ?? null,
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+    } finally {
+      if (browser) await Promise.race([browser.close().catch(() => {}), delay(3000)]);
+      stop();
+      await until(() => count() === 0, 'Final installed process did not stop', 15000);
+    }
+  }
 }
 function metadata() {
   const asar = join(installed, 'resources', 'app.asar');
@@ -242,20 +364,7 @@ try {
   assert.equal(await fileSha256(downloaded), process.env.APPROVED_SHA256);
   stop();
   await until(() => count() === 0, 'Updated process did not stop');
-  app = await electron.launch({ executablePath: exe, timeout: 60000, env });
-  const w = await app.firstWindow({ timeout: 60000 });
-  await w.getByLabel(/Enter PIN to (Sign In|Start Day)/).waitFor({ timeout: 60000 });
-  const actual = await app.evaluate(({ app }) => ({
-    version: app.getVersion(),
-    userData: app.getPath('userData'),
-    packaged: app.isPackaged,
-  }));
-  assert.equal(actual.version, next);
-  assert.equal(actual.packaged, true);
-  assert.equal(await realpath(actual.userData), await realpath(profile));
-  await w.screenshot({ path: join(dir, '02-public-updated-pin.png') });
-  await app.close();
-  app = null;
+  const currentStartup = await verifyCurrentVersionPin(profile, attempt, downloaded);
   assert.deepEqual(facts(db, true), before);
   const result = {
     priorVersion: prior,
@@ -273,6 +382,9 @@ try {
     databasePreserved: true,
     backupPreserved: true,
     pinReachable: true,
+    currentVersionFreshFeedCheck: true,
+    currentVersionCheckingTargetObserved: currentStartup.checkingTargetObserved,
+    currentVersionCheckingWindowClosed: true,
     scope: 'Hosted Windows CI; synthetic local data; not a physical store or Authenticode test',
   };
   await writeFile(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');

@@ -12,6 +12,7 @@ import {
   type InventoryItemId,
   type InventoryMovementId,
   type MenuCategoryId,
+  type ModifierId,
   type OperationsConfigurationSnapshot,
   type OrderId,
   type OrderTypeId,
@@ -324,6 +325,107 @@ afterEach(async () => {
 });
 
 describe('OperationsOnlineOrderAcceptanceService durable conversion', () => {
+  it('omits only the mapped base ingredient, preserves same ingredient in extra and immutable replay', async () => {
+    const ingredient = {
+      id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      label: 'Patty',
+      inventoryItemId: INVENTORY_ID,
+    };
+    const extraId = parseEntityId<ProductId>('55555555-5555-4555-8555-555555555557');
+    const modifierId = parseEntityId<ModifierId>('55555555-5555-4555-8555-555555555558');
+    const test = await fixture({
+      configuration: {
+        ...CONFIGURATION,
+        products: [
+          { ...CONFIGURATION.products[0]!, removableIngredients: [ingredient] },
+          {
+            ...CONFIGURATION.products[0]!,
+            id: extraId,
+            name: 'Extra patty',
+            priceMinor: moneyMinor(1000),
+          },
+        ],
+        modifiers: [
+          {
+            id: modifierId,
+            shopId: SHOP_ID,
+            name: 'Extra patty',
+            priceMinor: moneyMinor(1000),
+            standaloneProductId: extraId,
+            active: true,
+            sortOrder: 0,
+          },
+        ],
+        productModifierLinks: [
+          { shopId: SHOP_ID, productId: PRODUCT_ID, modifierId, maxQuantity: 1, sortOrder: 0 },
+        ],
+        recipeLines: [
+          ...CONFIGURATION.recipeLines,
+          { ...CONFIGURATION.recipeLines[0]!, productId: extraId },
+        ],
+      },
+    });
+    try {
+      const original = onlineRequest();
+      const request = {
+        ...original,
+        itemsSubtotalMinor: 20_000,
+        normalizedPhone: '01012345678',
+        requestedTotalMinor: moneyMinor(20_000),
+        paymentAllocations: [{ method: 'CASH' as const, amountMinor: moneyMinor(20_000) }],
+        onlineOrderNumber: 'ON-11',
+        trustedItems: [
+          {
+            ...(original.trustedItems[0] as object),
+            removedIngredients: [ingredient],
+            modifiers: [{ modifierId, label: 'Extra patty', unitPriceMinor: 1000, quantity: 1 }],
+          },
+        ],
+      };
+      const confirmation = { ...pickupConfirmation(), payment: { mode: 'NONE' as const } };
+      const first = await test.acceptance.accept(request, confirmation);
+      expect(first.ok).toBe(true);
+      if (!first.ok) return;
+      expect(first.value.order.items[0]?.removedIngredients).toEqual([ingredient]);
+      expect(first.value.order.totalMinor).toBe(20_000);
+      const retry = await test.acceptance.accept(request, confirmation);
+      expect(retry).toMatchObject({
+        ok: true,
+        value: { replayed: true, order: { items: [{ removedIngredients: [ingredient] }] } },
+      });
+      const movements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(RESERVED_ORDER_ID),
+      );
+      expect(movements).toHaveLength(1);
+      expect(movements[0]).toMatchObject({
+        movementType: 'ORDER_RESERVATION',
+        reservedDeltaMicros: 1_000_000,
+      });
+      expect(await test.board.readyForPickup(RESERVED_ORDER_ID)).toMatchObject({ ok: true });
+      expect(await test.board.markDone(RESERVED_ORDER_ID)).toMatchObject({
+        ok: true,
+        value: { status: 'DONE', payments: [{ allocatedMinor: 20_000 }] },
+      });
+      expect(await test.board.undoDone(RESERVED_ORDER_ID)).toMatchObject({ ok: true });
+      expect(await test.board.markDone(RESERVED_ORDER_ID)).toMatchObject({
+        ok: true,
+        value: { status: 'DONE', payments: [{ allocatedMinor: 20_000 }] },
+      });
+      const finalMovements = await test.database.transaction((tx) =>
+        tx.inventory.listMovementsForOrder(RESERVED_ORDER_ID),
+      );
+      expect(finalMovements.map((m) => [m.movementType, m.quantityDeltaMicros])).toEqual([
+        ['ORDER_RESERVATION', 0],
+        ['ORDER_CONSUMPTION', -1_000_000],
+        ['ORDER_CONSUMPTION_REVERSAL', 1_000_000],
+        ['ORDER_CONSUMPTION', -1_000_000],
+      ]);
+      expect(finalMovements.reduce((sum, m) => sum + m.quantityDeltaMicros, 0)).toBe(-1_000_000);
+    } finally {
+      await closeFixture(test);
+    }
+  });
+
   it('converts PICKUP exactly once across duplicate Accept/retry and applies durable side effects once', async () => {
     const test = await fixture();
 

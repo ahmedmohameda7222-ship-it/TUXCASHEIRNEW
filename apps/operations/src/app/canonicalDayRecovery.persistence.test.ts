@@ -572,5 +572,5 @@ describe.each(['sqlite', 'indexeddb'] as const)('offline close and restart throu
       await db.close();
       await rm(temp, { recursive: true, force: true });
     }
-  });
+  }, 30_000); // Native SQLite durable I/O and reopen can exceed 5s on a Windows CI runner.
 });

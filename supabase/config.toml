@@ -59,3 +59,7 @@ verify_jwt = true
 
 [functions.operations-customer-contact]
 verify_jwt = true
+
+# Customer self-deletion verifies Auth itself; status uses a short-lived high-entropy receipt proof after Auth has been removed.
+[functions.customer-account-delete]
+verify_jwt = false

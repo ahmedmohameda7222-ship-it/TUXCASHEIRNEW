@@ -109,6 +109,22 @@ async function fixture(
       }
       return respond(route, { schemaVersion: 1, orders: [], nextCursor: null });
     }
+    if (native && url.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v2')
+      return respond(
+        route,
+        await native.asCustomer(
+          'select public.read_tux_menu_customer_thermal_receipt_v2($1) result',
+          [request.postDataJSON().p_request_id],
+        ),
+      );
+    if (native && url.pathname === '/rest/v1/rpc/read_tux_menu_customer_order_tracking_v2')
+      return respond(
+        route,
+        await native.asCustomer(
+          'select public.read_tux_menu_customer_order_tracking_v2($1) result',
+          [request.postDataJSON().p_request_id],
+        ),
+      );
     if (native && url.pathname === '/rest/v1/rpc/read_tux_menu_customer_thermal_receipt_v1')
       return respond(
         route,
@@ -461,7 +477,7 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
   try {
     const f = await fixture(page, [], native);
     const bag = await checkout(page);
-    await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toHaveCount(0);
+    await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toBeVisible();
     await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
     await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
     await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
@@ -536,7 +552,7 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
     const order = await native.acceptDelivery(String(committed[0]?.id));
     await page.getByRole('button', { name: 'Refresh status' }).click();
     await expect(page.locator('.status-label')).toHaveText('Approved');
-    await page.getByRole('button', { name: 'Receipt', exact: true }).click();
+    await page.getByRole('button', { name: 'View receipt', exact: true }).click();
     const thermal = page.frameLocator('iframe[title="TUX thermal receipt"]');
     await expect(thermal.getByText('Requested payment (unpaid)', { exact: true })).toBeVisible();
     await expect(thermal.getByText('Native Burger', { exact: true })).toBeVisible();
@@ -558,7 +574,7 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
     await order.settle();
     await page.getByRole('button', { name: 'Refresh status' }).click();
     await expect(page.locator('.status-label')).toHaveText('Delivered');
-    await page.getByRole('button', { name: 'Receipt', exact: true }).click();
+    await page.getByRole('button', { name: 'View receipt', exact: true }).click();
     await expect(thermal.getByText('Paid by', { exact: true })).toBeVisible();
     await expect(thermal.getByText('Native Burger', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Close receipt' }).click();
@@ -589,7 +605,7 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
     ).toEqual(
       expect.arrayContaining([expect.objectContaining({ acceptedOrderId: order.orderId })]),
     );
-    await page.goto('/account');
+    await page.goto('/account/orders');
     await expect(page.getByText(order.orderNumber, { exact: true })).toBeVisible();
     await expect(page.getByText('Delivered', { exact: true })).toBeVisible();
     // A collected delivery can later be returned. Keep the two original
@@ -600,7 +616,7 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
     await order.returnFailed('Returned after delivery');
     await page.getByRole('button', { name: 'Refresh status' }).click();
     await expect(page.locator('.status-label')).toHaveText('Order returned');
-    await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'View receipt', exact: true })).toHaveCount(0);
     expect(
       await native.asCustomer(
         'select public.read_tux_menu_customer_thermal_receipt_v1($1) result',
@@ -720,7 +736,7 @@ test('Native PostgreSQL + actual Edge: address GPS fields, stale revision, out-o
     await expect(
       page.getByText('Kitchen cannot deliver this order', { exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'View receipt', exact: true })).toHaveCount(0);
     expect(await native.pending()).toHaveLength(1);
     for (const table of ['orders', 'payments', 'inventory_movements', 'finance_movements'])
       expect(
@@ -778,7 +794,7 @@ test('Native PostgreSQL + actual Edge: InstaPay delivery fails after dispatch wi
     await order.returnFailed('Customer refused delivery');
     await page.getByRole('button', { name: 'Refresh status' }).click();
     await expect(page.locator('.status-label')).toHaveText('Order returned');
-    await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'View receipt', exact: true })).toHaveCount(0);
     expect(
       (
         await native.q<{ count: string }>(
@@ -858,7 +874,7 @@ test('Native PostgreSQL + actual Edge: guest checkout is pickup-only and creates
     expect(await native.adminAccount()).toMatchObject({ orderCount: 0, orders: [] });
     await page.getByRole('button', { name: 'Track your order' }).click();
     await expect(page.locator('.status-label')).toHaveText('Submitted');
-    await expect(page.getByRole('button', { name: 'Receipt', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'View receipt', exact: true })).toHaveCount(0);
   } finally {
     await native.close();
   }

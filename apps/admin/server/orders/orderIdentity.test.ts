@@ -64,7 +64,7 @@ function setup(rows: unknown[] = [online, pos]) {
   });
   const rpc = vi.fn(async (_name: string, args: Record<string, unknown>) => {
     if (args['p_order_number'] === 'ON-9') return [];
-    if ((args['p_request_ids'] as string[]).includes(rejectedId)) return [rejectedMap];
+    if ((args['p_request_ids'] as string[] | undefined)?.includes(rejectedId)) return [rejectedMap];
     return [map];
   });
   return {
@@ -104,6 +104,40 @@ describe('Admin order identities', () => {
       rows: [],
       nextCursor: null,
     });
+  });
+  it('returns all scoped matches for a reused online number using bounded keyset search', async () => {
+    const secondOrderId = '88888888-8888-4888-8888-888888888888';
+    const secondRequestId = '99999999-9999-4999-8999-999999999999';
+    const { store, select, rpc } = setup([
+      { ...online, created_at: '2026-01-02T10:00:00Z' },
+      { ...online, id: secondOrderId },
+    ]);
+    rpc.mockResolvedValueOnce([
+      map,
+      { ...map, requestId: secondRequestId, acceptedOrderId: secondOrderId },
+    ]);
+    const result = await store.searchOrders({ ...input, query: 'ON-7', limit: 1 });
+    expect(result.rows.map((row) => [row.id, row.displayOrderLabel])).toEqual([[onlineId, 'ON-7']]);
+    expect(result.nextCursor).not.toBeNull();
+    expect(rpc).toHaveBeenCalledWith(
+      'search_tux_admin_online_order_references_v2',
+      expect.objectContaining({ p_shop_id: shopId, p_order_number: 'ON-7', p_limit: 2 }),
+    );
+    const query = (select.mock.calls as unknown as Array<[string, URLSearchParams]>).find(
+      ([table]) => table === 'orders',
+    )?.[1];
+    expect(query?.get('id')).toBe(`in.(${onlineId},${secondOrderId})`);
+    rpc.mockResolvedValueOnce([
+      { ...map, requestId: secondRequestId, acceptedOrderId: secondOrderId },
+    ]);
+    select.mockImplementationOnce(async (table: string) =>
+      table === 'business_shops' ? [{ shop_id: shopId }] : [],
+    );
+    await store.searchOrders({ ...input, query: 'ON-7', cursor: result.nextCursor, limit: 1 });
+    expect(rpc).toHaveBeenLastCalledWith(
+      'search_tux_admin_online_order_references_v2',
+      expect.objectContaining({ p_before_id: onlineId, p_limit: 2 }),
+    );
   });
   it('retains a real rejected request and reason without materializing a POS order', async () => {
     const { store } = setup([]);

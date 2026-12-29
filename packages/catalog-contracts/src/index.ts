@@ -30,6 +30,7 @@ export interface PublicCatalogProductV1 {
   readonly active: boolean;
   readonly soldOut: boolean;
   readonly isCombo: boolean;
+  readonly removableIngredients?: readonly { readonly id: string; readonly label: string }[];
   readonly sortOrder: number;
 }
 
@@ -361,6 +362,25 @@ function parseCategory(value: unknown, path: string): PublicCatalogCategoryV1 {
   };
 }
 
+function parsePublicRemovableIngredients(
+  value: unknown,
+  path: string,
+): readonly { id: string; label: string }[] {
+  if (!Array.isArray(value) || value.length > 12) throw new CatalogContractError(`${path} invalid`);
+  const ids = new Set<string>(),
+    labels = new Set<string>();
+  return value.map((entry, i) => {
+    const row = asObject(entry, `${path}[${i}]`);
+    exactKeys(row, ['id', 'label'], path);
+    const id = requiredUuid(row.id, path),
+      label = requiredText(row.label, path, 80);
+    if (ids.has(id) || labels.has(label.toLowerCase()))
+      throw new CatalogContractError(`${path} duplicate`);
+    ids.add(id);
+    labels.add(label.toLowerCase());
+    return { id, label };
+  });
+}
 function parseProduct(value: unknown, path: string): PublicCatalogProductV1 {
   const row = asObject(value, path);
   exactKeys(
@@ -378,6 +398,7 @@ function parseProduct(value: unknown, path: string): PublicCatalogProductV1 {
       'active',
       'soldOut',
       'isCombo',
+      'removableIngredients',
       'sortOrder',
     ],
     path,
@@ -395,6 +416,14 @@ function parseProduct(value: unknown, path: string): PublicCatalogProductV1 {
     active: requiredBoolean(row.active, `${path}.active`),
     soldOut: requiredBoolean(row.soldOut, `${path}.soldOut`),
     isCombo: requiredBoolean(row.isCombo, `${path}.isCombo`),
+    ...(row.removableIngredients === undefined
+      ? {}
+      : {
+          removableIngredients: parsePublicRemovableIngredients(
+            row.removableIngredients,
+            `${path}.removableIngredients`,
+          ),
+        }),
     sortOrder: nonNegativeInteger(row.sortOrder, `${path}.sortOrder`),
   };
 }

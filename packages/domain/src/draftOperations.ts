@@ -1,3 +1,4 @@
+import { resolveIngredientRemovals, sameIngredientRemovals } from './ingredientRemovals.ts';
 import type { DeliveryZone, OperationsConfigurationSnapshot, Product } from './catalog.js';
 import { DomainInvariantError } from './errors.js';
 import type { DraftLineId, ProductId } from './ids.js';
@@ -151,6 +152,10 @@ export function addProductUnit(input: {
     input.configuration,
   );
   const itemNote = customization.itemNote?.trim() || null;
+  const removedIngredients = resolveIngredientRemovals(
+    product.removableIngredients ?? [],
+    customization.removedIngredientIds ?? [],
+  );
 
   if (!product.isCombo) {
     const mergeIndex = input.draft.lines.findIndex(
@@ -158,6 +163,7 @@ export function addProductUnit(input: {
         line.productId === product.id &&
         line.unitPriceMinor === product.priceMinor &&
         line.itemNote === itemNote &&
+        sameIngredientRemovals(line.removedIngredients, removedIngredients) &&
         line.comboBeverages.length === 0 &&
         sameModifiers(line.modifiers, modifiers),
     );
@@ -183,6 +189,7 @@ export function addProductUnit(input: {
     modifiers,
     comboBeverages,
     itemNote,
+    ...(removedIngredients.length ? { removedIngredients } : {}),
     addedSequence: input.addedSequence,
   };
   return { ...input.draft, lines: [...input.draft.lines, line] };
@@ -207,6 +214,9 @@ export function duplicateDraftLineUnit(input: {
     })),
     comboBeverageProductIds: line.comboBeverages.map((beverage) => beverage.productId),
     itemNote: line.itemNote,
+    ...(line.removedIngredients?.length
+      ? { removedIngredientIds: line.removedIngredients.map((entry) => entry.id) }
+      : {}),
   };
 
   return addProductUnit({
@@ -274,6 +284,14 @@ export function replaceDraftLineCustomization(input: {
       input.configuration,
     ),
     itemNote: input.customization.itemNote?.trim() || null,
+    ...(input.customization.removedIngredientIds === undefined
+      ? {}
+      : {
+          removedIngredients: resolveIngredientRemovals(
+            product.removableIngredients ?? [],
+            input.customization.removedIngredientIds,
+          ),
+        }),
   };
   return { ...input.draft, lines };
 }

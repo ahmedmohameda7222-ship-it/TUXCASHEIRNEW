@@ -1,4 +1,8 @@
 import {
+  resolveIngredientRemovals,
+  type IngredientRemoval,
+} from '../../../packages/domain/src/ingredientRemovals.ts';
+import {
   OnlineOrderIntakeContractError,
   parseOnlineOrderRequestV1,
   parseOnlineDeliveryQuoteRequestV1,
@@ -30,6 +34,7 @@ export interface OnlineOrderCatalogProduct {
   active: boolean;
   soldOut: boolean;
   isCombo: boolean;
+  removableIngredients?: readonly IngredientRemoval[];
 }
 
 export interface OnlineOrderCatalogModifier {
@@ -440,6 +445,9 @@ function canonicalRequest(request: OnlineOrderRequestV1, normalizedPhone: string
         modifierId: selection.modifierId,
         quantity: selection.quantity,
       })),
+      ...(item.removedIngredientIds?.length
+        ? { removedIngredientIds: item.removedIngredientIds }
+        : {}),
       comboBeverageProductId: item.comboBeverageProductId,
       note: item.note,
     })),
@@ -551,6 +559,15 @@ function buildTrustedItems(
     }
     assertTrustedMoney(product!.priceMinor, 'product price');
 
+    let removedIngredients: readonly IngredientRemoval[];
+    try {
+      removedIngredients = resolveIngredientRemovals(
+        product!.removableIngredients ?? [],
+        item.removedIngredientIds ?? [],
+      );
+    } catch {
+      return errorResponse(400, 'invalid_selection');
+    }
     const trustedModifiers: Array<Record<string, unknown>> = [];
     const selectedModifierIds = new Set<string>();
     let modifiersUnitMinor = 0;
@@ -635,6 +652,7 @@ function buildTrustedItems(
       unitPriceMinor: product!.priceMinor,
       quantity: item.quantity,
       modifiers: trustedModifiers,
+      ...(removedIngredients.length ? { removedIngredients } : {}),
       comboBeverage,
       note: item.note,
     });
@@ -1334,6 +1352,12 @@ export async function handleOrderIntakeRequest(
         return errorResponse(409, 'request_resolved');
       }
       if (raced) return errorResponse(409, 'idempotency_conflict');
+      // A publication may invalidate an otherwise valid selected ingredient
+      // between the Edge catalog read and the authoritative insert. The exact
+      // SQL denial means no row was inserted here; check raced receipts first
+      // so an already-committed identical request remains recoverable.
+      if (errorMessage(error) === 'TUX_INVALID_REMOVABLE_INGREDIENT')
+        return errorResponse(409, 'invalid_selection');
       throw new Error('pending insert failed', { cause: error });
     }
     return await successResponse(

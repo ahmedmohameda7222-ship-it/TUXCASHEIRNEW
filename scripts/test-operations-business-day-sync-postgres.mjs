@@ -42,6 +42,17 @@ for (const name of readdirSync(resolve('supabase/migrations')).filter((x)=>/^\d+
     ].join('\n'),'receipt counter pre-migration/backfill acceptance'));
     receiptCounterPreflightRan = true;
   }
+  if (name === '20261228130000_online_order_daily_reference_scope.sql') {
+    const body = source.replace(/^begin;$/m, '').replace(/^commit;$/m, '');
+    console.log(sql([
+      'begin;',
+      readFileSync(resolve('scripts/menu-online-day-counter-backfill-pre.sql'),'utf8'),
+      body,
+      readFileSync(resolve('scripts/menu-online-day-counter-backfill-post.sql'),'utf8'),
+      "select 'PASS online daily counter backfill preserves historic refs and current max';",
+      'rollback;',
+    ].join('\n'),'online counter pre-migration/backfill acceptance'));
+  }
   sql(source,name);
 }
 if (!receiptCounterPreflightRan) throw new Error('Receipt counter migration or preflight missing.');
@@ -71,6 +82,11 @@ console.log(sql(readFileSync(resolve('scripts/tux-revision-probe-postgres.sql'),
 console.log(sql(readFileSync(resolve("scripts/operations-canonical-day-wire-postgres.sql"),"utf8"),"canonical snapshot exact UTC wire acceptance"));
 
 console.log(sql(readFileSync(resolve("scripts/menu-guest-tracking-postgres.sql"),"utf8"),"Menu guest tracking acceptance"));
+console.log(sql(readFileSync(resolve('scripts/menu-online-day-counter-postgres.sql'),'utf8'),'online daily counter acceptance'));
+const onlineCounterRace = spawnSync(process.execPath,['scripts/test-menu-online-day-counter-concurrency.mjs'],{encoding:'utf8',env:process.env,timeout:60000});
+if(onlineCounterRace.status!==0) throw new Error('online counter concurrency acceptance: '+onlineCounterRace.stderr+onlineCounterRace.stdout);
+console.log(onlineCounterRace.stdout);
+
 console.log(sql(readFileSync(resolve('scripts/operations-ready-for-pickup-postgres.sql'),'utf8'),'Online pickup Ready acceptance'));
 console.log(sql(readFileSync(resolve('scripts/menu-customer-accounts-postgres.sql'),'utf8'),'Menu account ownership acceptance'));
 console.log(sql(readFileSync(resolve('scripts/operations-online-order-reference-postgres.sql'),'utf8'),'Online order reference acceptance'));

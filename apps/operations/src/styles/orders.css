@@ -1695,3 +1695,22 @@
   width: 100%;
   margin-top: var(--tux-space-2);
 }
+
+.ingredient-removal-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.ingredient-removal-control input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.ingredient-without {
+  color: var(--tux-destructive, #b42318) !important;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

@@ -926,3 +926,32 @@ for (const width of [1440, 390]) {
     await expect(panel).toBeVisible();
   });
 }
+
+test('removable ingredient configuration publishes only exact existing base recipe binding', async ({
+  page,
+}, info) => {
+  const f = await mockCatalog(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const editor = await openBurger(page);
+  const section = editor.getByRole('region', { name: 'Removable ingredients' });
+  await expect(section).toBeVisible();
+  await section.getByRole('button', { name: 'Add removable ingredient' }).click();
+  await section.getByLabel('Ingredient name').fill('Meat');
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('Invalid removable ingredient');
+  expect(f.commands).toHaveLength(0);
+  await section.getByLabel('Base recipe ingredient').selectOption(ingredient);
+  await page.screenshot({ path: info.outputPath('admin-removal-mapping.png') });
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(f.commands).toHaveLength(1);
+  expect(f.commands[0]?.patch).toMatchObject({
+    kind: 'product',
+    product: {
+      id: productId,
+      removableIngredients: [
+        { id: expect.any(String), label: 'Meat', inventoryItemId: ingredient },
+      ],
+    },
+  });
+});

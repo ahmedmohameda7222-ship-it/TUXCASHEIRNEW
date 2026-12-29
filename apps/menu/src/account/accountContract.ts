@@ -9,6 +9,7 @@ export type AccountProfile = { name: string; contactNumber: string };
 export type HistoryCursor = { createdAt: string; requestId: string };
 export type HistoryStatus = OnlineOrderTrackingStatus;
 export type HistoryOrder = {
+  requestId?: string;
   orderNumber: string;
   status: HistoryStatus;
   fulfillmentPreference?: OnlineOrderFulfillmentPreferenceV1;
@@ -16,7 +17,11 @@ export type HistoryOrder = {
   createdAt: string;
   updatedAt: string;
   estimatedItemsSubtotalMinor: number;
-  items: { productName: string; quantity: number }[];
+  items: {
+    productName: string;
+    quantity: number;
+    removedIngredients?: readonly { label: string }[];
+  }[];
 };
 export type HistoryPage = { orders: HistoryOrder[]; nextCursor: HistoryCursor | null };
 
@@ -136,6 +141,8 @@ export function parseHistory(value: unknown): HistoryPage {
   const orders = data.orders.map((value): HistoryOrder => {
     const row = object(value);
     if (
+      (row.requestId !== undefined &&
+        (typeof row.requestId !== 'string' || !uuidPattern.test(row.requestId))) ||
       typeof row.orderNumber !== 'string' ||
       !/^ON-[1-9][0-9]*$/.test(row.orderNumber) ||
       typeof row.status !== 'string' ||
@@ -155,7 +162,25 @@ export function parseHistory(value: unknown): HistoryPage {
         i.quantity < 1
       )
         throw new Error('Invalid history item.');
-      return { productName: i.productName, quantity: i.quantity };
+      const removals = i.removedIngredients === undefined ? [] : i.removedIngredients;
+      if (!Array.isArray(removals) || removals.length > 12)
+        throw new Error('Invalid history item.');
+      const removedIngredients = removals.map((value) => {
+        const r = object(value);
+        if (
+          Object.keys(r).length !== 1 ||
+          typeof r.label !== 'string' ||
+          r.label.length < 1 ||
+          r.label.length > 80
+        )
+          throw new Error('Invalid history item.');
+        return { label: r.label };
+      });
+      return {
+        productName: i.productName,
+        quantity: i.quantity,
+        ...(removedIngredients.length ? { removedIngredients } : {}),
+      };
     });
     const tracking = parseOnlineOrderTrackingV1({
       schemaVersion: 1,
@@ -168,6 +193,7 @@ export function parseHistory(value: unknown): HistoryPage {
       ...(row.rejectionReason === undefined ? {} : { rejectionReason: row.rejectionReason }),
     });
     return {
+      ...(typeof row.requestId === 'string' ? { requestId: row.requestId } : {}),
       orderNumber: tracking.orderNumber,
       status: tracking.status,
       ...(tracking.fulfillmentPreference === undefined

@@ -78,6 +78,23 @@ describe('cross-workspace display references', () => {
       'orders_backend_contract_invalid',
     );
   });
+  it('decorates distinct immutable online rows with the same daily display reference', async () => {
+    const { client, rpc } = fixture();
+    const secondOrder = '66666666-6666-4666-8666-666666666666';
+    const secondRequest = '77777777-7777-4777-8777-777777777777';
+    rpc.mockResolvedValueOnce([
+      ref,
+      { ...ref, requestId: secondRequest, acceptedOrderId: secondOrder },
+    ]);
+    expect(
+      await labelsForAuthorizedRows(client, shop, [rows[0]!, { ...rows[0]!, id: secondOrder }]),
+    ).toEqual(
+      new Map([
+        [online, 'ON-7'],
+        [secondOrder, 'ON-7'],
+      ]),
+    );
+  });
   it('returns unauthorized response unchanged without an identity query and empty rows without an RPC', async () => {
     const { client, select, rpc } = fixture();
     const denied = { ok: false, code: 'permission_forbidden' };
