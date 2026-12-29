@@ -16,6 +16,17 @@ class OrderDisplayTest {
         assertEquals("Order", historyOrderReference(row("""{"displayOrderNo":null}""")))
     }
 
+    @Test fun duplicateDailyReferencesShowDistinctCairoDatesAndCanonicalTime() {
+        val old = row("""{"id":"old","displayOrderLabel":"ON-1","customerName":"QA Customer","createdAt":"2026-12-27T23:15:00Z"}""")
+        val fresh = row("""{"id":"new","displayOrderLabel":"ON-1","customerName":"QA Customer","createdAt":"2026-12-28T23:15:00Z"}""")
+        assertEquals(historyOrderReference(old), historyOrderReference(fresh))
+        assertEquals("QA Customer\n28 Dec 2026, 01:15 Cairo", historyOrderSubtitle(old))
+        assertEquals("QA Customer\n29 Dec 2026, 01:15 Cairo", historyOrderSubtitle(fresh))
+        assertEquals("01 Jul 2026, 02:15 Cairo", orderCreatedAtLabel(row("""{"createdAt":"2026-06-30T23:15:00Z"}""")))
+        assertNull(orderCreatedAtLabel(row("""{"createdAt":"invalid"}""")))
+        assertNull(orderCreatedAtLabel(row("{}")))
+    }
+
     @Test fun onlineNumberSearchIgnoresTechnicalId() {
         val request=row("""{"id":"internal-uuid","onlineOrderNumber":"ON-1234","customerName":"Ahmed","normalizedPhone":"01012345678","status":"REJECTED","customerRejectionReason":"Kitchen unavailable","rejectionReason":"internal code","resolvedAt":"2026-12-28T00:00:00Z"}""")
         assertEquals("ON-1234 · Ahmed",onlineRequestTitle(request))

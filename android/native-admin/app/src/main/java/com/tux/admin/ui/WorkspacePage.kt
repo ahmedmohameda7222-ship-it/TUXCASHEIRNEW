@@ -232,7 +232,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                                 else if(chosenCategory=="__extras")ListRow(row.string("name")?:"Extra",amount=money(row.long("priceMinor")),status=if(row.bool("active")==true)"Available" else "Inactive",onClick=if(session.permits("catalog.edit")&&session.permits("catalog.publish")&&session.permits("catalog.pricing")){{selectedModifier=row}}else null)
                                 else ProductRow(repo,row,if(session.permits("catalog.edit")&&session.permits("catalog.publish")){{editCategory=false;catalogEditor=row}}else null)
                             Destination.ORDERS->if(tab=="Online orders")ListRow(onlineRequestTitle(row),onlineRequestSubtitle(row),money(row.long("itemsSubtotalMinor")),humanize(row.string("status")),positive=if(row.string("status")=="REJECTED")false else null,onClick=row.string("acceptedOrderId")?.let{oid->{onDetail(oid)}})else ListRow(historyOrderReference(row),
-                                listOfNotNull(row.string("customerName"),row.string("orderTypeLabel"),row.string("operatorName")).joinToString(" · "),
+                                historyOrderSubtitle(row),
                                 money(row.long("totalMinor")),humanize(row.string("status")),when(row.string("status")){"DONE"->true;"CANCELLED","RETURNED"->false;else->null},onClick={row.string("id")?.let(onDetail)})
                             Destination.INVENTORY->ListRow(row.string("name")?:"Item",row.string("trackingMode")?.let(::humanize),
                                 quantity(row.long("availableMicros"))+" "+(row.string("unitLabel")?:""),
@@ -383,7 +383,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
                         StatusPill(humanize(root.string("status")),root.string("status")=="DONE")
                         Text(money(root.long("totalMinor")),style=MaterialTheme.typography.headlineSmall)
                         root.obj("customer")?.let{Text(it.string("name")?:"Guest");it.string("normalizedPhone")?.let{phone->Text(phone)}}
-                        Text(root.string("createdAt")?:"")
+                        orderCreatedAtLabel(root)?.let{Text(it)}
                     }
                     Text("Items",style=MaterialTheme.typography.titleLarge)
                     root.rows("items").forEach{item->ListRow(item.string("productName")?:"Item","${item.long("quantity")?:1} × "+money(item.long("unitPriceMinor")))}
