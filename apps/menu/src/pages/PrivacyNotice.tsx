@@ -17,139 +17,80 @@ export default function PrivacyNotice() {
       <header className="privacy-notice-heading">
         <p className="privacy-notice-eyebrow">TUX Burger</p>
         <h1>Privacy policy</h1>
-        <p>
-          TUX Burger operates this website. This policy explains how we handle your information when
-          you browse our menu, order food or use your account.
-        </p>
+        <p>TUX Burger operates this website. Here is how we handle your information.</p>
       </header>
       <section>
-        <h2>Information we collect</h2>
+        <h2>Information we collect and use</h2>
         <p>
-          To take an order, we need your name, contact number, selected items and extras,
-          quantities, pickup or delivery choice, totals and preferred payment method, including
-          split-payment amounts. We also receive any order notes you choose to provide. We keep the
-          order number, status, receipt and payment information recorded by the restaurant. The Menu
-          does not ask for your banking password, card number or one-time payment codes.
+          We use your name, contact number, items, quantities, totals, notes, fulfillment choice,
+          payment method and split amounts to prepare orders, contact you, provide tracking and
+          receipts, and keep accurate restaurant and payment records. We do not ask for bank
+          passwords, card numbers or payment codes.
         </p>
         <p>
-          When customer accounts are available, creating one also requires an email address and
-          sign-in information. You can save delivery addresses, including street address, building
-          number, apartment number, landmark or additional details and map coordinates. Pickup can
-          be ordered as a guest without creating an account.
-        </p>
-      </section>
-      <section>
-        <h2>How we use your information</h2>
-        <p>
-          We use this information to prepare and fulfill orders, contact you about your order,
-          provide order tracking and receipts, maintain your account and saved addresses, and keep
-          accurate restaurant and payment records. Network and request information, including a
-          hashed network identifier, helps us protect ordering from abuse and duplicate requests.
-          The Menu does not use Google account information for advertising or marketing.
-        </p>
-        <p>
-          Delivery, when available, requires an account and uses your saved location to check
-          whether we can deliver and calculate the delivery fee. Authorized restaurant staff and
-          owners can see relevant order and contact details for their work.
+          When accounts are enabled, we use your email and sign-in information. You may save your
+          address, building, apartment, directions and map coordinates. Delivery, when available,
+          uses these details to check availability and calculate the fee. Pickup is available to
+          guests. Request and hashed network information help prevent abuse and duplicate orders.
         </p>
       </section>
       <section>
         <h2>Sign in with Google</h2>
         <p>
-          When this optional sign-in method is available and you select it, Google and our
-          authentication provider, Supabase, exchange basic identity information to verify your
-          sign-in. This may include your Google account identifier, email address, name and profile
-          picture, held as authentication metadata. TUX uses this identity to establish your account
-          session. We ask separately for your customer name and contact number; we do not request
-          access to your Gmail, Drive, contacts or other Google content.
+          When enabled and selected, Google and Supabase exchange your Google account identifier,
+          email, name and profile picture, if provided, to authenticate you. Supabase and your
+          browser session store relevant sign-in data. TUX requests your contact name and number
+          separately. We do not access Gmail, Drive or Google contacts, use Google data for
+          advertising, or link guest orders by phone.
         </p>
         <p>
-          Account identity and relevant sign-in/session data are stored by Supabase and your
-          authenticated browser session. We do not use Google identity information to match guest
-          orders by phone number. You can revoke TUX's Google connection in your Google account
-          settings; this does not automatically erase TUX order or account records. To request
-          deletion of those records, contact us below.
+          You can revoke access in your Google account settings. This does not erase TUX records;
+          contact us for deletion.
         </p>
       </section>
       <section>
-        <h2>Location and delivery addresses</h2>
+        <h2>Who processes your data</h2>
         <p>
-          Location detection is optional. It runs when you request it and your browser allows it.
-          You can choose a point on the map instead, update your address details and save the
-          location for delivery. If the Geoapify map service is enabled, your location coordinates
-          or requested map tiles and normal network information are sent to it to find an address or
-          show the map. We do not include your name, phone number or account identifier in those map
-          requests.
+          Authorized TUX staff use relevant details for orders. Vercel hosts the website; Supabase
+          handles storage and authentication; Brevo, when configured, sends account emails; Google
+          handles optional sign-in. These services may process information outside Egypt.
+        </p>
+        <p>
+          Location detection is optional and requires permission. You can select a map point and
+          edit your address. When enabled, Geoapify receives coordinates or map tile requests and
+          network information, not your name, phone or account identifier. External services such as
+          WhatsApp have their own privacy policies.
         </p>
       </section>
       <section>
-        <h2>Services that help us operate</h2>
-        <ul>
-          <li>
-            <strong>Vercel</strong> hosts the Menu website. Hosting and security systems may process
-            connection and request information.
-          </li>
-          <li>
-            <strong>Supabase</strong> provides our backend, storage and customer authentication.
-          </li>
-          <li>
-            <strong>Google</strong> handles the optional sign-in described above, when enabled.
-          </li>
-          <li>
-            <strong>Brevo</strong>, when configured, would deliver account emails such as
-            confirmation and password recovery links, using your email address and the message
-            content.
-          </li>
-          <li>
-            <strong>Geoapify</strong>, when configured, provides optional address lookup and map
-            tiles.
-          </li>
-        </ul>
+        <h2>Storage and retention</h2>
         <p>
-          Information may be processed by these services outside Egypt. Contacting TUX through a
-          separate link (such as WhatsApp or a map/directions service) opens that service and is
-          subject to its own privacy practices. We use restaurant information for the purposes
-          described here, not to give advertising services access to your Google identity.
-        </p>
-      </section>
-      <section>
-        <h2>Browser storage and records</h2>
-        <p>
-          Your browser stores your cart and information needed to recover an interrupted checkout,
-          which may include the order details and contact information you entered. It also stores
-          guest order-tracking information and, if you sign in, your account session. On a shared
-          device, sign out after using your account and keep guest tracking links private. Clearing
-          site data removes those local details and may prevent recovery of a pending order or guest
-          tracking. It does not delete records already held by the restaurant.
-        </p>
-        <p>
-          Order records may remain after an address is changed or removed because past orders retain
-          their original details. Account information, operational records and backups are subject
-          to different retention needs. We do not specify an automatic deletion deadline in this
-          notice; ask us about the retention and deletion of your particular records.
+          Your browser stores your cart, pending checkout details, guest tracking information and
+          account session. Sign out on shared devices. Clearing browser data can remove tracking or
+          recovery details but does not erase restaurant records. Former addresses may remain on
+          historical orders; retention depends on operational, accounting and backup needs. Contact
+          us about your records.
         </p>
       </section>
       <section className="privacy-contact">
         <h2>Your privacy choices</h2>
         <p>
-          Use My Account, when available, to correct your name or contact number, change your
-          password, and edit or remove saved addresses. You can ask us about access to, correction
-          or deletion of your personal information, restriction or objection to use, withdrawal of
-          consent, or a copy of your information. Requests may require identity verification and
-          some order or payment records may need to be retained.
+          Use My Account to edit contact details and saved addresses when available. You can request
+          access, correction, a copy, deletion, restriction or objection, or withdraw consent.
+          Identity verification and retention of necessary records may apply.
         </p>
         <p>
-          Contact <a href="mailto:tuxegypt@outlook.com">tuxegypt@outlook.com</a> with your request.
-          Please do not send your password, verification codes or private tracking tokens. You can
-          also contact Egypt's{' '}
+          Email <a href="mailto:tuxegypt@outlook.com">tuxegypt@outlook.com</a> without passwords,
+          verification codes or private tracking tokens. You also have the right to raise privacy
+          concerns with Egypt's{' '}
           <a
             href="https://pdpc.gov.eg/en/laws-regulations"
             target="_blank"
             rel="noopener noreferrer"
           >
             Personal Data Protection Center
-          </a>{' '}
-          about privacy concerns.
+          </a>
+          .
         </p>
       </section>
       <NavLink href="/menu" className="privacy-back-link">

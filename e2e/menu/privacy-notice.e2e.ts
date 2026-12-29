@@ -28,6 +28,26 @@ for (const width of [320, 390, 1440]) {
       'mailto:tuxegypt@outlook.com',
     );
     await expect(page.getByRole('heading', { name: 'Your privacy choices' })).toBeVisible();
+    const notice = page.locator('main');
+    const copy = await notice.innerText();
+    expect(copy.trim().split(/\s+/).length).toBeLessThan(480);
+    expect(copy).not.toMatch(/[\u0600-\u06ff]/u);
+    for (const disclosure of [
+      'Google account identifier',
+      'Supabase',
+      'Vercel',
+      'Brevo',
+      'Geoapify',
+      'Gmail',
+      'revoke',
+      'deletion',
+      'outside Egypt',
+      'withdraw consent',
+    ])
+      expect(copy).toContain(disclosure);
+    await expect(
+      notice.getByRole('link', { name: 'Personal Data Protection Center' }),
+    ).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
