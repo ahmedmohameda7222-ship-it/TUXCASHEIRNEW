@@ -4,7 +4,7 @@ import truckImg from '@assets/TUX-Caravan.jpg';
 import { useMenu } from '@/context/MenuContext';
 import { ProductOrderCard } from '@/components/order/ProductOrderCard';
 import { NavLink } from '@/components/NavLink';
-import { heroPhoto } from '@/lib/approved-photos';
+import { homeHeroAsset } from '@/lib/approved-photos';
 import { storeContact } from '@/lib/menu-presentation';
 import { OpeningHoursSummary } from '@/components/order/OpeningHours';
 
@@ -344,7 +344,7 @@ export default function Home() {
       <section
         className="brand-hero"
         aria-label="TUXIFY Double burger"
-        style={{ backgroundImage: `url(${heroPhoto})` }}
+        style={{ backgroundImage: homeHeroAsset().background }}
       >
         <div className="brand-hero__content shell">
           <div className="brand-hero__copy">
