@@ -7,6 +7,10 @@ permissions:
 jobs:
   account:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        latency: [0, 450, 900]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -14,4 +18,4 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test -c playwright.menu-account.config.ts e2e/menu-account/customer-account.e2e.ts --retries=0
+      - run: TUX_MENU_ACCOUNT_LATENCY_MS=${{ matrix.latency }} npx playwright test -c playwright.menu-account.config.ts e2e/menu-account/customer-account.e2e.ts --retries=0

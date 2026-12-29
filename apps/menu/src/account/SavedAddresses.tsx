@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCustomerAccount } from './CustomerAccount';
 import { SavedAddressForm } from './SavedAddressForm';
 import type { SavedAddress, SavedAddressDraft } from './savedAddressContract';
@@ -11,20 +11,28 @@ export function SavedAddresses({ subject }: { subject: string }) {
     [editor, setEditor] = useState<{ id: string; initial?: SavedAddress } | null>(null),
     [removing, setRemoving] = useState<string | null>(null),
     [confirm, setConfirm] = useState<string | null>(null);
+  const generation = useRef(0);
+  const hasSnapshot = useRef(false);
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    const request = ++generation.current;
+    const isCurrent = () => active && generation.current === request;
+    // Keep the last confirmed snapshot displayed while revalidating it.
+    setLoading(!hasSnapshot.current);
     setError('');
     void account
       .getSavedAddresses(subject)
       .then((rows) => {
-        if (active) setAddresses(rows);
+        if (isCurrent()) {
+          hasSnapshot.current = true;
+          setAddresses(rows);
+        }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (isCurrent()) setError(e.message);
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (isCurrent()) setLoading(false);
       });
     return () => {
       active = false;
@@ -38,6 +46,8 @@ export function SavedAddresses({ subject }: { subject: string }) {
       editor.initial?.revision ?? 0,
       draft,
     );
+    // Invalidate any read started before the authoritative mutation resolved.
+    generation.current++;
     setAddresses((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)]);
     setEditor(null);
     setRevision((n) => n + 1);
@@ -47,6 +57,7 @@ export function SavedAddresses({ subject }: { subject: string }) {
     setError('');
     try {
       await account.removeAddress(subject, row.id, row.revision);
+      generation.current++;
       setAddresses((rows) => rows.filter((r) => r.id !== row.id));
       setConfirm(null);
       setRevision((n) => n + 1);

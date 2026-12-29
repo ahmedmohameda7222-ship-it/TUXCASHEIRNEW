@@ -48,6 +48,8 @@ const secondJwt =
 test('actual Menu customer flow: registration, confirmed login, profile and isolated history', async ({
   page,
 }, info) => {
+  const latencyMs = Number(process.env['TUX_MENU_ACCOUNT_LATENCY_MS'] ?? '0');
+  if (latencyMs) test.setTimeout(120_000);
   let profile: { user_id: string; name: string; contact_number: string } | null = null;
   let historyRequests = 0;
   let profileWrites = 0;
@@ -62,16 +64,24 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   let releaseStale!: () => void;
   let releaseFresh!: () => void;
   let releaseRemoval!: () => void;
-  const staleGate = new Promise<void>((resolve) => (releaseStale = resolve));
-  const freshGate = new Promise<void>((resolve) => (releaseFresh = resolve));
-  const removalGate = new Promise<void>((resolve) => (releaseRemoval = resolve));
+  const staleGate = new Promise<void>((resolve) => {
+    releaseStale = resolve;
+  });
+  const freshGate = new Promise<void>((resolve) => {
+    releaseFresh = resolve;
+  });
+  const removalGate = new Promise<void>((resolve) => {
+    releaseRemoval = resolve;
+  });
   let passwordChanges = 0;
   let resetRequests = 0;
   let signedOut = false;
   const accountOrders: unknown[] = [];
   const unexpected: string[] = [];
-  const respond = (route: Route, value: unknown, status = 200) =>
-    route.fulfill({
+  const respond = async (route: Route, value: unknown, status = 200) => {
+    if (latencyMs && route.request().method() !== 'OPTIONS')
+      await new Promise<void>((resolve) => setTimeout(resolve, latencyMs));
+    return route.fulfill({
       status,
       contentType: 'application/json',
       body: JSON.stringify(value),
@@ -81,6 +91,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
         'access-control-allow-methods': 'GET, POST, PUT, PATCH, OPTIONS',
       },
     });
+  };
   const directGeoapify = process.env.TEST_GEOAPIFY_BROWSER === '1';
   let reverseRequests = 0;
   let providerUnavailable = false;
@@ -466,9 +477,12 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     await expect.poll(() => removalSeen).toBe(true);
     // Keep the address visible until the authoritative mutation is confirmed.
     await expect(account.getByText('Building 12, apartment 3')).toBeVisible();
+    const confirmStarted = Date.now();
     releaseRemoval();
-    await expect.poll(() => freshReadSeen).toBe(true);
+    // The local view should reflect confirmed removal even while revalidation is still pending.
     await expect(account.getByText('No saved addresses yet.', { exact: false })).toBeVisible();
+    console.log('CONFIRMED_ADDRESS_REMOVAL_MS', Date.now() - confirmStarted);
+    await expect.poll(() => freshReadSeen).toBe(true);
     releaseStale();
     await expect.poll(() => staleReadDelivered).toBe(true);
     await expect(account.getByText('Building 12, apartment 3')).toHaveCount(0);
