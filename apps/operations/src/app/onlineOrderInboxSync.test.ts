@@ -450,3 +450,50 @@ describe('BrowserOnlineOrderOperationsRemote', () => {
     ]);
   });
 });
+
+it('cannot overwrite a freshly claimed request when an older cache write is paused', async () => {
+  const store = new MemoryOnlineOrderInboxStore();
+  const pending = cachedRequest(REQUEST_A, SHOP_A);
+  await store.upsertMany([pending]);
+  let staleStarted!: () => void;
+  const staleWriteStarted = new Promise<void>((resolve) => {
+    staleStarted = resolve;
+  });
+  let releaseStale!: () => void;
+  const staleGate = new Promise<void>((resolve) => {
+    releaseStale = resolve;
+  });
+  const upsert = store.upsertMany.bind(store);
+  store.upsertMany = async (rows) => {
+    if (rows.some((row) => row.status === 'PENDING')) {
+      staleStarted();
+      await staleGate;
+    }
+    await upsert(rows);
+  };
+  const read = syncOnlineOrderInboxSnapshot({
+    shopId: SHOP_A,
+    store,
+    remote: { fetchActiveRequests: vi.fn().mockResolvedValue(remoteSnapshot([pending])) },
+  });
+  await staleWriteStarted;
+  let claimCompleted = false;
+  const claim = claimOnlineOrderForReview({
+    shopId: SHOP_A,
+    requestId: REQUEST_A,
+    store,
+    remote: { claim: vi.fn().mockResolvedValue(processingResponse()) },
+  }).then((value) => {
+    claimCompleted = true;
+    return value;
+  });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const committedBeforeStale = claimCompleted;
+  releaseStale();
+  await Promise.all([read, claim]);
+  expect(committedBeforeStale).toBe(false);
+  expect(await store.get(SHOP_A, REQUEST_A)).toMatchObject({
+    status: 'PROCESSING',
+    processingOrderId: PROCESSING_ORDER,
+  });
+});
