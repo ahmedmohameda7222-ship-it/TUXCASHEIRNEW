@@ -10,6 +10,7 @@ import {
   signedUpdatePayload,
   tryStartupUpdate,
   validateUpdateManifest,
+  type StartupUpdateStatus,
 } from './startupUpdater';
 const key = generateKeyPairSync('ed25519');
 const publicKey = key.publicKey.export({ format: 'pem', type: 'spki' }).toString();
@@ -74,6 +75,162 @@ async function fixture(
   return { result, events, fetcher, launch, backup, directory, progress };
 }
 describe('authenticated startup updates', () => {
+  it('accepts a cold six-second manifest response instead of silently abandoning the update', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tux-update-slow-'));
+    temp.push(directory);
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) !== feed.manifestUrl) return new Response(Uint8Array.from(packageBytes));
+      return new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(new Response(JSON.stringify(manifest))), 6000);
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            reject(init.signal?.reason);
+          },
+          { once: true },
+        );
+      });
+    });
+    const launch = vi.fn(async () => {});
+    const result = await tryStartupUpdate({
+      currentVersion: '1.2.2',
+      feed,
+      directory,
+      isQuiet: async () => true,
+      backup: async () => {},
+      launch,
+      fetcher,
+      progress: () => {},
+      now: () => now,
+    });
+    expect(result).toBe('INSTALLING');
+    expect(launch).toHaveBeenCalledOnce();
+  }, 15000);
+  it('retries a temporary service error once, preserving signed verification and launch order', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tux-update-retry-'));
+    temp.push(directory);
+    const status: StartupUpdateStatus[] = [];
+    let request = 0;
+    const fetcher = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url) !== feed.manifestUrl) return new Response(Uint8Array.from(packageBytes));
+      request++;
+      return request === 1
+        ? new Response('', { status: 503 })
+        : new Response(JSON.stringify(manifest));
+    });
+    const launch = vi.fn(async () => {});
+    expect(
+      await tryStartupUpdate({
+        currentVersion: '1.2.2',
+        feed,
+        directory,
+        isQuiet: async () => true,
+        backup: async () => {},
+        launch,
+        fetcher,
+        progress: () => {},
+        status: (event) => status.push(event),
+        now: () => now,
+      }),
+    ).toBe('INSTALLING');
+    expect(request).toBe(2);
+    expect(launch).toHaveBeenCalledOnce();
+    expect(status).toEqual(['CHECKING', 'INSTALLING']);
+  });
+  it('reports exact local safety deferral before any network call, or offline without checking', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tux-update-defer-'));
+    temp.push(directory);
+    const fetcher = vi.fn(async () => new Response(JSON.stringify(manifest)));
+    const launch = vi.fn(async () => {});
+    const status: StartupUpdateStatus[] = [];
+    const input = {
+      currentVersion: '1.2.2',
+      feed,
+      directory,
+      backup: async () => {},
+      launch,
+      fetcher,
+      progress: () => {},
+      status: (event: StartupUpdateStatus) => status.push(event),
+    };
+    expect(
+      await tryStartupUpdate({
+        ...input,
+        isQuiet: async () => ({ ready: false, reason: 'DEFERRED_OPEN_DAY' }),
+      }),
+    ).toBe('CONTINUE');
+    expect(status).toEqual(['DEFERRED_OPEN_DAY']);
+    status.length = 0;
+    expect(
+      await tryStartupUpdate({ ...input, isQuiet: async () => true, online: () => false }),
+    ).toBe('CONTINUE');
+    expect(status).toEqual(['OFFLINE']);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+  });
+  it('does not retry a bad signature and does not record an installer attempt', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tux-update-invalid-'));
+    temp.push(directory);
+    const status: StartupUpdateStatus[] = [];
+    const fetcher = vi.fn(
+      async () => new Response(JSON.stringify({ ...manifest, signature: 'invalid' })),
+    );
+    const launch = vi.fn(async () => {});
+    expect(
+      await tryStartupUpdate({
+        currentVersion: '1.2.2',
+        feed,
+        directory,
+        isQuiet: async () => true,
+        backup: async () => {},
+        launch,
+        fetcher,
+        progress: () => {},
+        status: (event) => status.push(event),
+        now: () => now,
+      }),
+    ).toBe('CONTINUE');
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(status).toEqual(['CHECKING', 'MANIFEST_INVALID']);
+    expect(launch).not.toHaveBeenCalled();
+  });
+  it('retries a failed download only on the next clean startup, not if its installer was launched', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tux-update-download-retry-'));
+    temp.push(directory);
+    const status: StartupUpdateStatus[] = [];
+    const common = {
+      currentVersion: '1.2.2',
+      feed,
+      directory,
+      isQuiet: async () => true,
+      backup: async () => {},
+      launch: vi.fn(async () => {}),
+      progress: () => {},
+      status: (event: StartupUpdateStatus) => status.push(event),
+      now: () => now,
+    };
+    const fetcher = vi.fn(async (url: RequestInfo | URL) =>
+      String(url) === feed.manifestUrl
+        ? new Response(JSON.stringify(manifest))
+        : new Response('', { status: 503 }),
+    );
+    expect(await tryStartupUpdate({ ...common, fetcher })).toBe('CONTINUE');
+    expect(status).toEqual(['CHECKING', 'DOWNLOAD_FAILED']);
+    expect(common.launch).not.toHaveBeenCalled();
+    status.length = 0;
+    expect(
+      await tryStartupUpdate({
+        ...common,
+        fetcher: async (url) =>
+          String(url) === feed.manifestUrl
+            ? new Response(JSON.stringify(manifest))
+            : new Response(Uint8Array.from(packageBytes)),
+      }),
+    ).toBe('INSTALLING');
+    expect(status).toEqual(['CHECKING', 'INSTALLING']);
+    expect(common.launch).toHaveBeenCalledOnce();
+  });
   it('accepts only signed newer same-origin version with unexpired manifest', () => {
     expect(validateUpdateManifest(manifest, feed, '1.2.2', now)).toEqual(manifest);
     expect(validateUpdateManifest(manifest, feed, '1.2.3', now)).toBeNull();
