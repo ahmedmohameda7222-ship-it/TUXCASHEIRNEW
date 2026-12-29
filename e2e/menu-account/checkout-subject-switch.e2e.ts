@@ -1,4 +1,4 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import catalog from '../menu/fixtures/approved-v14-catalog.json';
 const now = '2026-12-28T15:00:00Z';
 function userFixture(id: string, name: string) {
@@ -38,6 +38,21 @@ test('account A order response cannot be shown under account B after a cross-tab
   context,
   page,
 }) => {
+  await exerciseCheckoutSubjectSwitch(context, page, false);
+});
+
+test('definitely rejected account A checkout cannot rebind its private note to account B or its newer cart', async ({
+  context,
+  page,
+}) => {
+  await exerciseCheckoutSubjectSwitch(context, page, true);
+});
+
+async function exerciseCheckoutSubjectSwitch(
+  context: BrowserContext,
+  page: Page,
+  definitelyRejected: boolean,
+) {
   const a = userFixture('ca000000-0000-4000-8000-000000000001', 'Alpha'),
     b = userFixture('ca000000-0000-4000-8000-000000000002', 'Beta');
   let startB = () => {},
@@ -192,6 +207,12 @@ test('account A order response cannot be shown under account B after a cross-tab
     sent++;
     startOrder();
     await orderHeld;
+    if (definitelyRejected)
+      return respond(
+        route,
+        { schemaVersion: 1, error: { code: 'fulfillment_outside_hours' } },
+        409,
+      );
     return respond(
       route,
       {
@@ -247,6 +268,22 @@ test('account A order response cannot be shown under account B after a cross-tab
   );
   releaseOrder();
   await response;
+  if (definitelyRejected) {
+    await expect(dialog.getByText('Pickup is closed right now.', { exact: false })).toBeVisible();
+    await expect(dialog.getByLabel('Order note (optional)')).toHaveValue('');
+    await expect
+      .poll(() =>
+        page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+      )
+      .toBeNull();
+    expect(await other.evaluate(() => localStorage.getItem('tux-cart'))).toEqual(bCart);
+    expect(
+      await page.evaluate(() => sessionStorage.getItem('tux:menu:order-note-draft:v1') ?? ''),
+    ).not.toContain('Private note for Alpha');
+    await expect(page.getByRole('heading', { name: 'Order received' })).toHaveCount(0);
+    expect(sent).toBe(1);
+    return;
+  }
   await expect(page.getByRole('heading', { name: 'Order received' })).toBeVisible();
   expect(sent).toBe(1);
   await expect(page.getByText('ON-87', { exact: true })).toHaveCount(0);
@@ -325,4 +362,4 @@ test('account A order response cannot be shown under account B after a cross-tab
   }
   await expect(panel.getByText('Alpha', { exact: true })).toBeVisible();
   await expect(panel.getByText('Beta', { exact: true })).toHaveCount(0);
-});
+}

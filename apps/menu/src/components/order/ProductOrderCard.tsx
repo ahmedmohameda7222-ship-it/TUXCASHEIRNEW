@@ -82,6 +82,7 @@ export function ProductOrderCard({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const unavailable = categoryUnavailable || !product.is_active || product.price_minor <= 0;
   const selectedExtras = extras.filter((extra) => selectedIds.includes(extra.id));
+  const extraUnavailable = selectedIds.some((id) => !extras.some((extra) => extra.id === id));
   const removalUnavailable = removedIds.some(
     (id) => !product.removableIngredients?.some((entry) => entry.id === id),
   );
@@ -108,7 +109,7 @@ export function ProductOrderCard({
     setOpen(true);
   }
   function add() {
-    if (unavailable) return;
+    if (unavailable || extraUnavailable) return;
     const cartExtras: CartExtra[] = [...selectedExtras]
       .sort((a, b) => a.id.localeCompare(b.id))
       .map(({ id, name, price }) => ({ id, name, price }));
@@ -267,6 +268,11 @@ export function ProductOrderCard({
                 ))}
               </>
             )}
+            {extraUnavailable && (
+              <p role="alert" className="ingredient-without">
+                Extra choices changed. Close and reopen this product to review.
+              </p>
+            )}
             {removalUnavailable && (
               <p role="alert" className="ingredient-without">
                 Ingredient choices changed. Close and reopen this product to review.
@@ -298,7 +304,7 @@ export function ProductOrderCard({
             <button
               type="button"
               className="primary"
-              disabled={unavailable || removalUnavailable}
+              disabled={unavailable || removalUnavailable || extraUnavailable}
               onClick={add}
             >
               Add · {menuMoney(unitPrice * quantity)}
