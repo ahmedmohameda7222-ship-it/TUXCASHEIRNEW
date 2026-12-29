@@ -108,7 +108,7 @@ test('sign-out fences a held account verification before subsequent profile or a
   await a.getByLabel('Password', { exact: true }).fill('fixture-password');
   await a.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(a.getByText('Fixture Street', { exact: true })).toBeVisible();
-  await expect(a.getByText('No account orders yet.', { exact: false })).toBeVisible();
+  await expect(a.getByRole('link', { name: 'View order history' })).toBeVisible();
   await a.getByRole('button', { name: 'Remove address', exact: true }).click();
   hold = true;
   await a.getByRole('button', { name: 'Remove', exact: true }).click();
