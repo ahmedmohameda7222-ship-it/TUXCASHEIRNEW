@@ -1,0 +1,37 @@
+name: Menu native touch isolated QA
+on:
+  push:
+    branches: [qa/carousel-loop-4360]
+permissions:
+  contents: read
+jobs:
+  real-touch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config playwright.menu.config.ts e2e/menu/best-sellers-carousel.e2e.ts --project=desktop-menu
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: mobile-native-touch-evidence
+          path: test-results/
+  webkit-mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - run: npx playwright test --config playwright.carousel-webkit.config.ts -g 'WebKit mobile emulation'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: webkit-mobile-native-rail
+          path: test-results/

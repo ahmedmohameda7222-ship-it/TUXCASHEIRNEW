@@ -328,3 +328,113 @@ test('WebKit mobile emulation: native horizontal rail and touch tap remain usabl
     await context.close();
   }
 });
+
+test('native touch circle has runway through repeated full loops and both physical edges', async ({
+  browser,
+  browserName,
+}, info) => {
+  test.skip(browserName !== 'chromium', 'Actual native touch swipes use Chromium CDP');
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    baseURL: 'http://127.0.0.1:4174',
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+  try {
+    const page = await context.newPage();
+    const rail = await openHome(page);
+    const measure = () =>
+      rail.evaluate((el) => {
+        const cards = Array.from(el.querySelectorAll<HTMLElement>(':scope > [data-product]'));
+        const cycle = cards[2]!.offsetLeft - cards[0]!.offsetLeft;
+        const phase = ((el.scrollLeft % cycle) + cycle) % cycle;
+        const bounds = el.getBoundingClientRect();
+        const middle = bounds.left + bounds.width / 2;
+        const centered =
+          cards.find((card) => {
+            const r = card.getBoundingClientRect();
+            return r.left <= middle && r.right >= middle;
+          })?.dataset.product ?? null;
+        return {
+          x: el.scrollLeft,
+          max: el.scrollWidth - el.clientWidth,
+          width: el.clientWidth,
+          cycle,
+          phase,
+          centered,
+          count: cards.length,
+        };
+      });
+    const phaseDistance = (a: number, b: number, cycle: number) =>
+      Math.min(Math.abs(a - b), cycle - Math.abs(a - b));
+    const cdp = await context.newCDPSession(page);
+    const box = (await rail.boundingBox())!;
+    const py = Math.round(box.y + box.height / 2);
+    const swipe = async (direction: -1 | 1, edge?: 'start' | 'end') => {
+      if (edge)
+        await rail.evaluate((el, which) => {
+          el.scrollLeft = which === 'start' ? 8 : el.scrollWidth - el.clientWidth - 8;
+        }, edge);
+      const before = await measure();
+      const px = Math.round(direction < 0 ? box.x + box.width * 0.82 : box.x + box.width * 0.18);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: px, y: py }],
+      });
+      const held = await measure();
+      if (edge) {
+        expect(phaseDistance(before.phase, held.phase, before.cycle)).toBeLessThan(3);
+        expect(held.centered).toBe(before.centered);
+        expect(direction < 0 ? held.max - held.x : held.x).toBeGreaterThan(held.width * 2);
+      }
+      for (let step = 1; step <= 8; step++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: px + direction * step * 24, y: py }],
+        });
+        await page.waitForTimeout(22);
+      }
+      await expect
+        .poll(
+          async () => {
+            const v = await measure();
+            return direction < 0 ? v.x - held.x : held.x - v.x;
+          },
+          { timeout: 1200 },
+        )
+        .toBeGreaterThan(90);
+      const moved = await measure();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      return Math.abs(moved.x - held.x);
+    };
+    // Deliberately position near each real edge, then use an actual long finger swipe.
+    await swipe(-1, 'end');
+    await page.waitForTimeout(400);
+    await swipe(1, 'start');
+    const cycle = (await measure()).cycle;
+    let leftTravel = 0,
+      rightTravel = 0;
+    for (let i = 0; i < 13; i++) leftTravel += await swipe(-1);
+    for (let i = 0; i < 13; i++) rightTravel += await swipe(1);
+    expect(leftTravel).toBeGreaterThan(cycle * 3);
+    expect(rightTravel).toBeGreaterThan(cycle * 3);
+    const final = await measure();
+    expect(final.count).toBeLessThanOrEqual(40);
+    await page.waitForTimeout(2300);
+    const settled = await measure();
+    expect(settled.x).toBeGreaterThan(settled.width * 2);
+    expect(settled.max - settled.x).toBeGreaterThan(settled.width * 2);
+    console.log(
+      'NATIVE_TOUCH_LOOP',
+      JSON.stringify({ cycle, leftTravel, rightTravel, cards: final.count, settled }),
+    );
+    await page.touchscreen.tap(Math.round(box.x + box.width / 2), py);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await page.screenshot({ path: info.outputPath('native-touch-unlimited-loop.png') });
+  } finally {
+    await context.close();
+  }
+});
