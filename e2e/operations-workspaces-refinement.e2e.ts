@@ -330,7 +330,9 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
   await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
   await expect(inbox.getByRole('button', { name: 'Review inbox' })).toHaveCount(0);
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
-  await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeVisible();
+  await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
+  await expect(inbox.getByRole('button', { name: 'Reject', exact: true })).toBeDisabled();
+  await expect(inbox.getByRole('button', { name: 'Accept order', exact: true })).toBeDisabled();
   await shot(page, info, 'board-390-saved-populated');
   const offlineRetry = page.waitForResponse(
     (response) =>
@@ -343,7 +345,8 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
   await expect(inbox.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
   await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toBeVisible();
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
-  await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
+  await expect(inbox.getByRole('button', { name: 'Reject', exact: true })).toBeDisabled();
+  await expect(inbox.getByRole('button', { name: 'Accept order', exact: true })).toBeDisabled();
   const readStoredPickup = () =>
     page.evaluate(async (shopId) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -382,7 +385,12 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
     .poll(readStoredPickup, { timeout: 25000 })
     .toMatchObject({ requestedShopId: SHOP, onlineOrderNumber: 'ON-1234' });
   await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toHaveCount(0);
-  await expect(inbox.getByText('ON-1234 · Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
+  await expect(inbox.getByText('ON-1234', { exact: true })).toBeVisible();
+  await expect(
+    inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة', { exact: true }),
+  ).toBeVisible();
+  await expect(inbox.getByRole('button', { name: 'Reject', exact: true })).toBeEnabled();
+  await expect(inbox.getByRole('button', { name: 'Accept order', exact: true })).toBeDisabled();
   await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
   await shot(page, info, 'board-390-legacy-pickup-resynced');
 });

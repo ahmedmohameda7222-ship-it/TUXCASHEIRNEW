@@ -405,3 +405,29 @@
   color: #17222a;
   font-size: 22px;
 }
+
+.tux-address-selected {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid #b9daca;
+  border-radius: 12px;
+  background: #f0faf4;
+  padding: 14px;
+}
+.tux-address-selected-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #17623d;
+}
+.tux-address-selected p {
+  margin: 0;
+  color: #355749;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.tux-address-selected .tux-account-outline {
+  justify-self: start;
+  min-height: 44px;
+}

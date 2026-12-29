@@ -362,7 +362,13 @@ test('signed-in account automatically selects saved addresses and only latest au
 test('no saved address prompts create using four fields and editable GPS result', async ({
   page,
   context,
-}) => {
+}, info) => {
+  await page.route('https://tiles.test/**', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e7e6da"/></svg>',
+    }),
+  );
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation({ latitude: 29.97, longitude: 31.25 });
   const f = await fixture(page, []);
@@ -378,6 +384,21 @@ test('no saved address prompts create using four fields and editable GPS result'
   await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Detected street');
   await bag.getByLabel('Address', { exact: true }).fill('Edited detected street');
   await bag.getByLabel('Building number').fill('22');
+  const map = bag.getByRole('group', { name: 'Delivery location map' });
+  await expect(map).toBeVisible();
+  const confirm = bag.getByRole('button', { name: 'Confirm location' });
+  if (info.project.use.hasTouch) await confirm.tap();
+  else await confirm.click();
+  await expect(map).toHaveCount(0);
+  await expect(bag.getByText('Address confirmed', { exact: true })).toBeVisible();
+  await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Edited detected street');
+  await expect(bag.getByLabel('Building number')).toHaveValue('22');
+  await expect(bag.getByText('Zone B · Delivery EGP 35')).toHaveCount(0);
+  await bag.getByRole('button', { name: 'Change location' }).click();
+  await expect(map).toBeVisible();
+  await confirm.click();
+  await expect(map).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('checkout-address-confirmed.png') });
   await bag.getByLabel(/Apartment number/).fill('5');
   await bag.getByLabel(/Landmark/).fill('Blue gate');
   await bag.getByRole('button', { name: 'Save and use address' }).click();
