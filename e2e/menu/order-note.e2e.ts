@@ -120,7 +120,11 @@ test('interrupted order retries the exact original note and idempotency key afte
     await expect(page.getByText('Sending your order. Please wait up to 15 seconds.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Retry previous order' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Clear previous attempt' })).toHaveCount(0);
-    expect(await page.evaluate(() => Boolean(localStorage.getItem('tux:menu:pending-online-order-attempt:v1')))).toBe(true);
+    expect(
+      await page.evaluate(() =>
+        Boolean(localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+      ),
+    ).toBe(true);
   } finally {
     releaseFirst();
   }
