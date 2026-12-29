@@ -243,7 +243,7 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
     .route('**/*', (route) =>
       new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort(),
     );
-  await page.route('**/api/online-order-operations?*', (route) =>
+  await page.route('**/api/online-order-operations?limit=200', (route) =>
     route.fulfill({ status: 503, json: { error: 'fixture_offline' } }),
   );
   // Cache is already persisted before the worker enters a PIN after restart.
@@ -323,7 +323,15 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
   await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeVisible();
   await shot(page, info, 'board-390-saved-populated');
-  await inbox.getByRole('button', { name: 'Retry' }).click();
+  const offlineRetry = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/online-order-operations' &&
+      new URL(response.url()).searchParams.get('limit') === '200' &&
+      response.status() === 503,
+  );
+  await inbox.getByRole('button', { name: 'Retry', exact: true }).click();
+  await offlineRetry;
+  await expect(inbox.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
   await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toBeVisible();
   await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
   await expect(inbox.getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
@@ -351,7 +359,7 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
   expect(legacy).not.toHaveProperty('requestedShopId');
   // On reconnect, strictly validated server authority replaces the retained
   // legacy projection; actual offline order data was never erased.
-  await page.route('**/api/online-order-operations?*', (route) =>
+  await page.route('**/api/online-order-operations?limit=200', (route) =>
     route.fulfill({
       json: {
         schemaVersion: 1,
@@ -359,13 +367,14 @@ test('legacy saved pickup inbox survives retry without losing pending authority'
       },
     }),
   );
-  await inbox.getByRole('button', { name: 'Retry' }).click();
-  await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toHaveCount(0);
-  await expect(inbox.getByText('Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
-  await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
+  // The subscribed inbox refreshes automatically after connectivity returns.
+  // Do not race a manual Retry click with the now-disappearing error UI.
   await expect
-    .poll(readStoredPickup)
+    .poll(readStoredPickup, { timeout: 25000 })
     .toMatchObject({ requestedShopId: SHOP, onlineOrderNumber: 'ON-1234' });
+  await expect(inbox.getByText('Refresh failed. Showing saved inbox.')).toHaveCount(0);
+  await expect(inbox.getByText('ON-1234 · Ahmed Online عميل طويل الاسم للتجربة')).toBeVisible();
+  await expect(inbox.getByText('1 waiting', { exact: true })).toBeVisible();
   await shot(page, info, 'board-390-legacy-pickup-resynced');
 });
 
