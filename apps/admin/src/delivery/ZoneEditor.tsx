@@ -1,4 +1,4 @@
-import type { AdminDeliveryZone } from '@tux/admin-contracts';
+import type { AdminDeliveryZone, DeliveryZonePoint } from '@tux/admin-contracts';
 import { useState, type FormEvent } from 'react';
 import { DeliveryBoundaryEditor } from './DeliveryBoundaryEditor';
 import { InlineError } from '../components/feedback/AdminStates';
@@ -23,7 +23,7 @@ export function ZoneEditor({
 }: {
   zone: AdminDeliveryZone | null;
   zones?: readonly AdminDeliveryZone[];
-  restaurant?: import('@tux/admin-contracts').DeliveryZonePoint | undefined;
+  restaurant?: DeliveryZonePoint | undefined;
   pending: boolean;
   error: string | null;
   onSave(input: DeliveryZoneDraft): void;
