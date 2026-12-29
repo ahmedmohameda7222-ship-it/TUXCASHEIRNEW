@@ -456,7 +456,7 @@ export function OnlineOrderInboxPanel({
                 {requestedPlan && (
                   <section className="online-order-payment-summary">
                     <h3>Customer payment plan</h3>
-                    <OnlinePaymentAllocationList plan={requestedPlan} />
+                    <OnlinePaymentAllocationList plan={requestedPlan} showTotal={false} />
                     <p className="board-note">Payment is not confirmed or received yet.</p>
                   </section>
                 )}
