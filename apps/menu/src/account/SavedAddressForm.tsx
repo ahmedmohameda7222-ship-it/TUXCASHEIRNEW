@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   AddressConflictError,
+  AddressSaveUncertainError,
   validateSavedAddress,
   type SavedAddressDraft,
 } from './savedAddressContract';
@@ -12,6 +13,7 @@ type EditableDraft = SavedAddressDraft & {
   confirmed?: boolean;
   manualStreet?: boolean;
   mapOpen?: boolean;
+  uncertainSave?: boolean;
 };
 const blank: SavedAddressDraft = {
   address: '',
@@ -31,7 +33,7 @@ export function SavedAddressForm({
   draftKey,
 }: {
   initial?: SavedAddressDraft;
-  onSave(draft: SavedAddressDraft): Promise<void>;
+  onSave(draft: SavedAddressDraft, reconcile?: boolean): Promise<void>;
   onCancel(): void;
   onReloadAfterConflict(): Promise<void>;
   submitLabel?: string;
@@ -76,7 +78,9 @@ export function SavedAddressForm({
   const saveInFlight = useRef(false);
   const [busy, setBusy] = useState(false),
     [locating, setLocating] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState(
+      draft.uncertainSave ? new AddressSaveUncertainError().message : '',
+    ),
     [notice, setNotice] = useState('');
   const update = (patch: Partial<EditableDraft>) => {
     const next = { ...draftRef.current, ...patch };
@@ -192,17 +196,28 @@ export function SavedAddressForm({
     saveInFlight.current = true;
     setBusy(true);
     setError('');
+    const wasUncertain = Boolean(draftRef.current.uncertainSave);
     try {
       const latest = draftRef.current;
       if (latest.confirmed === false && latest.latitude !== null && latest.longitude !== null)
         throw Error('Confirm your location on the map first.');
       const valid = validateSavedAddress(latest);
       cancelLookup();
-      await onSave(valid);
+      // Persist the exact submitted draft before any asynchronous work. A reload
+      // or interrupted response must reconcile this operation, not mint a new id.
+      update({ uncertainSave: true });
+      await onSave(valid, wasUncertain);
       clearAddressDraft(draftKey);
     } catch (e) {
-      if (e instanceof AddressConflictError) setConflict(true);
-      setError(e instanceof Error ? e.message : 'Could not save your address.');
+      if (active.current) {
+        if (e instanceof AddressConflictError) {
+          setConflict(true);
+          update({ uncertainSave: false });
+        } else {
+          update({ uncertainSave: wasUncertain || e instanceof AddressSaveUncertainError });
+        }
+        setError(e instanceof Error ? e.message : 'Could not save your address.');
+      }
     } finally {
       saveInFlight.current = false;
       setBusy(false);
@@ -236,7 +251,7 @@ export function SavedAddressForm({
           <button
             type="button"
             className="tux-account-outline"
-            disabled={busy || locating}
+            disabled={busy || locating || draft.uncertainSave}
             onClick={() => {
               cancelLookup();
               update({ mapOpen: true, confirmed: false });
@@ -252,7 +267,7 @@ export function SavedAddressForm({
         Address
         <input
           autoComplete="street-address"
-          disabled={busy}
+          disabled={busy || draft.uncertainSave}
           required
           maxLength={300}
           value={draft.address}
@@ -279,7 +294,7 @@ export function SavedAddressForm({
           <button
             type="button"
             className="tux-account-outline"
-            disabled={locating || busy || cooldown}
+            disabled={locating || busy || cooldown || draft.uncertainSave}
             aria-describedby={geoapifyKey ? locationDescription : undefined}
             title={geoapifyKey ? 'Use your location to suggest an address' : undefined}
             onClick={detect}
@@ -293,7 +308,7 @@ export function SavedAddressForm({
           <SavedAddressMap
             latitude={draft.latitude}
             longitude={draft.longitude}
-            disabled={locating || busy}
+            disabled={locating || busy || draft.uncertainSave}
             onPreview={(latitude, longitude) => {
               update({
                 latitude,
@@ -322,7 +337,7 @@ export function SavedAddressForm({
         Building number
         <input
           required
-          disabled={busy}
+          disabled={busy || draft.uncertainSave}
           maxLength={50}
           value={draft.buildingNumber}
           onChange={(e) => update({ buildingNumber: e.target.value })}
@@ -332,7 +347,7 @@ export function SavedAddressForm({
         Apartment number (optional)
         <input
           maxLength={50}
-          disabled={busy}
+          disabled={busy || draft.uncertainSave}
           value={draft.apartmentNumber ?? ''}
           onChange={(e) => update({ apartmentNumber: e.target.value })}
         />
@@ -341,7 +356,7 @@ export function SavedAddressForm({
         Landmark or special directions (optional)
         <input
           maxLength={300}
-          disabled={busy}
+          disabled={busy || draft.uncertainSave}
           value={draft.landmark ?? ''}
           onChange={(e) => update({ landmark: e.target.value })}
         />
@@ -370,12 +385,12 @@ export function SavedAddressForm({
         className="tux-account-primary"
         disabled={busy || locating || conflict}
       >
-        {busy ? 'Saving…' : submitLabel}
+        {busy ? 'Saving…' : draft.uncertainSave ? 'Retry save' : submitLabel}
       </button>
       <button
         type="button"
         className="tux-account-outline"
-        disabled={busy}
+        disabled={busy || draft.uncertainSave}
         onClick={() => {
           clearAddressDraft(draftKey);
           onCancel();

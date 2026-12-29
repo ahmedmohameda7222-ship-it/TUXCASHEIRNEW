@@ -23,6 +23,7 @@ import {
 
 import {
   AddressConflictError,
+  AddressSaveUncertainError,
   parseSavedAddress,
   validateSavedAddress,
   type SavedAddress,
@@ -71,6 +72,7 @@ type AccountState = {
     id: string,
     expectedRevision: number,
     draft: SavedAddressDraft,
+    reconcile?: boolean,
   ): Promise<SavedAddress>;
   removeAddress(expectedUserId: string, id: string, revision: number): Promise<void>;
   signOut(): Promise<void>;
@@ -117,6 +119,14 @@ const disabled: AccountState = {
 };
 const Context = createContext<AccountState>(disabled);
 const profileColumns = 'user_id,name,contact_number';
+const ADDRESS_REQUEST_TIMEOUT_MS = 15_000;
+class AddressRequestDeadlineError extends Error {
+  constructor(readonly mutationSent: boolean) {
+    super('Address request timed out. Please retry.');
+    this.name = 'AddressRequestDeadlineError';
+  }
+}
+
 const trustedConfig = accountConfiguration({
   VITE_MENU_CUSTOMER_AUTH_ENABLED: import.meta.env.VITE_MENU_CUSTOMER_AUTH_ENABLED,
   VITE_SUPABASE_URL: import.meta.env.VITE_SUPABASE_URL,
@@ -691,80 +701,179 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   );
 
   const addressRequest = useCallback(
-    async (subject: string, path: string, body?: Record<string, unknown>) => {
-      const token = await getVerifiedAccessToken(subject);
-      if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
-      const response = await fetch(trustedConfig.url + path, {
-        method: body ? 'POST' : 'GET',
-        headers: {
-          apikey: trustedConfig.key,
-          Authorization: 'Bearer ' + token,
-          'Content-Type': 'application/json',
-        },
-        cache: 'no-store',
-        ...(body ? { body: JSON.stringify(body) } : {}),
+    async (subject: string, path: string, body?: Record<string, unknown>, noContent = false) => {
+      const controller = new AbortController();
+      let mutationSent = false;
+      let timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new AddressRequestDeadlineError(mutationSent));
+          controller.abort();
+        }, ADDRESS_REQUEST_TIMEOUT_MS);
       });
-      const latest = await requireClient().auth.getSession();
-      if (
-        latest.error ||
-        latest.data.session?.user.id !== subject ||
-        latest.data.session?.access_token !== token
-      )
-        throw new Error('The selected account changed.');
-      if (!response.ok) {
-        const problem: unknown = await response.json().catch(() => null);
-        const code =
-          problem && typeof problem === 'object' && 'code' in problem ? problem.code : null;
-        // The address mutation raises SQLSTATE 40001 for stale revisions.
-        // PostgREST may represent the rollback as a server error rather than 409.
-        if (response.status === 409 || code === '40001') throw new AddressConflictError();
-        throw new Error('Could not save or load your address. Please retry.');
+      const assertActive = () => {
+        if (controller.signal.aborted) throw new AddressRequestDeadlineError(mutationSent);
+      };
+      try {
+        return await Promise.race([
+          deadline,
+          (async () => {
+            const token = await getVerifiedAccessToken(subject);
+            // Authority may complete after the UI timeout; never send a late mutation.
+            assertActive();
+            if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
+            mutationSent = Boolean(body);
+            let response: Response;
+            try {
+              response = await fetch(trustedConfig.url + path, {
+                method: body ? 'POST' : 'GET',
+                headers: {
+                  apikey: trustedConfig.key,
+                  Authorization: 'Bearer ' + token,
+                  'Content-Type': 'application/json',
+                },
+                cache: 'no-store',
+                signal: controller.signal,
+                ...(body ? { body: JSON.stringify(body) } : {}),
+              });
+            } catch {
+              if (mutationSent) throw new AddressRequestDeadlineError(true);
+              throw new Error('Could not save or load your address. Please retry.');
+            }
+            assertActive();
+            const latest = await requireClient().auth.getSession();
+            assertActive();
+            if (
+              latest.error ||
+              latest.data.session?.user.id !== subject ||
+              latest.data.session?.access_token !== token
+            )
+              throw new Error('The selected account changed.');
+            if (!response.ok) {
+              const problem: unknown = await response.json().catch(() => null);
+              const code =
+                problem && typeof problem === 'object' && 'code' in problem ? problem.code : null;
+              if (response.status === 409 || code === '40001') throw new AddressConflictError();
+              throw new Error('Could not save or load your address. Please retry.');
+            }
+            if (noContent) return null;
+            // Keep the body read under the same deadline. A successful response
+            // with a lost body is also an ambiguous mutation result.
+            let result: unknown;
+            try {
+              result = await response.json();
+            } catch {
+              if (mutationSent) throw new AddressRequestDeadlineError(true);
+              throw new Error('Could not save or load your address. Please retry.');
+            }
+            assertActive();
+            const afterBody = await requireClient().auth.getSession();
+            assertActive();
+            if (
+              afterBody.error ||
+              afterBody.data.session?.user.id !== subject ||
+              afterBody.data.session?.access_token !== token
+            )
+              throw new Error('The selected account changed.');
+            return result;
+          })(),
+        ]);
+      } finally {
+        clearTimeout(timer!);
+        controller.abort();
       }
-      return response;
     },
     [getVerifiedAccessToken, requireClient],
   );
   const getSavedAddresses = useCallback(
     async (subject: string) => {
-      const response = await addressRequest(
+      const rows = await addressRequest(
         subject,
         '/rest/v1/menu_customer_saved_addresses?select=id,auth_user_id,address,building_number,apartment_number,landmark,latitude,longitude,revision&auth_user_id=eq.' +
           encodeURIComponent(subject) +
           '&order=created_at.desc,id&limit=20',
       );
-      const rows: unknown = await response.json();
       if (!Array.isArray(rows) || rows.length > 20) throw new Error('Invalid saved addresses.');
       return rows.map((row) => parseSavedAddress(row, subject));
     },
     [addressRequest],
   );
   const saveAddress = useCallback(
-    async (subject: string, id: string, expectedRevision: number, draft: SavedAddressDraft) => {
+    async (
+      subject: string,
+      id: string,
+      expectedRevision: number,
+      draft: SavedAddressDraft,
+      reconcile = false,
+    ) => {
       const a = validateSavedAddress(draft);
-      const response = await addressRequest(
-        subject,
-        '/rest/v1/rpc/save_tux_menu_customer_address_v1',
-        {
-          p_id: id,
-          p_expected_revision: expectedRevision,
-          p_address: a.address,
-          p_building_number: a.buildingNumber,
-          p_apartment_number: a.apartmentNumber,
-          p_landmark: a.landmark,
-          p_latitude: a.latitude,
-          p_longitude: a.longitude,
-        },
-      );
-      return parseSavedAddress(await response.json(), subject);
+      if (reconcile) {
+        let rows: SavedAddress[];
+        try {
+          rows = await getSavedAddresses(subject);
+        } catch {
+          throw new AddressSaveUncertainError();
+        }
+        const previous = rows.find((row) => row.id === id);
+        // Canonical owner-scoped read proves exact identity and field values.
+        if (
+          previous &&
+          (previous.revision === expectedRevision || previous.revision === expectedRevision + 1) &&
+          previous.address === a.address &&
+          previous.buildingNumber === a.buildingNumber &&
+          previous.apartmentNumber === a.apartmentNumber &&
+          previous.landmark === a.landmark &&
+          previous.latitude === a.latitude &&
+          previous.longitude === a.longitude
+        )
+          return previous;
+        if (
+          (previous && previous.revision !== expectedRevision) ||
+          (!previous && expectedRevision !== 0)
+        )
+          throw new AddressConflictError();
+        // Otherwise replay exactly the same id/revision/payload. The SQL advisory
+        // lock and exact replay contract serialize with an earlier in-flight save.
+      }
+      try {
+        const response = await addressRequest(
+          subject,
+          '/rest/v1/rpc/save_tux_menu_customer_address_v1',
+          {
+            p_id: id,
+            p_expected_revision: expectedRevision,
+            p_address: a.address,
+            p_building_number: a.buildingNumber,
+            p_apartment_number: a.apartmentNumber,
+            p_landmark: a.landmark,
+            p_latitude: a.latitude,
+            p_longitude: a.longitude,
+          },
+        );
+        try {
+          return parseSavedAddress(response, subject);
+        } catch {
+          throw new AddressSaveUncertainError();
+        }
+      } catch (error) {
+        if (error instanceof AddressRequestDeadlineError && error.mutationSent)
+          throw new AddressSaveUncertainError();
+        throw error;
+      }
     },
-    [addressRequest],
+    [addressRequest, getSavedAddresses],
   );
   const removeAddress = useCallback(
     async (subject: string, id: string, revision: number) => {
-      await addressRequest(subject, '/rest/v1/rpc/remove_tux_menu_customer_address_v1', {
-        p_id: id,
-        p_expected_revision: revision,
-      });
+      await addressRequest(
+        subject,
+        '/rest/v1/rpc/remove_tux_menu_customer_address_v1',
+        {
+          p_id: id,
+          p_expected_revision: revision,
+        },
+        true,
+      );
     },
     [addressRequest],
   );

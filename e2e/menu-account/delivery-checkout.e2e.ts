@@ -66,6 +66,9 @@ async function fixture(
   let authorityHold: { wait: Promise<void>; release: () => void } | null = null;
   let blockedAuthorityReads = 0;
   const addressFailures: { status: number; code: string }[] = [];
+  let addressSaveRequests = 0;
+  const addressReadFailures: Array<number | 'offline'> = [];
+  let saveAckHold: { wait: Promise<void>; release: () => void } | null = null;
   const saved = [...addresses];
   await page.route('https://customer-auth.test/**', async (route) => {
     const request = route.request(),
@@ -144,10 +147,14 @@ async function fixture(
       );
     if (url.pathname === '/rest/v1/menu_customer_saved_addresses') {
       expect(url.searchParams.get('auth_user_id')).toBe('eq.' + userId);
+      const failure = addressReadFailures.shift();
+      if (failure === 'offline') return route.abort('failed');
+      if (failure) return respond(route, { code: 'FAILED' }, failure);
       return respond(route, native ? await native.addresses() : saved);
     }
     if (url.pathname === '/rest/v1/rpc/save_tux_menu_customer_address_v1') {
       const p = request.postDataJSON();
+      addressSaveRequests++;
       if (native) return respond(route, await native.saveAddress(p));
       await new Promise((resolve) => setTimeout(resolve, 200));
       const failure = addressFailures.shift();
@@ -173,7 +180,12 @@ async function fixture(
         revision: 1,
       };
       saved.push(result);
-      return respond(route, result);
+      if (saveAckHold) await saveAckHold.wait;
+      try {
+        return await respond(route, result);
+      } catch {
+        return;
+      }
     }
     return respond(route, {}, 404);
   });
@@ -293,6 +305,24 @@ async function fixture(
       delayA = ms;
     },
     failAddressSave: (status: number, code: string) => addressFailures.push({ status, code }),
+    get addressSaveRequests() {
+      return addressSaveRequests;
+    },
+    failAddressRead: (status: number | 'offline') => addressReadFailures.push(status),
+    get savedAddressCount() {
+      return saved.length;
+    },
+    holdSaveAck: () => {
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      saveAckHold = { wait, release };
+    },
+    releaseSaveAck: () => {
+      saveAckHold?.release();
+      saveAckHold = null;
+    },
     rejectNext: () => {
       rejectNext = true;
     },
@@ -440,6 +470,84 @@ test('editing a new delivery address invalidates an existing and in-flight quote
   );
   expect(saveRequests).toBe(3);
   expect(f.orders).toHaveLength(0);
+});
+test('stalled address authority sends nothing and a lost committed save acknowledgment reconciles exact identity', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 29.97, longitude: 31.25 });
+  const f = await fixture(page, []);
+  const bag = await checkout(page);
+  await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await bag.getByRole('button', { name: 'Create new address' }).click();
+  await bag.getByRole('button', { name: 'Detect my location' }).click();
+  await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Detected street');
+  await bag.getByLabel('Address', { exact: true }).fill('Edited detected street');
+  await bag.getByLabel('Building number').fill('22');
+  await bag.getByLabel(/Apartment number/).fill('5');
+  await bag.getByLabel(/Landmark/).fill('Blue gate');
+  await page.clock.install();
+  try {
+    f.holdAuthority();
+    await bag.getByRole('button', { name: 'Save and use address' }).click();
+    await expect.poll(() => f.blockedAuthorityReads).toBeGreaterThan(0);
+    await page.clock.fastForward(15_500);
+    await expect(bag.getByText('Address request timed out. Please retry.')).toBeVisible();
+    await expect(bag.getByRole('button', { name: 'Save and use address' })).toBeEnabled();
+    await expect(bag.getByLabel('Building number')).toHaveValue('22');
+    expect(f.addressSaveRequests).toBe(0);
+    f.releaseAuthority();
+    await page.clock.fastForward(600);
+    expect(f.addressSaveRequests).toBe(0);
+
+    f.holdSaveAck();
+    await bag.getByRole('button', { name: 'Save and use address' }).click();
+    await expect.poll(() => f.savedAddressCount).toBe(1);
+    await page.clock.fastForward(15_500);
+    await expect(
+      bag.getByText('Could not confirm the save. Retry to check the same address.'),
+    ).toBeVisible();
+    await expect(bag.getByLabel('Address', { exact: true })).toBeDisabled();
+    await expect(bag.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+    await expect(bag.getByRole('button', { name: 'Retry save' })).toBeEnabled();
+    await expect(bag.getByRole('button', { name: /^Place order/ })).toBeDisabled();
+    const pending = await page.evaluate(() =>
+      Object.entries(sessionStorage)
+        .filter(([key]) => key.startsWith('tux-address-draft:v1:') && key.endsWith(':new:0'))
+        .map(([, value]) => JSON.parse(value).draft),
+    );
+    expect(pending).toEqual([
+      expect.objectContaining({ address: 'Edited detected street', uncertainSave: true }),
+    ]);
+    f.holdAuthority();
+    const blocked = f.blockedAuthorityReads;
+    await bag.getByRole('button', { name: 'Retry save' }).click();
+    await expect.poll(() => f.blockedAuthorityReads).toBeGreaterThan(blocked);
+    await page.clock.fastForward(15_500);
+    await expect(
+      bag.getByText('Could not confirm the save. Retry to check the same address.'),
+    ).toBeVisible();
+    await expect(bag.getByRole('button', { name: 'Retry save' })).toBeEnabled();
+    f.releaseAuthority();
+    for (const failure of [401, 'offline'] as const) {
+      f.failAddressRead(failure);
+      await bag.getByRole('button', { name: 'Retry save' }).click();
+      await expect(
+        bag.getByText('Could not confirm the save. Retry to check the same address.'),
+      ).toBeVisible();
+      await expect(bag.getByLabel('Building number')).toHaveValue('22');
+      expect(f.addressSaveRequests).toBe(1);
+    }
+    await bag.getByRole('button', { name: 'Retry save' }).click();
+    await expect(bag.getByText('Zone B · Delivery EGP 35')).toBeVisible();
+    expect(f.addressSaveRequests).toBe(1);
+    expect(f.savedAddressCount).toBe(1);
+    expect(f.orders).toHaveLength(0);
+  } finally {
+    f.releaseAuthority();
+    f.releaseSaveAck();
+  }
 });
 test('no saved address prompts create using four fields and editable GPS result', async ({
   page,
