@@ -87,7 +87,7 @@ jobs:
           timeout -k 5s 15s "$ANDROID_HOME/emulator/emulator" -list-avds | tee native-evidence/avd-list.txt
           grep -Fxq tux-native-qa native-evidence/avd-list.txt
           timeout -k 5s 15s "$ANDROID_HOME/platform-tools/adb" start-server
-          "$ANDROID_HOME/emulator/emulator" -avd tux-native-qa -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 2048 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd tux-native-qa -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -memory 3072 > emulator.log 2>&1 &
           emu=$!
           echo "$emu" > emulator.pid
           deadline=$((SECONDS+420))
@@ -161,6 +161,10 @@ jobs:
             local rc=0 name
             timeout -k 2s 15s "$adb_bin" -s "$serial" shell am force-stop com.tux.admin.nativeqa.test || return 1
             timeout -k 2s 15s "$adb_bin" -s "$serial" shell pm clear com.tux.admin.nativeqa || return 1
+            # The disposable Google APIs image can display a Pixel Launcher ANR
+            # over TUX, blocking physical touches and IME. Restart only that
+            # unrelated home process; keep all TUX/system ANR and IME assertions.
+            timeout -k 2s 15s "$adb_bin" -s "$serial" shell am force-stop com.google.android.apps.nexuslauncher || return 1
             timeout -k 2s 10s "$adb_bin" -s "$serial" logcat -c || true
             if ! timeout -k 5s 240s "$adb_bin" -s "$serial" shell am instrument -w -r -e class "com.tux.admin.$class#$method" com.tux.admin.nativeqa.test/androidx.test.runner.AndroidJUnitRunner | tee "native-evidence/$prefix$method-instrumentation.txt"; then rc=1; fi
             if ! tr -d '\r' < "native-evidence/$prefix$method-instrumentation.txt" | grep -Eq '^OK \(1 test\)$'; then rc=1; fi
