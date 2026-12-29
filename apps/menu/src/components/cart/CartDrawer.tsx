@@ -451,7 +451,9 @@ export function CartDrawer() {
         reason instanceof Error &&
         (reason.message === 'checkout_lock_busy' || reason.message === 'checkout_lock_unavailable')
       )
-        throw new Error('Your checkout is busy or unavailable. Review your bag and try again.');
+        throw new Error('Your checkout is busy or unavailable. Review your bag and try again.', {
+          cause: reason,
+        });
       throw reason;
     }
   };
