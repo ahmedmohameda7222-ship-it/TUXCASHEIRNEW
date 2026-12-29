@@ -1,32 +1,22 @@
 import { useLocation } from 'wouter';
 import { NavLink } from './NavLink';
 import { useMenu } from '@/context/MenuContext';
-import { STORE_HOURS, storeContact } from '@/lib/menu-presentation';
+import { orderingStatus, storeContact } from '@/lib/menu-presentation';
+import { OpeningHours } from './order/OpeningHours';
+
 export function Footer() {
   const [location] = useLocation();
-  const { shop, checkoutPolicy } = useMenu();
+  const { shop, checkoutPolicy, loading } = useMenu();
   const contact = storeContact(shop);
-  const home = location === '/';
   return (
     <footer className="footer">
-      <div className={`shell footer-layout${home ? ' home-footer' : ''}`}>
+      <div className="shell footer-layout">
         <div>
-          <strong>TUX BURGER</strong>
-          {!home && (
-            <p>
-              {checkoutPolicy?.available && checkoutPolicy.orderTypes.includes('Delivery')
-                ? 'Pickup & account delivery'
-                : 'Pickup orders only'}
-            </p>
-          )}
-        </div>
-        {!home && (
-          <>
-            <div>
-              <p>{contact.address}</p>
-              <p>{STORE_HOURS}</p>
-            </div>
-            <div className="footer-links">
+          <strong>{contact.name}</strong>
+          <p>{orderingStatus(checkoutPolicy, loading)}</p>
+          {contact.address && <p>{contact.address}</p>}
+          <div className="footer-links">
+            {contact.whatsapp && (
               <a
                 href={`https://wa.me/${contact.whatsapp}`}
                 target="_blank"
@@ -34,13 +24,19 @@ export function Footer() {
               >
                 WhatsApp
               </a>
-              <a href={`tel:${contact.phone}`}>Call us</a>
+            )}
+            {contact.phone && <a href={`tel:${contact.phone}`}>Call us</a>}
+            {contact.directions && (
               <a href={contact.directions} target="_blank" rel="noopener noreferrer">
                 Location
               </a>
-            </div>
-          </>
-        )}
+            )}
+          </div>
+        </div>
+        <section id="footer-opening-hours" aria-label="Restaurant opening hours">
+          <h2>Opening hours</h2>
+          <OpeningHours shop={shop} />
+        </section>
         <div className="copyright privacy-footer-meta">
           <NavLink href="/privacy" aria-current={location === '/privacy' ? 'page' : undefined}>
             Privacy policy
@@ -48,7 +44,7 @@ export function Footer() {
           <NavLink href="/terms" aria-current={location === '/terms' ? 'page' : undefined}>
             Terms of service
           </NavLink>
-          <span>© TUX</span>
+          <span>© {contact.name}</span>
         </div>
       </div>
     </footer>

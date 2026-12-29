@@ -5,6 +5,8 @@ export type PublishedPaymentMethodLabel = 'Cash' | 'InstaPay' | 'Mixed Payment';
 
 export interface PublishedCheckoutPolicy {
   available: boolean;
+  temporaryClosed: boolean;
+  onlineOrdersPaused: boolean;
   minimumOrderMinor: number;
   serviceChargeBps: number;
   taxBps: number;
@@ -33,7 +35,13 @@ export function projectPublishedCheckoutPolicy(
   if (pickupPublished) orderTypes.push('Pick up');
   if (deliveryPublished) orderTypes.push('Delivery');
   return {
-    available: ordering.available && orderTypes.length > 0,
+    available:
+      ordering.available &&
+      !ordering.temporaryClosed &&
+      !ordering.onlineOrdersPaused &&
+      orderTypes.length > 0,
+    temporaryClosed: ordering.temporaryClosed,
+    onlineOrdersPaused: ordering.onlineOrdersPaused,
     minimumOrderMinor: ordering.minimumOrderMinor,
     serviceChargeBps: ordering.serviceChargeBps ?? 0,
     taxBps: ordering.taxBps ?? 0,

@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useMenu } from '@/context/MenuContext';
-import { STORE_HOURS, storeContact } from '@/lib/menu-presentation';
+import { fulfillmentStatus, orderingStatus, storeContact } from '@/lib/menu-presentation';
+import { OpeningHours } from './OpeningHours';
 export function RestaurantInfo() {
   const { shop, checkoutPolicy } = useMenu();
   const contact = storeContact(shop);
-  const delivery =
-    checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Delivery');
-  const pickup =
-    checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Pick up');
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -52,36 +49,30 @@ export function RestaurantInfo() {
           </div>
           <div className="menu-modal-body">
             <div className={`status-label${checkoutPolicy?.available ? '' : ' closed'}`}>
-              {pickup
-                ? delivery
-                  ? 'Accepting pickup and delivery orders'
-                  : 'Accepting pickup orders'
-                : delivery
-                  ? 'Accepting delivery orders'
-                  : 'Pickup currently unavailable'}
+              {orderingStatus(checkoutPolicy)}
             </div>
             <h3>Location</h3>
-            <p>{contact.address}</p>
+            <p>{contact.address ?? 'Location not published'}</p>
             <h3>Opening hours</h3>
-            <p>{STORE_HOURS}</p>
+            <OpeningHours shop={shop} />
             <h3>Pickup & delivery</h3>
-            <p>
-              {delivery
-                ? 'Delivery for account customers'
-                : 'Pickup · Delivery currently unavailable'}
-            </p>
+            <p>{fulfillmentStatus(checkoutPolicy)}</p>
             <div className="store-links">
-              <a
-                className="outline"
-                href={contact.directions}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Find us on Google Maps
-              </a>
-              <a className="outline" href={`tel:${contact.phone}`}>
-                Contact TUX · {contact.phone}
-              </a>
+              {contact.directions && (
+                <a
+                  className="outline"
+                  href={contact.directions}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Find us on Google Maps
+                </a>
+              )}
+              {contact.phone && (
+                <a className="outline" href={`tel:${contact.phone}`}>
+                  Contact {contact.name} · {contact.displayPhone}
+                </a>
+              )}
             </div>
           </div>
           <div className="menu-modal-foot">

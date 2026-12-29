@@ -59,5 +59,6 @@ describe('Menu public catalog V2 client', () => {
     );
     expect(requestUrl.searchParams.get('shopId')).toBe(SHOP_ID);
     expect(requestUrl.searchParams.get('schemaVersion')).toBe('2');
+    expect(requestUrl.searchParams.get('includeHours')).toBe('1');
   });
 });
