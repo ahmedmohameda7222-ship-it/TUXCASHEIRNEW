@@ -216,3 +216,45 @@ for (const profile of [
     });
   });
 }
+
+test('mobile Home carousel: callbacks while on screen and off screen', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const original = window.requestAnimationFrame.bind(window);
+    Object.defineProperty(window, '__tuxAuditFrameCount', { value: 0, writable: true });
+    const count = window as unknown as { __tuxAuditFrameCount: number };
+    window.requestAnimationFrame = (cb) =>
+      original((time) => {
+        count.__tuxAuditFrameCount++;
+        cb(time);
+      });
+  });
+  await page.goto('/');
+  const rail = page.locator('.feature-grid');
+  await expect(rail.locator('[data-product]').first()).toBeVisible();
+  await rail.scrollIntoViewIfNeeded();
+  const visible = await rail.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.bottom > 0 && rect.top < innerHeight;
+  });
+  expect(visible).toBe(true);
+  const measure = () =>
+    page.evaluate(async () => {
+      const count = window as unknown as { __tuxAuditFrameCount: number };
+      const first = count.__tuxAuditFrameCount;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      return count.__tuxAuditFrameCount - first;
+    });
+  const visibleFrames = await measure();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => rail.evaluate((el) => el.getBoundingClientRect().bottom <= 0)).toBe(true);
+  await page.waitForTimeout(500);
+  const hiddenFrames = await measure();
+  await rail.scrollIntoViewIfNeeded();
+  const resumedFrames = await measure();
+  console.log('PERF_CAROUSEL', JSON.stringify({ visibleFrames, hiddenFrames, resumedFrames }));
+  expect(visibleFrames).toBeGreaterThan(30);
+  expect(resumedFrames).toBeGreaterThan(30);
+  if (process.env['TUX_EXPECT_OFFSCREEN_PAUSE'] === '1') expect(hiddenFrames).toBeLessThan(5);
+  await page.screenshot({ path: info.outputPath('carousel-resumed-mobile.png') });
+});
