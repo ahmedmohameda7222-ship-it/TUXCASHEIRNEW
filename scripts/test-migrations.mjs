@@ -604,4 +604,12 @@ for (const fixture of [
   process.stdout.write(`Current SQL fixture passed: ${fixture}\n`);
 }
 
+// Account deletion must run here, on the full migrated schema, rather than
+// after the legacy WhatsApp fixture resets schemas to its historical version.
+psql(
+  ['-f', resolve('scripts/menu-customer-delete-postgres.sql')],
+  'Customer account deletion SQL integrity and privacy',
+);
+process.stdout.write('Customer account deletion SQL integrity and privacy passed.\n');
+
 process.stdout.write(`Migration smoke passed: ${migrations.join(' -> ')}\n`);
