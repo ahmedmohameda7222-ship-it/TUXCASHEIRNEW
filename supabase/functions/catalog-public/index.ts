@@ -95,7 +95,7 @@ Deno.serve(async (request) => {
       headers: {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET, OPTIONS',
-        'access-control-allow-headers': 'content-type',
+        'access-control-allow-headers': 'content-type, if-none-match',
       },
     });
   }

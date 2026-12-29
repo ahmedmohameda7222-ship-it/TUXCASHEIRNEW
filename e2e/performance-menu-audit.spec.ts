@@ -89,7 +89,7 @@ test.beforeAll(async () => {
     for (const [key, value] of Object.entries(req.headers))
       if (typeof value === 'string') headers.set(key, value);
     const response = await handleCatalogPublicRequest(
-      new Request(url, { method: req.method, headers }),
+      new Request(url, { method: req.method ?? 'GET', headers }),
       store,
     );
     const body = Buffer.from(await response.arrayBuffer());
@@ -164,6 +164,7 @@ for (const profile of [
     await page.screenshot({ path: info.outputPath(`${profile.name}-product.png`) });
     await expect.poll(() => requests.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
     const bodyBytes = requests.map((r) => r.bytes);
+    const storeMethodsAfterFirstTwo = storeMethods;
     const first = requests[0]!;
     const repeat = requests[1]!;
     expect(first.status).toBe(200);
@@ -172,6 +173,30 @@ for (const profile of [
       expect(repeat.conditional).not.toBeNull();
       expect(repeat.status).toBe(304);
       expect(repeat.bytes).toBe(0);
+      // Chromium must merge its validated HTTP-cache representation, not
+      // expose a bodyless 304 to the app's public-catalog parser.
+      const verified = await page.evaluate(
+        async (url) => {
+          const response = await fetch(url, { cache: 'no-cache' });
+          return {
+            status: response.status,
+            body: (await response.json()) as { shopId: string; revision: string },
+          };
+        },
+        CATALOG + '?shopId=' + SHOP + '&schemaVersion=2',
+      );
+      expect(verified.status).toBe(200);
+      expect(verified.body.shopId).toBe(SHOP);
+      expect(requests.at(-1)?.status).toBe(304);
+      await expect(page.locator('.catalog-banner')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Close dialog' }).click();
+      revisionPrice += 100;
+      await page.waitForTimeout(600);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      const changed = page.locator('[data-product="' + catalog.products[0]!.id + '"]').first();
+      await expect(changed).toContainText('EGP ' + String(revisionPrice / 100));
+      expect(requests.at(-1)?.status).toBe(200);
+      await expect(page.locator('.catalog-banner')).toHaveCount(0);
     }
     const metrics = {
       profile,
@@ -181,7 +206,7 @@ for (const profile of [
       productMs,
       requests: requests.slice(0, 2),
       bodyBytes,
-      storeMethods,
+      storeMethodsAfterFirstTwo,
       resources,
     };
     console.log('PERF_MENU', JSON.stringify(metrics));

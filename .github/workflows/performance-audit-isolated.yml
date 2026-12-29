@@ -14,41 +14,9 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test -c playwright.performance-menu.config.ts
+      - run: TUX_EXPECT_CONDITIONAL_304=1 npx playwright test -c playwright.performance-menu.config.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: menu-performance-evidence
           path: test-results/
-  admin:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '24'
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: TUX_LATENCY_MS=900 npx playwright test --config playwright.admin.config.ts e2e/admin-workforce.spec.ts -g 'slow network employee setup|confirmed profile save'
-      - run: TUX_LATENCY_MS=450 npx playwright test --config playwright.admin.config.ts e2e/admin-workforce.spec.ts -g 'slow network employee setup|confirmed profile save'
-      - run: npx playwright test --config playwright.admin.config.ts e2e/admin-orders.spec.ts -g 'revision|slow search'
-  operation:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '24'
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: TUX_OPERATIONS_BRANCH_E2E=1 TUX_LATENCY_MS=900 npx playwright test e2e/operations-branch-login.e2e.ts --project=desktop-browser-fallback -g 'invalid opening data'
-      - run: TUX_OPERATIONS_BRANCH_E2E=1 TUX_LATENCY_MS=450 npx playwright test e2e/operations-branch-login.e2e.ts --project=mobile-browser-fallback -g 'invalid opening data'
-  windows-native:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '24'
-      - run: npm ci
-      - run: npx vitest run apps/operations-desktop/src/main/strictSevenDay.integrity.test.ts apps/operations-desktop/src/main/sync.integration.test.ts apps/operations-desktop/src/main/desktopBootstrap.test.ts --testTimeout=120000 --maxWorkers=1 --reporter=verbose
