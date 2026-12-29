@@ -35,6 +35,15 @@ for (const width of [320, 390, 1440]) {
       'href',
       'mailto:tuxegypt@outlook.com',
     );
+    const notice = page.locator('main');
+    const copy = await notice.innerText();
+    expect(copy.trim().split(/\s+/).length).toBeLessThan(300);
+    expect(copy).not.toMatch(/[\u0600-\u06ff]/u);
+    expect(copy).toContain('preparation has begun');
+    expect(copy).toContain('does not collect payment online');
+    expect(copy).toContain('consumer rights');
+    expect(copy).toContain('wrong or defective');
+    await expect(notice.getByRole('link', { name: 'Consumer Protection Agency' })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
