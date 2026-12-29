@@ -170,3 +170,52 @@ describe('OperationsOnlineOrderInboxService', () => {
     expect(await store.list(SHOP_ID)).toEqual([released]);
   });
 });
+
+it('serializes a desktop claim cache commit against a paused stale projection write', async () => {
+  const store = new MemoryStore();
+  const pending = request();
+  const processing = request('PROCESSING');
+  await store.upsertMany([pending]);
+  let staleStarted!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    staleStarted = resolve;
+  });
+  let release!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const upsert = store.upsertMany.bind(store);
+  store.upsertMany = async (rows) => {
+    if (rows.some((row) => row.status === 'PENDING')) {
+      staleStarted();
+      await pause;
+    }
+    await upsert(rows);
+  };
+  const service = new OperationsOnlineOrderInboxService({
+    getActiveShopId: async () => SHOP_ID,
+    store,
+    remote: {
+      fetchActiveRequests: vi.fn().mockResolvedValue({ schemaVersion: 1, requests: [pending] }),
+      claim: vi.fn().mockResolvedValue({ schemaVersion: 1, ...processing }),
+      release: vi.fn(),
+      reject: vi.fn(),
+    },
+  });
+  const read = service.load();
+  await waiting;
+  let completed = false;
+  const claim = service.claim(REQUEST_ID).then((value) => {
+    completed = true;
+    return value;
+  });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const committedBeforeStale = completed;
+  release();
+  await Promise.all([read, claim]);
+  expect(committedBeforeStale).toBe(false);
+  expect(await store.get(SHOP_ID, REQUEST_ID)).toMatchObject({
+    status: 'PROCESSING',
+    processingOrderId: PROCESSING_ORDER_ID,
+  });
+});

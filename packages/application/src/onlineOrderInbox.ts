@@ -4,7 +4,7 @@ import {
   type CachedOnlineOrderRequest,
   type OnlineOrderInboxStore,
 } from '@tux/persistence';
-import { onlineOrderMutationLock } from './onlineOrderMutationLock';
+import { onlineOrderMutationLock, onlineOrderInboxProjectionLock } from './onlineOrderMutationLock';
 
 const SNAPSHOT_LIMIT = 200;
 const CLAIM_ENVELOPE_KEYS = [
@@ -215,29 +215,31 @@ export class OperationsOnlineOrderInboxService {
     try {
       const beforeById = byRequestId(cachedBeforeFetch);
       const remote = parseSnapshot(await this.#remote.fetchActiveRequests(SNAPSHOT_LIMIT), shopId);
-      const current = await this.#store.list(shopId);
-      const currentById = byRequestId(current);
-      const remoteIds = new Set(remote.map((request) => request.requestId));
-      const safeRemote = remote.filter((request) =>
-        sameLifecycle(beforeById.get(request.requestId), currentById.get(request.requestId)),
-      );
+      return await onlineOrderInboxProjectionLock.run(shopId, async () => {
+        const current = await this.#store.list(shopId);
+        const currentById = byRequestId(current);
+        const remoteIds = new Set(remote.map((request) => request.requestId));
+        const safeRemote = remote.filter((request) =>
+          sameLifecycle(beforeById.get(request.requestId), currentById.get(request.requestId)),
+        );
 
-      if (
-        safeRemote.some(
-          (request) => !samePaymentIntent(currentById.get(request.requestId), request),
-        )
-      )
-        throw new Error('Online payment intent changed unexpectedly.');
-      await this.#store.upsertMany(safeRemote);
-      for (const request of cachedBeforeFetch) {
         if (
-          !remoteIds.has(request.requestId) &&
-          sameLifecycle(request, currentById.get(request.requestId))
-        ) {
-          await this.#store.remove(shopId, request.requestId);
+          safeRemote.some(
+            (request) => !samePaymentIntent(currentById.get(request.requestId), request),
+          )
+        )
+          throw new Error('Online payment intent changed unexpectedly.');
+        await this.#store.upsertMany(safeRemote);
+        for (const request of cachedBeforeFetch) {
+          if (
+            !remoteIds.has(request.requestId) &&
+            sameLifecycle(request, currentById.get(request.requestId))
+          ) {
+            await this.#store.remove(shopId, request.requestId);
+          }
         }
-      }
-      return this.#publishSynced(shopId);
+        return this.#publishSynced(shopId);
+      });
     } catch {
       const snapshot: OnlineOrderInboxSnapshot = {
         requests: await this.#store.list(shopId),
@@ -253,57 +255,63 @@ export class OperationsOnlineOrderInboxService {
     return onlineOrderMutationLock.run(requestId, async () => {
       const shopId = await this.#getActiveShopId();
       const claimed = parseClaim(await this.#remote.claim(requestId), shopId, requestId);
-      const previous = await this.#store.get(shopId, requestId);
-      if (
-        previous?.onlineOrderNumber !== undefined &&
-        claimed.onlineOrderNumber !== previous.onlineOrderNumber
-      )
-        throw new Error('Online-order reference changed unexpectedly.');
-      if (!samePaymentIntent(previous ?? undefined, claimed))
-        throw new Error('Online payment intent changed unexpectedly.');
-      await this.#store.upsertMany([claimed]);
-      await this.#publishSynced(shopId);
-      return claimed;
+      return onlineOrderInboxProjectionLock.run(shopId, async () => {
+        const previous = await this.#store.get(shopId, requestId);
+        if (
+          previous?.onlineOrderNumber !== undefined &&
+          claimed.onlineOrderNumber !== previous.onlineOrderNumber
+        )
+          throw new Error('Online-order reference changed unexpectedly.');
+        if (!samePaymentIntent(previous ?? undefined, claimed))
+          throw new Error('Online payment intent changed unexpectedly.');
+        await this.#store.upsertMany([claimed]);
+        await this.#publishSynced(shopId);
+        return claimed;
+      });
     });
   }
 
   async release(requestId: string, processingOrderId: string): Promise<CachedOnlineOrderRequest> {
     return onlineOrderMutationLock.run(requestId, async () => {
       const shopId = await this.#getActiveShopId();
-      const cached = await this.#cachedRequest(shopId, requestId);
-      if (cached.status !== 'PROCESSING' || cached.processingOrderId !== processingOrderId) {
-        throw new Error('Online-order review release does not match the local processing claim.');
-      }
-      parseAck(await this.#remote.release(requestId, processingOrderId), requestId, 'PENDING');
-      const released: CachedOnlineOrderRequest = {
-        ...cached,
-        status: 'PENDING',
-        processingOrderId: null,
-        processingStartedAt: null,
-        processingExpiresAt: null,
-        processingDeviceId: null,
-        reservationOriginDeviceId: null,
-      };
-      await this.#store.upsertMany([released]);
-      await this.#publishSynced(shopId);
-      return released;
+      return onlineOrderInboxProjectionLock.run(shopId, async () => {
+        const cached = await this.#cachedRequest(shopId, requestId);
+        if (cached.status !== 'PROCESSING' || cached.processingOrderId !== processingOrderId) {
+          throw new Error('Online-order review release does not match the local processing claim.');
+        }
+        parseAck(await this.#remote.release(requestId, processingOrderId), requestId, 'PENDING');
+        const released: CachedOnlineOrderRequest = {
+          ...cached,
+          status: 'PENDING',
+          processingOrderId: null,
+          processingStartedAt: null,
+          processingExpiresAt: null,
+          processingDeviceId: null,
+          reservationOriginDeviceId: null,
+        };
+        await this.#store.upsertMany([released]);
+        await this.#publishSynced(shopId);
+        return released;
+      });
     });
   }
 
   async reject(requestId: string, processingOrderId: string, reason: string): Promise<void> {
     return onlineOrderMutationLock.run(requestId, async () => {
       const shopId = await this.#getActiveShopId();
-      const cached = await this.#cachedRequest(shopId, requestId);
-      if (cached.status !== 'PROCESSING' || cached.processingOrderId !== processingOrderId) {
-        throw new Error('Online-order rejection does not match the local processing claim.');
-      }
-      parseAck(
-        await this.#remote.reject(requestId, processingOrderId, reason),
-        requestId,
-        'REJECTED',
-      );
-      await this.#store.remove(shopId, requestId);
-      await this.#publishSynced(shopId);
+      return onlineOrderInboxProjectionLock.run(shopId, async () => {
+        const cached = await this.#cachedRequest(shopId, requestId);
+        if (cached.status !== 'PROCESSING' || cached.processingOrderId !== processingOrderId) {
+          throw new Error('Online-order rejection does not match the local processing claim.');
+        }
+        parseAck(
+          await this.#remote.reject(requestId, processingOrderId, reason),
+          requestId,
+          'REJECTED',
+        );
+        await this.#store.remove(shopId, requestId);
+        await this.#publishSynced(shopId);
+      });
     });
   }
 

@@ -58,7 +58,13 @@ export function parsePositiveMinor(value: string): number | null {
   const amount = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
-export function OnlinePaymentAllocationList({ plan }: { readonly plan: OnlinePaymentPlanView }) {
+export function OnlinePaymentAllocationList({
+  plan,
+  showTotal = true,
+}: {
+  readonly plan: OnlinePaymentPlanView;
+  readonly showTotal?: boolean;
+}) {
   return (
     <dl className="online-payment-allocation">
       {plan.allocations.map((row) => (
@@ -67,12 +73,14 @@ export function OnlinePaymentAllocationList({ plan }: { readonly plan: OnlinePay
           <dd>{currency(row.amountMinor)}</dd>
         </div>
       ))}
-      <div>
-        <dt>Total</dt>
-        <dd>
-          <strong>{currency(plan.totalMinor)}</strong>
-        </dd>
-      </div>
+      {showTotal && (
+        <div>
+          <dt>Total</dt>
+          <dd>
+            <strong>{currency(plan.totalMinor)}</strong>
+          </dd>
+        </div>
+      )}
     </dl>
   );
 }

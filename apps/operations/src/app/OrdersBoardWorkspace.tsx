@@ -10,7 +10,11 @@ import {
 } from '@tux/domain';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { OperationsOrdersBoardClient, OperationsOrdersClient } from './sessionClient';
-import { OnlineOrderInboxPanelController } from './OnlineOrderInboxPanel';
+import {
+  OnlineOrderInboxPanelController,
+  OnlineOrderInboxView,
+  type OnlineOrderInboxControllerState,
+} from './OnlineOrderInboxPanel';
 import { RejectedOnlineOrderList, useRejectedOnlineOrders } from './RejectedOnlineOrders';
 import {
   OnlinePaymentAllocationList,
@@ -669,6 +673,7 @@ export function OrdersBoardWorkspace({
   client,
   shopId,
   ordersClient,
+  onlineInbox,
   focusOrderId,
   onFocusOrderHandled,
   onWhatsAppCustomer,
@@ -676,6 +681,7 @@ export function OrdersBoardWorkspace({
   readonly client: OperationsOrdersBoardClient;
   readonly shopId?: string;
   readonly ordersClient: OperationsOrdersClient;
+  readonly onlineInbox?: OnlineOrderInboxControllerState;
   readonly focusOrderId?: OrderId | null;
   readonly onFocusOrderHandled?: () => void;
   readonly onWhatsAppCustomer?: (customer: {
@@ -950,10 +956,20 @@ export function OrdersBoardWorkspace({
         </label>
       </header>
 
-      <OnlineOrderInboxPanelController
-        onAccepted={acceptedOnlineOrder}
-        onRejected={() => void rejected.refresh()}
-      />
+      {onlineInbox ? (
+        <OnlineOrderInboxView
+          controller={onlineInbox}
+          onAccepted={acceptedOnlineOrder}
+          onRejected={() => void rejected.refresh()}
+        />
+      ) : (
+        <OnlineOrderInboxPanelController
+          shopId={shopId}
+          ordersClient={ordersClient}
+          onAccepted={acceptedOnlineOrder}
+          onRejected={() => void rejected.refresh()}
+        />
+      )}
 
       <div className="board-tabs" role="tablist" aria-label="Order status">
         {TABS.map(({ status, label }) => (

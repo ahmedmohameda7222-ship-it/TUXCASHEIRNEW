@@ -212,7 +212,7 @@
   }
 }
 
-/* Incoming orders stay visible; only the claimed order expands into review details. */
+/* Incoming requests show their complete customer intent before any decision. */
 .orders-board-shell .online-order-inbox {
   padding: 8px 12px;
   margin-block-end: 10px;
@@ -287,12 +287,6 @@
 }
 .online-order-facts dd {
   overflow-wrap: anywhere;
-}
-.online-order-card[data-reviewing='true'] {
-  grid-column: 1 / -1;
-}
-.online-order-card[data-reviewing='true'] .online-order-status {
-  color: var(--tux-text-secondary);
 }
 @media (max-width: 430px) {
   .online-order-facts {
@@ -389,4 +383,67 @@
 .online-order-reject-form textarea {
   padding: 8px 12px;
   resize: vertical;
+}
+
+.online-order-card {
+  align-content: start;
+  box-shadow: var(--tux-shadow-sm, 0 1px 3px rgb(0 0 0 / 8%));
+}
+.online-order-card .online-order-reference {
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--tux-text-primary);
+}
+.online-order-customer {
+  font-weight: 700;
+}
+.online-order-card time {
+  flex: 0 1 auto;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.online-order-delivery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--tux-surface-raised);
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-sm);
+}
+.online-order-delivery > div:first-child {
+  grid-column: 1 / -1;
+}
+.online-order-delivery dt {
+  color: var(--tux-text-secondary);
+  font-size: var(--tux-font-size-xs);
+}
+.online-order-delivery dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.online-order-card [aria-label='Requested items'] {
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-sm);
+  background: var(--tux-surface-raised);
+  overflow-wrap: anywhere;
+}
+.online-order-card [aria-label='Requested items'] > div + div {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--tux-border-subtle);
+}
+.online-order-customer-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.online-order-card .online-order-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+.online-order-card .online-order-actions .board-primary-button:last-child {
+  margin-left: 0;
 }
