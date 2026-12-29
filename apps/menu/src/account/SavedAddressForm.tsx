@@ -147,10 +147,6 @@ export function SavedAddressForm({
         if (typeof address === 'string' && address.trim()) {
           if (!manual.current || !draftRef.current.address.trim())
             update({ address: address.trim().slice(0, 300) });
-          else
-            setNotice(
-              'Suggested address: ' + address.trim().slice(0, 300) + '. Check your entered street.',
-            );
         } else throw Error('Address lookup unavailable.');
       } catch {
         if (current())
@@ -199,6 +195,13 @@ export function SavedAddressForm({
     const wasUncertain = Boolean(draftRef.current.uncertainSave);
     try {
       const latest = draftRef.current;
+      // A pre-upgrade uncertain draft may omit the newly required apartment.
+      // Do not replay a now-invalid payload or unlock it for a silent rewrite.
+      if (wasUncertain && !latest.apartmentNumber?.trim()) {
+        setConflict(true);
+        setError('This address now needs an apartment number. Reload your saved addresses first.');
+        return;
+      }
       if (latest.confirmed === false && latest.latitude !== null && latest.longitude !== null)
         throw Error('Confirm your location on the map first.');
       const valid = validateSavedAddress(latest);
@@ -344,8 +347,9 @@ export function SavedAddressForm({
         />
       </label>
       <label>
-        Apartment number (optional)
+        Apartment number
         <input
+          required
           maxLength={50}
           disabled={busy || draft.uncertainSave}
           value={draft.apartmentNumber ?? ''}

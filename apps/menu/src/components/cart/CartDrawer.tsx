@@ -497,6 +497,7 @@ export function CartDrawer() {
           if (
             [
               'delivery_address_changed',
+              'delivery_address_incomplete',
               'delivery_address_unavailable',
               'delivery_address_required',
             ].includes(code)
@@ -873,6 +874,7 @@ export function CartDrawer() {
                 isDelivery &&
                 [
                   'delivery_address_changed',
+                  'delivery_address_incomplete',
                   'delivery_address_unavailable',
                   'delivery_address_required',
                 ].includes(error.code)
@@ -903,6 +905,7 @@ export function CartDrawer() {
                 [
                   'delivery_quote_changed',
                   'delivery_address_changed',
+                  'delivery_address_incomplete',
                   'delivery_address_unavailable',
                   'delivery_address_required',
                   'delivery_unavailable',
@@ -1071,34 +1074,36 @@ export function CartDrawer() {
               ? 'Sign in again using the account you selected. No new order was sent.'
               : rejectedCode === 'delivery_quote_changed'
                 ? 'The delivery fee or zone changed. Review the refreshed quote before placing your order.'
-                : rejectedCode === 'delivery_address_changed' ||
-                    rejectedCode === 'delivery_address_unavailable' ||
-                    rejectedCode === 'delivery_address_required'
-                  ? 'Select your saved address again before placing your order.'
-                  : rejectedCode === 'delivery_unavailable' ||
-                      rejectedCode === 'delivery_closed' ||
-                      rejectedCode === 'public_delivery_temporarily_disabled'
-                    ? 'Sorry, we don’t deliver to this address yet. Choose pickup or another address.'
-                    : rejectedCode === 'customer_auth_required'
-                      ? 'Delivery requires a signed-in verified account.'
-                      : rejectedCode === 'invalid_phone' ||
-                          rejectedCode === 'customer_phone_required'
-                        ? 'Enter a valid contact number and try again.'
-                        : rejectedCode === 'quote_changed'
-                          ? 'Your order total changed. Review the updated total before placing an order.'
-                          : rejectedCode === 'checkout_details_required'
-                            ? 'Checkout details changed. Reload the menu and review your payment choice.'
-                            : rejectedCode === 'checkout_changed_in_another_tab'
-                              ? 'Checkout changed in another tab. Refresh this page before placing another order.'
-                              : rejectedCode === 'checkout_lock_busy'
-                                ? 'Another tab is sending an order. Wait and retry after checking its status.'
-                                : rejectedCode === 'checkout_storage_unavailable'
-                                  ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
-                                  : rejectedCode === 'request_resolved'
-                                    ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
-                                    : rejectedCode
-                                      ? 'TUX could not accept this order. Check your details and try again.'
-                                      : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
+                : rejectedCode === 'delivery_address_incomplete'
+                  ? 'Add an apartment number to your saved address before placing a delivery order.'
+                  : rejectedCode === 'delivery_address_changed' ||
+                      rejectedCode === 'delivery_address_unavailable' ||
+                      rejectedCode === 'delivery_address_required'
+                    ? 'Select your saved address again before placing your order.'
+                    : rejectedCode === 'delivery_unavailable' ||
+                        rejectedCode === 'delivery_closed' ||
+                        rejectedCode === 'public_delivery_temporarily_disabled'
+                      ? 'Sorry, we don’t deliver to this address yet. Choose pickup or another address.'
+                      : rejectedCode === 'customer_auth_required'
+                        ? 'Delivery requires a signed-in verified account.'
+                        : rejectedCode === 'invalid_phone' ||
+                            rejectedCode === 'customer_phone_required'
+                          ? 'Enter a valid contact number and try again.'
+                          : rejectedCode === 'quote_changed'
+                            ? 'Your order total changed. Review the updated total before placing an order.'
+                            : rejectedCode === 'checkout_details_required'
+                              ? 'Checkout details changed. Reload the menu and review your payment choice.'
+                              : rejectedCode === 'checkout_changed_in_another_tab'
+                                ? 'Checkout changed in another tab. Refresh this page before placing another order.'
+                                : rejectedCode === 'checkout_lock_busy'
+                                  ? 'Another tab is sending an order. Wait and retry after checking its status.'
+                                  : rejectedCode === 'checkout_storage_unavailable'
+                                    ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
+                                    : rejectedCode === 'request_resolved'
+                                      ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
+                                      : rejectedCode
+                                        ? 'TUX could not accept this order. Check your details and try again.'
+                                        : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
         </p>
       )}
     </>

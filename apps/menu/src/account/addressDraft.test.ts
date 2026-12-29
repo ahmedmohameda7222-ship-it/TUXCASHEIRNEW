@@ -6,7 +6,13 @@ import {
   clearAddressDraft,
   assertDurableNewAddressDraft,
 } from './addressDraft';
-const draft = { address: 'Street', buildingNumber: '12', latitude: 29.95, longitude: 31.25 };
+const draft = {
+  address: 'Street',
+  buildingNumber: '12',
+  apartmentNumber: '3',
+  latitude: 29.95,
+  longitude: 31.25,
+};
 class MemoryStorage {
   rows = new Map<string, string>();
   getItem(key: string) {

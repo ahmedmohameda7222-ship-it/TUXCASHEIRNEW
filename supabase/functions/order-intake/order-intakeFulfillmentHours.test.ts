@@ -80,7 +80,7 @@ class MemoryStore implements OnlineOrderIntakeStore {
     return { userId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' };
   }
   async loadOwnedDeliveryAddress() {
-    return { revision: 1, address: 'Saved', latitude: 30, longitude: 31 };
+    return { revision: 1, address: 'Saved', apartmentNumber: '3', latitude: 30, longitude: 31 };
   }
   readonly inserted: OnlineOrderPendingInsert[] = [];
   readonly rows = new Map<string, OnlineOrderStoredRequest>();

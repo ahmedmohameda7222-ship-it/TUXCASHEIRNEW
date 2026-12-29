@@ -434,6 +434,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByRole('button', { name: 'Create new address' }).click();
   await account.getByLabel('Address', { exact: true }).fill('Test Street');
   await account.getByLabel('Building number').fill('12');
+  await account.getByLabel('Apartment number').fill('2');
   await page.reload();
   await account.getByRole('button', { name: 'Resume address' }).click();
   await expect(account.getByLabel('Building number')).toHaveValue('12');
@@ -537,25 +538,25 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   expect(savedAddress.latitude).toBeCloseTo(29.95, 5);
   expect(savedAddress.longitude).toBeCloseTo(31.25, 5);
   await account.getByRole('button', { name: 'Edit address' }).click();
-  await account.getByLabel('Apartment number (optional)').fill('5');
+  await account.getByLabel('Apartment number').fill('5');
   conflictNextAddressSave = true;
   await account.getByRole('button', { name: 'Save address' }).click();
   await expect(
     account.getByText('Address changed. Refresh your saved addresses and try again.'),
   ).toBeVisible();
-  await expect(account.getByLabel('Apartment number (optional)')).toHaveValue('5');
+  await expect(account.getByLabel('Apartment number')).toHaveValue('5');
   await expect(account.getByRole('button', { name: 'Reload saved addresses' })).toBeVisible();
   failNextAddressRead = true;
   await account.getByRole('button', { name: 'Reload saved addresses' }).click();
   await expect(
     account.getByText('Could not reload your saved addresses. Your unsaved edits are still here.'),
   ).toBeVisible();
-  await expect(account.getByLabel('Apartment number (optional)')).toHaveValue('5');
+  await expect(account.getByLabel('Apartment number')).toHaveValue('5');
   await account.getByRole('button', { name: 'Reload saved addresses' }).click();
   await expect(account.getByText('Building 12, apartment 7')).toBeVisible();
   await account.getByRole('button', { name: 'Edit address' }).click();
-  await expect(account.getByLabel('Apartment number (optional)')).toHaveValue('7');
-  await account.getByLabel('Apartment number (optional)').fill('3');
+  await expect(account.getByLabel('Apartment number')).toHaveValue('7');
+  await account.getByLabel('Apartment number').fill('3');
   holdAddressReads = true;
   await account.getByRole('button', { name: 'Save address' }).click();
   await expect(account.getByText('Building 12, apartment 3')).toBeVisible();
@@ -629,6 +630,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await account.getByRole('button', { name: 'Create new address' }).click();
   await account.getByLabel('Address', { exact: true }).fill('Private address fixture');
   await account.getByLabel('Building number').fill('11');
+  await account.getByLabel('Apartment number').fill('1');
   await account.getByRole('button', { name: 'Detect my location' }).click();
   await expect(account.getByText('Delivery location detected.', { exact: false })).toBeVisible();
   await page.clock.install();
