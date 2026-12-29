@@ -2,14 +2,18 @@ import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import type { OnlineOrderItemV1, OnlineOrderRequestV1 } from '@tux/order-intake-contracts';
-import { useCart } from '@/context/CartContext';
-import { useMenu } from '@/context/MenuContext';
+import { type CartItem, useCart } from '@/context/CartContext';
+import { type SupabaseProduct, useMenu } from '@/context/MenuContext';
 import { resolveMenuExtraSelections } from '@/context/menuProjection';
 import { useCustomerAccount } from '@/account/CustomerAccount';
 import { awaitWithAbort } from '@/lib/await-with-abort';
 import type { SavedAddress } from '@/account/savedAddressContract';
 import { DeliveryAddressPicker } from './DeliveryAddressPicker';
-import { CheckoutIngredientEditor } from './CheckoutIngredientEditor';
+import {
+  ProductCustomizationDialog,
+  customizedCartProduct,
+  type ProductCustomization,
+} from '@/components/order/ProductOrderCard';
 import {
   deliveryQuoteKey,
   requestDeliveryQuote,
@@ -24,6 +28,7 @@ import {
   checkoutAttemptIdentityMatches,
   checkoutGeneration,
   finishDurableCheckout,
+  hasPendingCheckoutJournal,
   loadPendingCheckoutAttempt,
   originalCheckoutRequest,
   persistPendingCheckoutAttempt,
@@ -105,7 +110,10 @@ export function CartDrawer() {
     isCartOpen,
     setIsCartOpen,
     updateQuantity,
-    editIngredientRemovals,
+    replaceCartProduct,
+    productEditRequest,
+    requestProductEdit,
+    clearProductEditRequest,
     removeFromCart,
     clearCart,
     settleSubmittedCart,
@@ -317,6 +325,136 @@ export function CartDrawer() {
     setSelectedAddress,
     setNoteDraft,
   ]);
+
+  const [editingProduct, setEditingProduct] = useState<{
+    line: CartItem;
+    product: SupabaseProduct;
+    cartSnapshot: string;
+    generation: string | null;
+    owner: string | null;
+  } | null>(null);
+  const [editFeedback, setEditFeedback] = useState<string | null>(null);
+  const latestCatalog = useRef({ products, extrasByProduct });
+  useEffect(() => {
+    latestCatalog.current = { products, extrasByProduct };
+  }, [products, extrasByProduct]);
+
+  const editBlocked =
+    storageStatus !== 'ready' ||
+    submitting ||
+    pendingAttempt !== null ||
+    account.loading ||
+    accountModeUnavailable ||
+    completionBlocked;
+
+  useEffect(() => {
+    // A desktop sidebar request mounts the Bag first. Open the nested native
+    // product dialog only on the following render, once its parent is modal.
+    if (!isCartOpen || !productEditRequest) return;
+    clearProductEditRequest();
+    const line = items.find((item) => item.id === productEditRequest);
+    const product = products.find((item) => item.id === (line?.baseProductId ?? line?.id));
+    try {
+      if (stage !== 'bag' || editBlocked || hasPendingCheckoutJournal())
+        throw new Error('Review or recover your previous checkout before editing products.');
+      const cartSnapshot = localStorage.getItem('tux-cart');
+      const generation = checkoutGeneration();
+      if (
+        cartSnapshot === null ||
+        cartSnapshot !== JSON.stringify(items) ||
+        generation !== generationRef.current
+      )
+        throw new Error('Your bag changed. Reload and review it before editing products.');
+      if (!line || !product?.is_active || product.price_minor <= 0)
+        throw new Error('This product is no longer available. Remove it from your bag.');
+      setEditFeedback(null);
+      setEditingProduct({ line, product, cartSnapshot, generation, owner: selectedAccountId });
+    } catch (reason) {
+      setEditFeedback(reason instanceof Error ? reason.message : 'Could not open this product.');
+    }
+  }, [
+    isCartOpen,
+    productEditRequest,
+    stage,
+    editBlocked,
+    items,
+    products,
+    selectedAccountId,
+    clearProductEditRequest,
+  ]);
+
+  useEffect(() => {
+    if (!isCartOpen) {
+      setEditingProduct(null);
+      setEditFeedback(null);
+    } else if (
+      editingProduct &&
+      (account.loading || activeAccountRef.current !== editingProduct.owner)
+    ) {
+      setEditingProduct(null);
+      setEditFeedback('Your account changed. Review your bag again.');
+    }
+  }, [isCartOpen, editingProduct, account.loading, selectedAccountId, accountModeUnavailable]);
+
+  const currentEditingProduct = editingProduct
+    ? products.find((product) => product.id === editingProduct.product.id)
+    : undefined;
+  const commitProductEdit = async (choice: ProductCustomization) => {
+    const editor = editingProduct;
+    if (!editor || editBlocked) throw new Error('Review your bag before updating this product.');
+    try {
+      await withCheckoutLock(async () => {
+        if (
+          activeAccountRef.current !== editor.owner ||
+          hasPendingCheckoutJournal() ||
+          checkoutGeneration() !== editor.generation ||
+          generationRef.current !== editor.generation
+        )
+          throw new Error(
+            'Your checkout or account changed. Close the editor and review your bag.',
+          );
+        const latest = latestCatalog.current;
+        const product = latest.products.find((entry) => entry.id === editor.product.id);
+        if (!product?.is_active || product.price_minor <= 0)
+          throw new Error('This product is no longer available.');
+        const extraOptions = resolveMenuExtraSelections(
+          latest.extrasByProduct[product.id] ?? [],
+          choice.extras,
+        );
+        const removals = resolveMenuIngredientRemovals(
+          product.removableIngredients ?? [],
+          choice.removedIngredients,
+        );
+        const price = extraOptions?.reduce((sum, extra) => sum + extra.price, product.price);
+        if (!extraOptions || removals === null || price !== choice.unitPrice)
+          throw new Error('Choices or prices changed. Review this product again.');
+        replaceCartProduct(
+          editor.cartSnapshot,
+          editor.line.id,
+          customizedCartProduct(product, {
+            ...choice,
+            extras: extraOptions
+              .map(({ id, name, price }) => ({ id, name, price }))
+              .sort((a, b) => a.id.localeCompare(b.id)),
+            removedIngredients: [...removals].sort((a, b) => a.id.localeCompare(b.id)),
+          }),
+          choice.quantity,
+        );
+        // Keep the selected payment method and its live complementary split.
+        // Old exact quote review cannot authorize a different cart intent.
+        setQuoteReviewMinor(null);
+        setRejectedCode(null);
+        setSubmissionStatus('idle');
+      });
+    } catch (reason) {
+      if (
+        reason instanceof Error &&
+        (reason.message === 'checkout_lock_busy' || reason.message === 'checkout_lock_unavailable')
+      )
+        throw new Error('Your checkout is busy or unavailable. Review your bag and try again.');
+      throw reason;
+    }
+  };
 
   const [comboBeverageSelections, setComboBeverageSelections] = useState<Record<string, string>>(
     {},
@@ -711,7 +849,7 @@ export function CartDrawer() {
     if (hasUnpriceableCartItem) {
       alert(
         staleIngredientChoice
-          ? 'Ingredient choices changed. Remove this item and customize it again.'
+          ? 'Ingredient choices changed. Edit this product or remove it before checkout.'
           : 'A product or extra in your cart is no longer available. Please remove it and choose it again.',
       );
       return;
@@ -1003,6 +1141,11 @@ export function CartDrawer() {
   };
   const alerts = (
     <>
+      {editFeedback && (
+        <p role="alert" className="v14-cart-alert">
+          {editFeedback}
+        </p>
+      )}
       {storageStatus !== 'ready' && (
         <p role="alert" className="v14-cart-alert">
           {storageStatus === 'invalid'
@@ -1034,8 +1177,8 @@ export function CartDrawer() {
       {hasUnpriceableCartItem && (
         <p role="alert" className="v14-cart-alert">
           {staleIngredientChoice
-            ? 'Ingredient choices changed. Remove this item and customize it again.'
-            : 'A product or extra in your cart is no longer available. Remove it and choose it again before checkout.'}
+            ? 'Ingredient choices changed. Edit this product or remove it before checkout.'
+            : 'A product or extra in your cart is no longer available. Edit this product or remove it before checkout.'}
         </p>
       )}
       {pendingIdentityMismatch && (
@@ -1168,7 +1311,7 @@ export function CartDrawer() {
           setIsCartOpen(false);
       }}
       onKeyDown={(event) => {
-        if (event.key !== 'Tab') return;
+        if (event.key !== 'Tab' || editingProduct) return;
         if (submittingRef.current) {
           event.preventDefault();
           return;
@@ -1361,6 +1504,14 @@ export function CartDrawer() {
                         </button>
                       </div>
                       <button
+                        type="button"
+                        className="v14-cart-text"
+                        disabled={editBlocked}
+                        onClick={() => requestProductEdit(item.id)}
+                      >
+                        Edit product
+                      </button>
+                      <button
                         aria-label={`Remove ${item.baseProductName || item.name}`}
                         disabled={submitting}
                         onClick={() => removeFromCart(item.id)}
@@ -1423,12 +1574,6 @@ export function CartDrawer() {
                           Without {entry.label}
                         </p>
                       ))}
-                      <CheckoutIngredientEditor
-                        available={available}
-                        selected={item.removedIngredients ?? []}
-                        disabled={submitting || pendingAttempt !== null}
-                        onChange={(removals) => editIngredientRemovals(item.id, removals)}
-                      />
                     </div>
                   );
                 })}
@@ -1799,6 +1944,17 @@ export function CartDrawer() {
             </div>
           )}
         </div>
+      )}
+      {editingProduct && (
+        <ProductCustomizationDialog
+          key={editingProduct.line.id}
+          product={currentEditingProduct ?? editingProduct.product}
+          extras={extrasByProduct[editingProduct.product.id] ?? []}
+          categoryUnavailable={!currentEditingProduct?.is_active}
+          initialItem={editingProduct.line}
+          onClose={() => setEditingProduct(null)}
+          onUpdate={commitProductEdit}
+        />
       )}
     </dialog>
   );
