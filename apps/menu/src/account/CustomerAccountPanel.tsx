@@ -1,10 +1,11 @@
 import { CustomerReceiptButton } from './CustomerReceiptButton';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'wouter';
 import { useCustomerAccount } from './CustomerAccount';
 import type { HistoryPage, HistoryStatus } from './accountContract';
 import './account.css';
 import { ChangePasswordCard } from './ChangePasswordCard';
+import { PasswordField } from './PasswordField';
 import { SavedAddresses } from './SavedAddresses';
 import { DeleteAccountCard } from './DeleteAccountCard';
 import {
@@ -50,6 +51,9 @@ export function CustomerAccountPanel() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [signupEmail, setSignupEmail] = useState<string | null>(null);
+  const signupAttempt = useRef(0);
+  const confirmationHeading = useRef<HTMLHeadingElement>(null);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [editing, setEditing] = useState(false);
@@ -101,6 +105,15 @@ export function CustomerAccountPanel() {
   const subject = account.verified && account.profile ? account.userId : null;
 
   useEffect(() => {
+    signupAttempt.current++;
+    setSignupEmail(null);
+  }, [account.userId, account.verified, account.recovery]);
+
+  useEffect(() => {
+    if (signupEmail) confirmationHeading.current?.focus();
+  }, [signupEmail]);
+
+  useEffect(() => {
     setName(account.profile?.name ?? '');
     setPhone(account.profile?.contactNumber ?? '');
     setEditing(false);
@@ -136,6 +149,8 @@ export function CustomerAccountPanel() {
   }, [subject, account.getHistory, historyRevision]);
 
   const changeMode = (next: Mode) => {
+    signupAttempt.current++;
+    setSignupEmail(null);
     setMode(next);
     setPassword('');
     setConfirmPassword('');
@@ -159,8 +174,12 @@ export function CustomerAccountPanel() {
         setMessage('Your profile is saved.');
       } else if (mode === 'signup') {
         if (password !== confirmPassword) throw new Error('Passwords do not match.');
-        await account.signUp(email, password, name, phone);
-        setMessage('Check your email for a confirmation link. After confirming, sign in.');
+        const submittedEmail = email.trim();
+        const attempt = ++signupAttempt.current;
+        const result = await account.signUp(submittedEmail, password, name, phone);
+        if (result.confirmationPending && attempt === signupAttempt.current) {
+          setSignupEmail(submittedEmail);
+        }
       } else if (mode === 'reset') {
         await account.requestPasswordReset(email);
         setMessage(
@@ -249,6 +268,75 @@ export function CustomerAccountPanel() {
             : 'Sign in';
   const visibleHistory = history?.subject === subject ? history.page : null;
 
+  if (account.configured && !account.loading && window.location.pathname === '/account/confirm')
+    return (
+      <section className="tux-account" aria-label="Customer account">
+        <div className="tux-account-heading">
+          <h1>Confirm your account</h1>
+          <p>Sign in to check whether your email has been verified.</p>
+        </div>
+        <div className="tux-account-card">
+          {account.email ? (
+            <>
+              <p>An account is already signed in. Your current session has not been changed.</p>
+              <p>To use another account, sign out from My Account first.</p>
+              <Link href="/account" className="tux-account-primary">
+                My account
+              </Link>
+            </>
+          ) : (
+            <>
+              <p>
+                If you cannot sign in, check your email for the confirmation link or request a new
+                account confirmation.
+              </p>
+              <Link href="/account" className="tux-account-primary">
+                Sign in
+              </Link>
+            </>
+          )}
+          <Link href="/menu" className="tux-account-outline">
+            Back to menu
+          </Link>
+        </div>
+      </section>
+    );
+  if (
+    signupEmail &&
+    account.configured &&
+    !account.loading &&
+    !account.userId &&
+    !account.verified &&
+    !account.recovery
+  )
+    return (
+      <section className="tux-account" aria-label="Customer account">
+        <div className="tux-account-heading">
+          <h1 ref={confirmationHeading} tabIndex={-1}>
+            Check your email
+          </h1>
+          <p>Finish setting up your TUX account.</p>
+        </div>
+        <div className="tux-account-card">
+          <p>If confirmation is needed, check your inbox for a verification link at:</p>
+          <strong className="tux-signup-email">{signupEmail}</strong>
+          <p>
+            Open the link to confirm your email, then sign in. Check your spam folder if needed. If
+            you already have an account, you can sign in.
+          </p>
+          <button
+            type="button"
+            className="tux-account-primary"
+            onClick={() => changeMode('signin')}
+          >
+            Sign in
+          </button>
+          <Link href="/menu" className="tux-account-outline" onClick={() => setSignupEmail(null)}>
+            Back to menu
+          </Link>
+        </div>
+      </section>
+    );
   return (
     <section className="tux-account" aria-label="Customer account">
       <div className="tux-account-heading">
@@ -403,33 +491,29 @@ export function CustomerAccountPanel() {
                   )}
                   {passwordForm && (
                     <>
-                      <label>
-                        {account.recovery ? 'New password' : 'Password'}
-                        <input
-                          type="password"
-                          autoComplete={
-                            account.recovery || mode === 'signup'
-                              ? 'new-password'
-                              : 'current-password'
-                          }
-                          required
-                          minLength={account.recovery || mode === 'signup' ? 8 : undefined}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                        />
-                      </label>
+                      <PasswordField
+                        key={`password-${mode}-${account.recovery}-${account.userId ?? 'guest'}`}
+                        label={account.recovery ? 'New password' : 'Password'}
+                        autoComplete={
+                          account.recovery || mode === 'signup'
+                            ? 'new-password'
+                            : 'current-password'
+                        }
+                        required
+                        minLength={account.recovery || mode === 'signup' ? 8 : undefined}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                      />
                       {(account.recovery || mode === 'signup') && (
-                        <label>
-                          Confirm password
-                          <input
-                            type="password"
-                            autoComplete="new-password"
-                            required
-                            minLength={8}
-                            value={confirmPassword}
-                            onChange={(e) => setConfirmPassword(e.target.value)}
-                          />
-                        </label>
+                        <PasswordField
+                          key={`confirm-${mode}-${account.recovery}-${account.userId ?? 'guest'}`}
+                          label="Confirm password"
+                          autoComplete="new-password"
+                          required
+                          minLength={8}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                        />
                       )}
                     </>
                   )}

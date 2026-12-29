@@ -291,13 +291,14 @@ async function checkout(page: Page) {
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   return page.getByRole('dialog', { name: 'Checkout' });
 }
-test('guest cannot select delivery; account selects saved addresses and only latest authoritative quote is submitted', async ({
+test('signed-in account automatically selects saved addresses and only latest authoritative quote is submitted', async ({
   page,
 }) => {
   const f = await fixture(page, [row(first, 'First Street'), row(second, 'Second Street', 2)]);
   const bag = await checkout(page);
-  await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toHaveCount(0);
-  await bag.getByRole('button', { name: /Use my account/ }).click();
+  await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toBeVisible();
+  await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
+  await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
   await expect(bag.getByRole('heading', { name: 'Saved addresses' })).toBeVisible();
   f.delayFirst(500);
@@ -335,7 +336,8 @@ test('no saved address prompts create using four fields and editable GPS result'
   await context.setGeolocation({ latitude: 29.97, longitude: 31.25 });
   const f = await fixture(page, []);
   const bag = await checkout(page);
-  await bag.getByRole('button', { name: /Use my account/ }).click();
+  await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
+  await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
   await expect(
     bag.getByText('Add an address to see if delivery is available at your location.'),
@@ -360,7 +362,8 @@ test('no saved address prompts create using four fields and editable GPS result'
 test('requires explicit review of updated fee before sending a fresh order', async ({ page }) => {
   const f = await fixture(page, [row(first, 'First Street')]);
   const bag = await checkout(page);
-  await bag.getByRole('button', { name: /Use my account/ }).click();
+  await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
+  await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
   await bag.getByRole('button', { name: /First Street/ }).click();
   await expect(bag.getByText('Zone A · Delivery EGP 25')).toBeVisible();
@@ -390,7 +393,8 @@ test('stalled account verification during a delivery quote times out and can ret
 }) => {
   const f = await fixture(page, [row(first, 'First Street')]);
   const bag = await checkout(page);
-  await bag.getByRole('button', { name: /Use my account/ }).click();
+  await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
+  await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
   await page.clock.install();
   f.holdAuthority();
@@ -416,7 +420,8 @@ test('stalled account verification before placement releases the lock and sends 
 }) => {
   const f = await fixture(page, [row(first, 'First Street')]);
   const bag = await checkout(page);
-  await bag.getByRole('button', { name: /Use my account/ }).click();
+  await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
+  await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await bag.getByRole('button', { name: 'Cash', exact: true }).click();
   await page.clock.install();
   f.holdAuthority();
@@ -457,7 +462,8 @@ test('Native PostgreSQL + actual Edge: delivery race rejects, exact committed lo
     const f = await fixture(page, [], native);
     const bag = await checkout(page);
     await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toHaveCount(0);
-    await bag.getByRole('button', { name: /Use my account/ }).click();
+    await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
+    await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
     await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
     await bag.getByRole('button', { name: /Native First Street/ }).click();
     await expect(bag.getByText('Native Zone · Delivery EGP 25')).toBeVisible();
@@ -655,7 +661,8 @@ test('Native PostgreSQL + actual Edge: address GPS fields, stale revision, out-o
     await context.setGeolocation({ latitude: 29.97, longitude: 31.25 });
     await fixture(page, [], native);
     const bag = await checkout(page);
-    await bag.getByRole('button', { name: /Use my account/ }).click();
+    await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
+    await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
     await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
     await bag.getByRole('button', { name: 'Create new address' }).click();
     await bag.getByRole('button', { name: 'Detect my location' }).click();
@@ -749,7 +756,8 @@ test('Native PostgreSQL + actual Edge: InstaPay delivery fails after dispatch wi
   try {
     await fixture(page, [], native);
     const bag = await checkout(page);
-    await bag.getByRole('button', { name: /Use my account/ }).click();
+    await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
+    await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
     await bag.getByRole('button', { name: 'Delivery', exact: true }).click();
     await bag.getByRole('button', { name: /Native First Street/ }).click();
     await expect(bag.getByText('Native Zone · Delivery EGP 25')).toBeVisible();
@@ -854,4 +862,53 @@ test('Native PostgreSQL + actual Edge: guest checkout is pickup-only and creates
   } finally {
     await native.close();
   }
+});
+
+test('signed-out customer checks out as guest without an explicit mode choice and cannot deliver', async ({
+  page,
+}) => {
+  await fixture(page, [row(first, 'First Street')]);
+  const sent: unknown[] = [];
+  await page.route('https://orders.test/**', async (route) => {
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET,POST,OPTIONS',
+    };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const body = route.request().postDataJSON();
+    expect(route.request().headers().authorization).toBeUndefined();
+    sent.push(body);
+    return route.fulfill({
+      status: 202,
+      headers,
+      json: {
+        schemaVersion: 1,
+        requestId: '90000000-0000-4000-8000-000000000009',
+        status: 'PENDING',
+        orderNumber: 'ON-9',
+        trackingToken: 'c'.repeat(64),
+      },
+    });
+  });
+  await page.goto('/menu');
+  await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
+  await page.getByRole('button', { name: 'Add · EGP 180' }).click();
+  await page.getByRole('button', { name: 'View bag' }).click();
+  await page.getByRole('button', { name: /^Checkout ·/ }).click();
+  const bag = page.getByRole('dialog', { name: 'Checkout' });
+  await expect(bag.getByRole('button', { name: 'Sign in or create account' })).toBeVisible();
+  await expect(bag.getByRole('button', { name: 'Continue as guest' })).toHaveCount(0);
+  await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toHaveCount(0);
+  await expect(bag.getByLabel('Your name')).toHaveValue('');
+  await bag.getByLabel('Your name').fill('Guest customer');
+  await bag.getByLabel('Contact number').fill('01012345678');
+  await bag.getByRole('button', { name: 'Cash', exact: true }).click();
+  await bag.getByRole('button', { name: /^Place order ·/ }).click();
+  await expect(page.getByText('ON-9', { exact: true })).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    fulfillmentPreference: 'PICKUP',
+    customer: { name: 'Guest customer', phone: '01012345678' },
+  });
 });

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { PasswordField } from './PasswordField';
 import { useCustomerAccount } from './CustomerAccount';
 import {
   completeAccountDeletion,
@@ -110,16 +111,14 @@ export function DeleteAccountCard({
             business day has closed.
           </p>
           {!account.googleOnly && (
-            <label>
-              Current password
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
+            <PasswordField
+              label="Current password"
+              autoComplete="current-password"
+              required
+              value={password}
+              disabled={busy}
+              onChange={(e) => setPassword(e.target.value)}
+            />
           )}
           {account.googleOnly && !googleReturned && (
             <p>Verify your identity by signing in with Google again.</p>

@@ -218,7 +218,8 @@ test('account A order response cannot be shown under account B after a cross-tab
   await page.getByRole('button', { name: 'View bag' }).click();
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Checkout' });
-  await dialog.getByRole('button', { name: /Use my account/ }).click();
+  await expect(dialog.getByText('Ordering with your account', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
   await expect(dialog.getByLabel('Your name')).toHaveValue('Alpha');
   await dialog.getByLabel('Order note (optional)').fill('Private note for Alpha');
   await dialog.getByRole('button', { name: 'Cash', exact: true }).click();

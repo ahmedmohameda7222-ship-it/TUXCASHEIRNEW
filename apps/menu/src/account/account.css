@@ -333,3 +333,48 @@
 .tux-delete-account .tux-account-form > button {
   width: 100%;
 }
+
+/* Keep the eye target accessible without covering password text or autofill data. */
+.tux-password-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.tux-password-control {
+  position: relative;
+  min-width: 0;
+}
+.tux-account-form .tux-password-control input {
+  padding-right: 52px;
+}
+.tux-password-control input::-ms-reveal {
+  display: none;
+}
+.tux-password-toggle {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #626262;
+}
+.tux-password-toggle:hover {
+  background: #f5f4f3;
+}
+.tux-password-toggle svg {
+  width: 19px;
+  height: 19px;
+}
+
+.tux-signup-email {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  color: #171717;
+}

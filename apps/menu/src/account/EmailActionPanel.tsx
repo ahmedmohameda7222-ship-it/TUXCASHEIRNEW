@@ -1,3 +1,4 @@
+import { PasswordField } from './PasswordField';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'wouter';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
@@ -37,6 +38,7 @@ export function EmailActionPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState<'signup' | 'recovery' | null>(null);
+  const [confirmedSubject, setConfirmedSubject] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const active = useRef<AbortController | null>(null);
@@ -145,7 +147,7 @@ export function EmailActionPanel() {
       );
       if (error || !data.session || !data.user || data.user.id !== data.session.user.id)
         throw new Error('invalid_link');
-      await verifiedSession(client, data.session, controller.signal);
+      const verified = await verifiedSession(client, data.session, controller.signal);
       await awaitWithAbort(assertCustomerSessionAbsent(), controller.signal);
       if (!live(controller)) {
         void client.auth.signOut({ scope: 'local' }).catch(() => undefined);
@@ -153,6 +155,7 @@ export function EmailActionPanel() {
       }
       if (candidate.type === 'signup') {
         // Email is verified by Auth, but require normal credentials to sign in.
+        setConfirmedSubject(verified.id);
         setSuccess('signup');
         void client.auth.signOut({ scope: 'local' }).catch(() => undefined);
       } else {
@@ -242,7 +245,7 @@ export function EmailActionPanel() {
       <section className="tux-account-card" aria-label="Email account security">
         <h1>
           {success === 'signup'
-            ? 'Email confirmed'
+            ? 'Account verified successfully'
             : success === 'recovery'
               ? 'Password updated'
               : grant
@@ -260,7 +263,7 @@ export function EmailActionPanel() {
         {success && (
           <p role="status">
             {success === 'signup'
-              ? 'Your email is confirmed. Sign in to your TUX account.'
+              ? 'Your email is verified. Sign in to your TUX account.'
               : 'Your password is updated. Sign in with your new password.'}
           </p>
         )}
@@ -286,30 +289,24 @@ export function EmailActionPanel() {
         )}
         {grant && !success && (
           <form className="tux-account-form grid gap-3" onSubmit={(event) => void reset(event)}>
-            <label>
-              New password
-              <input
-                required
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={busy}
-              />
-            </label>
-            <label>
-              Confirm password
-              <input
-                required
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                value={confirmation}
-                onChange={(event) => setConfirmation(event.target.value)}
-                disabled={busy}
-              />
-            </label>
+            <PasswordField
+              label="New password"
+              required
+              autoComplete="new-password"
+              minLength={8}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              disabled={busy}
+            />
+            <PasswordField
+              label="Confirm password"
+              required
+              autoComplete="new-password"
+              minLength={8}
+              value={confirmation}
+              onChange={(event) => setConfirmation(event.target.value)}
+              disabled={busy}
+            />
             <button type="submit" className="tux-account-primary" disabled={busy}>
               Update password
             </button>
@@ -318,11 +315,30 @@ export function EmailActionPanel() {
         {!action && !grant && !success && !error && !busy && config && (
           <p role="alert">{invalid}</p>
         )}
-        {!busy && (
-          <Link href="/account" className="tux-account-outline">
-            My account
-          </Link>
-        )}
+        {!busy &&
+          (success && account.email ? (
+            success === 'signup' && account.verified && account.userId === confirmedSubject ? (
+              <Link href="/account" className="tux-account-primary">
+                My account
+              </Link>
+            ) : (
+              <>
+                <p role="status">
+                  Another account is signed in. Sign out before signing in to this account.
+                </p>
+                <Link href="/menu" className="tux-account-outline">
+                  Back to menu
+                </Link>
+              </>
+            )
+          ) : (
+            <Link
+              href="/account"
+              className={success ? 'tux-account-primary' : 'tux-account-outline'}
+            >
+              {success ? 'Sign in' : 'My account'}
+            </Link>
+          ))}
       </section>
     </main>
   );
