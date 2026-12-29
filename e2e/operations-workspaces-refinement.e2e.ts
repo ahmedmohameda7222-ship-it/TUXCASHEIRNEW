@@ -918,7 +918,7 @@ test('online order badge shows four waiting across tabs, saved count offline, an
     deliveryZoneId: '90000000-0000-4000-8000-000000000001',
     deliveryZoneName: 'Fixture Zone',
     deliveryFeeMinor: 3000,
-    deliveryMinimumOrderMinor: null,
+    deliveryMinimumOrderMinor: 0,
     deliveryFallbackUsed: false,
     trustedItems: [
       {
