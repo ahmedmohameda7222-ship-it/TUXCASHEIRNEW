@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { moneyMinor } from '@tux/domain';
-import { formatMoneyMinor } from './ordersView';
+import { moneyMinor, parsePoundsToMinor } from '@tux/domain';
+import { formatMoneyMinor, moneyMinorInputValue } from './ordersView';
 export type OnlinePaymentMethod = 'CASH' | 'INSTAPAY';
 export interface OnlinePaymentAllocationView {
   readonly method: OnlinePaymentMethod;
@@ -100,6 +100,20 @@ export function OnlinePaymentPlanEditor({
       ? String((plan.allocations.find((row) => row.method === 'INSTAPAY')?.amountMinor ?? 0) / 100)
       : '',
   );
+  function editAmount(side: 'cash' | 'insta', raw: string) {
+    const amount = parsePoundsToMinor(raw);
+    const complement =
+      amount === null || amount > plan.totalMinor
+        ? ''
+        : moneyMinorInputValue(moneyMinor(plan.totalMinor - amount));
+    if (side === 'cash') {
+      setCash(raw);
+      setInsta(complement);
+    } else {
+      setInsta(raw);
+      setCash(complement);
+    }
+  }
   const cashMinor = parsePositiveMinor(cash),
     instaMinor = parsePositiveMinor(insta);
   const valid =
@@ -152,7 +166,7 @@ export function OnlinePaymentPlanEditor({
               inputMode="decimal"
               placeholder="Amount"
               value={cash}
-              onChange={(event) => setCash(event.target.value)}
+              onChange={(event) => editAmount('cash', event.target.value)}
               disabled={busy}
             />
           </label>
@@ -162,7 +176,7 @@ export function OnlinePaymentPlanEditor({
               inputMode="decimal"
               placeholder="Amount"
               value={insta}
-              onChange={(event) => setInsta(event.target.value)}
+              onChange={(event) => editAmount('insta', event.target.value)}
               disabled={busy}
             />
           </label>

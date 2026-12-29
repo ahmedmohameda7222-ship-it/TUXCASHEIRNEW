@@ -615,7 +615,10 @@ async function closeMobileCartIfOpen(page: Page, testInfo: TestInfo): Promise<vo
   }
 }
 
-async function expectOrderPlaced(page: Page): Promise<void> {
+async function expectOrderPlaced(
+  page: Page,
+  expectedAllocation?: readonly number[],
+): Promise<void> {
   const status = page.getByRole('status').filter({ hasText: /Placed order POS-[1-9]\d*/ });
   await expect(status).toBeVisible();
   const facts = await page.evaluate(async (databaseName) => {
@@ -654,6 +657,12 @@ async function expectOrderPlaced(page: Page): Promise<void> {
     }
   }, DATABASE);
   expect(facts.latest).toBeDefined();
+  if (expectedAllocation) {
+    const payments = facts.latest?.payments as { allocatedMinor: number }[];
+    expect(payments.map((part) => part.allocatedMinor).sort((a, b) => a - b)).toEqual(
+      [...expectedAllocation].sort((a, b) => a - b),
+    );
+  }
   const number = facts.latest?.posOrderNumber;
   expect(Number.isSafeInteger(number)).toBe(true);
   const label = `POS-${number}`;
@@ -1396,25 +1405,40 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   await cart.getByRole('button', { name: 'Split payment' }).click();
   await expect(cart.getByLabel('Amount A')).toHaveValue('');
   await cart.getByLabel('Amount A').pressSequentially('320');
+  await expect(cart.getByLabel('Amount B', { exact: true })).toHaveValue('80.00');
   await cart.getByLabel('Amount A').blur();
-  await expect(cart.locator('.split-remainder')).toContainText('80.00');
+  await cart.getByLabel('Amount B', { exact: true }).fill('80.01');
+  await expect(cart.getByLabel('Amount A', { exact: true })).toHaveValue('319.99');
+  await cart.getByLabel('Amount B', { exact: true }).fill('400.01');
+  await expect(cart.getByRole('button', { name: 'Place Order' })).toBeDisabled();
+  await cart.getByLabel('Amount B', { exact: true }).fill('80');
+  await cart.getByLabel('Amount B', { exact: true }).blur();
+  await expect(cart.getByLabel('Amount A', { exact: true })).toHaveValue('320.00');
   await expect(cart.getByLabel('Cash received A')).toHaveCount(0);
   await expect(cart.getByLabel('Cash received B')).toHaveCount(0);
   const splitMethod = cart.getByRole('button', { name: 'Split payment', exact: true });
   await expect(splitMethod).toHaveAttribute('aria-pressed', 'true');
   await splitMethod.click();
   await expect(cart.getByLabel('Amount A')).toHaveValue('320.00');
+  const discountToggle = cart.locator('.adjustment-disclosure').filter({ hasText: 'Discount' });
+  if ((await discountToggle.getAttribute('aria-expanded')) === 'false')
+    await discountToggle.click();
+  await cart.getByRole('textbox', { name: 'Discount' }).fill('10');
+  await cart.getByRole('textbox', { name: 'Discount' }).blur();
+  await expect(cart.getByLabel('Amount B', { exact: true })).toHaveValue('70.00');
   await cart.getByRole('button', { name: 'Instapay', exact: true }).click();
   await expect(cart.locator('.split-editor')).toHaveCount(0);
   await cart.getByRole('button', { name: 'Cash', exact: true }).click();
   await expect(cart.getByLabel('Cash received')).toHaveValue('');
   await splitMethod.click();
   await expect(cart.getByLabel('Amount A')).toHaveValue('');
-  await cart.getByLabel('Amount A').fill('320');
-  await cart.getByLabel('Amount A').blur();
-  await expect(cart.locator('.split-remainder')).toContainText('80.00');
+  await cart.getByLabel('Amount B', { exact: true }).fill('70.01');
+  await expect(cart.getByLabel('Amount A', { exact: true })).toHaveValue('319.99');
+  await page.screenshot({ path: testInfo.outputPath('split-two-way-decimals.png') });
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expectOrderPlaced(page);
+  // Wait for the second order, not the still-visible first order toast.
+  await expect(page.getByRole('status').filter({ hasText: 'Placed order POS-2' })).toBeVisible();
+  await expectOrderPlaced(page, [31999, 7001]);
 });
 
 test('resize Current Order rail persists device-local width', async ({ page }, testInfo) => {
@@ -1693,7 +1717,7 @@ test('visual approval evidence covers approved POS states', async ({ page }, tes
     await cart.getByRole('button', { name: 'Split payment' }).click();
     await cart.getByLabel('Amount A').fill('320');
     await cart.getByLabel('Amount A').blur();
-    await expect(cart.locator('.split-remainder')).toContainText('80.00');
+    await expect(cart.getByLabel('Amount B', { exact: true })).toHaveValue('80.00');
     await expect(cart.getByLabel('Cash received A')).toHaveCount(0);
     await expect(cart.getByLabel('Cash received B')).toHaveCount(0);
     await screenshot('06-split-payment-400.png');
@@ -2086,7 +2110,7 @@ test('final correction keeps mobile Review & pay unobstructed with integrated sp
   await expect(overlay.getByText('Amount A', { exact: true })).toBeVisible();
   await expect(overlay.getByText('Method B', { exact: true })).toBeVisible();
   await expect(overlay.getByText('Amount B', { exact: true })).toBeVisible();
-  await expect(overlay.locator('.split-remainder')).toContainText('80.00');
+  await expect(overlay.getByLabel('Amount B', { exact: true })).toHaveValue('80.00');
   await expect(overlay.getByText('Cash received', { exact: true })).toHaveCount(0);
   await expect(overlay.getByText('Change', { exact: true })).toHaveCount(0);
 
@@ -3347,7 +3371,7 @@ test('mobile navigation and long checkout keep one reachable task action across 
   await overlay.getByRole('button', { name: 'Split payment', exact: true }).click();
   await overlay.getByLabel('Amount A').fill('400');
   await overlay.getByLabel('Amount A').blur();
-  await expect(overlay.locator('.split-remainder')).toContainText('620.00');
+  await expect(overlay.getByLabel('Amount B', { exact: true })).toHaveValue('620.00');
   for (const viewport of [
     { width: 320, height: 568 },
     { width: 375, height: 430 },

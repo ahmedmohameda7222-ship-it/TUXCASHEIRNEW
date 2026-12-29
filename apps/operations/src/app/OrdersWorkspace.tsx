@@ -83,7 +83,7 @@ import {
   reconcileProductOrder,
 } from './menuProductOrder';
 import { createWorkerMenuLayoutClient, type OperationsOrdersClient } from './sessionClient';
-import { OrdersCart, type DraftMutation } from './OrdersCart';
+import { OrdersCart, type DraftMutation, type SplitCheckoutExpectation } from './OrdersCart';
 import { ProductCustomizer, type ProductCustomizerTarget } from './ProductCustomizer';
 import {
   formatMoneyMinor,
@@ -1694,7 +1694,7 @@ export function OrdersWorkspace({
     });
   }
 
-  async function placeOrder(): Promise<void> {
+  async function placeOrder(expectedSplit?: SplitCheckoutExpectation): Promise<void> {
     await saveQueueRef.current;
     const current = draftRef.current;
     if (current === null || configuration === null) return;
@@ -1709,6 +1709,15 @@ export function OrdersWorkspace({
       return;
     }
 
+    if (
+      expectedSplit &&
+      (current.payment.mode !== 'SPLIT' ||
+        current.payment.amountAMinor !== expectedSplit.amountAMinor ||
+        checked.value.pricing.totalMinor !== expectedSplit.totalMinor)
+    ) {
+      setCheckoutNotice('The split payment or total changed. Review the amounts and try again.');
+      return;
+    }
     setPlacing(true);
     setGlobalError(null);
     setCheckoutNotice(null);

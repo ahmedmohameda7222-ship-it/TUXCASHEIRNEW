@@ -26,6 +26,40 @@ export function parseEgpMinor(raw: string): number | null {
   return minor <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(minor) : null;
 }
 
+export type SplitPaymentDraft = {
+  method: 'CASH' | 'INSTAPAY';
+  value: string;
+};
+
+/** Keep the last edited field verbatim and derive the counterpart from the
+ * current canonical total. Never round a fractional piastre or invent a split
+ * when the quote is missing or the edited amount exceeds the total. The endpoints
+ * are displayed accurately, but are still invalid for mixed payment. */
+export function resolveSplitPaymentInputs(
+  totalMinor: number | null,
+  draft: SplitPaymentDraft | null,
+): { cash: string; instaPay: string } {
+  if (!draft) return { cash: '', instaPay: '' };
+  const entered = parseEgpMinor(draft.value);
+  let complement = '';
+  if (
+    totalMinor !== null &&
+    Number.isSafeInteger(totalMinor) &&
+    totalMinor > 0 &&
+    entered !== null &&
+    entered >= 0 &&
+    entered <= totalMinor
+  ) {
+    const minor = BigInt(totalMinor) - BigInt(entered);
+    const whole = (minor / 100n).toString();
+    const fraction = (minor % 100n).toString().padStart(2, '0').replace(/0+$/, '');
+    complement = fraction ? whole + '.' + fraction : whole;
+  }
+  return draft.method === 'CASH'
+    ? { cash: draft.value, instaPay: complement }
+    : { cash: complement, instaPay: draft.value };
+}
+
 export function buildRequestedPaymentAllocations(
   preference: OnlineOrderPaymentPreferenceV1 | null,
   totalMinor: number | null,

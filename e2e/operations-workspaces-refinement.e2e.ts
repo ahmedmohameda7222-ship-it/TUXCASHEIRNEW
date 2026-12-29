@@ -860,6 +860,17 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
         await expect(collection.getByText('Cash', { exact: true })).toBeVisible();
         await expect(collection.getByText('InstaPay', { exact: true })).toBeVisible();
         await collection.getByRole('button', { name: 'Edit payment' }).click();
+        const cashAmount = collection.getByLabel('Cash amount');
+        const instaAmount = collection.getByLabel('InstaPay amount');
+        const sum = Number(await cashAmount.inputValue()) + Number(await instaAmount.inputValue());
+        await cashAmount.fill('40.01');
+        await expect(instaAmount).toHaveValue((sum - 40.01).toFixed(2));
+        await instaAmount.fill('20.01');
+        await expect(cashAmount).toHaveValue((sum - 20.01).toFixed(2));
+        await instaAmount.fill((sum + 1).toString());
+        await expect(
+          collection.getByRole('button', { name: 'Use this payment plan' }),
+        ).toBeDisabled();
         await collection.getByRole('button', { name: 'Cash', exact: true }).click();
         await collection.getByRole('button', { name: 'Use this payment plan' }).click();
         await expect(collection.getByText('InstaPay', { exact: true })).toHaveCount(0);

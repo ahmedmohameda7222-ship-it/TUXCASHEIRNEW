@@ -5,6 +5,7 @@ import {
   calculateCheckoutPricing,
   calculateDraftLineTotal,
   parseEntityId,
+  parsePoundsToMinor,
   paymentMethodAllowedForDeliveryZone,
   paymentMethodSupportsChannel,
   preparePaymentParts,
@@ -24,9 +25,14 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EditPencilIcon, MessageIcon, PlusCircleIcon, TagIcon } from './icons';
 import { MoneyInput, OptionalMoneyInput } from './MoneyInput';
-import { formatMoneyMinor } from './ordersView';
+import { formatMoneyMinor, moneyMinorInputValue } from './ordersView';
 
 export type DraftMutation = (draft: OrderDraft) => OrderDraft;
+export type SplitCheckoutExpectation = {
+  readonly amountAMinor: MoneyMinor;
+  readonly totalMinor: MoneyMinor;
+};
+type SplitEdit = { side: 'A' | 'B'; raw: string; intent: string; committed: boolean };
 
 function DraftTextField({
   id,
@@ -217,7 +223,7 @@ export function OrdersCart({
   readonly contactSuggestion?: CustomerContact | null;
   readonly onConfirmDeliveryContact?: () => void;
   readonly onDeliveryPhoneCommit: (displayPhone: string) => void;
-  readonly onPlace: () => Promise<void>;
+  readonly onPlace: (expectedSplit?: SplitCheckoutExpectation) => Promise<void>;
   readonly onClose?: () => void;
 }) {
   const cartRef = useRef<HTMLElement>(null);
@@ -264,6 +270,116 @@ export function OrdersCart({
     }
   }, [checkoutPolicy, delivery, draft.delivery.finalFeeMinor, draft.discountMinor, draft.lines]);
 
+  // Preview complementary amounts locally, commit only finished input.
+  const [splitEdit, setSplitEdit] = useState<SplitEdit | null>(null);
+  const currentEdit =
+    draft.payment.mode === 'SPLIT' && splitEdit?.intent === draft.checkoutIntentKey
+      ? splitEdit
+      : null;
+  const total = pricing?.totalMinor ?? ZERO_MONEY;
+  const editAmount =
+    currentEdit === null
+      ? null
+      : currentEdit.raw.trim() === ''
+        ? ZERO_MONEY
+        : parsePoundsToMinor(currentEdit.raw);
+  const invalidSplitInput =
+    currentEdit !== null &&
+    (editAmount === null || (currentEdit.side === 'B' && editAmount > total));
+  const canonicalA = draft.payment.mode === 'SPLIT' ? draft.payment.amountAMinor : ZERO_MONEY;
+  const previewA =
+    currentEdit !== null && editAmount !== null && !invalidSplitInput
+      ? currentEdit.side === 'A'
+        ? editAmount
+        : subtractMoney(total, editAmount)
+      : canonicalA;
+  const previewB = previewA <= total ? subtractMoney(total, previewA) : null;
+  useEffect(() => {
+    if (
+      splitEdit &&
+      (draft.payment.mode !== 'SPLIT' ||
+        splitEdit.intent !== draft.checkoutIntentKey ||
+        (splitEdit.committed && !busy && !invalidSplitInput && canonicalA === previewA))
+    )
+      setSplitEdit(null);
+  }, [
+    splitEdit,
+    draft.payment.mode,
+    draft.checkoutIntentKey,
+    busy,
+    invalidSplitInput,
+    canonicalA,
+    previewA,
+  ]);
+
+  function commitSplitEdit(): void {
+    if (!currentEdit || invalidSplitInput) return;
+    setSplitEdit({ ...currentEdit, committed: true });
+    const amountAMinor = previewA;
+    if (canonicalA !== amountAMinor)
+      onMutate((current) =>
+        current.payment.mode === 'SPLIT' &&
+        current.checkoutIntentKey === currentEdit.intent &&
+        current.payment.amountAMinor !== amountAMinor
+          ? { ...current, payment: { ...current.payment, amountAMinor } }
+          : current,
+      );
+  }
+
+  function splitAmountField(side: 'A' | 'B') {
+    const id = controlId(side === 'A' ? 'split-amount-a' : 'split-amount-b');
+    const amount = side === 'A' ? previewA : previewB;
+    const active = currentEdit?.side === side;
+    const invalid = active && invalidSplitInput;
+    const raw = active
+      ? currentEdit.raw
+      : amount === null || (side === 'A' && amount === ZERO_MONEY)
+        ? ''
+        : moneyMinorInputValue(amount);
+    return (
+      <div className="money-field">
+        <label htmlFor={id}>Amount {side}</label>
+        <div className="money-input-wrap">
+          <span aria-hidden="true">EGP</span>
+          <input
+            id={id}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            value={raw}
+            placeholder="0"
+            disabled={busy}
+            aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? `${id}-error` : undefined}
+            onChange={(event) =>
+              setSplitEdit({
+                side,
+                raw: event.target.value,
+                intent: draft.checkoutIntentKey,
+                committed: false,
+              })
+            }
+            onBlur={() => {
+              if (active) commitSplitEdit();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        </div>
+        {invalid && (
+          <span className="field-error" id={`${id}-error`} role="alert">
+            {editAmount === null
+              ? 'Enter a valid amount with up to 2 decimal places.'
+              : 'Amount cannot exceed the order total.'}
+          </span>
+        )}
+      </div>
+    );
+  }
   const showPaymentHint =
     draft.lines.length > 0 &&
     draft.payment.mode === 'NONE' &&
@@ -369,11 +485,16 @@ export function OrdersCart({
   }, [focusRequest, issues, checkoutNotice, instanceId, draft.payment.mode]);
 
   async function submitOrder(): Promise<void> {
-    if (submitLock.current) return;
+    if (submitLock.current || invalidSplitInput) return;
+    if (currentEdit) commitSplitEdit();
     submitLock.current = true;
     setSubmitting(true);
     try {
-      await onPlace();
+      await onPlace(
+        draft.payment.mode === 'SPLIT' && pricing !== null
+          ? { amountAMinor: previewA, totalMinor: pricing.totalMinor }
+          : undefined,
+      );
     } finally {
       submitLock.current = false;
       setSubmitting(false);
@@ -987,19 +1108,7 @@ export function OrdersCart({
                       ))}
                     </select>
                   </label>
-                  <MoneyInput
-                    id={controlId('split-amount-a')}
-                    label="Amount A"
-                    value={draft.payment.amountAMinor}
-                    disabled={busy}
-                    onCommit={(amountAMinor) =>
-                      onMutate((current) =>
-                        current.payment.mode === 'SPLIT'
-                          ? { ...current, payment: { ...current.payment, amountAMinor } }
-                          : current,
-                      )
-                    }
-                  />
+                  {splitAmountField('A')}
                   {methodById(methods, draft.payment.methodAId)?.requiresReference ? (
                     <DraftTextField
                       id={controlId('split-reference-a')}
@@ -1072,17 +1181,10 @@ export function OrdersCart({
                       ))}
                     </select>
                   </label>
-                  <div className="split-remainder">
-                    <span>Amount B</span>
-                    <strong>
-                      {draft.payment.amountAMinor <= pricing.totalMinor
-                        ? formatMoneyMinor(
-                            subtractMoney(pricing.totalMinor, draft.payment.amountAMinor),
-                          )
-                        : '—'}
-                    </strong>
-                  </div>
-                  <small className="checkout-payment-hint">Automatic remainder.</small>
+                  {splitAmountField('B')}
+                  <small className="checkout-payment-hint">
+                    Edit either amount; the other is calculated automatically.
+                  </small>
                   {methodById(methods, draft.payment.methodBId)?.requiresReference ? (
                     <DraftTextField
                       id={controlId('split-reference-b')}
@@ -1120,21 +1222,18 @@ export function OrdersCart({
 
                 <div className="split-allocation-status" role="status">
                   <span>
-                    {draft.payment.amountAMinor > pricing.totalMinor
-                      ? 'Over allocated by'
-                      : 'Remaining to allocate'}
+                    {previewA > pricing.totalMinor ? 'Over allocated by' : 'Remaining to allocate'}
                   </span>
                   <strong>
                     {formatMoneyMinor(
-                      draft.payment.amountAMinor > pricing.totalMinor
-                        ? subtractMoney(draft.payment.amountAMinor, pricing.totalMinor)
+                      previewA > pricing.totalMinor
+                        ? subtractMoney(previewA, pricing.totalMinor)
                         : ZERO_MONEY,
                     )}
                   </strong>
                 </div>
                 {pricing.totalMinor > ZERO_MONEY &&
-                (draft.payment.amountAMinor === ZERO_MONEY ||
-                  draft.payment.amountAMinor === pricing.totalMinor) ? (
+                (previewA === ZERO_MONEY || previewA === pricing.totalMinor) ? (
                   <p className="checkout-payment-hint">Full total is allocated to one method.</p>
                 ) : null}
               </div>
@@ -1168,7 +1267,10 @@ export function OrdersCart({
           aria-description={
             pricing === null ? undefined : `Payable total ${formatMoneyMinor(pricing.totalMinor)}`
           }
-          disabled={busy || placing || submitting || draft.lines.length === 0}
+          disabled={busy || placing || submitting || invalidSplitInput || draft.lines.length === 0}
+          onPointerDown={(event) => {
+            if (currentEdit && !invalidSplitInput) event.preventDefault();
+          }}
           onClick={() => void submitOrder()}
         >
           <span>{placing || submitting ? 'Saving order…' : 'Place Order'}</span>
