@@ -327,15 +327,19 @@ async function exerciseCheckoutSubjectSwitch(
   // The first tab's live Auth SDK receives the B sign-in event while A's POST is pending.
   await expect(dialog.getByLabel('Your name')).toHaveValue('Beta');
   await expect(dialog.getByLabel('Order note (optional)')).toHaveValue('');
-  // B independently changes the cart without submitting while A still holds the checkout lock.
+  // The bag is browser-shared and must preserve A's existing item. B adds
+  // two more items while A's POST holds the checkout lock. A stale tab must
+  // not replace the first item, and A's response must not erase the new bag.
   await other.getByRole('link', { name: 'Menu', exact: true }).click();
+  const beforeBAdd = await other.evaluate(() => localStorage.getItem('tux-cart'));
+  expect(JSON.parse(beforeBAdd ?? '[]')[0].quantity).toBe(1);
   for (let i = 0; i < 2; i++) {
     await other.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
     await other.getByRole('button', { name: 'Add · EGP 180' }).click();
     await expect(other.getByRole('dialog')).toHaveCount(0);
   }
   const bCart = await other.evaluate(() => localStorage.getItem('tux-cart'));
-  expect(JSON.parse(bCart ?? '[]')[0].quantity).toBe(2);
+  expect(JSON.parse(bCart ?? '[]')[0].quantity).toBe(3);
   const response = page.waitForResponse(
     (r) => r.url().includes('orders.test') && r.request().method() === 'POST',
   );
