@@ -1,4 +1,5 @@
 import {
+  ZERO_MONEY,
   type CustomerContact,
   type OrderDraft,
   type OperationsConfigurationSnapshot,
@@ -38,6 +39,15 @@ export function applyDeliveryContactSuggestion(
     delivery: {
       ...draft.delivery,
       customerName: draft.delivery.customerName.trim() ? draft.delivery.customerName : contact.name,
+      ...(draft.delivery.address.trim()
+        ? {}
+        : {
+            location: null,
+            zoneId: null,
+            zoneLabel: '',
+            configuredFeeMinor: ZERO_MONEY,
+            finalFeeMinor: ZERO_MONEY,
+          }),
       address: draft.delivery.address.trim()
         ? draft.delivery.address
         : (contact.latestAddress ?? ''),

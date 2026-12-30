@@ -49,6 +49,8 @@
     "../../../packages/domain/src/orderDraft.js": "../../../packages/domain/src/orderDraft.ts",
     "../../../packages/domain/src/orderDraftParser": "../../../packages/domain/src/orderDraftParser.ts",
     "../../../packages/domain/src/orderDraftParser.js": "../../../packages/domain/src/orderDraftParser.ts",
+    "../../../packages/domain/src/posDeliveryLocation": "../../../packages/domain/src/posDeliveryLocation.ts",
+    "../../../packages/domain/src/posDeliveryLocation.js": "../../../packages/domain/src/posDeliveryLocation.ts",
     "../../../packages/domain/src/orderLifecycle": "../../../packages/domain/src/orderLifecycle.ts",
     "../../../packages/domain/src/orderLifecycle.js": "../../../packages/domain/src/orderLifecycle.ts",
     "../../../packages/domain/src/orderValidation": "../../../packages/domain/src/orderValidation.ts",

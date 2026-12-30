@@ -341,10 +341,17 @@ export function DeliveryPage() {
                       <strong>
                         {zone.name}
                         <small className="delivery-zone-coverage-label">
-                          {zone.boundary ? 'Mapped area' : 'Manual · Operations only'}
+                          {zone.customFeeAllowed
+                            ? 'Custom · Operations only'
+                            : zone.boundary
+                              ? 'Mapped area'
+                              : 'Manual · Operations only'}
                         </small>
                       </strong>
-                      <span className="delivery-zone-fee">{formatZoneFee(zone.feeMinor)} EGP</span>
+                      <span className="delivery-zone-fee">
+                        {zone.customFeeAllowed ? 'Up to ' : ''}
+                        {formatZoneFee(zone.feeMinor)} EGP
+                      </span>
                       <span className="delivery-zone-status" data-active={zone.active}>
                         {zone.active ? 'Available' : 'Unavailable'}
                       </span>

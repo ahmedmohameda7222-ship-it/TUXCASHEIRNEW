@@ -1,3 +1,4 @@
+import type { DeliveryLocation } from './posDeliveryLocation.ts';
 import type { IngredientRemoval } from './ingredientRemovals.ts';
 import type {
   BusinessDayId,
@@ -31,6 +32,7 @@ export interface DeliveryOrderDraft {
   readonly normalizedPhone: string;
   readonly customerName: string;
   readonly address: string;
+  readonly location?: DeliveryLocation | null;
   readonly zoneId: DeliveryZoneId | null;
   readonly zoneLabel: string;
   readonly configuredFeeMinor: MoneyMinor;

@@ -1,3 +1,4 @@
+import type { DeliveryPolygon } from './posDeliveryLocation.ts';
 import type { IngredientRemoval } from './ingredientRemovals.ts';
 import type {
   CustomerContactId,
@@ -117,6 +118,10 @@ export interface DeliveryZone {
   readonly feeMinor: MoneyMinor;
   readonly active: boolean;
   readonly sortOrder: number;
+  readonly boundary?: DeliveryPolygon | null;
+  readonly priority?: number;
+  /** Owner-configured POS-only exception; feeMinor is its maximum. */
+  readonly customFeeAllowed?: boolean;
 }
 
 export interface OperationsConfigurationSnapshot {

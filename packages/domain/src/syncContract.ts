@@ -1,3 +1,4 @@
+import { parseDeliveryLocation } from './posDeliveryLocation.ts';
 import { parseIngredientRemovals } from './ingredientRemovals.ts';
 import { parseRequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
 import { assertOrderSnapshotIntegrity } from './order.js';
@@ -458,6 +459,12 @@ function parseFulfillment(value: unknown): OrderFulfillmentSnapshot {
       customerName: fieldString(delivery, 'customerName'),
       normalizedPhone: fieldString(delivery, 'normalizedPhone'),
       address: fieldString(delivery, 'address'),
+      ...(delivery['location'] === undefined
+        ? {}
+        : {
+            location:
+              delivery['location'] === null ? null : parseDeliveryLocation(delivery['location']),
+          }),
       zoneId: entityId<DeliveryZoneId>(delivery['zoneId'], 'Delivery zoneId'),
       zoneLabel: fieldString(delivery, 'zoneLabel'),
       configuredFeeMinor: money(delivery['configuredFeeMinor'], 'configured delivery fee'),

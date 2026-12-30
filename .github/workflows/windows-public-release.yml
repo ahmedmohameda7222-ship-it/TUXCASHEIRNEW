@@ -35,6 +35,8 @@ jobs:
         run: node scripts/windows-public-update-baseline.mjs
       - name: Build exact feed-enabled Windows package
         id: package
+        env:
+          VITE_GEOAPIFY_API_KEY: ${{ vars.TUX_GEOAPIFY_PUBLIC_KEY }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

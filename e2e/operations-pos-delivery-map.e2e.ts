@@ -1,0 +1,208 @@
+import { toOperationsSyncEnvelopeV1, type OutboxEvent } from '@tux/domain';
+import { buildRemoteMaterializationPlanV1 } from '../packages/sync/src/remoteMaterializer';
+import { expect, test } from '@playwright/test';
+import {
+  DATABASE,
+  SHOP,
+  minimalConfiguration,
+  seedBrowserFallback,
+  waitForActiveShell,
+} from './worker-system-color-test-helpers';
+const delivery = '70000000-0000-4000-8000-000000000002',
+  zone = '90000000-0000-4000-8000-000000000001',
+  custom = '90000000-0000-4000-8000-000000000002';
+const tile = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRikAAAAASUVORK5CYII=',
+  'base64',
+);
+
+test('phone delivery map resolves the published zone, outside exception, manual fallback and durable order', async ({
+  page,
+}, testInfo) => {
+  await page.route(/https:\/\/maps\.geoapify\.com\//, (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: tile }),
+  );
+  await page.route(/https:\/\/api\.geoapify\.com\//, (route) => {
+    const query = new URL(route.request().url()).searchParams.get('text') ?? '';
+    const inside = query.includes('Inside');
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      json: {
+        features: query.includes('Missing')
+          ? []
+          : [
+              {
+                properties: {
+                  formatted: inside ? 'Inside street' : 'Outside street',
+                  lat: inside ? 29.98 : 30.02,
+                  lon: 31.33,
+                },
+              },
+            ],
+      },
+    });
+  });
+  await seedBrowserFallback(page);
+  const snapshot = minimalConfiguration().snapshot;
+  await page.evaluate(
+    async ({ dbName, snapshot }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const r = indexedDB.open(dbName);
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('configurationSnapshots', 'readwrite');
+        tx.objectStore('configurationSnapshots').put(snapshot);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    },
+    {
+      dbName: DATABASE,
+      snapshot: {
+        ...snapshot,
+        orderTypes: [
+          ...snapshot.orderTypes,
+          {
+            id: delivery,
+            shopId: SHOP,
+            name: 'Delivery',
+            behavior: 'DELIVERY',
+            active: true,
+            sortOrder: 1,
+          },
+        ],
+        deliveryZones: [
+          {
+            id: zone,
+            shopId: SHOP,
+            name: 'Maadi',
+            feeMinor: 3000,
+            active: true,
+            sortOrder: 0,
+            boundary: {
+              kind: 'POLYGON',
+              points: [
+                { latitude: 29.97, longitude: 31.32 },
+                { latitude: 29.97, longitude: 31.34 },
+                { latitude: 29.99, longitude: 31.34 },
+                { latitude: 29.99, longitude: 31.32 },
+              ],
+            },
+          },
+          {
+            id: custom,
+            shopId: SHOP,
+            name: 'Custom Zone',
+            feeMinor: 8000,
+            active: true,
+            sortOrder: 1,
+            boundary: null,
+            customFeeAllowed: true,
+          },
+        ],
+      },
+    },
+  );
+  await page.goto('/');
+  await page.getByLabel('Enter PIN to Start Day').fill('1234');
+  await page.getByRole('button', { name: 'Start Day' }).click();
+  await page.waitForFunction(() =>
+    document.querySelector('.welcome-action,[aria-label="Operations"]'),
+  );
+  if (await page.locator('.welcome-action').isVisible())
+    await page.locator('.welcome-action').click();
+  await waitForActiveShell(page);
+  await page.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
+  const review = page.getByRole('button', { name: /Review & pay/i });
+  if (await review.isVisible()) await review.click();
+  const cart = page.getByRole('complementary', { name: 'Current order' }).filter({ visible: true });
+  await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await cart.getByLabel('Contact number').fill('01012345678');
+  await cart.getByLabel('Contact number').blur();
+  await cart.getByLabel('Customer name').fill('QA Telephone');
+  await cart.getByLabel('Customer name').blur();
+  await cart.getByLabel('Full address').fill('Inside street');
+  await cart.getByLabel('Full address').blur();
+  await cart.getByRole('button', { name: 'Find address on map' }).click();
+  const map = page.getByRole('dialog', { name: 'Delivery location' });
+  await expect(map).toBeVisible();
+  await map.getByLabel('Search address').fill('Missing street');
+  await map.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(map.getByRole('status').filter({ hasText: 'No matching address' })).toBeVisible();
+  await map.getByRole('button', { name: 'Choose zone manually' }).click();
+  await cart.getByRole('combobox', { name: 'Zone', exact: true }).selectOption(zone);
+  await cart.getByRole('button', { name: 'Find address on map' }).click();
+  await map.getByRole('button', { name: 'Search', exact: true }).click();
+  await map.getByRole('button', { name: 'Inside street', exact: true }).click();
+  await expect(map.getByRole('button', { name: 'Confirm location' })).toBeEnabled();
+  await expect(map.getByRole('status')).toContainText('Maadi');
+  await page.screenshot({ path: testInfo.outputPath('delivery-map-inside.png') });
+  await map.getByRole('button', { name: 'Confirm location' }).click();
+  await expect(cart.getByRole('combobox', { name: 'Zone', exact: true })).toHaveValue(zone);
+  await expect(cart.getByText('Location confirmed', { exact: false })).toBeVisible();
+  await cart.getByLabel('Full address').fill('Outside street');
+  await cart.getByLabel('Full address').blur();
+  await expect(cart.getByRole('combobox', { name: 'Zone', exact: true })).toHaveValue('');
+  await cart.getByRole('button', { name: 'Find address on map' }).click();
+  await map.getByRole('button', { name: 'Search', exact: true }).click();
+  await map.getByRole('button', { name: 'Outside street', exact: true }).click();
+  await expect(map.getByRole('status')).toContainText('Out of delivery area');
+  await map.getByRole('button', { name: 'Confirm location' }).click();
+  await expect(cart.getByText('Out of delivery area', { exact: true })).toBeVisible();
+  await cart.getByRole('combobox', { name: 'Custom delivery', exact: true }).selectOption(custom);
+  await cart.getByLabel('Custom delivery fee', { exact: true }).fill('50');
+  await cart.getByLabel('Custom delivery fee', { exact: true }).blur();
+  await expect(cart.getByLabel('Custom delivery fee', { exact: true })).toHaveValue('50.00');
+  await cart.getByRole('button', { name: 'Cash', exact: true }).click();
+  await cart.getByLabel('Cash received').fill('200');
+  await cart.getByLabel('Cash received').blur();
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Placed order POS-1' })).toBeVisible();
+  const persisted = await page.evaluate(async (name) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const r = indexedDB.open(name);
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    const tx = db.transaction(['orders', 'outboxEvents']);
+    const read = <T>(store: string) =>
+      new Promise<T[]>((resolve, reject) => {
+        const r = tx.objectStore(store).getAll();
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+    const [orders, outbox] = await Promise.all([
+      read<unknown>('orders'),
+      read<OutboxEvent>('outboxEvents'),
+    ]);
+    db.close();
+    return { orders, outbox };
+  }, DATABASE);
+  expect(persisted.orders).toHaveLength(1);
+  expect(persisted.orders[0]).toMatchObject({
+    fulfillment: {
+      delivery: {
+        zoneId: custom,
+        location: { latitude: 30.02, longitude: 31.33 },
+        finalFeeMinor: 5000,
+      },
+    },
+  });
+  const placements = persisted.outbox.filter((event) => event.eventType === 'ORDER_PLACED');
+  expect(placements).toHaveLength(1);
+  const plan = buildRemoteMaterializationPlanV1(toOperationsSyncEnvelopeV1(placements[0]!));
+  const row = plan.mutations.find((m) => m.table === 'orders')!.row;
+  expect(row).toMatchObject({
+    delivery_zone_id: custom,
+    configured_delivery_fee_minor: 8000,
+    final_delivery_fee_minor: 5000,
+    snapshot_json: {
+      fulfillment: { delivery: { location: { latitude: 30.02, longitude: 31.33 } } },
+    },
+  });
+});

@@ -136,3 +136,31 @@ describe('polygon overlap warning', () => {
     ).toBeNull();
   });
 });
+
+describe('owner-defined POS custom delivery', () => {
+  it('only accepts a manual zone with a positive maximum fee', () => {
+    expect(zonePayload(null, 'Custom delivery', '80', true, null, true)).toMatchObject({
+      customFeeAllowed: true,
+      feeMinor: 8000,
+      boundary: null,
+    });
+    expect(zonePayload(null, 'Custom delivery', '0', true, null, true)).toBeNull();
+    expect(
+      zonePayload(
+        null,
+        'Custom delivery',
+        '80',
+        true,
+        {
+          kind: 'POLYGON',
+          points: [
+            { latitude: 29, longitude: 31 },
+            { latitude: 30, longitude: 31 },
+            { latitude: 29, longitude: 32 },
+          ],
+        },
+        true,
+      ),
+    ).toBeNull();
+  });
+});
