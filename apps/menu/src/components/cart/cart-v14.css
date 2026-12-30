@@ -699,6 +699,7 @@
 .v14-cart-bag-note-row .v14-cart-clear {
   color: #8d101b;
   margin: 0;
+  margin-inline-start: auto;
   padding-inline: 5px;
   flex: 0 0 auto;
 }
