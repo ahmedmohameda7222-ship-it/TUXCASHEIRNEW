@@ -110,6 +110,10 @@ export function ProductCustomizer({
     const existing = line?.comboBeverages.map((beverage) => beverage.productId) ?? [];
     return Array.from({ length: requiredBeverageCount }, (_, index) => existing[index] ?? null);
   });
+  const needsBeverageReview = beverages.some(
+    (beverage) =>
+      beverage !== null && !beverageOptions.some((candidate) => candidate.id === beverage),
+  );
   const [note, setNote] = useState(line?.itemNote ?? '');
   const [removedIds, setRemovedIds] = useState<readonly string[]>(
     line?.removedIngredients?.map((entry) => entry.id) ?? [],
@@ -157,7 +161,7 @@ export function ProductCustomizer({
   }
 
   const previewTotal = (() => {
-    if (needsExtraReview || staleRemovals.length) return null;
+    if (needsExtraReview || needsBeverageReview || staleRemovals.length) return null;
     try {
       const additions = modifierOptions.map(({ modifier }) =>
         multiplyMoney(modifier.priceMinor, modifierQuantity(modifier.id)),
@@ -171,7 +175,7 @@ export function ProductCustomizer({
     }
   })();
   function submit(): void {
-    if (product === null || needsExtraReview || staleRemovals.length) return;
+    if (product === null || needsExtraReview || needsBeverageReview || staleRemovals.length) return;
     if (product.isCombo && beverages.some((beverage) => beverage === null)) {
       setError('Choose one included drink for each combo.');
       return;
@@ -224,11 +228,20 @@ export function ProductCustomizer({
                 <h3 id="combo-drinks-title">Included drink</h3>
                 <span>Required</span>
               </div>
+              {needsBeverageReview ? (
+                <p className="form-error" role="alert">
+                  An included drink is no longer available. Choose a replacement to save this item.
+                </p>
+              ) : null}
               {Array.from({ length: requiredBeverageCount }, (_, index) => (
                 <label className="field-stack" key={`beverage-${index}`}>
                   <span>{requiredBeverageCount === 1 ? 'Drink' : `Combo ${index + 1}`}</span>
                   <select
-                    value={beverages[index] ?? ''}
+                    value={
+                      beverageOptions.some((candidate) => candidate.id === beverages[index])
+                        ? (beverages[index] ?? '')
+                        : ''
+                    }
                     onChange={(event) => {
                       const value = event.target.value;
                       const next = [...beverages];
@@ -404,7 +417,7 @@ export function ProductCustomizer({
           <button
             type="button"
             className="primary-action"
-            disabled={busy || needsExtraReview}
+            disabled={busy || needsExtraReview || needsBeverageReview}
             onClick={submit}
           >
             {target.kind === 'ADD' ? 'Add to order' : 'Save item'}
