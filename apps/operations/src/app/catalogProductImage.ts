@@ -31,6 +31,18 @@ export function validatedCatalogImageOrigin(value: unknown): string | null {
   }
 }
 
+// Add the exact approved project to the existing image policy without
+// replacing unrelated sources such as the delivery map tile host.
+export function applyCatalogProductImageCsp(html: string, configuredOrigin: unknown): string {
+  const origin = validatedCatalogImageOrigin(configuredOrigin);
+  if (!origin) return html;
+  const imageDirective = /(?<=[";]\s*)img-src\s+([^;"]+);/;
+  if (!imageDirective.test(html)) throw new Error('Public Catalog CSP image directive is missing.');
+  return html.replace(imageDirective, (directive, sources: string) =>
+    sources.split(/\s+/).includes(origin) ? directive : `img-src ${sources.trimEnd()} ${origin};`,
+  );
+}
+
 export function resolveCatalogProductImageUrl(
   product: { readonly id: string; readonly shopId: string; readonly imageKey: string | null },
   configuredOrigin: string | null = typeof __TUX_CATALOG_IMAGE_ORIGIN__ === 'undefined'

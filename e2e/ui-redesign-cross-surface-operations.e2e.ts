@@ -220,9 +220,10 @@ async function deliveryOrder(page: Page, name: string, expectedNo: number) {
   await cart.getByLabel('Contact number', { exact: true }).blur();
   await cart.getByLabel('Customer name').fill(name);
   await cart.getByLabel('Customer name').blur();
-  await cart.getByLabel('Zone').selectOption({ value: ZONE });
   await cart.getByLabel('Full address').fill('Fixture address, Cairo');
   await cart.getByLabel('Full address').blur();
+  await cart.getByLabel('Zone').selectOption({ value: ZONE });
+  await expect(cart.getByLabel('Zone')).toHaveValue(ZONE);
   await cart.getByRole('button', { name: 'Instapay', exact: true }).click();
   await cart.getByRole('button', { name: 'Place Order' }).click();
   await expect(
