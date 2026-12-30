@@ -56,6 +56,7 @@ import {
   type Product,
   type ProductId,
   type WorkerMenuLayout,
+  isCatalogProductVisible,
 } from '@tux/domain';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
@@ -1072,7 +1073,9 @@ export function OrdersWorkspace({
   const products = useMemo(
     () =>
       filterProductsForMenuWithPreference(
-        configuration?.products ?? [],
+        configuration?.products.filter((product) =>
+          isCatalogProductVisible(configuration, product),
+        ) ?? [],
         {
           selectedCategoryId,
           selectedFamily,

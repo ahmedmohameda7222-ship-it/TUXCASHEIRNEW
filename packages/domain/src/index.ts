@@ -29,6 +29,11 @@ export {
   type OpenBusinessDay,
 } from './businessDay.js';
 export type * from './catalog.js';
+export {
+  isCatalogProductVisible,
+  isCatalogProductOrderable,
+  isCatalogModifierOrderable,
+} from './catalog.js';
 export * from './ingredientRemovals.js';
 export {
   applyBasisPoints,

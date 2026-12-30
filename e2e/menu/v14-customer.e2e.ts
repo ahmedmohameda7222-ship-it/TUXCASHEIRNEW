@@ -106,9 +106,9 @@ for (const width of [1440, 768, 390, 360, 320]) {
     if (width <= 620) expect(Math.round((await detail.boundingBox())!.width)).toBe(width);
     await expect(detail.locator('.product-picture img')).toHaveCSS('object-fit', 'contain');
     await expect(detail.locator('.extras-group')).toHaveCount(3);
-    await expect(detail.getByRole('checkbox')).toHaveCount(13);
+    await expect(detail.getByRole('button', { name: /^Increase .* quantity$/ })).toHaveCount(13);
     await page.screenshot({ path: info.outputPath(`v14-${width}-03-detail.png`) });
-    await detail.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+    await detail.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
     await detail.getByRole('button', { name: 'Increase quantity' }).click();
     await detail.getByRole('button', { name: 'Add · EGP 480' }).click();
     if (width <= 900) await page.getByRole('button', { name: 'View bag' }).click();

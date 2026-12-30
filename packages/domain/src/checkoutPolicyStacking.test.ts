@@ -55,6 +55,7 @@ function pickupConfiguration(requireCustomerPhone: unknown): OperationsConfigura
   const base = configuration(false);
   return {
     ...base,
+    categories: [{ id: CATEGORY_ID, shopId: SHOP_ID, name: 'Burgers', active: true, sortOrder: 1 }],
     products: [
       {
         id: PRODUCT_ID,

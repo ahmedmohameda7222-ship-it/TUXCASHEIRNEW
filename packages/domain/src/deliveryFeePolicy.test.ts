@@ -17,7 +17,7 @@ function config(allowDeliveryFeeOverride?: boolean): OperationsConfigurationSnap
     shopId,
     version: 9,
     updatedAt: '2026-09-13T00:00:00.000Z' as never,
-    categories: [],
+    categories: [{ id: categoryId, shopId, name: 'Burgers', active: true, sortOrder: 1 }],
     products: [
       {
         id: productId,

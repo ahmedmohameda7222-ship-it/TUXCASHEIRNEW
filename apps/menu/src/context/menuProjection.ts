@@ -27,24 +27,89 @@ export interface MenuExtraOption {
   id: string;
   name: string;
   price: number;
-  modifierId?: string;
+  modifierId: string;
+  /** Null is unlimited in Admin; online protocol still permits at most 100 per extra. */
+  maxQuantity: number | null;
+  standaloneProductId?: string;
+}
+export interface SelectedMenuExtra extends MenuExtraOption {
+  quantity: number;
+}
+export const menuExtraMaximum = (extra: MenuExtraOption) => Math.min(100, extra.maxQuantity ?? 100);
+export const savedExtraQuantity = (extra: { readonly quantity?: number }) => extra.quantity ?? 1;
+export const menuExtraLabel = (extra: { readonly name: string; readonly quantity?: number }) =>
+  savedExtraQuantity(extra) === 1 ? extra.name : `${savedExtraQuantity(extra)} × ${extra.name}`;
+export function menuUnitPrice(
+  base: number,
+  extras: readonly { readonly price: number; readonly quantity?: number }[],
+  lineQuantity = 1,
+): number | null {
+  let minor = Math.round(base * 100);
+  if (!Number.isSafeInteger(minor) || minor < 0) return null;
+  for (const extra of extras) {
+    const price = Math.round(extra.price * 100);
+    const quantity = savedExtraQuantity(extra);
+    const addition = price * quantity;
+    if (
+      !Number.isSafeInteger(price) ||
+      price < 0 ||
+      !Number.isSafeInteger(addition) ||
+      addition < 0
+    )
+      return null;
+    minor += addition;
+    if (!Number.isSafeInteger(minor)) return null;
+  }
+  if (
+    !Number.isSafeInteger(lineQuantity) ||
+    lineQuantity < 1 ||
+    !Number.isSafeInteger(minor * lineQuantity)
+  )
+    return null;
+  return minor / 100;
+}
+export function sumMenuPrices(
+  lines: readonly { unitPrice: number | null; quantity: number }[],
+): number | null {
+  let total = 0;
+  for (const { unitPrice, quantity } of lines) {
+    if (unitPrice === null) return null;
+    const minor = Math.round(unitPrice * 100) * quantity;
+    if (!Number.isSafeInteger(minor) || minor < 0) return null;
+    total += minor;
+    if (!Number.isSafeInteger(total)) return null;
+  }
+  return total / 100;
 }
 
 /** Resolve saved selections against the current published options, never stored prices
  * or caller-provided modifier IDs. Removed, inactive, or duplicate choices fail closed. */
 export function resolveMenuExtraSelections(
   available: readonly MenuExtraOption[],
-  selected: readonly { readonly id: string }[],
-): readonly MenuExtraOption[] | null {
+  selected: readonly { readonly id: string; readonly quantity?: number }[],
+): readonly SelectedMenuExtra[] | null {
   const selectedIds = new Set<string>();
-  const result: MenuExtraOption[] = [];
+  const result: SelectedMenuExtra[] = [];
   for (const extra of selected) {
     if (selectedIds.has(extra.id)) return null;
     const current = available.find((option) => option.id === extra.id);
-    if (!current) return null;
+    const quantity = savedExtraQuantity(extra);
+    if (
+      !current ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > menuExtraMaximum(current)
+    )
+      return null;
     selectedIds.add(extra.id);
-    result.push(current);
+    result.push({ ...current, quantity });
   }
+  // A legacy standalone one-unit extra has a separate protocol array. All
+  // quantity-bearing and direct modifiers use the explicit modifier array.
+  const legacyCount = result.filter(
+    (extra) => extra.standaloneProductId !== undefined && extra.quantity === 1,
+  ).length;
+  if (legacyCount > 20 || result.length - legacyCount > 20) return null;
   return result;
 }
 
@@ -169,6 +234,7 @@ export function projectPublicCatalog(
       (extrasByProduct[link.productId] ??= []).push({
         id: `modifier:${modifier.id}`,
         modifierId: modifier.id,
+        maxQuantity: link.maxQuantity,
         name: modifier.name,
         price: modifier.priceMinor / 100,
       });
@@ -178,6 +244,9 @@ export function projectPublicCatalog(
     if (!customerProductAvailable(standaloneProduct)) continue;
     (extrasByProduct[link.productId] ??= []).push({
       id: standaloneProduct.id,
+      modifierId: modifier.id,
+      standaloneProductId: standaloneProduct.id,
+      maxQuantity: link.maxQuantity,
       name: modifier.name,
       price: modifier.priceMinor / 100,
     });

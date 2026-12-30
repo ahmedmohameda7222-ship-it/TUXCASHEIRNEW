@@ -44,7 +44,10 @@ for (const viewport of [
       await expect(dialog.getByRole('button', { name: /^Add ·/ })).toBeVisible();
       if (product === 'TUXIFY Double') {
         expect(geometry.scrollHeight).toBeGreaterThan(geometry.bodyHeight);
-        await dialog.getByRole('checkbox').last().check();
+        await dialog
+          .getByRole('button', { name: /^Increase .* quantity$/ })
+          .last()
+          .click();
         await expect(dialog.getByRole('button', { name: /^Add ·/ })).toBeInViewport();
       }
       await page.screenshot({ path: info.outputPath(`${viewport.width}-${product}.png`) });

@@ -513,3 +513,72 @@ describe('public zero-price base product parity', () => {
     expect(inserted).toHaveLength(1);
   });
 });
+
+it.each([1, 3])(
+  'published max %i: priced standalone quantities, rejects forged over-max and preserves immutable replay',
+  async (max) => {
+    const { store, inserted } = fixture();
+    const base = await store.loadCatalog(shopId);
+    if (!base) throw new Error('Missing fixture authority');
+    const modifierId = '82000000-0000-4000-8000-000000000022';
+    const addonId = '82000000-0000-4000-8000-000000000023';
+    const published = {
+      ...base,
+      products: [
+        ...base.products,
+        { ...base.products[0]!, id: addonId, name: 'Extra patty', priceMinor: 1500 },
+      ],
+      modifiers: [
+        {
+          id: modifierId,
+          shopId,
+          name: 'Extra patty',
+          priceMinor: 1500,
+          active: true,
+          standaloneProductId: addonId,
+        },
+      ],
+      productModifierLinks: [{ productId, modifierId, maxQuantity: max }],
+    };
+    vi.mocked(store.loadCatalog).mockResolvedValue(published);
+    const items = (quantity: number) => [
+      {
+        productId,
+        quantity: 2,
+        addonProductIds: [],
+        modifierSelections: [{ modifierId, quantity }],
+        comboBeverageProductId: null,
+        note: null,
+      },
+    ];
+    const forged = await handleOrderIntakeRequest(
+      request({ items: items(max + 1) }),
+      store,
+      strict,
+    );
+    expect(forged.status).toBe(400);
+    await expect(forged.json()).resolves.toMatchObject({ error: { code: 'invalid_selection' } });
+    expect(inserted).toHaveLength(0);
+    const subtotal = (19000 + 1500 * max) * 2;
+    const total = Math.round((subtotal + Math.round(subtotal * 0.05)) * 1.14);
+    const body = {
+      items: items(max),
+      paymentPreference: 'CASH',
+      quotedTotalMinor: total,
+      paymentAllocations: [{ method: 'CASH', amountMinor: total }],
+    };
+    const accepted = await handleOrderIntakeRequest(request(body), store, strict);
+    expect(accepted.status).toBe(202);
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({
+      itemsSubtotalMinor: subtotal,
+      trustedItems: [
+        { quantity: 2, modifiers: [{ modifierId, quantity: max, unitPriceMinor: 1500 }] },
+      ],
+    });
+    vi.mocked(store.loadCatalog).mockResolvedValue({ ...published, productModifierLinks: [] });
+    const replay = await handleOrderIntakeRequest(request(body), store, strict);
+    expect(replay.status).toBe(200);
+    expect(inserted).toHaveLength(1);
+  },
+);

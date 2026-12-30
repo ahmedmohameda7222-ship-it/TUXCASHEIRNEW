@@ -301,11 +301,13 @@ test('published unlink of selected extra cannot silently change product customiz
   await page.goto('/menu', { waitUntil: 'networkidle' });
   await page.locator(`[data-product="${productId}"]`).click();
   const detail = page.getByRole('dialog', { name: 'TUXIFY Double' });
-  await detail.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+  await detail.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
   await expect(detail.getByRole('button', { name: 'Add · EGP 240', exact: true })).toBeEnabled();
   updated = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(detail.getByRole('checkbox', { name: /Extra Smashed Patty/ })).toHaveCount(0);
+  await expect(
+    detail.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }),
+  ).toHaveCount(0);
   await expect(detail.getByRole('alert')).toContainText('Extra choices changed.');
   await expect(detail.getByRole('button', { name: /^Add ·/ })).toBeDisabled();
   await detail.screenshot({ path: info.outputPath('stale-extra-protected.png') });

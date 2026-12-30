@@ -1,5 +1,7 @@
 import {
   parseEntityId,
+  isCatalogModifierOrderable,
+  isCatalogProductOrderable,
   addMoney,
   multiplyMoney,
   type DraftLineCustomization,
@@ -56,7 +58,9 @@ export function ProductCustomizer({
         link,
         modifier:
           configuration.modifiers.find(
-            (candidate) => candidate.id === link.modifierId && candidate.active,
+            (candidate) =>
+              candidate.id === link.modifierId &&
+              isCatalogModifierOrderable(configuration, candidate),
           ) ?? null,
       }))
       .filter(
@@ -75,7 +79,8 @@ export function ProductCustomizer({
       .map((option) =>
         configuration.products.find(
           (candidate) =>
-            candidate.id === option.beverageProductId && candidate.active && !candidate.soldOut,
+            candidate.id === option.beverageProductId &&
+            isCatalogProductOrderable(configuration, candidate),
         ),
       )
       .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== undefined);

@@ -1,6 +1,6 @@
 import type { PublicCatalogSnapshotV1 } from '@tux/catalog-contracts';
 import { describe, expect, it } from 'vitest';
-import { projectPublicCatalog } from './menuProjection';
+import { menuUnitPrice, resolveMenuExtraSelections, projectPublicCatalog } from './menuProjection';
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
 const CATEGORY_ID = '22222222-2222-4222-8222-222222222222';
@@ -267,8 +267,26 @@ describe('canonical Menu product-specific extras projection', () => {
     const projection = projectPublicCatalog(extrasSnapshot());
 
     expect(projection.extrasByProduct).toEqual({
-      [PRODUCT_A_ID]: [{ id: EXTRA_A_ID, name: 'Extra cheese', price: 25 }],
-      [PRODUCT_B_ID]: [{ id: EXTRA_B_ID, name: 'Extra mushroom', price: 30 }],
+      [PRODUCT_A_ID]: [
+        {
+          id: EXTRA_A_ID,
+          modifierId: MODIFIER_A_ID,
+          standaloneProductId: EXTRA_A_ID,
+          maxQuantity: 1,
+          name: 'Extra cheese',
+          price: 25,
+        },
+      ],
+      [PRODUCT_B_ID]: [
+        {
+          id: EXTRA_B_ID,
+          modifierId: MODIFIER_B_ID,
+          standaloneProductId: EXTRA_B_ID,
+          maxQuantity: 1,
+          name: 'Extra mushroom',
+          price: 30,
+        },
+      ],
     });
     expect(JSON.stringify(projection.extrasByProduct)).not.toContain(UNRELATED_EXTRA_ID);
   });
@@ -297,22 +315,84 @@ it('publishes a newly linked direct extra without a standalone product and never
   };
   const projection = projectPublicCatalog(next);
   expect(projection.extrasByProduct[PRODUCT_A_ID]).toEqual([
-    { id: EXTRA_A_ID, name: 'Extra cheese', price: 25 },
-    { id: 'modifier:' + directId, modifierId: directId, name: 'New direct extra', price: 15 },
+    {
+      id: EXTRA_A_ID,
+      modifierId: MODIFIER_A_ID,
+      standaloneProductId: EXTRA_A_ID,
+      maxQuantity: 1,
+      name: 'Extra cheese',
+      price: 25,
+    },
+    {
+      id: 'modifier:' + directId,
+      modifierId: directId,
+      maxQuantity: null,
+      name: 'New direct extra',
+      price: 15,
+    },
   ]);
   expect(projection.extrasByProduct[PRODUCT_B_ID]).toEqual([
-    { id: EXTRA_B_ID, name: 'Extra mushroom', price: 30 },
+    {
+      id: EXTRA_B_ID,
+      modifierId: MODIFIER_B_ID,
+      standaloneProductId: EXTRA_B_ID,
+      maxQuantity: 1,
+      name: 'Extra mushroom',
+      price: 30,
+    },
   ]);
   expect(
     projectPublicCatalog({
       ...next,
       modifiers: next.modifiers.map((m) => (m.id === directId ? { ...m, active: false } : m)),
     }).extrasByProduct[PRODUCT_A_ID],
-  ).toEqual([{ id: EXTRA_A_ID, name: 'Extra cheese', price: 25 }]);
+  ).toEqual([
+    {
+      id: EXTRA_A_ID,
+      modifierId: MODIFIER_A_ID,
+      standaloneProductId: EXTRA_A_ID,
+      maxQuantity: 1,
+      name: 'Extra cheese',
+      price: 25,
+    },
+  ]);
   expect(
     projectPublicCatalog({
       ...next,
       productModifierLinks: next.productModifierLinks.filter((l) => l.modifierId !== directId),
     }).extrasByProduct[PRODUCT_A_ID],
-  ).toEqual([{ id: EXTRA_A_ID, name: 'Extra cheese', price: 25 }]);
+  ).toEqual([
+    {
+      id: EXTRA_A_ID,
+      modifierId: MODIFIER_A_ID,
+      standaloneProductId: EXTRA_A_ID,
+      maxQuantity: 1,
+      name: 'Extra cheese',
+      price: 25,
+    },
+  ]);
+});
+
+it('revalidates quantity against product-specific published limit and current price', () => {
+  const base = extrasSnapshot();
+  const next = projectPublicCatalog({
+    ...base,
+    productModifierLinks: base.productModifierLinks.map((link) =>
+      link.productId === PRODUCT_A_ID ? { ...link, maxQuantity: 3 } : link,
+    ),
+  });
+  const available = next.extrasByProduct[PRODUCT_A_ID]!;
+  expect(resolveMenuExtraSelections(available, [{ id: EXTRA_A_ID }])).toMatchObject([
+    { quantity: 1 },
+  ]);
+  const chosen = resolveMenuExtraSelections(available, [{ id: EXTRA_A_ID, quantity: 3 }]);
+  expect(chosen).toMatchObject([{ modifierId: MODIFIER_A_ID, quantity: 3, maxQuantity: 3 }]);
+  expect(menuUnitPrice(190, chosen!)).toBe(265);
+  expect(resolveMenuExtraSelections(available, [{ id: EXTRA_A_ID, quantity: 4 }])).toBeNull();
+  expect(
+    resolveMenuExtraSelections(projectPublicCatalog(base).extrasByProduct[PRODUCT_A_ID]!, [
+      { id: EXTRA_A_ID, quantity: 3 },
+    ]),
+  ).toBeNull();
+  expect(resolveMenuExtraSelections(available, [{ id: EXTRA_A_ID, quantity: 0 }])).toBeNull();
 });

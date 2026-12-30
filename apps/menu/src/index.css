@@ -1832,3 +1832,42 @@ img {
     gap: 15px;
   }
 }
+
+/* Quantity controls remain full touch targets at narrow widths. Each charge is
+   displayed per extra, not mistaken for the product-line quantity. */
+.product-dialog .extra-quantity-option {
+  grid-template-columns: 39px minmax(0, 1fr) max-content;
+  gap: 6px;
+  cursor: default;
+}
+.product-dialog .extra-quantity-copy {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.product-dialog .extra-quantity-copy small {
+  display: block;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+  font-weight: 500;
+}
+.product-dialog .extra-quantity-stepper {
+  display: grid;
+  grid-template-columns: 44px minmax(22px, auto) 44px;
+  align-items: center;
+  gap: 0;
+}
+.product-dialog .extra-quantity-stepper button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.product-dialog .extra-quantity-stepper span {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 350px) {
+  .product-dialog .extra-quantity-option {
+    grid-template-columns: 34px minmax(0, 1fr) max-content;
+    gap: 4px;
+  }
+}

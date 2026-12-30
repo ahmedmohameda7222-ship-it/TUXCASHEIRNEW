@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { type MenuExtraOption, type SupabaseProduct, useMenu } from '@/context/MenuContext';
 import { type CartExtra, type CartItem, type CartProduct, useCart } from '@/context/CartContext';
-import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
+import {
+  menuExtraMaximum,
+  menuUnitPrice,
+  resolveMenuExtraSelections,
+  resolveMenuIngredientRemovals,
+  savedExtraQuantity,
+} from '@/context/menuProjection';
 import { Plus, Minus, ImageOff, X } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { approvedPhotoFor, approvedPhotoSourcesFor } from '@/lib/approved-photos';
@@ -170,7 +176,7 @@ export function customizedCartProduct(
     return { ...product, image_url: approvedPhotoFor(product) };
   return {
     ...product,
-    id: `${product.id}__extras__${extras.map((e) => e.id).join('__')}${removedIngredients.length ? '__without__' + removedIngredients.map((e) => e.id).join('__') : ''}`,
+    id: `${product.id}__extras__${extras.map((e) => `${e.id}:${savedExtraQuantity(e)}`).join('__')}${removedIngredients.length ? '__without__' + removedIngredients.map((e) => e.id).join('__') : ''}`,
     ...(removedIngredients.length ? { removedIngredients } : {}),
     baseProductId: product.id,
     baseProductName: product.name,
@@ -200,8 +206,11 @@ export function ProductCustomizationDialog({
   const { toast } = useToast();
   const editing = initialItem !== undefined;
   const [quantity, setQuantity] = useState(initialItem?.quantity ?? 1);
-  const [selectedIds, setSelectedIds] = useState<string[]>(
-    initialItem?.extras?.map((extra) => extra.id) ?? [],
+  const [extraSelections, setExtraSelections] = useState<
+    readonly { id: string; quantity: number }[]
+  >(
+    initialItem?.extras?.map((extra) => ({ id: extra.id, quantity: savedExtraQuantity(extra) })) ??
+      [],
   );
   const [removed, setRemoved] = useState<Ingredient[]>([
     ...(initialItem?.removedIngredients ?? []),
@@ -212,11 +221,25 @@ export function ProductCustomizationDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const unavailable = categoryUnavailable || !product.is_active || product.price_minor <= 0;
   const ingredients = product.removableIngredients ?? [];
-  const selectedExtras = extras.filter((extra) => selectedIds.includes(extra.id));
-  const extraUnavailable = selectedIds.length !== selectedExtras.length;
+  const selectedExtras = resolveMenuExtraSelections(extras, extraSelections);
+  const extraUnavailable = selectedExtras === null;
+  const quantityOf = (id: string) =>
+    extraSelections.find((extra) => extra.id === id)?.quantity ?? 0;
+  function adjustExtra(extra: MenuExtraOption, delta: number) {
+    setExtraSelections((current) => {
+      const old = current.find((entry) => entry.id === extra.id)?.quantity ?? 0;
+      const next = Math.max(0, old + delta);
+      if (next > menuExtraMaximum(extra) && next >= old) return current;
+      const updated = current.filter((entry) => entry.id !== extra.id);
+      if (next > 0) updated.push({ id: extra.id, quantity: next });
+      // Allow reductions of invalid stale selections, but never expand an already invalid selection.
+      if (delta > 0 && resolveMenuExtraSelections(extras, updated) === null) return current;
+      return updated;
+    });
+  }
   const validRemovals = resolveMenuIngredientRemovals(ingredients, removed);
   const removalUnavailable = validRemovals === null;
-  const unitPrice = product.price + selectedExtras.reduce((sum, extra) => sum + extra.price, 0);
+  const unitPrice = menuUnitPrice(product.price, selectedExtras ?? [], quantity);
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -233,11 +256,18 @@ export function ProductCustomizationDialog({
     };
   }, [editing]);
   async function save() {
-    if (busy.current || unavailable || extraUnavailable || validRemovals === null) return;
+    if (
+      busy.current ||
+      unavailable ||
+      selectedExtras === null ||
+      validRemovals === null ||
+      unitPrice === null
+    )
+      return;
     const choice: ProductCustomization = {
       extras: [...selectedExtras]
         .sort((a, b) => a.id.localeCompare(b.id))
-        .map(({ id, name, price }) => ({ id, name, price })),
+        .map(({ id, name, price, quantity }) => ({ id, name, price, quantity })),
       removedIngredients: [...validRemovals].sort((a, b) => a.id.localeCompare(b.id)),
       quantity,
       unitPrice,
@@ -281,7 +311,11 @@ export function ProductCustomizationDialog({
     }
   }
   function discardUnavailableChoices() {
-    setSelectedIds(selectedExtras.map((extra) => extra.id));
+    setExtraSelections(
+      extraSelections
+        .filter((entry) => resolveMenuExtraSelections(extras, [entry]) !== null)
+        .slice(0, 20),
+    );
     setRemoved(
       ingredients
         .filter((entry) => removed.some((old) => old.id === entry.id && old.label === entry.label))
@@ -365,9 +399,13 @@ export function ProductCustomizationDialog({
                 <h4>{group.title}</h4>
                 {group.items.map((extra) => {
                   const standalone = products.find((item) => item.id === extra.id);
-                  const checked = selectedIds.includes(extra.id);
+                  const count = quantityOf(extra.id);
+                  const maximum = menuExtraMaximum(extra);
                   return (
-                    <label className={`mod-option${checked ? ' selected' : ''}`} key={extra.id}>
+                    <div
+                      className={`mod-option extra-quantity-option${count ? ' selected' : ''}`}
+                      key={extra.id}
+                    >
                       {standalone ? (
                         <span className="extra-photo">
                           <ProductPhoto product={standalone} />
@@ -375,21 +413,41 @@ export function ProductCustomizationDialog({
                       ) : (
                         <span className="extra-photo" />
                       )}
-                      <span>{extra.name}</span>
-                      <b>+{menuMoney(extra.price)}</b>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={saving}
-                        onChange={() =>
-                          setSelectedIds((current) =>
-                            checked
-                              ? current.filter((id) => id !== extra.id)
-                              : [...current, extra.id],
-                          )
-                        }
-                      />
-                    </label>
+                      <span className="extra-quantity-copy">
+                        <span>{extra.name}</span>
+                        <small>+{menuMoney(extra.price)} each</small>
+                      </span>
+                      <div
+                        className="stepper extra-quantity-stepper"
+                        role="group"
+                        aria-label={`${extra.name} quantity`}
+                      >
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${extra.name} quantity`}
+                          disabled={saving || count === 0}
+                          onClick={() => adjustExtra(extra, -1)}
+                        >
+                          <Minus size={16} />
+                        </button>
+                        <span aria-live="polite">{count}</span>
+                        <button
+                          type="button"
+                          aria-label={`Increase ${extra.name} quantity`}
+                          disabled={
+                            saving ||
+                            count >= maximum ||
+                            resolveMenuExtraSelections(extras, [
+                              ...extraSelections.filter((entry) => entry.id !== extra.id),
+                              { id: extra.id, quantity: count + 1 },
+                            ]) === null
+                          }
+                          onClick={() => adjustExtra(extra, 1)}
+                        >
+                          <Plus size={16} />
+                        </button>
+                      </div>
+                    </div>
                   );
                 })}
               </section>
@@ -398,7 +456,7 @@ export function ProductCustomizationDialog({
         )}
         {extraUnavailable && (
           <p role="alert" className="ingredient-without">
-            Extra choices changed.{' '}
+            Extra choices changed. Review extra quantities.{' '}
             {editing
               ? 'Remove unavailable choices before updating.'
               : 'Close and reopen this product to review.'}
@@ -429,6 +487,11 @@ export function ProductCustomizationDialog({
         )}
         {product.is_combo && <p className="note">Choose the included drink when you check out.</p>}
       </div>
+      {unitPrice === null && (
+        <p role="alert" className="ingredient-without">
+          Price unavailable. Reduce quantities or choose another product.
+        </p>
+      )}
       {error && (
         <p role="alert" className="product-edit-error ingredient-without">
           {error}
@@ -457,14 +520,16 @@ export function ProductCustomizationDialog({
         <button
           type="button"
           className="primary"
-          disabled={saving || unavailable || removalUnavailable || extraUnavailable}
+          disabled={
+            saving || unavailable || removalUnavailable || extraUnavailable || unitPrice === null
+          }
           onClick={() => void save()}
         >
           {saving
             ? editing
               ? 'Updating…'
               : 'Adding…'
-            : `${editing ? 'Update product' : 'Add'} · ${menuMoney(unitPrice * quantity)}`}
+            : `${editing ? 'Update product' : 'Add'} · ${extraUnavailable || unitPrice === null ? 'Price unavailable' : menuMoney(unitPrice * quantity)}`}
         </button>
       </div>
     </dialog>

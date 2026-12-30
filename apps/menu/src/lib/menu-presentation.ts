@@ -75,5 +75,7 @@ export function fulfillmentStatus(policy: PublishedCheckoutPolicy | null, loadin
     return policy.orderTypes.includes('Pick up')
       ? 'Pickup available. Delivery requires an account.'
       : 'Delivery requires an account.';
-  return 'Pickup available. Delivery is currently unavailable.';
+  return policy.orderTypes.includes('Pick up')
+    ? 'Pickup available. Delivery is currently unavailable.'
+    : 'Pickup and delivery are currently unavailable.';
 }

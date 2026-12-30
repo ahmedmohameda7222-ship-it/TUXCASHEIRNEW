@@ -594,6 +594,8 @@ for (const fixture of [
   'admin_inventory_stocktake_unknown_cost.sql',
   'admin_inventory_delete.sql',
   'admin_catalog_delete.sql',
+  'admin_extras_quantity_cross_surface.sql',
+  'admin_checkout_configuration_cross_surface.sql',
   'admin_owner_profiles.sql',
   'admin_owner_credentials.sql',
   'admin_inventory_units.sql',

@@ -305,7 +305,7 @@ async function exerciseCheckoutSubjectSwitch(
     const original = await page.evaluate(() => localStorage.getItem('tux-cart'));
     await bag.getByRole('button', { name: 'Edit product', exact: true }).click();
     const editor = page.getByRole('dialog', { name: 'Edit TUXIFY Double' });
-    await editor.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+    await editor.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
     releaseB();
     await expect(otherPanel.getByText('Beta', { exact: true })).toBeVisible();
     await expect(editor).toHaveCount(0);

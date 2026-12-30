@@ -153,3 +153,40 @@ export interface CustomerContact {
   readonly latestZoneId: DeliveryZoneId | null;
   readonly lastOrderAt: Instant | null;
 }
+
+/** The active catalog is the shared authority for POS display and new sales. */
+export function isCatalogProductVisible(
+  configuration: OperationsConfigurationSnapshot,
+  product: Product,
+): boolean {
+  return (
+    product.shopId === configuration.shopId &&
+    product.active &&
+    configuration.categories.some(
+      (category) =>
+        category.shopId === configuration.shopId &&
+        category.id === product.categoryId &&
+        category.active,
+    )
+  );
+}
+
+export function isCatalogProductOrderable(
+  configuration: OperationsConfigurationSnapshot,
+  product: Product,
+): boolean {
+  return isCatalogProductVisible(configuration, product) && !product.soldOut;
+}
+
+export function isCatalogModifierOrderable(
+  configuration: OperationsConfigurationSnapshot,
+  modifier: Modifier,
+): boolean {
+  if (modifier.shopId !== configuration.shopId || !modifier.active) return false;
+  if (modifier.standaloneProductId === null) return true;
+  return configuration.products.some(
+    (product) =>
+      product.id === modifier.standaloneProductId &&
+      isCatalogProductOrderable(configuration, product),
+  );
+}

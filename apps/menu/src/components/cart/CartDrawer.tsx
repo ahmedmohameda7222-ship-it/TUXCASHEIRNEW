@@ -5,7 +5,12 @@ import type { OnlineOrderItemV1, OnlineOrderRequestV1 } from '@tux/order-intake-
 import { type CartItem, useCart } from '@/context/CartContext';
 import { cartLimitExcess } from '@/context/cartLimits';
 import { type SupabaseProduct, useMenu } from '@/context/MenuContext';
-import { resolveMenuExtraSelections } from '@/context/menuProjection';
+import {
+  menuExtraLabel,
+  menuUnitPrice,
+  sumMenuPrices,
+  resolveMenuExtraSelections,
+} from '@/context/menuProjection';
 import { useCustomerAccount } from '@/account/CustomerAccount';
 import { awaitWithAbort } from '@/lib/await-with-abort';
 import type { SavedAddress } from '@/account/savedAddressContract';
@@ -483,7 +488,9 @@ export function CartDrawer() {
             product.removableIngredients ?? [],
             choice.removedIngredients,
           );
-          const price = extraOptions?.reduce((sum, extra) => sum + extra.price, product.price);
+          const price = extraOptions
+            ? menuUnitPrice(product.price, extraOptions, choice.quantity)
+            : null;
           if (!extraOptions || removals === null || price !== choice.unitPrice)
             throw new Error('Choices or prices changed. Review this product again.');
           replaceCartProduct(
@@ -492,7 +499,7 @@ export function CartDrawer() {
             customizedCartProduct(product, {
               ...choice,
               extras: extraOptions
-                .map(({ id, name, price }) => ({ id, name, price }))
+                .map(({ id, name, price, quantity }) => ({ id, name, price, quantity }))
                 .sort((a, b) => a.id.localeCompare(b.id)),
               removedIngredients: [...removals].sort((a, b) => a.id.localeCompare(b.id)),
             }),
@@ -543,14 +550,10 @@ export function CartDrawer() {
       ) === null
     )
       return null;
-    return selected.reduce(
-      (price, currentExtra) => price + currentExtra.price,
-      currentProduct.price,
-    );
+    return menuUnitPrice(currentProduct.price, selected, item.quantity);
   };
 
   const cartLimitsExceeded = cartLimitExcess(items) > 0;
-  const hasUnpriceableCartItem = items.some((item) => canonicalUnitPrice(item) === null);
   const unavailablePersistedCombo = items.some((item) => {
     const productId = item.baseProductId ?? item.id;
     const product = products.find((entry) => entry.id === productId);
@@ -580,22 +583,35 @@ export function CartDrawer() {
         item.removedIngredients,
       ) === null,
   );
-  const canonicalCartTotal = items.reduce((total, item) => {
-    const unitPrice = canonicalUnitPrice(item);
-    return total + (unitPrice ?? 0) * item.quantity;
-  }, 0);
-  const checkoutPolicyBlock = checkoutPolicy
-    ? checkoutBlockReason(checkoutPolicy, canonicalCartTotal)
-    : 'unavailable';
-  const pickupEstimate = displayCheckoutPolicy
-    ? calculatePublishedCheckoutEstimate(displayCheckoutPolicy, canonicalCartTotal)
-    : null;
+  const pricedTotal = sumMenuPrices(
+    items.map((item) => ({ unitPrice: canonicalUnitPrice(item), quantity: item.quantity })),
+  );
+  const canonicalCartTotal = pricedTotal ?? 0;
+  let pickupEstimate: ReturnType<typeof calculatePublishedCheckoutEstimate> | null = null;
+  let priceEstimateUnavailable = false;
+  if (displayCheckoutPolicy && pricedTotal !== null) {
+    try {
+      pickupEstimate = calculatePublishedCheckoutEstimate(
+        displayCheckoutPolicy,
+        canonicalCartTotal,
+      );
+    } catch {
+      priceEstimateUnavailable = true;
+    }
+  }
+  const hasUnpriceableCartItem = pricedTotal === null || priceEstimateUnavailable;
+  const checkoutPolicyBlock = !checkoutPolicy?.available
+    ? 'unavailable'
+    : hasUnpriceableCartItem
+      ? null
+      : checkoutBlockReason(checkoutPolicy, canonicalCartTotal);
   const displayPickupAllowed =
     displayCheckoutPolicy?.available === true &&
     displayCheckoutPolicy.orderTypes.includes('Pick up');
   const hasAllowedPickup =
     checkoutPolicy?.available === true && checkoutPolicy.orderTypes.includes('Pick up');
   const orderItems: OnlineOrderItemV1[] | null = (() => {
+    if (hasUnpriceableCartItem) return null;
     const result: OnlineOrderItemV1[] = [];
     for (const item of items) {
       const productId = item.baseProductId ?? item.id;
@@ -622,10 +638,12 @@ export function CartDrawer() {
         productId,
         quantity: item.quantity,
         addonProductIds: selected
-          .filter((extra) => extra.modifierId === undefined)
+          .filter((extra) => extra.standaloneProductId !== undefined && extra.quantity === 1)
           .map((extra) => extra.id),
         modifierSelections: selected.flatMap((extra) =>
-          extra.modifierId === undefined ? [] : [{ modifierId: extra.modifierId, quantity: 1 }],
+          extra.standaloneProductId !== undefined && extra.quantity === 1
+            ? []
+            : [{ modifierId: extra.modifierId, quantity: extra.quantity }],
         ),
         ...(removals.length ? { removedIngredientIds: removals.map((entry) => entry.id) } : {}),
         comboBeverageProductId: beverage,
@@ -842,8 +860,9 @@ export function CartDrawer() {
   const displayedCheckoutTotal = checkoutEstimate
     ? checkoutEstimate.totalMinor / 100
     : canonicalCartTotal;
-  const displayTotal =
-    isDelivery && !displayedDeliveryQuote && stage === 'checkout'
+  const displayTotal = hasUnpriceableCartItem
+    ? 'Price unavailable'
+    : isDelivery && !displayedDeliveryQuote && stage === 'checkout'
       ? 'Quote needed'
       : money(displayedCheckoutTotal);
   const isCustomerNameMissing = !customerName.trim() || customerName.trim().length > 100;
@@ -1458,9 +1477,11 @@ export function CartDrawer() {
       )}
       {hasUnpriceableCartItem && (
         <p role="alert" className="v14-cart-alert">
-          {staleIngredientChoice
-            ? 'Ingredient choices changed. Edit this product or remove it before checkout.'
-            : 'A product or extra in your bag is no longer available. Edit this product or remove it before checkout.'}
+          {priceEstimateUnavailable
+            ? 'The total cannot be calculated safely. Reduce quantities or remove a product before checkout.'
+            : staleIngredientChoice
+              ? 'Ingredient choices changed. Edit this product or remove it before checkout.'
+              : 'A product or extra in your bag is no longer available. Edit this product or remove it before checkout.'}
         </p>
       )}
       {pendingIdentityMismatch && !showRecovery && (
@@ -1743,7 +1764,7 @@ export function CartDrawer() {
                       <div className="v14-cart-line-description">
                         <h3>{item.baseProductName || item.name}</h3>
                         {item.extras && item.extras.length > 0 && (
-                          <p>Extras: {item.extras.map((extra) => extra.name).join(', ')}</p>
+                          <p>Extras: {item.extras.map(menuExtraLabel).join(', ')}</p>
                         )}
                         {item.removedIngredients?.map((entry) => (
                           <p className="ingredient-without" key={entry.id}>
@@ -1890,7 +1911,7 @@ export function CartDrawer() {
                         {item.quantity} × {item.baseProductName ?? item.name}
                       </strong>
                       {item.extras?.map((extra) => (
-                        <p key={extra.id}>+ {extra.name}</p>
+                        <p key={extra.id}>+ {menuExtraLabel(extra)}</p>
                       ))}
                       {item.removedIngredients?.map((entry) => (
                         <p className="ingredient-without" key={entry.id}>

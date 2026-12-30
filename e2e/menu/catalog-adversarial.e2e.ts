@@ -220,10 +220,14 @@ test('background focus refresh keeps pickup split choices and confirmed total vi
     await expect(checkout.getByRole('button', { name: 'Cash', exact: true })).toBeVisible();
     await expect(checkout.getByLabel('InstaPay amount (EGP)')).toHaveValue('100');
     await expect(checkout.getByLabel('Order note (optional)')).toHaveValue('No extra salt');
+    // A slow but still-current focus-triggered read must not be aborted by
+    // redundant lifecycle hints merely because the short debounce elapsed.
+    await page.clock.fastForward(1000);
     await page.evaluate(() => {
       window.dispatchEvent(new Event('focus'));
       window.dispatchEvent(new Event('online'));
     });
+    await page.clock.runFor(250);
     expect(reads - before).toBe(1);
     release();
     await expect(checkout.getByRole('button', { name: 'Place order · EGP 180' })).toBeEnabled();

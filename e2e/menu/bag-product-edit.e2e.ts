@@ -60,7 +60,7 @@ test('editing a combo retains selected beverage and updates the same line and am
   const original = await readCart(page);
   await bag.getByRole('button', { name: 'Edit product', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Single Double' });
-  await edit.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+  await edit.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
   await edit.getByRole('button', { name: 'Increase quantity' }).click();
   await edit.getByRole('button', { name: 'Update product · EGP 620', exact: true }).click();
   await expect(bag.getByRole('combobox', { name: 'Single Double beverage' })).toHaveValue(
@@ -99,7 +99,7 @@ test('stale extra and ingredient cannot be silently removed from an edited line'
   await page.locator(`[data-product="${productId}"]`).click();
   const detail = page.getByRole('dialog', { name: 'TUXIFY Double' });
   await detail.getByRole('checkbox', { name: 'Without Onion' }).check();
-  await detail.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+  await detail.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
   await detail.getByRole('button', { name: /^Add ·/ }).click();
   await expect(detail).toHaveCount(0);
   const original = await readCart(page);
@@ -188,7 +188,7 @@ test('an edit does not overwrite a newer cart written by another tab', async ({
   const bag = await openBag(page);
   await bag.getByRole('button', { name: 'Edit product' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit TUXIFY Double' });
-  await edit.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+  await edit.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
   const other = await context.newPage();
   await fixture(other);
   await other.goto('/menu');
