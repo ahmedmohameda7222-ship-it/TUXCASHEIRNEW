@@ -568,6 +568,17 @@
   line-height: 18px;
 }
 
+/* Only the +/- stepper has square controls. Keep the line action's entire
+   icon-and-label hit area together as the surrounding row wraps if required. */
+.orders-cart .line-actions > .line-extra-action {
+  flex: 0 0 auto;
+  width: auto;
+  min-inline-size: max-content;
+  max-inline-size: 100%;
+  justify-content: center;
+  white-space: nowrap;
+}
+
 .line-quantity-stepper {
   display: grid;
   grid-template-columns: 40px 2.25rem 40px;
