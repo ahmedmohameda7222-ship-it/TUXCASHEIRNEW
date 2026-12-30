@@ -94,7 +94,7 @@ async function mockCatalog(
     advancedReadGate: Promise<void> | null = null,
     readFail = false;
   let advancedReads = 0;
-  let incompleteAdvanced = false;
+  let incompleteAdvanced: boolean | 'orphan' = false;
   let authorizedShop = shopId;
   let permissions = opts.permissions ?? perms;
   const uploaded: string[] = [];
@@ -145,7 +145,21 @@ async function mockCatalog(
               categories,
               products,
               modifiers,
-              ...(incompleteAdvanced ? {} : { recipeLines }),
+              ...(incompleteAdvanced === true
+                ? {}
+                : {
+                    recipeLines:
+                      incompleteAdvanced === 'orphan'
+                        ? [
+                            {
+                              shopId,
+                              productId,
+                              inventoryItemId: 'missing',
+                              quantityMicros: 250000,
+                            },
+                          ]
+                        : recipeLines,
+                  }),
               comboBeverageOptions: [],
               productModifierLinks,
             },
@@ -313,7 +327,7 @@ async function mockCatalog(
         release();
       };
     },
-    incompleteAdvanced(value: boolean) {
+    incompleteAdvanced(value: boolean | 'orphan') {
       incompleteAdvanced = value;
     },
     get advancedReads() {
@@ -1157,9 +1171,15 @@ test('partial advanced catalog response cannot erase a published recipe; retry r
   const editor = page.getByRole('complementary', { name: 'Catalog editor' });
   const alert = page.getByText('Recipes and extras could not refresh.');
   await expect(alert).toBeVisible();
-  await expect(editor.getByRole('button', { name: 'Publish', exact: true })).not.toBeEnabled();
+  await expect(editor.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
   expect(f.commands).toEqual([]);
   expect(f.recipeLines).toHaveLength(1);
+  f.incompleteAdvanced('orphan');
+  const reads = f.advancedReads;
+  await alert.locator('..').getByRole('button', { name: 'Retry' }).click();
+  await expect.poll(() => f.advancedReads).toBeGreaterThan(reads);
+  await expect(alert).toBeVisible();
+  expect(f.commands).toEqual([]);
   f.incompleteAdvanced(false);
   await alert.locator('..').getByRole('button', { name: 'Retry' }).click();
   await expect(editor.getByLabel('Meat quantity in g')).toHaveValue('0.25');
