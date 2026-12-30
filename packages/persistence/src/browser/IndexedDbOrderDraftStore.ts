@@ -12,6 +12,7 @@ import type {
   ParkAndReplaceOrderDraftInput,
   ResolveParkedOrderDraftInput,
   RestoreParkedOrderDraftInput,
+  ReviewedOrderDraftVersion,
 } from '../orderDraftStore';
 
 const DATABASE_VERSION = 2;
@@ -180,6 +181,58 @@ export class IndexedDbOrderDraftStore implements OrderDraftStore {
       await completion.catch(() => undefined);
       throw error;
     }
+  }
+  async deleteReviewed(key: OrderDraftKey, version: ReviewedOrderDraftVersion): Promise<boolean> {
+    const db = this.#requireDatabase();
+    const tx = db.transaction(STORE_NAME, 'readwrite', { durability: 'strict' });
+    const completion = transactionDone(tx);
+    const store = tx.objectStore(STORE_NAME);
+    try {
+      const raw = await requestResult(store.get(keyTuple(key)));
+      const current = raw === undefined ? null : parseOrderDraft(raw);
+      if (
+        !current ||
+        current.checkoutIntentKey !== version.checkoutIntentKey ||
+        current.revision !== version.revision ||
+        current.updatedAt !== version.updatedAt
+      ) {
+        await completion;
+        return false;
+      }
+      await requestResult(store.delete(keyTuple(key)));
+      await completion;
+      return true;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        /* transaction may already have completed */
+      }
+      await completion.catch(() => undefined);
+      throw error;
+    }
+  }
+  async listByBusinessDay(
+    shopId: ShopId,
+    businessDayId: BusinessDayId,
+  ): Promise<readonly OrderDraft[]> {
+    const db = this.#requireDatabase();
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    // Prefix range includes all opaque string scope IDs within this shop/day.
+    const keys = IDBKeyRange.bound(
+      [shopId, businessDayId],
+      [shopId, businessDayId, []],
+      false,
+      true,
+    );
+    const rows = await requestResult(tx.objectStore(STORE_NAME).getAll(keys));
+    await transactionDone(tx);
+    return rows.map((row) => {
+      const parsed = parseOrderDraft(row);
+      if (parsed.shopId !== shopId || parsed.businessDayId !== businessDayId)
+        throw new Error('Invalid order draft authority.');
+      return parsed;
+    });
   }
   async listParked(
     shopId: ShopId,

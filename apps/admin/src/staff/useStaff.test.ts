@@ -78,7 +78,7 @@ describe('Workforce retained command intent', () => {
   it('treats authoritative Admin API failures as terminal but preserves retry identity for network failures', () => {
     expect(staffCommandErrorIsTerminal(new AdminApiError(409, 'stale_employee'))).toBe(true);
     expect(staffCommandErrorIsTerminal(new Error('network_down'))).toBe(false);
-    for (const status of [408, 429, 500, 502, 503, 504])
+    for (const status of [401, 403, 408, 429, 500, 502, 503, 504])
       expect(staffCommandErrorIsTerminal(new AdminApiError(status, 'uncertain_write'))).toBe(false);
   });
 });

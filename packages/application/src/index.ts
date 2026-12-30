@@ -26,6 +26,7 @@ export type {
   EndDayCloseResultValue,
   EndDayCashVarianceReason,
   EndDayGate,
+  EndDayReviewedDraft,
   EndDayGateResult,
   EndDayPaymentMethod,
   EndDayPreview,

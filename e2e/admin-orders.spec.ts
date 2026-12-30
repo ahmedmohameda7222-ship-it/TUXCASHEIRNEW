@@ -410,6 +410,62 @@ test('orders search filters real Admin list and keeps order detail read-only', a
   await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
 });
 
+test('typing order search coalesces intermediate terms and shows the latest result', async ({
+  page,
+}) => {
+  const fixture = await mockOrders(page);
+  await page.goto('/orders');
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Search', exact: true });
+  await search.pressSequentially('Mona', { delay: 30 });
+  await expect
+    .poll(() => fixture.searches.some((url) => url.searchParams.get('q') === 'Mona'))
+    .toBe(true);
+  expect(fixture.searches.map((url) => url.searchParams.get('q')).filter(Boolean)).toEqual([
+    'Mona',
+  ]);
+  await expect(page.getByRole('button', { name: /Open order #102/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
+});
+
+test('a slower superseded order search is aborted and cannot replace current results', async ({
+  page,
+}) => {
+  const fixture = await mockOrders(page);
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let priorStarted = false;
+  let priorAborted = false;
+  page.on('requestfailed', (request) => {
+    if (new URL(request.url()).searchParams.get('q') === 'Old') priorAborted = true;
+  });
+  await page.route('**/api/admin/orders**', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('q') !== 'Old') return route.fallback();
+    priorStarted = true;
+    await hold;
+    try {
+      await route.fulfill({ json: { shopId, rows: [summary(fixture.active)], nextCursor: null } });
+    } catch {
+      /* Superseded request already canceled. */
+    }
+  });
+  await page.goto('/orders');
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Search', exact: true });
+  try {
+    await search.fill('Old');
+    await expect.poll(() => priorStarted).toBe(true);
+    await search.fill('Mona');
+    await expect(page.getByRole('button', { name: /Open order #102/ })).toBeVisible();
+    await expect.poll(() => priorAborted).toBe(true);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('button', { name: /Open order #101/ })).toHaveCount(0);
+});
+
 test('paid active orders preserve recorded payments without exposing a command', async ({
   page,
 }) => {

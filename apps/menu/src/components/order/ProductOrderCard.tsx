@@ -260,9 +260,24 @@ export function ProductCustomizationDialog({
         setSaving(false);
       }
     } else {
-      addToCart(customizedCartProduct(product, choice), quantity);
-      onClose();
-      toast({ title: 'Added to your bag', duration: 1500 });
+      busy.current = true;
+      setSaving(true);
+      setError(null);
+      try {
+        const durable = await addToCart(customizedCartProduct(product, choice), quantity);
+        onClose();
+        toast({
+          title: durable ? 'Added to your bag' : 'Added for browsing only. Bag could not be saved.',
+          duration: 1500,
+        });
+      } catch (reason) {
+        setError(
+          reason instanceof Error ? reason.message : 'Could not add this product. Try again.',
+        );
+      } finally {
+        busy.current = false;
+        setSaving(false);
+      }
     }
   }
   function discardUnavailableChoices() {
@@ -446,7 +461,9 @@ export function ProductCustomizationDialog({
           onClick={() => void save()}
         >
           {saving
-            ? 'Updating…'
+            ? editing
+              ? 'Updating…'
+              : 'Adding…'
             : `${editing ? 'Update product' : 'Add'} · ${menuMoney(unitPrice * quantity)}`}
         </button>
       </div>

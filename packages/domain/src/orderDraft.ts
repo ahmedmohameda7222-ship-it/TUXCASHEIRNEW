@@ -120,7 +120,10 @@ export function hasMeaningfulOrderDraft(draft: OrderDraft | null): boolean {
     draft.delivery.normalizedPhone.trim().length > 0 ||
     draft.delivery.customerName.trim().length > 0 ||
     draft.delivery.address.trim().length > 0 ||
+    draft.delivery.location != null ||
     draft.delivery.zoneId !== null ||
+    draft.delivery.zoneLabel.trim().length > 0 ||
+    draft.delivery.configuredFeeMinor !== 0 ||
     draft.delivery.finalFeeMinor !== 0
   );
 }

@@ -8,6 +8,7 @@ import type { OrderSnapshot } from '@tux/domain';
 import { renderOrderReceiptHtml } from '@tux/printing';
 import { BrowserWindow } from 'electron';
 import { electronPrintOptions } from './printerOptions';
+import { waitForReceiptPrint } from './receiptPrintCallback';
 
 function testReceiptHtml(configuration: ReceiptPrinterConfiguration): string {
   const contentWidthMm = configuration.paperWidthMm - 8;
@@ -62,18 +63,7 @@ export class ElectronOrderPrinter implements OrderPrinter {
 
     try {
       await receiptWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-      return await new Promise<OrderPrintAttempt>((resolve) => {
-        receiptWindow.webContents.print(options, (success, failureReason) => {
-          resolve(
-            success
-              ? { ok: true }
-              : {
-                  ok: false,
-                  message: failureReason || 'The receipt printer rejected the print job.',
-                },
-          );
-        });
-      });
+      return await waitForReceiptPrint((done) => receiptWindow.webContents.print(options, done));
     } catch (error) {
       return {
         ok: false,

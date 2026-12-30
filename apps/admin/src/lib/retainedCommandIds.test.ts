@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createRetainedCommandIds, isPendingApprovalResult } from './retainedCommandIds';
+import {
+  createRetainedCommandIds,
+  isPendingApprovalResult,
+  migrateLegacyRetainedCommandIds,
+} from './retainedCommandIds';
 
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
@@ -45,6 +49,90 @@ describe('retained Admin command IDs', () => {
 
     const employeeAReload = createRetainedCommandIds('employee-a', createId);
     expect(employeeAReload.forIntent('inventory.adjust', intent)).toBe('command-a');
+  });
+
+  it('migrates existing sensitive pending intents without changing their command IDs', () => {
+    const storage = memoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    const intent = { name: 'Private Supplier', phone: '01012345678' };
+    const legacy =
+      'tux.admin.pending-command.v1:' +
+      encodeURIComponent(
+        'employee-a\u0000supplier.update\u0000{"name":"Private Supplier","phone":"01012345678"}',
+      );
+    storage.setItem(legacy, 'legacy-pending-id');
+    migrateLegacyRetainedCommandIds();
+    expect(storage.getItem(legacy)).toBeNull();
+    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i));
+    expect(JSON.stringify(keys)).not.toContain('Private');
+    expect(JSON.stringify(keys)).not.toContain('01012345678');
+    const ids = createRetainedCommandIds('employee-a', () => 'unexpected');
+    expect(ids.forIntent('supplier.update', intent)).toBe('legacy-pending-id');
+    ids.complete('supplier.update', intent);
+    expect(storage.length).toBe(0);
+  });
+
+  it('never persists raw contact details of new unresolved commands', () => {
+    const storage = memoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    const ids = createRetainedCommandIds('owner', () => 'new-command');
+    ids.forIntent('supplier.update', { name: 'Private Name', phone: '01012345678' });
+    const key = storage.key(0)!;
+    expect(key).toMatch(/^tux\.admin\.pending-command\.v2:[0-9a-f]{64}$/);
+    expect(storage.getItem(key)).not.toContain('01012345678');
+  });
+
+  it('compacts expired metadata without allowing replay to become a duplicate command', () => {
+    const storage = memoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+    try {
+      const intent = { amountMinor: 2500 };
+      createRetainedCommandIds('owner', () => 'pending-id').forIntent('finance.adjust', intent);
+      const key = storage.key(0)!;
+      expect(storage.getItem(key)).toContain('expiresAt');
+      now.mockReturnValue(31 * 86400 * 1000);
+      expect(
+        createRetainedCommandIds('owner', () => 'new-id').forIntent('finance.adjust', intent),
+      ).toBe('pending-id');
+      expect(storage.getItem(key)).toBe('pending-id');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('does not silently replay a conflicting uncertain command from a stale browser tab', () => {
+    const storage = memoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    const ids = createRetainedCommandIds('owner', () => 'opaque-command');
+    const intent = { amountMinor: 2500 };
+    ids.forIntent('finance.adjust', intent);
+    const legacy =
+      'tux.admin.pending-command.v1:' +
+      encodeURIComponent('owner\u0000finance.adjust\u0000{"amountMinor":2500}');
+    storage.setItem(legacy, 'legacy-command');
+    migrateLegacyRetainedCommandIds();
+    expect(storage.getItem(legacy)).toBeNull();
+    expect(() => ids.forIntent('finance.adjust', intent)).toThrow(
+      'retained_command_identity_conflict',
+    );
+  });
+
+  it('never retries an in-memory uncertain write with a different durable ID', () => {
+    const storage = memoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    const intent = { amountMinor: 1000 };
+    const ids = createRetainedCommandIds('owner', () => 'original-id');
+    expect(ids.forIntent('finance.adjust', intent)).toBe('original-id');
+    const key = storage.key(0)!;
+    storage.setItem(key, 'concurrent-id');
+    expect(() => ids.forIntent('finance.adjust', intent)).toThrow(
+      'retained_command_identity_conflict',
+    );
+    expect(storage.getItem(key)).toContain('original-id');
+    expect(storage.getItem(key)).toContain('concurrent-id');
+    ids.complete('finance.adjust', intent);
+    expect(storage.getItem(key)).toContain('concurrent-id');
   });
 
   it('survives a hook/page lifetime until an authoritative terminal response clears the intent', () => {

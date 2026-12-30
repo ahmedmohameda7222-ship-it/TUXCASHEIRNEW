@@ -1,6 +1,7 @@
 import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
 import './cart-v14.css';
+import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
 
 export function StickyCartBar() {
   const { items, totalItems, setIsCartOpen, isCartOpen } = useCart();
@@ -15,7 +16,11 @@ export function StickyCartBar() {
     if (
       currentProduct === undefined ||
       !currentProduct.is_active ||
-      currentProduct.price_minor <= 0
+      currentProduct.price_minor <= 0 ||
+      resolveMenuIngredientRemovals(
+        currentProduct.removableIngredients ?? [],
+        item.removedIngredients ?? [],
+      ) === null
     )
       return null;
 

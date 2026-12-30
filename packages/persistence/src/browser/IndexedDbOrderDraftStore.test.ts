@@ -73,6 +73,51 @@ afterEach(async () => {
 });
 
 describe('IndexedDbOrderDraftStore parked drafts', () => {
+  it('lists every scope in the current shop/day across independent connections', async () => {
+    const dbName = name();
+    const first = new IndexedDbOrderDraftStore(dbName);
+    const second = new IndexedDbOrderDraftStore(dbName);
+    await first.initialize();
+    await second.initialize();
+    try {
+      const row = draft(1, '44444444-4444-4444-8444-444444444444', 'keep');
+      await first.put(row);
+      await second.put({
+        ...row,
+        draftScopeId: 'other-tab',
+        checkoutIntentKey: '55555555-5555-4555-8555-555555555555',
+      });
+      await second.put({ ...row, businessDayId: otherDayId });
+      await second.put({ ...row, shopId: otherShopId });
+      expect(
+        (await first.listByBusinessDay(shopId, dayId)).map((d) => d.draftScopeId).sort(),
+      ).toEqual(['orders-main', 'other-tab']);
+    } finally {
+      await first.close();
+      await second.close();
+    }
+  });
+  it('cannot delete a reviewed draft if another connection has modified it', async () => {
+    const dbName = name();
+    const first = new IndexedDbOrderDraftStore(dbName);
+    const second = new IndexedDbOrderDraftStore(dbName);
+    await first.initialize();
+    await second.initialize();
+    try {
+      const row = draft(1, '44444444-4444-4444-8444-444444444444', 'keep');
+      await first.put(row);
+      const newer = { ...row, revision: 2, orderNote: 'newer edit' };
+      await second.put(newer);
+      const key = { shopId, businessDayId: dayId, draftScopeId: row.draftScopeId };
+      expect(await first.deleteReviewed(key, row)).toBe(false);
+      expect(await first.get(key)).toEqual(newer);
+      expect(await first.deleteReviewed(key, newer)).toBe(true);
+      expect(await second.get(key)).toBeNull();
+    } finally {
+      await first.close();
+      await second.close();
+    }
+  });
   it('atomically parks the active draft and replaces it, then survives restart', async () => {
     const dbName = name();
     const store = new IndexedDbOrderDraftStore(dbName);

@@ -131,7 +131,6 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
       providerUnavailable ? 429 : 200,
     );
   });
-  let failingTile: string | null = null;
   let failTiles = true;
   let slowTiles = false;
   await page.route(
@@ -139,8 +138,9 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     async (route) => {
       if (directGeoapify)
         expect((await route.request().allHeaders()).referer).toBe('http://127.0.0.1:4179/');
-      failingTile ??= route.request().url();
-      if (failTiles && route.request().url() === failingTile)
+      // A failure in an overscan tile must not block confirmation; deny all
+      // tiles here to deterministically exercise visible-tile failure.
+      if (failTiles)
         return route.fulfill({
           status: 404,
           headers: { 'cache-control': 'no-store' },

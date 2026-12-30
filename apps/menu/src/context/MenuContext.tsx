@@ -71,6 +71,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   const hasLoadedSnapshotRef = useRef(false);
+  const publishedRevision = useRef<string | null>(null);
   const mountedRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const pendingRef = useRef<Promise<void> | null>(null);
@@ -105,6 +106,10 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
           document.hidden
         )
           return;
+        if (publishedRevision.current !== snapshot.revision) {
+          publishedRevision.current = snapshot.revision;
+          setCheckoutPolicyEpoch((value) => value + 1);
+        }
         const projection = projectPublicCatalog(snapshot);
         setSections([...projection.sections]);
         setProducts([...projection.products]);

@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import type {
   AdminOrderDetail,
   AdminOrderSearchInput,
@@ -12,6 +13,17 @@ import { adminFetch } from '../lib/adminApi';
 
 // Cross-app changes must reach an open Admin order workspace without user refresh.
 const ORDER_REFRESH_INTERVAL_MS = 20_000;
+const SEARCH_DEBOUNCE_MS = 250;
+
+function useDebouncedSearch(term: string) {
+  const [debounced, setDebounced] = useState(term);
+  useEffect(() => {
+    if (term === debounced) return;
+    const timer = setTimeout(() => setDebounced(term), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [term, debounced]);
+  return debounced;
+}
 
 export class OrdersUiError extends Error {
   constructor(readonly code: string) {
@@ -69,17 +81,20 @@ export function useOrders(
   filters: OrderSearchFilters,
   searchEnabled = true,
 ) {
+  const query = useDebouncedSearch(filters.query.trim());
+  const isSearchPending = query !== filters.query.trim();
+  const effectiveFilters = { ...filters, query };
   const searchQuery = useInfiniteQuery({
-    queryKey: shopId ? listKey(shopId, filters) : ['admin', 'orders', 'no-shop'],
+    queryKey: shopId ? listKey(shopId, effectiveFilters) : ['admin', 'orders', 'no-shop'],
     enabled: Boolean(shopId) && searchEnabled,
     initialPageParam: null as string | null,
     refetchInterval: ORDER_REFRESH_INTERVAL_MS,
-    queryFn: async ({ pageParam }) => {
+    queryFn: async ({ pageParam, signal }) => {
       if (!shopId) throw new OrdersUiError('concrete_shop_required');
       return adminFetch<AdminOrderSearchResult>(
         buildOrderSearchUrl({
           shopId,
-          query: filters.query,
+          query: effectiveFilters.query,
           statuses: filters.statuses,
           source: filters.source,
           businessDayId: filters.businessDayId,
@@ -88,6 +103,7 @@ export function useOrders(
           cursor: pageParam,
           limit: filters.limit,
         }),
+        { signal },
       );
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
@@ -99,12 +115,12 @@ export function useOrders(
     queryKey: ['admin', 'orders', shopId, 'kpis', filters.from, filters.to],
     enabled: Boolean(shopId) && searchEnabled,
     refetchInterval: ORDER_REFRESH_INTERVAL_MS,
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       if (!shopId) throw new OrdersUiError('concrete_shop_required');
       const params = new URLSearchParams({ shopId, view: 'kpis' });
       if (filters.from) params.set('from', filters.from);
       if (filters.to) params.set('to', filters.to);
-      return adminFetch<AdminOrderKpisResult>(`/api/admin/orders?${params}`);
+      return adminFetch<AdminOrderKpisResult>(`/api/admin/orders?${params}`, { signal });
     },
   });
 
@@ -115,13 +131,14 @@ export function useOrders(
         : ['admin', 'orders', 'no-detail'],
     enabled: Boolean(shopId && selectedOrderId),
     refetchInterval: ORDER_REFRESH_INTERVAL_MS,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!shopId || !selectedOrderId) throw new OrdersUiError('order_required');
       return adminFetch<AdminOrderDetail>(
         `/api/admin/orders?shopId=${encodeURIComponent(shopId)}&orderId=${encodeURIComponent(selectedOrderId)}`,
+        { signal },
       );
     },
   });
 
-  return { searchQuery, kpiQuery, detailQuery };
+  return { searchQuery, kpiQuery, detailQuery, isSearchPending };
 }

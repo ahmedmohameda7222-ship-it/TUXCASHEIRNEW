@@ -1,6 +1,6 @@
 begin;
 do $$
-declare b uuid:=gen_random_uuid();s uuid:=gen_random_uuid();e uuid:=gen_random_uuid();u uuid:=gen_random_uuid();a uuid:=gen_random_uuid();z uuid;manual uuid;r jsonb;v bigint;request_id uuid:=gen_random_uuid();
+declare b uuid:=gen_random_uuid();s uuid:=gen_random_uuid();e uuid:=gen_random_uuid();u uuid:=gen_random_uuid();a uuid:=gen_random_uuid();z uuid;manual uuid;overlap uuid;r jsonb;v bigint;request_id uuid:=gen_random_uuid();
  boundary jsonb:='{"kind":"POLYGON","points":[{"latitude":30,"longitude":31},{"latitude":30.02,"longitude":31},{"latitude":30,"longitude":31.02}]}';snapshot jsonb;
 begin
  if not private.valid_delivery_polygon_v1(boundary) then raise exception 'valid triangle rejected';end if;
@@ -16,6 +16,8 @@ begin
  if r->>'ok'<>'true' then raise exception 'polygon write failed %',r;end if;z:=(r->>'zoneId')::uuid;
  r:=public.manage_admin_delivery_zone_v3(e,s,null,null,'Manual',2500,true,false,null);
  if r->>'ok'<>'true' then raise exception 'manual write failed';end if;manual:=(r->>'zoneId')::uuid;v:=(r->>'configurationVersion')::bigint;
+ r:=public.manage_admin_delivery_zone_v3(e,s,null,null,'Overlap',3100,true,false,boundary);
+ if r->>'ok'<>'true' then raise exception 'overlap write failed';end if;overlap:=(r->>'zoneId')::uuid;v:=(r->>'configurationVersion')::bigint;
  if (select boundary_json from public.delivery_zones where id=manual) is not null then raise exception 'manual zone is geographic';end if;
  if (select boundary_json from public.delivery_zones where id=z) is distinct from boundary then raise exception 'polygon not persisted';end if;
  insert into auth.users(id,email,email_confirmed_at) values(u,'qa@example.test',now()); insert into public.menu_customer_profiles(user_id,name,contact_number) values(u,'QA','01012345678');
@@ -34,6 +36,10 @@ begin
  if r->>'code' is distinct from 'stale_public_delivery_release' then raise exception 'stale close accepted';end if;
  insert into public.online_order_requests(id,shop_id,requested_shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,customer_auth_user_id,delivery_address,delivery_latitude,delivery_longitude,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,delivery_fallback_used,delivery_routing_snapshot,requested_total_minor,payment_allocations,trusted_items,items_subtotal_minor)
  values(request_id,s,s,gen_random_uuid(),repeat('a',64),repeat('b',64),'DELIVERY','CASH','QA','01012345678',u,'Street, Building 1',30.005,31.005,z,'Polygon',3000,0,false,snapshot,8000,'[{"method":"CASH","amountMinor":8000}]','[{}]',5000);
+ begin
+  insert into public.online_order_requests(id,shop_id,requested_shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,customer_auth_user_id,delivery_address,delivery_latitude,delivery_longitude,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,delivery_fallback_used,delivery_routing_snapshot,requested_total_minor,payment_allocations,trusted_items,items_subtotal_minor)
+  values(gen_random_uuid(),s,s,gen_random_uuid(),repeat('a',64),repeat('b',64),'DELIVERY','CASH','QA','01012345678',u,'Street, Building 1',30.005,31.005,overlap,'Overlap',3100,0,false,snapshot,8100,'[{"method":"CASH","amountMinor":8100}]','[{}]',5000);
+  raise exception 'lower precedence overlap inserted';exception when raise_exception then if sqlerrm<>'TUX_DELIVERY_QUOTE_CHANGED' then raise;end if;end;
  begin update public.online_order_requests set delivery_fee_minor=9999 where id=request_id;raise exception 'unexpected mutation';exception when raise_exception then if sqlerrm<>'TUX_DELIVERY_QUOTE_CHANGED' then raise;end if;end;
  begin
   insert into public.online_order_requests(id,shop_id,requested_shop_id,idempotency_key,request_sha256,catalog_revision,fulfillment_preference,payment_preference,customer_name,normalized_phone,customer_auth_user_id,delivery_address,delivery_latitude,delivery_longitude,delivery_zone_id,delivery_zone_name,delivery_fee_minor,delivery_minimum_order_minor,delivery_fallback_used,delivery_routing_snapshot,requested_total_minor,payment_allocations,trusted_items,items_subtotal_minor)

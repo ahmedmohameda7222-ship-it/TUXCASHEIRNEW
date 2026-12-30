@@ -203,7 +203,16 @@ async function browserRuntime(): Promise<BrowserRuntime> {
       await expenseStore.initialize();
       const bulkStockStore = new IndexedDbBulkStockStore();
       await bulkStockStore.initialize();
-      const coordinator = new ApplicationCommandCoordinator();
+      // Shared IndexedDB state is local to this browser origin, not to one tab.
+      // Serialize local commands across tabs to fence draft writes against End Day.
+      const coordinator = new ApplicationCommandCoordinator(
+        navigator.locks
+          ? (work) =>
+              navigator.locks.request('tux-operations-local-command', { mode: 'exclusive' }, () =>
+                work(),
+              )
+          : undefined,
+      );
       const runtime = {
         now: () => instant(new Date()),
         createUuid: () => crypto.randomUUID(),
@@ -1020,6 +1029,12 @@ async function browserRuntime(): Promise<BrowserRuntime> {
         LEGACY_BROWSER_E2E ? undefined : verifyEndDayAuthority,
       );
       const closeDay: BrowserRuntime['closeDay'] = async (input) => {
+        if (!navigator.locks && !LEGACY_BROWSER_E2E)
+          return err({
+            code: 'CONFLICT_ERROR',
+            message:
+              'This browser cannot safely coordinate local order drafts. Close the Business Day from the Windows Operations app.',
+          });
         const before = await session.getState();
         if (!before.ok || before.value.status !== 'ACTIVE') return endDay.closeDay(input);
         const shopId = before.value.shopId;
@@ -1302,8 +1317,15 @@ export function createOperationsEndDayClient(): OperationsEndDayClient {
   if (desktop !== undefined) return desktop.endDay;
   return {
     beginEndDay: async (draftScopeId) => (await browserRuntime()).endDay.beginEndDay(draftScopeId),
-    discardDraft: async (draftScopeId) =>
-      (await browserRuntime()).endDay.discardDraft(draftScopeId),
+    discardDraft: async (draftScopeId, reviewed) => {
+      if (reviewed && !navigator.locks && !LEGACY_BROWSER_E2E)
+        return err({
+          code: 'CONFLICT_ERROR',
+          message:
+            'This browser cannot safely coordinate local drafts across tabs. Use the original workspace.',
+        });
+      return (await browserRuntime()).endDay.discardDraft(draftScopeId, reviewed);
+    },
     previewReconciliation: async (input) =>
       (await browserRuntime()).endDay.previewReconciliation(input),
     closeDay: async (input) => (await browserRuntime()).closeDay(input),

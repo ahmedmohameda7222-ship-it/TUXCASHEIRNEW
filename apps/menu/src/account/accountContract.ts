@@ -1,4 +1,4 @@
-import { normalizeEgyptianPhone } from '@tux/domain';
+import { checkoutContactNumber } from '../lib/requested-payment';
 import {
   parseOnlineOrderTrackingV1,
   type OnlineOrderTrackingStatus,
@@ -101,11 +101,11 @@ export function googleRedirect(
 
 export function validatedProfile(name: string, phone: string): AccountProfile {
   const cleanName = name.trim();
-  const normalized = normalizeEgyptianPhone(phone);
+  const normalized = checkoutContactNumber(phone);
   if (!cleanName || cleanName.length > 100)
     throw new Error('Enter your name (up to 100 characters).');
-  if (!normalized.valid) throw new Error('Enter a valid Egyptian mobile contact number.');
-  return { name: cleanName, contactNumber: normalized.normalizedPhone };
+  if (normalized === null) throw new Error('Enter a valid Egyptian mobile contact number.');
+  return { name: cleanName, contactNumber: normalized };
 }
 
 function object(value: unknown): Record<string, unknown> {

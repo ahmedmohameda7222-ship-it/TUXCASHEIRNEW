@@ -1,14 +1,20 @@
-import type { AdminSessionResponse } from '@tux/admin-contracts';
+import { isAdminPermission, isAdminRole, type AdminSessionResponse } from '@tux/admin-contracts';
 import {
   createContext,
   useCallback,
   useEffect,
   useMemo,
   useState,
+  useRef,
   type PropsWithChildren,
 } from 'react';
 
-import { AdminApiError, adminFetch } from '../lib/adminApi';
+import {
+  AdminApiError,
+  adminFetch,
+  advanceAdminSessionEpoch,
+  subscribeAdminSessionRevocation,
+} from '../lib/adminApi';
 import { queryClient } from '../app/queryClient';
 
 type LoadingState = { status: 'loading' };
@@ -28,11 +34,58 @@ export type AdminSessionContextValue = {
 
 export const AdminSessionContext = createContext<AdminSessionContextValue | null>(null);
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function parseAdminSessionResponse(value: unknown): AdminSessionResponse {
+  if (
+    !record(value) ||
+    typeof value.csrfToken !== 'string' ||
+    value.csrfToken.length !== 64 ||
+    value.csrfToken.trim() !== value.csrfToken ||
+    !record(value.principal)
+  ) {
+    throw new AdminApiError(502, 'admin_session_response_invalid');
+  }
+  const p = value.principal;
+  if (
+    !isNonEmptyString(p.employeeId) ||
+    !isNonEmptyString(p.businessId) ||
+    !isNonEmptyString(p.role) ||
+    !isAdminRole(p.role) ||
+    !Array.isArray(p.permissions) ||
+    !p.permissions.every(
+      (permission) => typeof permission === 'string' && isAdminPermission(permission),
+    ) ||
+    !Array.isArray(p.shopIds) ||
+    !p.shopIds.every(isNonEmptyString) ||
+    (p.displayName !== undefined && typeof p.displayName !== 'string') ||
+    (p.shopSummaries !== undefined &&
+      (!Array.isArray(p.shopSummaries) ||
+        !p.shopSummaries.every(
+          (shop) =>
+            record(shop) &&
+            isNonEmptyString(shop.id) &&
+            isNonEmptyString(shop.name) &&
+            typeof shop.active === 'boolean' &&
+            typeof shop.temporaryClosed === 'boolean',
+        )))
+  ) {
+    throw new AdminApiError(502, 'admin_session_response_invalid');
+  }
+  return value as unknown as AdminSessionResponse;
+}
+
 export async function loadAdminSessionBootstrap(): Promise<
   AuthenticatedState | UnauthenticatedState | UnavailableState
 > {
   try {
-    const session = await adminFetch<AdminSessionResponse>('/api/admin/session');
+    const session = parseAdminSessionResponse(await adminFetch<unknown>('/api/admin/session'));
     return { status: 'authenticated', session };
   } catch (error) {
     if (error instanceof AdminApiError && error.status === 401)
@@ -52,9 +105,22 @@ export async function loadAdminSessionBootstrap(): Promise<
 export function AdminSessionProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<AdminSessionState>({ status: 'loading' });
 
+  const generation = useRef(0);
+
+  const invalidateSession = useCallback(() => {
+    generation.current += 1;
+    advanceAdminSessionEpoch();
+    queryClient.clear();
+    setState({ status: 'unauthenticated' });
+  }, []);
+
+  useEffect(() => subscribeAdminSessionRevocation(invalidateSession), [invalidateSession]);
+
   const refresh = useCallback(async () => {
+    const currentGeneration = generation.current;
     if (state.status === 'unavailable') setState({ status: 'loading' });
     const next = await loadAdminSessionBootstrap();
+    if (generation.current !== currentGeneration) return;
     // A transient read failure must not discard an active screen or unsaved
     // form. Writes are still network- and server-authorized.
     if (
@@ -70,16 +136,24 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
       (next.status === 'authenticated' &&
         state.status === 'authenticated' &&
         (next.session.principal.employeeId !== state.session.principal.employeeId ||
-          next.session.principal.businessId !== state.session.principal.businessId))
-    )
+          next.session.principal.businessId !== state.session.principal.businessId ||
+          next.session.principal.role !== state.session.principal.role ||
+          next.session.principal.permissions.join(',') !==
+            state.session.principal.permissions.join(',') ||
+          next.session.principal.shopIds.join(',') !== state.session.principal.shopIds.join(',')))
+    ) {
+      generation.current += 1;
+      advanceAdminSessionEpoch();
       queryClient.clear();
+    }
     setState(next);
   }, [state]);
 
   useEffect(() => {
     let active = true;
+    const currentGeneration = generation.current;
     void loadAdminSessionBootstrap().then((next) => {
-      if (active) setState(next);
+      if (active && generation.current === currentGeneration) setState(next);
     });
     return () => {
       active = false;
@@ -87,25 +161,35 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
   }, []);
 
   const login = useCallback(async (pin: string) => {
-    const session = await adminFetch<AdminSessionResponse>('/api/admin/login', {
-      method: 'POST',
-      body: JSON.stringify({ pin }),
-    });
+    const session = parseAdminSessionResponse(
+      await adminFetch<unknown>('/api/admin/login', {
+        method: 'POST',
+        body: JSON.stringify({ pin }),
+      }),
+    );
+    generation.current += 1;
+    advanceAdminSessionEpoch();
     queryClient.clear();
     setState({ status: 'authenticated', session });
   }, []);
 
   const logout = useCallback(async () => {
+    const currentGeneration = generation.current;
     if (state.status === 'authenticated') {
-      await adminFetch<{ ok: true }>(
-        '/api/admin/logout',
-        { method: 'POST' },
-        state.session.csrfToken,
-      );
+      try {
+        await adminFetch<{ ok: true }>(
+          '/api/admin/logout',
+          { method: 'POST' },
+          state.session.csrfToken,
+        );
+      } catch (error) {
+        if (generation.current !== currentGeneration) return;
+        if (!(error instanceof AdminApiError && error.status === 401)) throw error;
+        // Already revoked/expired; locally lock and do not show a false logout failure.
+      }
     }
-    queryClient.clear();
-    setState({ status: 'unauthenticated' });
-  }, [state]);
+    if (generation.current === currentGeneration) invalidateSession();
+  }, [state, invalidateSession]);
 
   const reauthenticate = useCallback(
     async (pin: string) => {

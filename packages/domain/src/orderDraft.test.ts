@@ -79,6 +79,24 @@ describe('hasMeaningfulOrderDraft', () => {
       'address',
       (draft: OrderDraft) => ({ ...draft, delivery: { ...draft.delivery, address: '1 Street' } }),
     ],
+    [
+      'pin',
+      (draft: OrderDraft) => ({
+        ...draft,
+        delivery: { ...draft.delivery, location: { latitude: 30, longitude: 31 } },
+      }),
+    ],
+    [
+      'zone label',
+      (draft: OrderDraft) => ({ ...draft, delivery: { ...draft.delivery, zoneLabel: 'A' } }),
+    ],
+    [
+      'configured fee',
+      (draft: OrderDraft) => ({
+        ...draft,
+        delivery: { ...draft.delivery, configuredFeeMinor: moneyMinor(1) },
+      }),
+    ],
     ['zone', (draft: OrderDraft) => ({ ...draft, delivery: { ...draft.delivery, zoneId } })],
     [
       'final delivery fee',

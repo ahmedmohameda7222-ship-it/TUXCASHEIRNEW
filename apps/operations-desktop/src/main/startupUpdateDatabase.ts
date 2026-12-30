@@ -2,6 +2,7 @@ import { access, mkdir, open, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
+import { hasMeaningfulOrderDraft, parseOrderDraft } from '@tux/domain';
 import type { StartupUpdateDeferral, StartupUpdateReadiness } from './startupUpdater';
 
 async function exists(file: string): Promise<boolean> {
@@ -43,7 +44,6 @@ export async function startupUpdateReadiness(file: string): Promise<StartupUpdat
       ['business_days', "status='OPEN'", 'DEFERRED_OPEN_DAY'],
       ['worker_sessions', 'ended_at IS NULL', 'DEFERRED_WORKER_SESSION'],
       ['outbox_events', 'delivered_at IS NULL', 'DEFERRED_PENDING_SYNC'],
-      ['order_drafts', '1=1', 'DEFERRED_ORDER_DRAFT'],
       ['parked_order_drafts', "state='PARKED'", 'DEFERRED_PARKED_DRAFT'],
       ['worker_ui_preferences', "sync_state='DIRTY'", 'DEFERRED_LOCAL_SETTINGS'],
       ['worker_menu_layouts', "sync_state='DIRTY'", 'DEFERRED_LOCAL_SETTINGS'],
@@ -55,6 +55,14 @@ export async function startupUpdateReadiness(file: string): Promise<StartupUpdat
         db.prepare(`SELECT 1 FROM ${table} WHERE ${predicate} LIMIT 1`).get()
       )
         return { ready: false, reason };
+    // Loading an online order or its collection workspace may leave a valid,
+    // empty draft even after End Day. Ignore only validated, semantically empty
+    // drafts. Meaningful or unreadable local data must continue to defer updates.
+    for (const row of db.prepare('SELECT payload_json FROM order_drafts').iterate()) {
+      if (typeof row['payload_json'] !== 'string') return unknown;
+      const draft = parseOrderDraft(JSON.parse(row['payload_json']));
+      if (hasMeaningfulOrderDraft(draft)) return { ready: false, reason: 'DEFERRED_ORDER_DRAFT' };
+    }
     return { ready: true };
   } catch {
     return unknown;

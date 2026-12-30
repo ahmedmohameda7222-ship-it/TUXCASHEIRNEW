@@ -179,3 +179,10 @@ it('keeps duplicate display references distinct by owner-only request ID and rej
     parseHistory({ schemaVersion: 1, orders: [{ ...row, requestId: 'ON-1' }], nextCursor: null }),
   ).toThrow();
 });
+
+it.each(['٠١٠١٢٣٤٥٦٧٨', '۰۱۰۱۲۳۴۵۶۷۸'])(
+  'accepts the same Egyptian phone digits as checkout: %s',
+  (phone) => {
+    expect(validatedProfile('Ahmed', phone).contactNumber).toBe('01012345678');
+  },
+);

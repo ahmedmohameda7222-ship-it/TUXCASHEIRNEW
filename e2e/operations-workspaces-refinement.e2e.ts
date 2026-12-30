@@ -844,6 +844,24 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
         await expect(page.getByText('Kitchen unavailable', { exact: true })).toBeVisible();
         return;
       }
+      // Inject one receipt-driver failure at the rendered browser print boundary,
+      // then permit an explicit reprint. The saved online order must not be retried.
+      await page.evaluate(() => {
+        const prototype = HTMLIFrameElement.prototype;
+        const descriptor = Object.getOwnPropertyDescriptor(prototype, 'contentWindow')!;
+        let attempts = 0;
+        Object.defineProperty(prototype, 'contentWindow', {
+          ...descriptor,
+          get() {
+            const frameWindow = descriptor.get!.call(this) as Window | null;
+            if (frameWindow && this.getAttribute('aria-hidden') === 'true' && this.srcdoc)
+              frameWindow.print = () => {
+                if (++attempts === 1) throw new Error('Fixture printer unavailable');
+              };
+            return frameWindow;
+          },
+        });
+      });
       const accept = inbox.getByRole('button', { name: 'Accept order', exact: true });
       await expect(accept).toBeEnabled();
       await accept.click();
@@ -855,6 +873,11 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       expect(claims).toBe(1);
       const card = page.locator('.active-order-card').filter({ hasText: 'ON-1234' });
       await expect(card).toBeVisible();
+      await expect(card.getByRole('alert')).toContainText('Order saved. Receipt not printed.');
+      await card.getByRole('button', { name: 'Reprint receipt', exact: true }).click();
+      await expect(card.getByRole('alert')).toHaveCount(0);
+      await expect(page.getByText('Receipt for order ON-1234 sent to print.')).toBeVisible();
+      expect(claims).toBe(1);
       if (modern) await expect(card.locator('.ingredient-without')).toHaveText('Without Onion');
       await expect(card.locator('.board-note')).toHaveText(`Order note: ${customerNote}`);
       await expect(card.getByText('POS #1')).toHaveCount(0);

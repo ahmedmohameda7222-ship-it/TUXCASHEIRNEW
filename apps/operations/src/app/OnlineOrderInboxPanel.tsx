@@ -6,6 +6,7 @@ import {
   OnlineOrderMutationLock,
   type OnlineOrderAcceptanceConfirmation,
   type OrdersWorkspace,
+  type OrderPlacementResult,
 } from '@tux/application';
 import { moneyMinor, type OrderSnapshot, type ShopId } from '@tux/domain';
 import type { CachedOnlineOrderRequest } from '@tux/persistence';
@@ -718,8 +719,8 @@ export function useOnlineOrderInboxController({
   async function accept(
     request: CachedOnlineOrderRequest,
     confirmOriginalFee = false,
-  ): Promise<OrderSnapshot | null> {
-    let order: OrderSnapshot | null = null;
+  ): Promise<Extract<OrderPlacementResult, { ok: true }>['value'] | null> {
+    let order: Extract<OrderPlacementResult, { ok: true }>['value'] | null = null;
     await run(request.requestId, async () => {
       const loaded = await ordersClient.loadWorkspace(`online-order:${request.requestId}`);
       if (!loaded.ok) throw new Error(loaded.error.message);
@@ -744,7 +745,7 @@ export function useOnlineOrderInboxController({
       const result = await client.accept(claimed, derived.confirmation);
       if (!result.ok) throw new Error(result.error.message);
       resolveRequest(request.requestId);
-      order = result.value.order;
+      order = result.value;
     });
     return order;
   }
@@ -781,7 +782,8 @@ export function OnlineOrderInboxView({
   onRejected,
 }: {
   readonly controller: OnlineOrderInboxControllerState;
-  readonly onAccepted?: ((order: OrderSnapshot) => void) | undefined;
+  readonly onAccepted?:
+    ((order: OrderSnapshot, postCommitWarnings: readonly string[]) => void) | undefined;
   readonly onRejected?: (() => void) | undefined;
 }) {
   return (
@@ -806,7 +808,7 @@ export function OnlineOrderInboxView({
         }}
         onAccept={async (request, confirmOriginalFee) => {
           const order = await controller.accept(request, confirmOriginalFee);
-          if (order) onAccepted?.(order);
+          if (order) onAccepted?.(order.order, order.postCommitWarnings);
         }}
       />
     </>
@@ -821,7 +823,8 @@ export function OnlineOrderInboxPanelController({
 }: {
   readonly client?: OperationsOnlineOrderInboxClient | undefined;
   readonly ordersClient?: OperationsOrdersClient | undefined;
-  readonly onAccepted?: ((order: OrderSnapshot) => void) | undefined;
+  readonly onAccepted?:
+    ((order: OrderSnapshot, postCommitWarnings: readonly string[]) => void) | undefined;
   readonly onRejected?: (() => void) | undefined;
   readonly shopId?: string | undefined;
 }) {

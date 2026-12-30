@@ -1,4 +1,7 @@
+type CrossContextLock = <Result>(work: () => Promise<Result>) => Promise<Result>;
+
 export class ApplicationCommandCoordinator {
+  constructor(private readonly crossContextLock?: CrossContextLock) {}
   #tail: Promise<void> = Promise.resolve();
 
   async runExclusive<Result>(work: () => Promise<Result>): Promise<Result> {
@@ -9,7 +12,7 @@ export class ApplicationCommandCoordinator {
     });
     await previous;
     try {
-      return await work();
+      return await (this.crossContextLock ? this.crossContextLock(work) : work());
     } finally {
       release();
     }

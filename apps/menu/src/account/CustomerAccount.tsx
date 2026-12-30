@@ -1,4 +1,5 @@
 import type { Session, SupabaseClient, User } from '@supabase/supabase-js';
+import { accountDeadline, accountFetch } from './accountDeadline';
 import {
   createContext,
   useCallback,
@@ -190,6 +191,7 @@ async function getClient(): Promise<SupabaseClient | null> {
   singletonPromise ??= import('@supabase/supabase-js')
     .then(({ createClient }) =>
       createClient(config.url, config.key, {
+        global: { fetch: accountFetch },
         auth: {
           flowType: 'pkce',
           detectSessionInUrl:
@@ -206,7 +208,7 @@ async function getClient(): Promise<SupabaseClient | null> {
       singletonPromise = null;
       throw error;
     });
-  return singletonPromise;
+  return accountDeadline(singletonPromise);
 }
 
 /** Email-link actions deliberately use an isolated session. Inspect the main
@@ -214,7 +216,7 @@ async function getClient(): Promise<SupabaseClient | null> {
 export async function assertCustomerSessionAbsent(): Promise<void> {
   const localClient = await getClient();
   if (!localClient) throw new Error('customer_auth_unavailable');
-  const result = await localClient.auth.getSession();
+  const result = await accountDeadline(localClient.auth.getSession());
   if (result.error || result.data.session) throw new Error('customer_session_present');
 }
 
@@ -223,7 +225,7 @@ export async function assertCustomerSessionAbsent(): Promise<void> {
 class AccountAuthorityDeniedError extends Error {}
 
 async function verifiedUser(client: SupabaseClient, expected: Session): Promise<User> {
-  const { data, error } = await client.auth.getUser(expected.access_token);
+  const { data, error } = await accountDeadline(client.auth.getUser(expected.access_token));
   const user = data.user;
   if (error) {
     if (error.status === 401 || error.status === 403)
@@ -236,7 +238,7 @@ async function verifiedUser(client: SupabaseClient, expected: Session): Promise<
 }
 const isVerified = (user: User) => Boolean(user.email && user.email_confirmed_at);
 async function assertExpectedSession(client: SupabaseClient, expected: Session): Promise<void> {
-  const latest = await client.auth.getSession();
+  const latest = await accountDeadline(client.auth.getSession());
   if (
     latest.error ||
     latest.data.session?.user.id !== expected.user.id ||
@@ -258,14 +260,14 @@ async function readProfile(
   url.searchParams.set('user_id', 'eq.' + expected.user.id);
   // Pin the read to the exact verified bearer; the mutable SDK session may
   // have been revoked or replaced while getUser was in flight.
-  const response = await fetch(url, {
+  const response = await accountFetch(url, {
     headers: { apikey: config.key, Authorization: 'Bearer ' + expected.access_token },
     cache: 'no-store',
   });
   if (response.status === 401 || response.status === 403)
     throw new AccountAuthorityDeniedError('Could not load your profile. Please retry.');
   if (!response.ok) throw new Error('Could not load your profile. Please retry.');
-  const rows: unknown = await response.json();
+  const rows: unknown = await accountDeadline(response.json());
   await assertExpectedSession(client, expected);
   if (!Array.isArray(rows) || rows.length > 1)
     throw new Error('Could not load your profile. Please retry.');
@@ -313,7 +315,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         if (googleCallback && value) {
           const initial = new URL(window.location.href);
           const hadPayload = Boolean(initial.search || initial.hash);
-          const result = await value.auth.initialize();
+          const result = await accountDeadline(value.auth.initialize());
           // Successful PKCE exchange removes the code. A missing verifier, an
           // OAuth error, an implicit token or an unrelated payload cannot be considered success.
           const leftover = Boolean(window.location.search || window.location.hash);
@@ -370,8 +372,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     });
     // INITIAL_SESSION is delivered by the SDK, including PKCE callback
     // resolution. A failed initialization must not leave the UI spinning.
-    void client.auth
-      .getSession()
+    void accountDeadline(client.auth.getSession())
       .then(({ error: sessionError }) => {
         if (sessionError) throw sessionError;
       })
@@ -426,7 +427,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
           if (initial) {
             await assertExpectedSession(client, expected);
             if (!active) return;
-            const response = await fetch(
+            const response = await accountFetch(
               trustedConfig.url + '/rest/v1/menu_customer_profiles?select=' + profileColumns,
               {
                 method: 'POST',
@@ -445,7 +446,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             if (!active) return;
             if (response.status === 409) profile = await readProfile(client, expected);
             else if (response.ok) {
-              const rows: unknown = await response.json();
+              const rows: unknown = await accountDeadline(response.json());
               if (Array.isArray(rows) && rows.length === 1)
                 profile = parseProfile(rows[0], user.id);
             }
@@ -484,7 +485,9 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       const auth = requireClient().auth;
       setError(null);
       setGoogleError(null);
-      const result = await auth.signInWithPassword({ email: email.trim(), password });
+      const result = await accountDeadline(
+        auth.signInWithPassword({ email: email.trim(), password }),
+      );
       if (result.error) {
         // Do not distinguish a non-existent account from a rejected credential.
         throw new Error(
@@ -504,17 +507,19 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const auth = requireClient().auth;
-      const latest = await auth.getSession();
+      const latest = await accountDeadline(auth.getSession());
       if (latest.error || latest.data.session) throw new Error(googleErrorMessage);
       window.sessionStorage.setItem(googleIntentKey, String(Date.now()));
-      const { error } = await auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: googleReturnTo,
-          scopes: 'openid email profile',
-          queryParams: { prompt: 'select_account' },
-        },
-      });
+      const { error } = await accountDeadline(
+        auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: googleReturnTo,
+            scopes: 'openid email profile',
+            queryParams: { prompt: 'select_account' },
+          },
+        }),
+      );
       if (error) throw error;
     } catch {
       try {
@@ -531,14 +536,16 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       const profile = validatedProfile(name, contactNumber);
       setGoogleError(null);
       requirePassword(password);
-      const result = await requireClient().auth.signUp({
-        email: email.trim(),
-        password,
-        options: {
-          emailRedirectTo: redirectTo('/account/confirm'),
-          data: { tux_name: profile.name, tux_contact_number: profile.contactNumber },
-        },
-      });
+      const result = await accountDeadline(
+        requireClient().auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            emailRedirectTo: redirectTo('/account/confirm'),
+            data: { tux_name: profile.name, tux_contact_number: profile.contactNumber },
+          },
+        }),
+      );
       if (result.error) throw new Error('Could not create your account. Please try again later.');
       const confirmationPending = !result.data.session;
       setEmailConfirmationPending(confirmationPending);
@@ -555,7 +562,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
     // The SDK removes the local session and emits SIGNED_OUT before revoking
     // its original refresh token remotely. The subscription above owns identity
     // and recovery state; a late logout result must not clear a newer login.
-    const result = await requireClient().auth.signOut({ scope: 'local' });
+    const result = await accountDeadline(requireClient().auth.signOut({ scope: 'local' }));
     if (result.error) throw new Error('Could not sign out. Please try again.');
   }, [requireClient]);
 
@@ -566,7 +573,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         throw new AccountAuthorityDeniedError(
           'Finish password recovery before using your account.',
         );
-      const { data, error } = await localClient.auth.getSession();
+      const { data, error } = await accountDeadline(localClient.auth.getSession());
       const expected = data.session;
       if (error || !expected || expected.user.id !== expectedUserId)
         throw new AccountAuthorityDeniedError(
@@ -586,19 +593,21 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (!googleReturnTo || recoveryRef.current)
         throw new Error('Google verification is currently unavailable.');
       const { localClient, expected } = await verifiedSession(subject);
-      const latest = await localClient.auth.getSession();
+      const latest = await accountDeadline(localClient.auth.getSession());
       if (latest.error || latest.data.session?.access_token !== expected.access_token)
         throw new Error('The selected account changed.');
       try {
         window.sessionStorage.setItem(googleIntentKey, String(Date.now()));
-        const { error } = await localClient.auth.signInWithOAuth({
-          provider: 'google',
-          options: {
-            redirectTo: googleReturnTo,
-            scopes: 'openid email profile',
-            queryParams: { prompt: 'select_account' },
-          },
-        });
+        const { error } = await accountDeadline(
+          localClient.auth.signInWithOAuth({
+            provider: 'google',
+            options: {
+              redirectTo: googleReturnTo,
+              scopes: 'openid email profile',
+              queryParams: { prompt: 'select_account' },
+            },
+          }),
+        );
         if (error) throw error;
       } catch {
         try {
@@ -614,9 +623,10 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
   const signOutDeletedSubject = useCallback(
     async (subject: string) => {
       const localClient = requireClient();
-      const { data, error } = await localClient.auth.getSession();
+      const { data, error } = await accountDeadline(localClient.auth.getSession());
       if (error || (data.session && data.session.user.id !== subject)) return false;
-      if (data.session) await localClient.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      if (data.session)
+        await accountDeadline(localClient.auth.signOut({ scope: 'local' })).catch(() => undefined);
       return true;
     },
     [requireClient],
@@ -639,7 +649,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         const url = new URL(config.url + '/rest/v1/menu_customer_profiles');
         url.searchParams.set('select', profileColumns);
         if (update) url.searchParams.set('user_id', 'eq.' + user.id);
-        return fetch(url, {
+        return accountFetch(url, {
           method: update ? 'PATCH' : 'POST',
           headers: {
             apikey: config.key,
@@ -654,7 +664,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       let response = await persist(Boolean(previous));
       if (!previous && response.status === 409) response = await persist(true);
       if (!response.ok) throw new Error('Could not save your profile. Please try again.');
-      const savedRows: unknown = await response.json();
+      const savedRows: unknown = await accountDeadline(response.json());
       if (!Array.isArray(savedRows) || savedRows.length !== 1)
         throw new Error('Could not save your profile. Please retry.');
       const saved = parseProfile(savedRows[0], user.id);
@@ -702,7 +712,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
       // Explicit bearer pins the RPC to the verified subject even if another tab
       // changes the SDK session while this request is in flight.
-      const response = await fetch(
+      const response = await accountFetch(
         trustedConfig.url + '/rest/v1/rpc/read_tux_menu_customer_history_v1',
         {
           method: 'POST',
@@ -722,8 +732,8 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (response.status === 401 || response.status === 403)
         throw new Error('history_access_denied');
       if (!response.ok) throw new Error('Could not load your order history. Please retry.');
-      const parsed = parseHistory(await response.json());
-      const latest = await requireClient().auth.getSession();
+      const parsed = parseHistory(await accountDeadline(response.json()));
+      const latest = await accountDeadline(requireClient().auth.getSession());
       if (
         latest.error ||
         latest.data.session?.user.id !== expectedUserId ||
@@ -768,7 +778,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             mutationSent = Boolean(body);
             let response: Response;
             try {
-              response = await fetch(trustedConfig.url + path, {
+              response = await accountFetch(trustedConfig.url + path, {
                 method: body ? 'POST' : 'GET',
                 headers: {
                   apikey: trustedConfig.key,
@@ -784,7 +794,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
               throw new Error('Could not save or load your address. Please retry.');
             }
             assertActive();
-            const latest = await requireClient().auth.getSession();
+            const latest = await accountDeadline(requireClient().auth.getSession());
             assertActive();
             if (
               latest.error ||
@@ -793,7 +803,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             )
               throw new Error('The selected account changed.');
             if (!response.ok) {
-              const problem: unknown = await response.json().catch(() => null);
+              const problem: unknown = await accountDeadline(response.json()).catch(() => null);
               const code =
                 problem && typeof problem === 'object' && 'code' in problem ? problem.code : null;
               if (response.status === 409 || code === '40001') throw new AddressConflictError();
@@ -804,13 +814,13 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
             // with a lost body is also an ambiguous mutation result.
             let result: unknown;
             try {
-              result = await response.json();
+              result = await accountDeadline(response.json());
             } catch {
               if (mutationSent) throw new AddressRequestDeadlineError(true);
               throw new Error('Could not save or load your address. Please retry.');
             }
             assertActive();
-            const afterBody = await requireClient().auth.getSession();
+            const afterBody = await accountDeadline(requireClient().auth.getSession());
             assertActive();
             if (
               afterBody.error ||
@@ -927,12 +937,12 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       if (!current?.verified || !currentPassword) throw new Error('Enter your current password.');
       requirePassword(password);
       const { localClient, expected } = await verifiedSession(current.user.id);
-      const latest = await localClient.auth.getSession();
+      const latest = await accountDeadline(localClient.auth.getSession());
       if (latest.error || latest.data.session?.access_token !== expected.access_token)
         throw new Error('The selected account changed.');
       if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
       // Pin the verified bearer explicitly; GoTrue validates current_password on the same account.
-      const response = await fetch(trustedConfig.url + '/auth/v1/user', {
+      const response = await accountFetch(trustedConfig.url + '/auth/v1/user', {
         method: 'PUT',
         headers: {
           apikey: trustedConfig.key,
@@ -950,9 +960,11 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
 
   const requestPasswordReset = useCallback(
     async (email: string) => {
-      const result = await requireClient().auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: redirectTo('/account/reset'),
-      });
+      const result = await accountDeadline(
+        requireClient().auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: redirectTo('/account/reset'),
+        }),
+      );
       if (result.error)
         throw new Error('Could not request a reset right now. Please try again later.');
     },
@@ -967,7 +979,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       requirePassword(password);
       const localClient = requireClient();
       const assertRecovery = async () => {
-        const { data, error } = await localClient.auth.getSession();
+        const { data, error } = await accountDeadline(localClient.auth.getSession());
         if (
           error ||
           recoveryRef.current !== grant ||
@@ -983,7 +995,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       await assertRecovery();
       if (!trustedConfig) throw new Error('Customer accounts are currently unavailable.');
       // Never use mutable SDK storage to choose the target of an in-flight recovery.
-      const response = await fetch(trustedConfig.url + '/auth/v1/user', {
+      const response = await accountFetch(trustedConfig.url + '/auth/v1/user', {
         method: 'PUT',
         headers: {
           apikey: trustedConfig.key,

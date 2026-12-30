@@ -26,6 +26,7 @@ import {
 } from './OnlinePaymentPlan';
 import { OnlinePaymentCollection } from './OnlinePaymentCollection';
 import { formatMoneyMinor, formatOrderReference } from './ordersView';
+import { onlinePrintNotice } from './onlinePrintNotice';
 
 type BoardTab = OrderStatus | 'REJECTED';
 type CancellationReasonMode = 'CONFIGURED' | 'LEGACY_FREE_TEXT';
@@ -351,7 +352,9 @@ function DetailsDrawer({
           >
             {receiptPreview ? 'Hide Receipt Preview' : 'Preview Receipt'}
           </button>
-          {order.status === 'DONE' || order.status === 'RETURNED' ? (
+          {order.status === 'DONE' ||
+          order.status === 'RETURNED' ||
+          (order.status === 'ACTIVE' && order.source === 'ONLINE') ? (
             <button
               type="button"
               className="board-secondary-button"
@@ -741,6 +744,7 @@ export function OrdersBoardWorkspace({
   const [undo, setUndo] = useState<{ orderId: OrderId; expiresAt: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [printNotices, setPrintNotices] = useState<ReadonlyMap<OrderId, string>>(new Map());
   const [error, setError] = useState<string | null>(null);
 
   const boardBusy = busy || boardReadState !== 'ready';
@@ -883,7 +887,9 @@ export function OrdersBoardWorkspace({
     );
   }, [orders, deferredQuery, tab]);
 
-  function acceptedOnlineOrder(order: OrderSnapshot): void {
+  function acceptedOnlineOrder(order: OrderSnapshot, warnings: readonly string[]): void {
+    const notice = onlinePrintNotice(warnings);
+    if (notice) setPrintNotices((current) => new Map(current).set(order.id, notice));
     justAccepted.current.set(order.id, order);
     readiness.current = { ...readiness.current, revision: readiness.current.revision + 1 };
     const previous = snapshotRef.current;
@@ -986,10 +992,24 @@ export function OrdersBoardWorkspace({
     setBusy(true);
     setError(null);
     setMessage(null);
-    const result = await ordersClient.reprintOrder(orderId);
-    setBusy(false);
-    if (!result.ok) setError(result.error.message);
-    else setMessage(`Receipt for order ${formatOrderReference(result.value)} sent to print.`);
+    try {
+      const result = await ordersClient.reprintOrder(orderId);
+      if (!result.ok) setError(result.error.message);
+      else {
+        setPrintNotices((current) => {
+          const next = new Map(current);
+          next.delete(orderId);
+          return next;
+        });
+        setMessage(`Receipt for order ${formatOrderReference(result.value)} sent to print.`);
+      }
+    } catch {
+      setError(
+        'The order is saved. Receipt print status is unknown. Check the printer before retrying.',
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -1152,6 +1172,11 @@ export function OrdersBoardWorkspace({
                   <p className="board-note">Order note: {order.orderNote}</p>
                 )}
               </button>
+              {printNotices.has(order.id) ? (
+                <div className="board-inline-error" role="alert">
+                  {printNotices.get(order.id)}
+                </div>
+              ) : null}
               <div className="active-card-actions">
                 <button
                   type="button"
@@ -1171,6 +1196,16 @@ export function OrdersBoardWorkspace({
                       ? 'Ready for pickup'
                       : 'Mark Done'}
                 </button>
+                {printNotices.has(order.id) ? (
+                  <button
+                    type="button"
+                    className="board-secondary-button"
+                    disabled={boardBusy}
+                    onClick={() => void reprint(order.id)}
+                  >
+                    Reprint receipt
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className={isOutForDelivery(order) ? 'board-danger-button' : 'board-quiet-button'}

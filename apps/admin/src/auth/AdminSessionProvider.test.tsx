@@ -50,6 +50,27 @@ describe('Admin session bootstrap', () => {
       reason: 'server',
     });
   });
+  it.each([
+    new Response('<html>Unexpected login proxy</html>', { status: 200 }),
+    new Response('{}', { headers: { 'content-type': 'application/json' } }),
+    new Response(
+      JSON.stringify({
+        principal: { ...managerSession.principal, permissions: ['not.real'] },
+        csrfToken: 'a'.repeat(64),
+      }),
+      { headers: { 'content-type': 'application/json' } },
+    ),
+  ])('does not authenticate a malformed HTTP 200 response', async (response) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => response),
+    );
+    await expect(loadAdminSessionBootstrap()).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'server',
+    });
+  });
+
   it('loads the server session exactly once and keeps CSRF in memory state', async () => {
     const fetchMock = vi.fn(
       async () =>

@@ -217,9 +217,11 @@ test('responsive delivery zones use the shared inspector, compact detail and saf
     await page.getByRole('button', { name: /Maadi Core/ }).click();
     await expect(page.getByRole('form', { name: 'Delivery zone editor' })).toBeVisible();
     await expect(page.getByLabel('Delivery fee (EGP)')).toHaveValue('25.00');
-    await expect(page.getByLabel(/minimum order|coverage|fallback|priority|latitude/i)).toHaveCount(
-      0,
-    );
+    // Coverage choice is now an approved first-class control; manual mode
+    // must not expose obsolete priority/fallback/coordinate fields.
+    await expect(page.getByRole('group', { name: 'Zone coverage' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Manual zone (Operations only)' })).toBeChecked();
+    await expect(page.getByLabel(/minimum order|fallback|priority|latitude/i)).toHaveCount(0);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
     ).toBe(true);
@@ -909,6 +911,18 @@ test('owner searches the map, confirms canonical restaurant location, and reload
   await page
     .getByLabel('Restaurant address', { exact: true })
     .fill('Synthetic test address, Cairo');
+  // Location edits must use the same discard guard as polygon drafts.
+  let confirmedDiscard = false;
+  page.once('dialog', async (dialog) => {
+    confirmedDiscard = dialog.message().includes('Discard unsaved changes');
+    await dialog.dismiss();
+  });
+  await page.getByRole('button', { name: 'Add zone' }).click();
+  expect(confirmedDiscard).toBe(true);
+  await expect(page.getByLabel('Restaurant address', { exact: true })).toHaveValue(
+    'Synthetic test address, Cairo',
+  );
+  await expect(page.getByRole('heading', { name: 'New delivery zone' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Confirm restaurant location' }).click();
   await expect.poll(() => settingsCommands.length).toBe(1);
   expect(settingsCommands[0]).toMatchObject({

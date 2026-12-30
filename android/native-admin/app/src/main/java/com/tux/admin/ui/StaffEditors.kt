@@ -116,7 +116,7 @@ import java.util.UUID
     }}){Text(if(busy)"Saving…" else "Save")}},dismissButton={TextButton(onClick=onClose,enabled=!busy){Text("Cancel")}})
 }
 
-@Composable fun StaffPayroll(repo:AdminRepository,employee:JsonObject,onSaved:()->Unit){
+@Composable fun StaffPayroll(repo:AdminRepository,employee:JsonObject,onSaved:()->Unit,onEditingChange:(Boolean)->Unit={}){
     val session=requireNotNull(repo.api.session)
     var month by remember{mutableStateOf(java.time.YearMonth.now(ZoneId.of("Africa/Cairo")).toString())}
     var action by remember{mutableStateOf<String?>(null)}
@@ -132,11 +132,11 @@ import java.util.UUID
             Text("${estimate.workedDays} worked days · ${estimate.workedMinutes/60}h ${estimate.workedMinutes%60}m")
             estimate.payday?.let{Text("Payday: $it")}
             if(estimate.estimatedMinor==null)Text("Pay estimate unavailable. Review attendance and rate.")
-            if(session.permits("staff.payments"))OutlinedButton(onClick={action="pay"}){Text("Record payment")}
+            if(session.permits("staff.payments"))OutlinedButton(onClick={action="pay";onEditingChange(true)}){Text("Record payment")}
         }
-        if(session.permits("staff.manage"))OutlinedButton(onClick={action="rate"}){Text("Edit pay rate")}
+        if(session.permits("staff.manage"))OutlinedButton(onClick={action="rate";onEditingChange(true)}){Text("Edit pay rate")}
     }
-    if(action!=null)PayrollEditor(repo,employee,estimate,action!!,{action=null},{action=null;onSaved()})
+    if(action!=null)PayrollEditor(repo,employee,estimate,action!!,{action=null;onEditingChange(false)},{action=null;onEditingChange(false);onSaved()})
 }
 
 @Composable fun PayrollEditor(repo:AdminRepository,employee:JsonObject,estimate:PayrollEstimate?,action:String,onClose:()->Unit,onSaved:()->Unit){

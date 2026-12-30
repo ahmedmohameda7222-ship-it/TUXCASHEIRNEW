@@ -1,3 +1,6 @@
+import { polygonContainsPoint } from './posDeliveryLocation.ts';
+import { isCairoServiceScheduleOpen, type CairoSpecialHours } from './cairoServiceHours.ts';
+
 export type DeliveryRoutingBoundary =
   | {
       readonly kind: 'RADIUS';
@@ -36,12 +39,14 @@ export interface DeliveryRoutingHours {
 export interface DeliveryRoutingShop {
   readonly available: boolean;
   readonly hours: readonly DeliveryRoutingHours[];
+  readonly specialHours?: readonly CairoSpecialHours[];
   readonly zones: readonly DeliveryRoutingZone[];
 }
 
 export interface DeliveryRoutingContext {
   readonly requestedShopAvailable: boolean;
   readonly requestedShopHours: readonly DeliveryRoutingHours[];
+  readonly requestedShopSpecialHours?: readonly CairoSpecialHours[];
   readonly zones: readonly DeliveryRoutingZone[];
   readonly fallbackShops: Readonly<Record<string, DeliveryRoutingShop>>;
 }
@@ -85,28 +90,6 @@ function distanceMeters(
   return earthRadius * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }
 
-function pointInPolygon(
-  point: { readonly latitude: number; readonly longitude: number },
-  polygon: readonly { readonly latitude: number; readonly longitude: number }[],
-): boolean {
-  let inside = false;
-  for (
-    let current = 0, previous = polygon.length - 1;
-    current < polygon.length;
-    previous = current++
-  ) {
-    const a = polygon[current]!;
-    const b = polygon[previous]!;
-    const crosses =
-      a.latitude > point.latitude !== b.latitude > point.latitude &&
-      point.longitude <
-        ((b.longitude - a.longitude) * (point.latitude - a.latitude)) / (b.latitude - a.latitude) +
-          a.longitude;
-    if (crosses) inside = !inside;
-  }
-  return inside;
-}
-
 export function deliveryZoneContains(
   zone: DeliveryRoutingZone,
   point: { readonly latitude: number; readonly longitude: number },
@@ -115,55 +98,17 @@ export function deliveryZoneContains(
   if (zone.boundary.kind === 'RADIUS') {
     return distanceMeters(point, zone.boundary) <= zone.boundary.radiusMeters;
   }
-  return zone.boundary.points.length >= 3 && pointInPolygon(point, zone.boundary.points);
+  return zone.boundary.points.length >= 3 && polygonContainsPoint(zone.boundary.points, point);
 }
 
-function cairoLocalParts(at: string): { dayOfWeek: number; time: string } {
+export function isDeliveryRoutingOpen(
+  hours: readonly DeliveryRoutingHours[],
+  at: string,
+  specialHours: readonly CairoSpecialHours[] = [],
+): boolean {
   const instant = new Date(at);
   if (Number.isNaN(instant.valueOf())) throw new Error('invalid_delivery_time');
-  const formatter = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Africa/Cairo',
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
-  const parts = formatter.formatToParts(instant);
-  const weekday = parts.find((part) => part.type === 'weekday')?.value;
-  const hour = parts.find((part) => part.type === 'hour')?.value;
-  const minute = parts.find((part) => part.type === 'minute')?.value;
-  const days: Readonly<Record<string, number>> = {
-    Sun: 0,
-    Mon: 1,
-    Tue: 2,
-    Wed: 3,
-    Thu: 4,
-    Fri: 5,
-    Sat: 6,
-  };
-  if (weekday === undefined || hour === undefined || minute === undefined) {
-    throw new Error('invalid_delivery_time');
-  }
-  return { dayOfWeek: days[weekday]!, time: `${hour}:${minute}` };
-}
-
-export function isDeliveryRoutingOpen(hours: readonly DeliveryRoutingHours[], at: string): boolean {
-  const local = cairoLocalParts(at);
-  const previousDay = (local.dayOfWeek + 6) % 7;
-  return hours.some((window) => {
-    if (!window.active) return false;
-    if (window.opensLocal < window.closesLocal) {
-      return (
-        window.dayOfWeek === local.dayOfWeek &&
-        local.time >= window.opensLocal &&
-        local.time < window.closesLocal
-      );
-    }
-    return (
-      (window.dayOfWeek === local.dayOfWeek && local.time >= window.opensLocal) ||
-      (window.dayOfWeek === previousDay && local.time < window.closesLocal)
-    );
-  });
+  return isCairoServiceScheduleOpen(hours, specialHours, instant);
 }
 
 function sortedMatchingZones(
@@ -208,7 +153,8 @@ export function resolveDeliveryRouting(
   const matchingPrimaryZones = sortedMatchingZones(context.zones, point);
   const primary = matchingPrimaryZones[0] ?? null;
   const requestedOpen =
-    context.requestedShopAvailable && isDeliveryRoutingOpen(context.requestedShopHours, input.at);
+    context.requestedShopAvailable &&
+    isDeliveryRoutingOpen(context.requestedShopHours, input.at, context.requestedShopSpecialHours);
 
   if (primary !== null && requestedOpen) {
     return routeForZone(primary, input.requestedShopId, input.subtotalMinor, false);
@@ -226,7 +172,7 @@ export function resolveDeliveryRouting(
     if (
       fallback === undefined ||
       !fallback.available ||
-      !isDeliveryRoutingOpen(fallback.hours, input.at)
+      !isDeliveryRoutingOpen(fallback.hours, input.at, fallback.specialHours)
     ) {
       continue;
     }

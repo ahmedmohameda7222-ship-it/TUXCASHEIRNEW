@@ -1,6 +1,8 @@
 package com.tux.admin.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.io.ByteArrayOutputStream
@@ -207,12 +209,15 @@ class NativeAdminClient(
             headers["Origin"] = origin.value
             if (auth) headers["X-Tux-Admin-Csrf"] = requireNotNull(session) { "session_required" }.csrf
         }
-        if (auth) {
-            val token = storage.read() ?: throw AdminApiException(401, "session_required")
-            if (!token.matches(Regex("^[0-9a-f]{64}$"))) throw AdminApiException(401, "session_invalid")
-            headers["Cookie"] = "tux_admin_session=$token"
+        val requestToken=if(auth) storage.read() ?: throw AdminApiException(401,"session_required") else null
+        if(requestToken!=null){
+            if(!requestToken.matches(Regex("^[0-9a-f]{64}$")))throw AdminApiException(401,"session_invalid")
+            headers["Cookie"]="tux_admin_session=$requestToken"
         }
         val response = transport.request(url, method, headers, body?.toString()?.toByteArray(Charsets.UTF_8))
+        currentCoroutineContext().ensureActive()
+        // A delayed old-session poll must never clear a newly authenticated owner's token.
+        if(auth&&storage.read()!=requestToken)throw AdminApiException(401,"session_required")
         if (response.status !in 200..299) {
             if (auth && response.status == 401) { clear();onSessionExpired?.invoke() }
             val payload = try { asJson(response) } catch (_: Exception) { null }

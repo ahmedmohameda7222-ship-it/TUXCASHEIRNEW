@@ -381,9 +381,12 @@ const api: TuxDesktopApi = Object.freeze({
       assertEndDayGateResult(
         (await ipcRenderer.invoke(IPC_END_DAY_BEGIN, draftScopeId)) as unknown,
       ),
-    discardDraft: async (draftScopeId: string) =>
+    discardDraft: async (
+      draftScopeId: string,
+      reviewed?: Parameters<TuxDesktopApi['endDay']['discardDraft']>[1],
+    ) =>
       assertEndDayDiscardResult(
-        (await ipcRenderer.invoke(IPC_END_DAY_DISCARD_DRAFT, draftScopeId)) as unknown,
+        (await ipcRenderer.invoke(IPC_END_DAY_DISCARD_DRAFT, draftScopeId, reviewed)) as unknown,
       ),
     previewReconciliation: async (
       input: Parameters<TuxDesktopApi['endDay']['previewReconciliation']>[0],

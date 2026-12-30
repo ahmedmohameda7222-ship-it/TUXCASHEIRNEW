@@ -3,6 +3,7 @@ import type { OrderDraft, DeliveryZone } from '@tux/domain';
 import {
   confirmPosLocation,
   clearPosLocation,
+  editPosAddress,
   chooseManualZone,
   chooseCustomZone,
 } from './posDeliverySelection';
@@ -43,14 +44,14 @@ const inPoint = { latitude: 29.5, longitude: 31.5 },
   outside = { latitude: 28, longitude: 31 };
 describe('phone order delivery selection', () => {
   it('updates zone and fee when confirmed pin is inside', () =>
-    expect(confirmPosLocation(d, [zone], inPoint).delivery).toMatchObject({
+    expect(confirmPosLocation(d, [zone], inPoint, 'Confirmed address').delivery).toMatchObject({
       location: inPoint,
       zoneId: 'a',
       finalFeeMinor: 2000,
-      address: 'Customer street',
+      address: 'Confirmed address',
     }));
   it('clears stale price on outside location and disallows normal manual zone', () => {
-    const out = confirmPosLocation(d, [zone], outside);
+    const out = confirmPosLocation(d, [zone], outside, 'Outside address');
     expect(out.delivery).toMatchObject({ location: outside, zoneId: null, finalFeeMinor: 0 });
     expect(chooseManualZone(out, zone)).toBe(out);
     expect(chooseCustomZone(out, [zone, custom], custom).delivery).toMatchObject({
@@ -60,12 +61,25 @@ describe('phone order delivery selection', () => {
     });
   });
   it('clears location and fee when the address changes; permits manual fallback', () => {
-    const cleared = clearPosLocation(confirmPosLocation(d, [zone], inPoint));
+    const cleared = clearPosLocation(confirmPosLocation(d, [zone], inPoint, 'Confirmed address'));
     expect(cleared.delivery).toMatchObject({ location: null, zoneId: null, finalFeeMinor: 0 });
     expect(chooseManualZone(cleared, zone).delivery.zoneId).toBe('a');
   });
+  it('clears manual zone and fees when editing the full address without a location', () => {
+    expect(editPosAddress(d, 'Different street').delivery).toMatchObject({
+      address: 'Different street',
+      zoneId: null,
+      zoneLabel: '',
+      configuredFeeMinor: 0,
+      finalFeeMinor: 0,
+    });
+    expect(editPosAddress(d, 'Customer street')).toBe(d);
+  });
+  it('does not confirm a blank address even with a valid pin', () => {
+    expect(confirmPosLocation(d, [zone], inPoint, '  ')).toBe(d);
+  });
   it('cannot select custom while inside a normal zone or without a point', () => {
-    const inside = confirmPosLocation(d, [zone], inPoint);
+    const inside = confirmPosLocation(d, [zone], inPoint, 'Confirmed address');
     expect(chooseCustomZone(inside, [zone, custom], custom)).toBe(inside);
     expect(chooseCustomZone(d, [zone, custom], custom)).toBe(d);
   });

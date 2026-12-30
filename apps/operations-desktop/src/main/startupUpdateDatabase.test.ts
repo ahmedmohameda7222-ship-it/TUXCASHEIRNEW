@@ -19,7 +19,7 @@ async function dbFixture() {
   const file = join(dir, 'ops.sqlite');
   const db = new DatabaseSync(file);
   db.exec(
-    `CREATE TABLE business_days(status TEXT); CREATE TABLE worker_sessions(ended_at TEXT); CREATE TABLE outbox_events(delivered_at TEXT); CREATE TABLE order_drafts(id TEXT); CREATE TABLE parked_order_drafts(state TEXT); CREATE TABLE worker_ui_preferences(sync_state TEXT); CREATE TABLE worker_menu_layouts(sync_state TEXT); CREATE TABLE whatsapp_drafts(text TEXT);`,
+    `CREATE TABLE business_days(status TEXT); CREATE TABLE worker_sessions(ended_at TEXT); CREATE TABLE outbox_events(delivered_at TEXT); CREATE TABLE order_drafts(payload_json TEXT); CREATE TABLE parked_order_drafts(state TEXT); CREATE TABLE worker_ui_preferences(sync_state TEXT); CREATE TABLE worker_menu_layouts(sync_state TEXT); CREATE TABLE whatsapp_drafts(text TEXT);`,
   );
   db.close();
   return { dir, file };
@@ -35,6 +35,49 @@ describe('update defers on real SQLite work state', () => {
     const [name] = await readdir(target);
     const db = new DatabaseSync(join(target, name!), { readOnly: true });
     expect(db.prepare('SELECT COUNT(*) AS n FROM business_days').get()?.['n']).toBe(0);
+    db.close();
+  });
+  it('permits a closed, synced day with valid empty online acceptance/collection drafts but preserves customer work', async () => {
+    const { file } = await dbFixture();
+    const db = new DatabaseSync(file);
+    const empty = {
+      shopId: '11111111-1111-4111-8111-111111111111',
+      businessDayId: '22222222-2222-4222-8222-222222222222',
+      draftScopeId: 'online-order:one',
+      revision: 1,
+      updatedAt: '2026-12-27T00:00:00.000Z',
+      checkoutIntentKey: '33333333-3333-4333-8333-333333333333',
+      orderTypeId: null,
+      lines: [],
+      orderNote: null,
+      discountMinor: 0,
+      delivery: {
+        displayPhone: '',
+        normalizedPhone: '',
+        customerName: '',
+        address: '',
+        zoneId: null,
+        zoneLabel: '',
+        configuredFeeMinor: 0,
+        finalFeeMinor: 0,
+      },
+      payment: { mode: 'NONE' },
+    };
+    db.exec(
+      "INSERT INTO business_days VALUES('CLOSED'); INSERT INTO worker_sessions VALUES('2026-12-27'); INSERT INTO outbox_events VALUES('2026-12-27');",
+    );
+    const insert = db.prepare('INSERT INTO order_drafts VALUES(?)');
+    insert.run(JSON.stringify(empty));
+    insert.run(JSON.stringify({ ...empty, draftScopeId: 'online-collection:one' }));
+    expect(await startupUpdateReadiness(file)).toEqual({ ready: true });
+    insert.run(
+      JSON.stringify({ ...empty, draftScopeId: 'orders-main', orderNote: 'Do not lose this' }),
+    );
+    expect(await startupUpdateReadiness(file)).toEqual({
+      ready: false,
+      reason: 'DEFERRED_ORDER_DRAFT',
+    });
+    expect(db.prepare('SELECT count(*) AS n FROM order_drafts').get()?.['n']).toBe(3);
     db.close();
   });
   it('backs up committed WAL state without deleting or modifying the source', async () => {
@@ -67,7 +110,7 @@ describe('update defers on real SQLite work state', () => {
     ["INSERT INTO business_days VALUES('OPEN')", 'DEFERRED_OPEN_DAY'],
     ['INSERT INTO worker_sessions VALUES(NULL)', 'DEFERRED_WORKER_SESSION'],
     ['INSERT INTO outbox_events VALUES(NULL)', 'DEFERRED_PENDING_SYNC'],
-    ["INSERT INTO order_drafts VALUES('draft')", 'DEFERRED_ORDER_DRAFT'],
+    ["INSERT INTO order_drafts VALUES('invalid')", 'DEFERRED_UNKNOWN'],
     ["INSERT INTO parked_order_drafts VALUES('PARKED')", 'DEFERRED_PARKED_DRAFT'],
     ["INSERT INTO worker_ui_preferences VALUES('DIRTY')", 'DEFERRED_LOCAL_SETTINGS'],
     ["INSERT INTO worker_menu_layouts VALUES('DIRTY')", 'DEFERRED_LOCAL_SETTINGS'],

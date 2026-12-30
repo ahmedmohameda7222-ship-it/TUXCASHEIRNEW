@@ -427,7 +427,10 @@ export function OrdersPage() {
           </div>
           {timeRange.error ? <p role="alert">{timeRange.error}</p> : null}
 
-          <div className="admin-orders-list">
+          <div
+            className="admin-orders-list"
+            aria-busy={ordersApi.isSearchPending || ordersApi.searchQuery.isLoading}
+          >
             {ordersApi.searchQuery.isLoading ? <LoadingState title="Loading orders" /> : null}
             {ordersApi.searchQuery.isError ? (
               <ErrorState
@@ -444,6 +447,7 @@ export function OrdersPage() {
               />
             ) : null}
             {rows.length === 0 &&
+            !ordersApi.isSearchPending &&
             !ordersApi.searchQuery.isLoading &&
             !ordersApi.searchQuery.isError &&
             !timeRange.error ? (
@@ -553,7 +557,7 @@ export function OrdersPage() {
               <button
                 className="admin-secondary-button"
                 type="button"
-                disabled={ordersApi.searchQuery.isFetchingNextPage}
+                disabled={ordersApi.isSearchPending || ordersApi.searchQuery.isFetchingNextPage}
                 onClick={() => void ordersApi.searchQuery.fetchNextPage()}
               >
                 {ordersApi.searchQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}

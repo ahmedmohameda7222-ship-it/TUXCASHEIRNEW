@@ -13,7 +13,24 @@ import {
 const attemptId = 'c31242ce-f2e7-4e51-95bd-7b6fc342af41';
 const userA = 'a4d456ea-2a83-4d08-9b77-7a30c18eace5';
 const userB = 'b69d6e47-bc31-43d1-bc53-83a74c87bb28';
-const fingerprint = '{"sameOrder":true}';
+const fingerprint = JSON.stringify({
+  schemaVersion: 1,
+  shopId: userA,
+  customer: { name: 'Guest', phone: '01012345678', address: null },
+  fulfillmentPreference: 'PICKUP',
+  paymentPreference: 'CASH',
+  items: [
+    {
+      productId: userB,
+      quantity: 1,
+      addonProductIds: [],
+      modifierSelections: [],
+      comboBeverageProductId: null,
+      note: null,
+    },
+  ],
+  orderNote: null,
+});
 function installStore(initial?: unknown) {
   const map = new Map<string, string>();
   if (initial !== undefined)
@@ -195,4 +212,21 @@ describe('authoritative receipt completion durability', () => {
       expect(loadPendingCheckoutAttempt()).toBeNull();
     },
   );
+});
+
+describe('corrupted durable checkout journals', () => {
+  it.each([
+    '{broken-json',
+    'null',
+    '[]',
+    '{"idempotencyKey":"broken"}',
+    JSON.stringify({ fingerprint: 'not-json', idempotencyKey: attemptId }),
+    JSON.stringify({ fingerprint: '{}', idempotencyKey: attemptId }),
+  ])('preserves an unreadable journal and fails closed: %s', (raw) => {
+    const storage = installStore();
+    const key = 'tux:menu:pending-online-order-attempt:v1';
+    storage.set(key, raw);
+    expect(() => loadPendingCheckoutAttempt()).toThrow('checkout_journal_invalid');
+    expect(storage.get(key)).toBe(raw);
+  });
 });

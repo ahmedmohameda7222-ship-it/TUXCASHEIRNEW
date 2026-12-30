@@ -55,12 +55,17 @@ class AdminRepository(val api: NativeAdminClient) {
             result.string("shopId")?.let{require(it==api.session?.shopId){"Restaurant scope mismatch"}}
         }
     suspend fun home(): JsonObject = call("reports", mapOf("view" to "home"))
+    internal suspend fun revisions():Map<String,String> {
+        val shopId=requireNotNull(api.session).shopId
+        return AdminRevisionSnapshot.parse(api.read("/api/admin/session",mapOf("revisions" to "1")),shopId)
+    }
     suspend fun workspace(destination: Destination, query: String = "", cursor: String? = null,
         offset: Long? = null, status: String? = null, tab: String? = null, from:String?=null, to:String?=null): Workspace {
         require(requireNotNull(api.session).permits(destination.permission)) { "permission_denied" }
         val search = if (query.isBlank()) emptyMap() else mapOf("q" to query.trim())
         val continuation = if (cursor != null) mapOf("cursor" to cursor) else emptyMap()
-        val range=if(from!=null&&to!=null)mapOf("startDate" to from,"endDate" to to)else emptyMap()
+        val range=if(from!=null&&to!=null) mapOf("startDate" to from,"endDate" to to) else emptyMap()
+        val expenseRange=if(from!=null&&to!=null) mapOf("from" to from,"to" to to) else emptyMap()
         val data: JsonObject
         val rows: List<JsonObject>
         when(destination) {
@@ -96,7 +101,7 @@ class AdminRepository(val api: NativeAdminClient) {
             }
             Destination.DELIVERY -> { data=call("delivery"); rows=data.rows("zones") }
             Destination.FINANCE -> {
-                data=call("finance",when(tab) {"Expenses"->mapOf("view" to "expenses")+range;"Daily Close"->mapOf("view" to "daily-close")+range;"Distributions"->mapOf("view" to "distributions");else->emptyMap()})
+                data=call("finance",when(tab) {"Expenses"->mapOf("view" to "expenses")+expenseRange;"Daily Close"->mapOf("view" to "daily-close")+range;"Distributions"->mapOf("view" to "distributions");else->emptyMap()})
                 rows=when(tab) {"Expenses"->data.rows("expenses");"Daily Close"->data.rows("days");"Distributions"->data.rows("distributions");else->data.rows("accounts")}
             }
             Destination.REPORTS -> { data=call("reports",mapOf("view" to "configuration")); rows=emptyList() }

@@ -7,6 +7,7 @@ import App from './app/App';
 import { queryClient } from './app/queryClient';
 import { registerNativePdfSave } from './app/nativePdfSave';
 import { registerAdminPwa } from './app/registerAdminPwa';
+import { migrateLegacyRetainedCommandIds } from './lib/retainedCommandIds';
 import './styles/index.css';
 // Shared controls load at boot, independent of lazy feature entrypoints.
 import './components/ui/primitives.css';
@@ -14,6 +15,8 @@ import './styles/hardening.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('TUX Admin root element is missing');
+
+migrateLegacyRetainedCommandIds();
 
 createRoot(root).render(
   <StrictMode>

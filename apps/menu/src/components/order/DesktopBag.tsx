@@ -5,7 +5,7 @@ import { useMenu } from '@/context/MenuContext';
 import { menuMoney } from '@/lib/menu-presentation';
 import { CartLinePhoto } from './ProductOrderCard';
 export function DesktopBag() {
-  const { items, totalItems, removeFromCart, updateQuantity, setIsCartOpen, requestProductEdit } =
+  const { items, totalItems, removeFromCart, adjustQuantity, setIsCartOpen, requestProductEdit } =
     useCart();
   const { products, extrasByProduct, checkoutPolicy } = useMenu();
   const units = items.map((item) => {
@@ -75,7 +75,7 @@ export function DesktopBag() {
                     <button
                       type="button"
                       aria-label={`Decrease ${item.name} quantity`}
-                      onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                      onClick={() => adjustQuantity(item.id, -1)}
                     >
                       <Minus size={16} />
                     </button>
@@ -83,7 +83,8 @@ export function DesktopBag() {
                     <button
                       type="button"
                       aria-label={`Increase ${item.name} quantity`}
-                      onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                      disabled={item.quantity >= 100}
+                      onClick={() => adjustQuantity(item.id, 1)}
                     >
                       <Plus size={16} />
                     </button>

@@ -103,13 +103,20 @@ export function PosDeliveryMap({
   restaurant: DeliveryLocation | null;
   address: string;
   initial: DeliveryLocation | null;
-  onConfirm: (point: DeliveryLocation) => void;
+  onConfirm: (point: DeliveryLocation, address: string) => void;
   onClose: () => void;
 }) {
   const [view, setView] = useState<View>(() =>
     initial ? { center: initial, zoom: 16 } : fit(zones, restaurant),
   );
   const [selected, setSelected] = useState(Boolean(initial));
+  const [addressNeedsReview, setAddressNeedsReview] = useState(false);
+  const [addressAcknowledged, setAddressAcknowledged] = useState(false);
+  function selectMovedPin() {
+    setSelected(true);
+    setAddressNeedsReview(true);
+    setAddressAcknowledged(false);
+  }
   const [tileStates, setTileStates] = useState<Record<string, boolean>>({});
   function recordTile(id: string, ready: boolean) {
     setTileStates((previous) =>
@@ -121,6 +128,7 @@ export function PosDeliveryMap({
       ]),
     );
   }
+  const [confirmedAddress, setConfirmedAddress] = useState(address);
   const [query, setQuery] = useState(address),
     [results, setResults] = useState<PosAddressResult[]>([]),
     [loading, setLoading] = useState(false),
@@ -189,14 +197,14 @@ export function PosDeliveryMap({
         18,
       );
       setView({ ...moved(g.view, center.x - g.start.x, center.y - g.start.y), zoom });
-      setSelected(true);
+      selectMovedPin();
     } else if (v.length === 1 && !g.pinch) {
       const dx = p.x - g.start.x,
         dy = p.y - g.start.y;
       if (Math.hypot(dx, dy) > 3) g.moved = true;
       if (g.moved) {
         setView(moved(g.view, dx, dy));
-        setSelected(true);
+        selectMovedPin();
       }
     }
   }
@@ -207,7 +215,7 @@ export function PosDeliveryMap({
     pointers.current.delete(e.pointerId);
     if (g && !g.pinch && !g.moved) {
       setView(moved(g.view, WIDTH / 2 - p.x, HEIGHT / 2 - p.y));
-      setSelected(true);
+      selectMovedPin();
     }
     if (!pointers.current.size) gesture.current = null;
   }
@@ -304,6 +312,7 @@ export function PosDeliveryMap({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              setConfirmedAddress(e.target.value);
               setSelected(false);
               abort.current?.abort();
               setResults([]);
@@ -338,6 +347,9 @@ export function PosDeliveryMap({
                 onClick={() => {
                   setView({ center: r.point, zoom: 16 });
                   setSelected(true);
+                  setAddressNeedsReview(false);
+                  setAddressAcknowledged(false);
+                  setConfirmedAddress(r.label);
                   setResults([]);
                 }}
               >
@@ -372,7 +384,7 @@ export function PosDeliveryMap({
               e.preventDefault();
               const p = delta[e.key]!;
               setView((v) => moved(v, p.x, p.y));
-              setSelected(true);
+              selectMovedPin();
             }
           }}
         >
@@ -522,6 +534,26 @@ export function PosDeliveryMap({
             ? `${match.name} · ${formatMoneyMinor(match.feeMinor)}`
             : 'Out of delivery area'}
       </p>
+      <label className="field-stack">
+        Full delivery address (confirm with customer)
+        <textarea
+          value={confirmedAddress}
+          onChange={(event) => {
+            setConfirmedAddress(event.target.value);
+            if (addressNeedsReview) setAddressAcknowledged(false);
+          }}
+        />
+      </label>
+      {addressNeedsReview ? (
+        <label className="pos-map-address-confirmation">
+          <input
+            type="checkbox"
+            checked={addressAcknowledged}
+            onChange={(event) => setAddressAcknowledged(event.target.checked)}
+          />
+          I confirmed this address matches the pin with the customer.
+        </label>
+      ) : null}
       <footer>
         <button type="button" className="secondary-action" onClick={onClose}>
           {initial ? 'Back' : 'Choose zone manually'}
@@ -529,8 +561,13 @@ export function PosDeliveryMap({
         <button
           type="button"
           className="primary-action"
-          disabled={!selected || !tileReady}
-          onClick={() => onConfirm(view.center)}
+          disabled={
+            !selected ||
+            !tileReady ||
+            !confirmedAddress.trim() ||
+            (addressNeedsReview && !addressAcknowledged)
+          }
+          onClick={() => onConfirm(view.center, confirmedAddress.trim())}
         >
           Confirm location
         </button>

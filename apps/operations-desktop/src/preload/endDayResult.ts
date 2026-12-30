@@ -34,9 +34,13 @@ export function assertEndDayGateResult(value: unknown): EndDayGateResult {
     if (
       typeof kind !== 'string' ||
       typeof value['value']['businessDayId'] !== 'string' ||
-      !['ACTIVE_ORDERS_BLOCKED', 'UNFINISHED_DRAFT', 'PARKED_DRAFTS_BLOCKED', 'READY'].includes(
-        kind,
-      )
+      ![
+        'ACTIVE_ORDERS_BLOCKED',
+        'UNFINISHED_DRAFT',
+        'OTHER_DRAFTS_BLOCKED',
+        'PARKED_DRAFTS_BLOCKED',
+        'READY',
+      ].includes(kind)
     ) {
       throw new TypeError('End Day gate is invalid.');
     }
@@ -59,6 +63,39 @@ export function assertEndDayGateResult(value: unknown): EndDayGateResult {
         Number(value['value']['parkedDraftCount']) <= 0)
     ) {
       throw new TypeError('End Day parked drafts gate is invalid.');
+    }
+    if (
+      kind === 'OTHER_DRAFTS_BLOCKED' &&
+      (!Number.isSafeInteger(value['value']['otherDraftCount']) ||
+        Number(value['value']['otherDraftCount']) <= 0)
+    )
+      throw new TypeError('End Day other drafts gate is invalid.');
+    if (kind === 'OTHER_DRAFTS_BLOCKED') {
+      const drafts = value['value']['otherDrafts'];
+      if (!Array.isArray(drafts) || drafts.length !== value['value']['otherDraftCount'])
+        throw new TypeError('End Day reviewed drafts are invalid.');
+      for (const draft of drafts) {
+        assertObject(draft, 'Reviewed draft');
+        if (
+          typeof draft['draftScopeId'] !== 'string' ||
+          typeof draft['checkoutIntentKey'] !== 'string' ||
+          typeof draft['updatedAt'] !== 'string' ||
+          !Number.isFinite(Date.parse(draft['updatedAt'])) ||
+          !Number.isSafeInteger(draft['revision']) ||
+          Number(draft['revision']) < 0 ||
+          !Array.isArray(draft['items'])
+        )
+          throw new TypeError('Reviewed draft identity is invalid.');
+        for (const item of draft['items']) {
+          assertObject(item, 'Reviewed draft item');
+          if (
+            typeof item['name'] !== 'string' ||
+            !Number.isSafeInteger(item['quantity']) ||
+            Number(item['quantity']) < 1
+          )
+            throw new TypeError('Reviewed draft item is invalid.');
+        }
+      }
     }
     if (kind === 'READY' && !Array.isArray(value['value']['paymentMethods'])) {
       throw new TypeError('End Day READY gate is invalid.');

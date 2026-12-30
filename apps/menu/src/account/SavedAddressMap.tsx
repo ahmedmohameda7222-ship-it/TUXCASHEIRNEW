@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { MapPin } from 'lucide-react';
+import { useMenu } from '@/context/MenuContext';
 const tileSize = 256;
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(v, max));
@@ -28,6 +29,22 @@ export function SavedAddressMap({
   onPreview?: (lat: number, lon: number) => void;
   disabled?: boolean;
 }) {
+  const { shop } = useMenu();
+  const referenceLatitude = shop?.latitude ?? null;
+  const referenceLongitude = shop?.longitude ?? null;
+  const initialLocation = latitude !== null && longitude !== null;
+  const referenceAvailable = referenceLatitude !== null && referenceLongitude !== null;
+  const initialZoom = initialLocation || referenceAvailable ? 16 : 6;
+  const initialLatitude = initialLocation
+    ? latitude
+    : referenceAvailable
+      ? referenceLatitude
+      : 26.8;
+  const initialLongitude = initialLocation
+    ? longitude
+    : referenceAvailable
+      ? referenceLongitude
+      : 30.8;
   const geoapifyKey = (import.meta.env.VITE_MENU_GEOAPIFY_API_KEY as string | undefined)?.trim();
   const template = geoapifyKey
     ? 'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=' +
@@ -52,10 +69,11 @@ export function SavedAddressMap({
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const [zoom, setZoom] = useState(16);
+  const [zoom, setZoom] = useState(initialZoom);
   const [center, setCenter] = useState(() =>
-    toWorld(latitude ?? 30.0444, longitude ?? 31.2357, 16),
+    toWorld(initialLatitude, initialLongitude, initialZoom),
   );
+  const manuallyMoved = useRef(false);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<Record<string, boolean>>({});
   const [timeout, setTimeoutId] = useState('');
@@ -72,9 +90,18 @@ export function SavedAddressMap({
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
   useEffect(() => {
-    if (latitude !== null && longitude !== null)
-      setCenter(toWorld(latitude, longitude, zoomRef.current));
+    if (latitude !== null && longitude !== null) {
+      const currentZoom = !manuallyMoved.current && zoomRef.current < 13 ? 16 : zoomRef.current;
+      setZoom(currentZoom);
+      setCenter(toWorld(latitude, longitude, currentZoom));
+    }
   }, [latitude, longitude]);
+  useEffect(() => {
+    if (!manuallyMoved.current && referenceAvailable && latitude === null && longitude === null) {
+      setZoom(16);
+      setCenter(toWorld(referenceLatitude, referenceLongitude, 16));
+    }
+  }, [referenceLatitude, referenceLongitude, referenceAvailable, latitude, longitude]);
   const left = center.x - width / 2,
     top = center.y - height / 2,
     n = 2 ** zoom;
@@ -118,6 +145,29 @@ export function SavedAddressMap({
     const timer = window.setTimeout(() => setTimeoutId(viewport), 12000);
     return () => window.clearTimeout(timer);
   }, [available, loaded, failed, viewport]);
+  // Keep status only for current/overscan tiles, never all historical pans.
+  const tileKeys = tiles.map((tile) => tile.key).join('|');
+  useEffect(() => {
+    const current = new Set(tileKeys.split('|'));
+    setStatus((old) =>
+      Object.keys(old).some((key) => !current.has(key))
+        ? Object.fromEntries(Object.entries(old).filter(([key]) => current.has(key)))
+        : old,
+    );
+  }, [tileKeys]);
+  const wheelZoom = useRef<(delta: number) => void>(() => undefined);
+  useEffect(() => {
+    const node = mapRef.current;
+    if (!node || !available) return;
+    const onWheel = (event: WheelEvent) => {
+      // Pointer hover alone should scroll the page; focus the map to zoom.
+      if (document.activeElement !== node || disabled || event.deltaY === 0) return;
+      event.preventDefault();
+      wheelZoom.current(event.deltaY);
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [available, disabled]);
   if (!available) return null;
   const retry = () => {
     setAttempt((n) => n + 1);
@@ -125,6 +175,7 @@ export function SavedAddressMap({
     setTimeoutId('');
   };
   const move = (point: Point, z = zoom) => {
+    manuallyMoved.current = true;
     const max = 2 ** z * tileSize;
     const next = { x: point.x, y: clamp(point.y, height / 2, max - height / 2) };
     setCenter(next);
@@ -132,12 +183,13 @@ export function SavedAddressMap({
     onPreview?.(loc.latitude, loc.longitude);
   };
   const changeZoom = (d: number, base = center) => {
-    const z = clamp(zoom + d, 13, 19);
+    const z = clamp(zoom + d, 6, 19);
     if (z === zoom) return;
     const ratio = 2 ** (z - zoom);
     setZoom(z);
     move({ x: base.x * ratio, y: base.y * ratio }, z);
   };
+  wheelZoom.current = (delta) => changeZoom(delta < 0 ? 1 : -1);
   const local = (event: PointerEvent<HTMLDivElement>): Point => {
     const b = event.currentTarget.getBoundingClientRect();
     return {
@@ -210,9 +262,6 @@ export function SavedAddressMap({
         onPointerMove={onMove}
         onPointerUp={(e) => end(e)}
         onPointerCancel={(e) => end(e, true)}
-        onWheel={(e) => {
-          if (!disabled && e.deltaY !== 0) changeZoom(e.deltaY < 0 ? 1 : -1);
-        }}
         onKeyDown={(e) => {
           if (disabled) return;
           const k = e.key;
@@ -279,7 +328,7 @@ export function SavedAddressMap({
           <button
             type="button"
             aria-label="Zoom out"
-            disabled={disabled || zoom === 13}
+            disabled={disabled || zoom === 6}
             onClick={() => changeZoom(-1)}
           >
             −

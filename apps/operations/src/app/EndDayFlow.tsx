@@ -1,6 +1,7 @@
 import type {
   EndDayGate,
   EndDayPaymentMethod,
+  EndDayReviewedDraft,
   EndDayPreview,
   EndDayVarianceInput,
 } from '@tux/application';
@@ -63,11 +64,13 @@ export function EndDayFlow({
     new Map(),
   );
   const [busy, setBusy] = useState(false);
+  const [reviewedDraft, setReviewedDraft] = useState<EndDayReviewedDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function loadGate(): Promise<void> {
     setBusy(true);
     setError(null);
+    setReviewedDraft(null);
     const result = await client.beginEndDay(draftScopeId);
     setBusy(false);
     if (!result.ok) {
@@ -97,6 +100,33 @@ export function EndDayFlow({
       return;
     }
     await loadGate();
+  }
+
+  async function discardReviewedDraft(
+    gate: Extract<EndDayGate, { kind: 'OTHER_DRAFTS_BLOCKED' }>,
+    draft: EndDayReviewedDraft,
+  ) {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await client.discardDraft(draft.draftScopeId, {
+        businessDayId: gate.businessDayId,
+        revision: draft.revision,
+        checkoutIntentKey: draft.checkoutIntentKey,
+        updatedAt: draft.updatedAt,
+      });
+      if (!result.ok) {
+        setError(result.error.message);
+        setReviewedDraft(null);
+        return;
+      }
+      await loadGate();
+    } catch {
+      setError('Could not confirm the discard. Check the unfinished orders again.');
+      setReviewedDraft(null);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function revealExpected(gate: Extract<EndDayGate, { kind: 'READY' }>): Promise<void> {
@@ -241,6 +271,84 @@ export function EndDayFlow({
             </p>
             <button type="button" className="primary-action" onClick={onReturnToOrders}>
               Review Parked Orders
+            </button>
+          </div>
+        ) : null}
+
+        {stage.kind === 'GATE' && stage.gate.kind === 'OTHER_DRAFTS_BLOCKED' ? (
+          <div className="end-day-blocked">
+            <h3>Unfinished orders in another workspace</h3>
+            <p>
+              Resolve these orders in their original tabs first. If a tab is already closed and
+              cannot be restored, review and explicitly discard its unfinished draft here. No saved
+              order will be deleted.
+            </p>
+            <ul className="end-day-other-drafts">
+              {stage.gate.otherDrafts.map((draft, index) => (
+                <li key={draft.draftScopeId}>
+                  <strong>Unfinished order {index + 1}</strong>
+                  <span>
+                    {new Intl.DateTimeFormat('en-EG', {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                      timeZone: 'Africa/Cairo',
+                    }).format(new Date(draft.updatedAt))}
+                  </span>
+                  <p>
+                    {draft.items.length
+                      ? draft.items.map((item) => `${item.quantity}× ${item.name}`).join(', ')
+                      : 'Customer details or notes only'}
+                  </p>
+                  {reviewedDraft?.draftScopeId === draft.draftScopeId ? (
+                    <>
+                      <p role="status">
+                        Only proceed if the original tab is closed. Permanently discard this
+                        unfinished draft?
+                      </p>
+                      <div className="end-day-choice-actions">
+                        <button
+                          type="button"
+                          className="end-day-secondary-action"
+                          disabled={busy}
+                          onClick={() => setReviewedDraft(null)}
+                        >
+                          Keep draft
+                        </button>
+                        <button
+                          type="button"
+                          className="end-day-danger-action"
+                          disabled={busy}
+                          onClick={() =>
+                            void discardReviewedDraft(
+                              stage.gate as Extract<EndDayGate, { kind: 'OTHER_DRAFTS_BLOCKED' }>,
+                              reviewedDraft,
+                            )
+                          }
+                        >
+                          Confirm discard
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="end-day-secondary-action"
+                      disabled={busy}
+                      onClick={() => setReviewedDraft(draft)}
+                    >
+                      Review discard
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="primary-action"
+              disabled={busy}
+              onClick={() => void loadGate()}
+            >
+              {busy ? 'Checking…' : 'Check again'}
             </button>
           </div>
         ) : null}

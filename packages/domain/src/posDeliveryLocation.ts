@@ -31,7 +31,12 @@ export function parseDeliveryPolygon(raw: unknown): DeliveryPolygon {
   return { kind, points: points.map(parseDeliveryLocation) };
 }
 
-function contains(points: readonly DeliveryLocation[], p: DeliveryLocation): boolean {
+export function polygonContainsPoint(
+  points: readonly DeliveryLocation[],
+  p: DeliveryLocation,
+): boolean {
+  if (points.length < 3 || !Number.isFinite(p.latitude) || !Number.isFinite(p.longitude))
+    return false;
   let inside = false;
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
     const a = points[i]!,
@@ -67,7 +72,11 @@ export function selectPosDeliveryZone(
   return (
     [...zones]
       .filter(
-        (z) => z.active && !z.customFeeAllowed && z.boundary && contains(z.boundary.points, point),
+        (z) =>
+          z.active &&
+          !z.customFeeAllowed &&
+          z.boundary &&
+          polygonContainsPoint(z.boundary.points, point),
       )
       .sort(
         (a, b) =>

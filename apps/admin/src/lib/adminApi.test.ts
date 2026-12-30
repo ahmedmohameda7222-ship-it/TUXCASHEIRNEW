@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { adminFetch, hasPendingAdminWrites } from './adminApi';
+import {
+  adminFetch,
+  hasPendingAdminWrites,
+  subscribeAdminSessionRevocation,
+  advanceAdminSessionEpoch,
+} from './adminApi';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -84,5 +89,110 @@ describe('PWA update write barrier', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network')));
     await expect(adminFetch('/api/admin/logout', { method: 'POST' })).rejects.toThrow('network');
     expect(hasPendingAdminWrites()).toBe(false);
+  });
+});
+
+describe('authoritative Admin revocation notifications', () => {
+  it('never returns successful sensitive reads from the previous authenticated epoch', async () => {
+    let finish!: (response: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+    );
+    const priorRead = adminFetch('/api/admin/customers');
+    advanceAdminSessionEpoch();
+    finish(
+      new Response('{"customer":"Private previous owner fixture"}', {
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    await expect(priorRead).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('does not deliver stale mutation results or pretend the previous write was terminal', async () => {
+    let finish!: (response: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+    );
+    const write = adminFetch('/api/admin/finance', { method: 'POST', body: '{}' }, 'csrf');
+    expect(hasPendingAdminWrites()).toBe(true);
+    advanceAdminSessionEpoch();
+    finish(new Response('{"ok":true}', { headers: { 'content-type': 'application/json' } }));
+    await expect(write).rejects.toMatchObject({ name: 'AbortError' });
+    expect(hasPendingAdminWrites()).toBe(false);
+  });
+
+  it('notifies only the current authenticated epoch for 401, never wrong reauth PIN or offline', async () => {
+    const revoked = vi.fn();
+    const dispose = subscribeAdminSessionRevocation(revoked);
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response('{"error":"invalid_pin"}', {
+              status: 401,
+              headers: { 'content-type': 'application/json' },
+            }),
+        ),
+      );
+      await expect(
+        adminFetch('/api/admin/reauth', { method: 'POST' }, 'csrf'),
+      ).rejects.toMatchObject({ status: 401 });
+      expect(revoked).not.toHaveBeenCalled();
+      let delayed!: (response: Response) => void;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          () =>
+            new Promise<Response>((resolve) => {
+              delayed = resolve;
+            }),
+        ),
+      );
+      const stale = adminFetch('/api/admin/orders');
+      advanceAdminSessionEpoch();
+      delayed(
+        new Response('{"error":"session_required"}', {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      await expect(stale).rejects.toMatchObject({ name: 'AbortError' });
+      expect(revoked).not.toHaveBeenCalled();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response('malformed proxy body', {
+              status: 401,
+              headers: { 'content-type': 'application/json' },
+            }),
+        ),
+      );
+      await expect(adminFetch('/api/admin/orders')).rejects.toMatchObject({ status: 401 });
+      expect(revoked).toHaveBeenCalledTimes(1);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          throw new TypeError('network');
+        }),
+      );
+      await expect(adminFetch('/api/admin/orders')).rejects.toThrow('network');
+      expect(revoked).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
   });
 });

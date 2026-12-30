@@ -3,8 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import { useAdminSession } from '../auth/useAdminSession';
-import { AdminApiError, adminFetch } from '../lib/adminApi';
-import { createRetainedCommandIds } from '../lib/retainedCommandIds';
+import { adminFetch } from '../lib/adminApi';
+import {
+  createRetainedCommandIds,
+  isTerminalRetainedCommandError,
+} from '../lib/retainedCommandIds';
 
 export type FinanceCommandDraft =
   | {
@@ -96,12 +99,7 @@ export function useFinance(
         commandIds.complete(scope, draft);
         return result;
       } catch (error) {
-        if (
-          error instanceof AdminApiError &&
-          error.status < 500 &&
-          error.status !== 408 &&
-          error.status !== 429
-        ) {
+        if (isTerminalRetainedCommandError(error)) {
           commandIds.complete(scope, draft);
         }
         throw error;

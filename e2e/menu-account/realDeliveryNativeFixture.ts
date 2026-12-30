@@ -398,12 +398,15 @@ export async function nativeDeliveryFixture(input: {
       const result = resolveDeliveryRouting(
         {
           requestedShopAvailable: true,
-          requestedShopHours: Array.from({ length: 7 }, (_, dayOfWeek) => ({
-            dayOfWeek,
-            opensLocal: '00:00',
-            closesLocal: '00:00',
-            active: true,
-          })),
+          // Fixture's published settings contain no service-hour rows.
+          // Preserve the same unrestricted legacy policy as the real authority;
+          // equal start/end timestamps are a closed window, not 24-hour service.
+          requestedShopHours: (req.publishedAuthority.weeklyHours ?? []).filter(
+            (row) => row.serviceKind === 'DELIVERY',
+          ),
+          requestedShopSpecialHours: (req.publishedAuthority.specialHours ?? []).filter(
+            (row) => row.serviceKind === 'DELIVERY',
+          ),
           zones,
           fallbackShops: {},
         },

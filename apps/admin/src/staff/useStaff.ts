@@ -3,8 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import { useAdminSession } from '../auth/useAdminSession';
-import { AdminApiError, adminFetch } from '../lib/adminApi';
-import { createRetainedCommandIds, isPendingApprovalResult } from '../lib/retainedCommandIds';
+import { adminFetch } from '../lib/adminApi';
+import {
+  createRetainedCommandIds,
+  isPendingApprovalResult,
+  isTerminalRetainedCommandError,
+} from '../lib/retainedCommandIds';
 import { assertStaffCommandOutcome } from './staffCommandOutcome';
 
 export type StaffApiCommandDraft = Readonly<Record<string, unknown>> & { readonly type: string };
@@ -34,13 +38,7 @@ export function createEphemeralStaffCommandIds(createId: () => string = () => cr
   };
 }
 export function staffCommandErrorIsTerminal(error: unknown): boolean {
-  return (
-    error instanceof AdminApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 408 &&
-    error.status !== 429
-  );
+  return isTerminalRetainedCommandError(error);
 }
 function csrfToken(session: ReturnType<typeof useAdminSession>): string {
   if (session.state.status !== 'authenticated') throw new Error('session_required');

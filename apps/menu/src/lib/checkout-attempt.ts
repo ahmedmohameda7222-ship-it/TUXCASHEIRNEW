@@ -27,8 +27,7 @@ export function loadPendingCheckoutAttempt(): PendingCheckoutAttempt | null {
     if (value === null) return null;
     const parsed = JSON.parse(value) as unknown;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      clearPendingCheckoutAttempt();
-      return null;
+      throw new Error('checkout_journal_invalid');
     }
     const source = parsed as Record<string, unknown>;
     if (
@@ -37,11 +36,17 @@ export function loadPendingCheckoutAttempt(): PendingCheckoutAttempt | null {
       typeof source.idempotencyKey !== 'string' ||
       !UUID_PATTERN.test(source.idempotencyKey)
     ) {
-      clearPendingCheckoutAttempt();
-      return null;
+      throw new Error('checkout_journal_invalid');
     }
     // Pre-account checkout attempts were always guest requests. Missing identity is therefore
     // explicitly guest, not the current signed-in user. Malformed binding must fail closed.
+    // The fingerprint is the immutable outbound request (minus its key), not
+    // merely a label. A damaged fingerprint cannot authorise a retry or a new
+    // order, even when the journal has valid-looking outer fields.
+    const decoded: unknown = JSON.parse(source.fingerprint);
+    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded))
+      throw new Error('checkout_journal_invalid');
+    parseOnlineOrderRequestV1({ ...decoded, idempotencyKey: source.idempotencyKey });
     const binding = source.customerAuthUserId;
     const base = {
       fingerprint: source.fingerprint,
@@ -55,8 +60,8 @@ export function loadPendingCheckoutAttempt(): PendingCheckoutAttempt | null {
       return { ...base, customerAuthUserId: binding };
     }
     return { ...base, customerAuthUserId: null, identityBindingInvalid: true };
-  } catch {
-    return null;
+  } catch (reason) {
+    throw new Error('checkout_journal_invalid', { cause: reason });
   }
 }
 
@@ -96,6 +101,7 @@ export function clearPendingCheckoutAttempt(): void {
 
 const GENERATION_KEY = 'tux:menu:checkout-generation:v1';
 const LOCK_NAME = 'tux-menu-checkout-v1';
+const CART_LOCK_NAME = 'tux-menu-bag-v1';
 
 // Serialize the read/claim/send/receipt transaction across same-origin tabs.
 // Never emulate a mutex with localStorage: read/write pairs are not atomic.
@@ -106,6 +112,28 @@ export async function withCheckoutLock<T>(task: () => Promise<T>): Promise<T> {
     if (!lock) throw new Error('checkout_lock_busy');
     return task();
   });
+}
+
+/** Queue short cart writes behind one another. Checkout takes this separate
+ * lock only for snapshot/claim and settlement; a slow POST does not block
+ * a second tab's new edits, which settlement preserves if its snapshot changed. */
+export async function withCartMutationLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks) throw new Error('checkout_lock_unavailable');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('checkout_lock_busy')), 2000);
+  try {
+    return await locks.request(
+      CART_LOCK_NAME,
+      { mode: 'exclusive', signal: controller.signal },
+      () => {
+        clearTimeout(timer);
+        return task();
+      },
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function checkoutGeneration(): string | null {

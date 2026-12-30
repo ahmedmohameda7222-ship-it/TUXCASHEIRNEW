@@ -117,6 +117,28 @@ class MemoryDraftStore implements OrderDraftStore {
     this.active = null;
     this.mutations += 1;
   }
+  async deleteReviewed(
+    key: OrderDraftKey,
+    version: Pick<OrderDraft, 'checkoutIntentKey' | 'revision' | 'updatedAt'>,
+  ) {
+    if (
+      !this.active ||
+      this.active.draftScopeId !== key.draftScopeId ||
+      this.active.checkoutIntentKey !== version.checkoutIntentKey ||
+      this.active.revision !== version.revision ||
+      this.active.updatedAt !== version.updatedAt
+    )
+      return false;
+    await this.delete(key);
+    return true;
+  }
+  async listByBusinessDay(requestShopId: ShopId, requestDayId: BusinessDayId) {
+    return this.active &&
+      this.active.shopId === requestShopId &&
+      this.active.businessDayId === requestDayId
+      ? [this.active]
+      : [];
+  }
   async listParked(requestShopId: ShopId, requestDayId: BusinessDayId) {
     return [...this.parked.values()].filter(
       (x) => x.shopId === requestShopId && x.businessDayId === requestDayId && x.state === 'PARKED',

@@ -162,6 +162,10 @@ export async function completeAccountDeletion(attempt: Attempt, token: string) {
       throw failure(result);
     });
   } catch (error) {
+    if (error instanceof Error && error.message === 'checkout_journal_invalid')
+      throw new Error('Please resolve your previous order attempt before deleting your account.', {
+        cause: error,
+      });
     if (error instanceof Error && error.message.startsWith('checkout_lock_'))
       throw new Error('An order may still be submitting. Please wait and try again.', {
         cause: error,

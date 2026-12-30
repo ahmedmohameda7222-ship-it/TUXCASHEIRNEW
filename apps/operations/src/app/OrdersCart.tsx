@@ -27,8 +27,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EditPencilIcon, MessageIcon, PlusCircleIcon, TagIcon } from './icons';
 import { PosDeliveryMap } from './PosDeliveryMap';
 import {
-  clearPosLocation,
   confirmPosLocation,
+  editPosAddress,
   chooseManualZone,
   chooseCustomZone,
 } from './posDeliverySelection';
@@ -851,13 +851,7 @@ export function OrdersCart({
                   value={draft.delivery.address}
                   multiline
                   disabled={busy}
-                  onCommit={(address) =>
-                    onMutate((current) => {
-                      if (address === current.delivery.address) return current;
-                      const next = current.delivery.location ? clearPosLocation(current) : current;
-                      return { ...next, delivery: { ...next.delivery, address } };
-                    })
-                  }
+                  onCommit={(address) => onMutate((current) => editPosAddress(current, address))}
                 />
                 <button
                   type="button"
@@ -885,9 +879,14 @@ export function OrdersCart({
                     initial={location}
                     address={draft.delivery.address}
                     onClose={() => setMapOpen(false)}
-                    onConfirm={(point) => {
+                    onConfirm={(point, confirmedAddress) => {
                       onMutate((current) =>
-                        confirmPosLocation(current, configuration.deliveryZones, point),
+                        confirmPosLocation(
+                          current,
+                          configuration.deliveryZones,
+                          point,
+                          confirmedAddress,
+                        ),
                       );
                       setMapOpen(false);
                     }}

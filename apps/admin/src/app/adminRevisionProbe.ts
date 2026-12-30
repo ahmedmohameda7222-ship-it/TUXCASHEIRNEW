@@ -35,6 +35,8 @@ const deps: Record<Scope, readonly string[]> = {
     'catalog',
     'delivery',
     'restaurant-control',
+    'delivery-restaurant',
+    'public-delivery-release',
     'home',
     'reports',
     'finance',
@@ -66,6 +68,8 @@ export function isRevisionAffectedQuery(
       return key[2] === 'snapshot' && `${key[3]}:${key[4]}` === namespace && key[5] === shopId;
     case 'reports':
       return key[2] === namespace && key[4] === shopId;
+    case 'delivery-restaurant':
+    case 'public-delivery-release':
     case 'restaurant-control':
     case 'finance-ops':
       return key[2] === namespace && key[3] === shopId;
