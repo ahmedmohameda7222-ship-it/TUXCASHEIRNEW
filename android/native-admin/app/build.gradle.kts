@@ -32,8 +32,8 @@ android {
         applicationId = "com.tux.admin"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("TUX_VERSION_CODE").orElse("118").get().toInt()
-        versionName = providers.gradleProperty("TUX_VERSION_NAME").orElse("0.1.18").get()
+        versionCode = providers.gradleProperty("TUX_VERSION_CODE").orElse("119").get().toInt()
+        versionName = providers.gradleProperty("TUX_VERSION_NAME").orElse("0.1.19").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ADMIN_ORIGIN", quoted(origin))
         buildConfigField("String", "UPDATE_MANIFEST_URL", quoted(manifestUrl))
