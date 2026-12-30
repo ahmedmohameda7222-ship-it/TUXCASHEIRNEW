@@ -747,3 +747,28 @@
     justify-self: start;
   }
 }
+
+/* Keep expense filters visually attached to the list they control. */
+.tux-finance-page .tux-finance-expense-toolbar {
+  align-items: flex-end;
+  gap: 12px 20px;
+}
+.tux-finance-expense-toolbar h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+.tux-finance-expense-toolbar .tux-finance-date-controls {
+  justify-content: flex-end;
+  align-items: end;
+}
+.tux-finance-expense-toolbar .tux-finance-date-controls label {
+  color: var(--tux-text-secondary);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+@media (max-width: 767px) {
+  .tux-finance-page .tux-finance-expense-toolbar .tux-finance-date-controls {
+    justify-content: start;
+  }
+}

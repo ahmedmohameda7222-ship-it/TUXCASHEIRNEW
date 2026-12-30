@@ -124,7 +124,7 @@ test('stale extra and ingredient cannot be silently removed from an edited line'
 
 test('unresolved checkout prevents Bag editing and preserves its original journal', async ({
   page,
-}) => {
+}, info) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await fixture(page);
   await page.route(`${ordersUrl}**`, (route) => route.abort());
@@ -138,6 +138,18 @@ test('unresolved checkout prevents Bag editing and preserves its original journa
   await checkout.getByRole('button', { name: 'Cash', exact: true }).click();
   await checkout.getByRole('button', { name: /^Place order ·/ }).click();
   await expect(checkout.getByRole('button', { name: 'Retry previous order' })).toBeVisible();
+  const recovery = checkout.getByRole('region', { name: 'Previous checkout recovery' });
+  await expect(recovery.getByRole('button', { name: 'Retry previous order' })).toHaveClass(
+    'v14-cart-primary',
+  );
+  await expect(recovery.getByRole('button', { name: 'Clear previous attempt' })).toHaveClass(
+    'v14-cart-recovery-clear',
+  );
+  await expect(recovery.getByRole('alert')).toHaveCount(1);
+  await expect(checkout.getByRole('button', { name: /^Place order ·/ })).toHaveClass(
+    /v14-cart-outline/,
+  );
+  await page.screenshot({ path: info.outputPath('checkout-recovery-hierarchy.png') });
   const journal = await page.evaluate(() =>
     localStorage.getItem('tux:menu:pending-online-order-attempt:v1'),
   );
@@ -145,6 +157,9 @@ test('unresolved checkout prevents Bag editing and preserves its original journa
   expect(journal).not.toBeNull();
   await checkout.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(bag.getByRole('button', { name: 'Edit product', exact: true })).toBeDisabled();
+  await expect(bag.getByRole('button', { name: 'Clear cart', exact: true })).toHaveCount(0);
+  await expect(bag.getByRole('button', { name: 'Clear previous attempt' })).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('bag-recovery-hierarchy.png') });
   await bag.getByRole('button', { name: 'Close cart' }).click();
   await page
     .getByRole('complementary', { name: 'Your bag' })

@@ -168,6 +168,7 @@ test('cross-device confirmation requires a click, scrubs URL, permits normal sig
     page.getByRole('heading', { name: 'Your account has been successfully verified' }),
   ).toHaveCount(0);
   expect(auth.calls()).toBe(2);
+  await page.screenshot({ path: info.outputPath('confirm-email-expired.png') });
 });
 test('fresh-device recovery pins the exact email session and never installs it in main auth', async ({
   page,

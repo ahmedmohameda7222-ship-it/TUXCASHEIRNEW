@@ -58,6 +58,15 @@ export function ProductPhoto({
   );
 }
 
+/** A bag thumbnail is decorative: the adjacent name identifies the exact product. */
+export function CartLinePhoto({ product }: { product?: SupabaseProduct }) {
+  return (
+    <span className="bag-line-photo" aria-hidden="true">
+      {product ? <ProductPhoto product={product} eager /> : <ImageOff />}
+    </span>
+  );
+}
+
 interface ProductOrderCardProps {
   product: SupabaseProduct;
   extras?: readonly MenuExtraOption[];

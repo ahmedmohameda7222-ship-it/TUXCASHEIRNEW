@@ -12,7 +12,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(23.75rem, 26rem);
   height: calc(100vh - 4rem);
-  min-height: 36rem;
+  /* Keep the cart footer in the actual available viewport at cashier scaling.
+     Product and cart bodies already own independent scrolling. */
+  min-height: 0;
   overflow: hidden;
   background: var(--tux-surface-canvas);
 }

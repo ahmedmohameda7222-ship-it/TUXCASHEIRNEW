@@ -1223,3 +1223,27 @@ test('modern ON receipt is named ON across Finance payment drilldown, not intern
   await page.screenshot({ path: info.outputPath('finance-identity.png') });
   expect(posts).toHaveLength(0);
 });
+
+test('visual polish keeps expense filters together on desktop and responsive on mobile', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockFinance(page, 'OPEN');
+  await page.goto('/finance/expenses');
+  const source = page.getByLabel('Expense source');
+  const period = page.locator('.tux-finance-date-controls select').last();
+  const date = page.locator('.tux-finance-date-controls input[type=date]');
+  await expect(date).toBeVisible();
+  const boxes = await Promise.all([source.boundingBox(), period.boundingBox(), date.boundingBox()]);
+  expect(Math.max(...boxes.map((r) => r!.y)) - Math.min(...boxes.map((r) => r!.y))).toBeLessThan(3);
+  expect(boxes[1]!.x - boxes[0]!.x - boxes[0]!.width).toBeLessThanOrEqual(24);
+  expect(boxes[2]!.x - boxes[1]!.x - boxes[1]!.width).toBeLessThanOrEqual(24);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.addStyleTag({ content: 'html { font-size: 150% !important; }' });
+  for (const control of [source, period, date]) {
+    const box = (await control.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

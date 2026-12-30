@@ -395,7 +395,7 @@ function TrackingPane({
                 {loading ? 'Checking…' : 'Refresh status'}
               </button>
             )}
-            <NavLink href={ownedReference ? '/account' : '/menu'} className="primary">
+            <NavLink href={ownedReference ? '/account' : '/menu'} className="tracking-back-link">
               {ownedReference ? 'Back to my account' : 'Back to menu'}
             </NavLink>
           </>

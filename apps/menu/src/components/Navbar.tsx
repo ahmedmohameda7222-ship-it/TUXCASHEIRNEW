@@ -8,6 +8,17 @@ import { NavLink } from './NavLink';
 export function Navbar() {
   const [location] = useLocation();
   const [scrolled, setScrolled] = useState(false);
+  const menuRoute =
+    [
+      '/menu',
+      '/order-now',
+      '/tux-burger',
+      '/tuxify',
+      '/hawawshi',
+      '/fries',
+      '/combos',
+      '/drinks',
+    ].includes(location) || location.startsWith('/products/');
   const { totalItems, setIsCartOpen } = useCart();
   useEffect(() => {
     const handle = () => setScrolled(window.scrollY > 28);
@@ -27,20 +38,24 @@ export function Navbar() {
           </span>
         </NavLink>
         <nav className="head-nav" aria-label="Main navigation">
-          <NavLink
-            href="/menu"
-            className="menu-nav"
-            aria-current={
-              location.startsWith('/menu') || location.startsWith('/order-now') ? 'page' : undefined
-            }
-          >
+          <NavLink href="/menu" className="menu-nav" aria-current={menuRoute ? 'page' : undefined}>
             Menu
           </NavLink>
-          <NavLink href="/track-order" aria-label="Track order">
+          <NavLink
+            href="/track-order"
+            aria-label="Track order"
+            aria-current={location === '/track-order' ? 'page' : undefined}
+          >
             <ReceiptText size={22} />
             <span className="desktop-label">Track order</span>
           </NavLink>
-          <NavLink href="/account" aria-label="My account">
+          <NavLink
+            href="/account"
+            aria-label="My account"
+            aria-current={
+              location === '/account' || location.startsWith('/account/') ? 'page' : undefined
+            }
+          >
             <UserRound size={22} />
             <span className="desktop-label">My account</span>
           </NavLink>

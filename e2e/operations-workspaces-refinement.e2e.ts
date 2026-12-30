@@ -858,6 +858,14 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       if (modern) await expect(card.locator('.ingredient-without')).toHaveText('Without Onion');
       await expect(card.locator('.board-note')).toHaveText(`Order note: ${customerNote}`);
       await expect(card.getByText('POS #1')).toHaveCount(0);
+      const pickupStatus = card.locator('.board-dispatch-status');
+      const preparingColor = await pickupStatus.evaluate((el) => getComputedStyle(el).color);
+      const customer = card.getByText('Race Fixture Customer', { exact: true });
+      const [statusBox, customerBox] = await Promise.all([
+        pickupStatus.boundingBox(),
+        customer.boundingBox(),
+      ]);
+      expect.soft(Math.abs(statusBox!.y - customerBox!.y)).toBeLessThanOrEqual(12);
       await shot(page, info, `online-reference-board-${scenario}`);
       await page.getByPlaceholder('Search order #').fill('on-1234');
       await expect(page.locator('.history-row').filter({ hasText: 'ON-1234' })).toBeVisible();
@@ -867,6 +875,8 @@ for (const scenario of ['legacy', 'modern', 'rejected'] as const)
       await expect(card.getByRole('button', { name: 'Mark Done', exact: true })).toBeVisible();
       await expect(card.getByText('ON-1234', { exact: true })).toBeVisible();
       await noOverflow(page);
+      const readyColor = await pickupStatus.evaluate((el) => getComputedStyle(el).color);
+      expect.soft(readyColor).not.toBe(preparingColor);
       await shot(page, info, `online-reference-ready-${scenario}`);
       await card.getByRole('button', { name: 'Mark Done', exact: true }).click();
       if (modern) {

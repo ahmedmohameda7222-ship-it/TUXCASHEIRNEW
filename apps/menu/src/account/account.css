@@ -3,7 +3,7 @@
   margin: 0 auto;
   padding: clamp(24px, 5vw, 48px) 0 64px;
   color: #171717;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: inherit;
   display: grid;
   gap: 18px;
 }
@@ -57,6 +57,7 @@
   background: #fff;
   border: 1px solid #e6e4e0;
   border-radius: 14px;
+  box-shadow: 0 2px 6px rgb(28 24 20 / 4%);
   padding: clamp(16px, 4vw, 25px);
   display: grid;
   gap: 15px;
@@ -430,4 +431,111 @@
 .tux-address-selected .tux-account-outline {
   justify-self: start;
   min-height: 44px;
+}
+
+/* Authentication actions follow the task, not a row of equally prominent links. */
+.tux-account-forgot,
+.tux-account-return-link {
+  border: 0;
+  background: transparent;
+  color: #9f1c21;
+  min-height: 44px;
+  font-weight: 700;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tux-account-forgot {
+  justify-self: end;
+  margin-block: -10px -8px;
+  padding-inline: 5px;
+}
+.tux-account-return-link {
+  justify-self: center;
+  color: #484643;
+}
+.tux-account-signup-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  padding-top: 15px;
+  border-top: 1px solid #e6e4e0;
+}
+.tux-account-signup-option .tux-account-outline {
+  min-height: 44px;
+  font-size: 14px;
+}
+.tux-account-guest-option {
+  display: flex;
+  justify-content: center;
+  margin-top: -6px;
+}
+.tux-account-guest-option .tux-account-back {
+  color: #484643;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 650;
+}
+.tux-account-card-head button:not(.tux-delete-link),
+.tux-account-actions button.tux-account-small-action {
+  color: #242424;
+  background: #fff;
+  border: 1px solid #d5d3d0;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 13px;
+  text-align: center;
+  font-weight: 700;
+}
+.tux-account-actions button.tux-account-small-action,
+.tux-account-actions button.tux-account-danger-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+}
+.tux-account-actions button.tux-account-danger-action {
+  color: #9f1c21;
+  padding-inline: 8px;
+}
+.tux-account-actions button.tux-account-danger-action:hover:not(:disabled) {
+  background: #fff1f2;
+  border-radius: 9px;
+}
+.tux-account-card-head button:not(.tux-delete-link):hover:not(:disabled),
+.tux-account-actions button.tux-account-small-action:hover:not(:disabled) {
+  background: #f5f4f2;
+}
+.tux-account-remove-confirm {
+  padding: 12px;
+  background: #fdf2f2;
+  border: 1px solid #f1c2c3;
+  border-radius: 10px;
+  gap: 8px;
+}
+.tux-account-remove-confirm p {
+  flex: 1 0 100%;
+  color: #8d101b;
+}
+.tux-account-remove-confirm button.tux-account-confirm-remove {
+  color: #fff;
+  background: #b32028;
+  border: 1px solid #a01920;
+  border-radius: 9px;
+  padding-inline: 14px;
+}
+.tux-account .tux-account-signout {
+  justify-self: start;
+  min-height: 44px;
+}
+.tux-account-actions button.tux-customer-receipt-button {
+  color: #484643;
+  padding-inline: 8px;
+  font-weight: 650;
+  margin-block: 0;
+}
+.tux-account-actions button.tux-customer-receipt-button:hover:not(:disabled) {
+  background: #f5f4f2;
+  border-radius: 9px;
 }

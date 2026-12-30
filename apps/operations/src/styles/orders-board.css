@@ -130,6 +130,24 @@
 .delivery-card-meta > span {
   text-align: end;
 }
+/* Pickup readiness and the customer belong to the same scan group. Long names
+   still wrap without truncating, and a ready order has a distinct success state. */
+.pickup-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tux-space-2) var(--tux-space-3);
+}
+.pickup-card-meta > span {
+  flex: 1 1 7rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.board-dispatch-status[data-pickup-state='ready'] {
+  background: var(--tux-positive-soft);
+  color: var(--tux-positive-text);
+}
 .board-dispatch-status {
   grid-column: 1 / -1;
   justify-self: start;

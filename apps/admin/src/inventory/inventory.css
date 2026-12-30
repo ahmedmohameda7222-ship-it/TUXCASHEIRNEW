@@ -573,19 +573,25 @@
 .admin-inventory-definition-overview > div {
   display: flex;
   justify-content: space-between;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
   padding: 0.75rem 0;
-  border-bottom: 1px solid #ebede9;
+  border-bottom: 1px solid var(--tux-border-subtle);
   font-size: 0.8rem;
 }
 .admin-inventory-definition-overview > div:last-child {
   border-bottom: none;
 }
 .admin-inventory-definition-overview dd {
-  text-align: right;
+  text-align: end;
   margin: 0;
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  max-width: 100%;
   font-weight: 650;
-  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
 }
 
 /* I1: preserve the first list row above the fixed bottom navigation on phones.
@@ -859,6 +865,8 @@
 }
 
 .admin-inventory-item__header h2 {
-  font-size: var(--tux-workspace-detail-title, 20px);
-  line-height: 1.3;
+  font-size: max(1.375rem, var(--tux-workspace-detail-title, 20px));
+  line-height: 1.25;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }

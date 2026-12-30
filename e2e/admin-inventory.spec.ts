@@ -2063,3 +2063,23 @@ test('safe-area protects loaded Inventory list, Beef detail and adjustment sheet
   });
   expect(fixture.commands).toHaveLength(0);
 });
+
+test('visual polish keeps ordinary inventory costs intact at 150% text size', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockInventory(page);
+  await page.goto('/inventory');
+  await page
+    .getByRole('region', { name: 'Inventory items' })
+    .getByRole('button', { name: /Beef/ })
+    .click();
+  await page.addStyleTag({ content: 'html { font-size: 150% !important; }' });
+  const price = page.locator('.admin-inventory-definition-overview dd').last();
+  await expect(price).toContainText('120.00');
+  const lines = await price.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return new Set(Array.from(range.getClientRects(), (rect) => rect.y)).size;
+  });
+  expect(lines).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

@@ -10,6 +10,7 @@ import { awaitWithAbort } from '@/lib/await-with-abort';
 import type { SavedAddress } from '@/account/savedAddressContract';
 import { DeliveryAddressPicker } from './DeliveryAddressPicker';
 import {
+  CartLinePhoto,
   ProductCustomizationDialog,
   customizedCartProduct,
   type ProductCustomization,
@@ -20,7 +21,7 @@ import {
   DeliveryQuoteError,
   type DeliveryQuote,
 } from '@/lib/delivery-checkout';
-import { X, Plus, Minus, ShoppingBag, Check } from 'lucide-react';
+import { X, Plus, Minus, ShoppingBag, Check, Pencil, Trash2 } from 'lucide-react';
 import { rememberTrackedOrder } from '@/lib/order-tracking';
 import './cart-v14.css';
 import { storeContact } from '@/lib/menu-presentation';
@@ -1199,6 +1200,14 @@ export function CartDrawer() {
     // Avoid shifting scroll position on a mobile sheet when its geometry changes.
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
   };
+  const showRecovery = Boolean(pendingAttempt && !submitting && submissionStatus !== 'success');
+  const recoveryMessage = pendingIdentityMismatch
+    ? 'Your previous order may already have reached TUX. Sign in to the original account, or sign out if it was a guest order, before retrying. Do not start a new order until its status is verified.'
+    : uncertainChanged
+      ? 'Your previous request may already have reached TUX. Restore your original order details and retry, or verify its status with TUX before clearing and creating a new order.'
+      : submissionStatus === 'error' && !rejectedCode
+        ? 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'
+        : 'A previous order may have reached TUX. Retry its exact original details before creating another order.';
   const alerts = (
     <>
       {editFeedback && (
@@ -1246,7 +1255,7 @@ export function CartDrawer() {
             : 'A product or extra in your cart is no longer available. Edit this product or remove it before checkout.'}
         </p>
       )}
-      {pendingIdentityMismatch && (
+      {pendingIdentityMismatch && !showRecovery && (
         <p role="alert" className="v14-cart-alert">
           Your previous order may already have reached TUX. Sign in to the original account, or sign
           out if it was a guest order, before retrying. Do not start a new order until its status is
@@ -1260,13 +1269,13 @@ export function CartDrawer() {
             : 'Sign in and complete your verified account profile before placing your order.'}
         </p>
       )}
-      {uncertainChanged && (
+      {uncertainChanged && !showRecovery && (
         <p role="alert" className="v14-cart-alert">
           Your previous request may already have reached TUX. Restore your original order details
           and retry, or verify its status with TUX before clearing and creating a new order.
         </p>
       )}
-      {submissionStatus === 'error' && !uncertainChanged && (
+      {submissionStatus === 'error' && !uncertainChanged && (!showRecovery || rejectedCode) && (
         <p role="alert" className="v14-cart-alert">
           {isOrderingClosure(rejectedCode)
             ? rejectedCode === 'shop_temporarily_closed'
@@ -1510,6 +1519,11 @@ export function CartDrawer() {
                 return (
                   <article key={item.id} className="v14-cart-line">
                     <div className="v14-cart-line-main">
+                      <CartLinePhoto
+                        product={products.find(
+                          (product) => product.id === (item.baseProductId ?? item.id),
+                        )}
+                      />
                       <div className="v14-cart-line-description">
                         <h3>{item.baseProductName || item.name}</h3>
                         {item.extras && item.extras.length > 0 && (
@@ -1570,18 +1584,20 @@ export function CartDrawer() {
                       </div>
                       <button
                         type="button"
-                        className="v14-cart-text"
+                        className="bag-line-edit"
                         disabled={editBlocked}
                         onClick={() => requestProductEdit(item.id)}
                       >
+                        <Pencil size={14} aria-hidden="true" />
                         Edit product
                       </button>
                       <button
                         aria-label={`Remove ${item.baseProductName || item.name}`}
                         disabled={submitting}
                         onClick={() => removeFromCart(item.id)}
-                        className="v14-cart-text v14-cart-remove"
+                        className="bag-line-remove"
                       >
+                        <Trash2 size={14} aria-hidden="true" />
                         Remove
                       </button>
                     </div>
@@ -1595,19 +1611,23 @@ export function CartDrawer() {
                 ? 'Total'
                 : 'Subtotal',
             )}
-            <p className="v14-cart-note">
-              {deliveryPublished
-                ? 'Pickup or delivery with a customer account. Pay when your order arrives or is collected.'
-                : 'Pickup only. Pay when you collect.'}
-            </p>
+            <div className="v14-cart-bag-note-row">
+              <p className="v14-cart-note">
+                {deliveryPublished
+                  ? 'Pickup or delivery with a customer account. Pay when your order arrives or is collected.'
+                  : 'Pickup only. Pay when you collect.'}
+              </p>
+              {!showRecovery && (
+                <button
+                  onClick={handleClearCart}
+                  disabled={submitting}
+                  className="v14-cart-text v14-cart-clear"
+                >
+                  {storageStatus === 'invalid' ? 'Clear saved bag' : 'Clear cart'}
+                </button>
+              )}
+            </div>
             {alerts}
-            <button
-              onClick={handleClearCart}
-              disabled={submitting}
-              className="v14-cart-text v14-cart-clear"
-            >
-              {storageStatus === 'invalid' ? 'Clear saved bag' : 'Clear cart'}
-            </button>
           </>
         ) : (
           <div className="v14-cart-form">
@@ -1648,7 +1668,7 @@ export function CartDrawer() {
             {accountReady ? (
               <p className="v14-cart-hint">Ordering with your account</p>
             ) : accountCanOpen ? (
-              <>
+              <section className="v14-cart-account-prompt" aria-label="Customer account">
                 <button
                   type="button"
                   disabled={submitting}
@@ -1665,7 +1685,7 @@ export function CartDrawer() {
                     Create an account to track your orders and view order history.
                   </p>
                 )}
-              </>
+              </section>
             ) : null}
             <section aria-labelledby="checkout-contact-title">
               <h3 id="checkout-contact-title">Contact details</h3>
@@ -1860,7 +1880,8 @@ export function CartDrawer() {
                     onClick={() => setPaymentMethod(method)}
                     className={`v14-cart-option ${paymentMethod === method ? 'v14-cart-selected' : ''}`}
                   >
-                    {method === 'Mixed Payment' ? 'Split payment' : method}
+                    {paymentMethod === method && <Check size={14} aria-hidden="true" />}
+                    <span>{method === 'Mixed Payment' ? 'Split payment' : method}</span>
                   </button>
                 ))}
               </div>
@@ -1955,39 +1976,54 @@ export function CartDrawer() {
           </div>
         )}
       </div>
-      {pendingAttempt && !submitting && submissionStatus !== 'success' && (
-        <div className="v14-cart-footer">
-          <p role="status">
-            A previous order may have reached TUX. Retry its exact original details before creating
-            another order.
+      {showRecovery && (
+        <section
+          className={`v14-cart-footer v14-cart-recovery${items.length > 0 ? ' v14-cart-recovery-with-actions' : ''}`}
+          aria-label="Previous checkout recovery"
+        >
+          <p
+            role={
+              submissionStatus === 'error' && rejectedCode && !uncertainChanged ? 'status' : 'alert'
+            }
+            className="v14-cart-recovery-warning"
+          >
+            {recoveryMessage}
           </p>
-          <button
-            type="button"
-            className="v14-cart-outline"
-            disabled={submitting || pendingIdentityMismatch || accountModeUnavailable}
-            onClick={() => void sendAttempt(true)}
-          >
-            Retry previous order
-          </button>
-          <button
-            type="button"
-            className="v14-cart-outline"
-            disabled={submitting}
-            onClick={() => void handleClearCart()}
-          >
-            Clear previous attempt
-          </button>
-        </div>
+          <div className="v14-cart-recovery-actions">
+            <button
+              type="button"
+              className="v14-cart-primary"
+              disabled={submitting || pendingIdentityMismatch || accountModeUnavailable}
+              onClick={() => void sendAttempt(true)}
+            >
+              Retry previous order
+            </button>
+            <button
+              type="button"
+              className="v14-cart-recovery-clear"
+              disabled={submitting}
+              onClick={() => void handleClearCart()}
+            >
+              Clear previous attempt
+            </button>
+          </div>
+        </section>
       )}
       {items.length > 0 && submissionStatus !== 'success' && (
-        <div className="v14-cart-footer">
+        <div className={`v14-cart-footer${showRecovery ? ' v14-cart-recovery-navigation' : ''}`}>
           {submitting && (
             <p role="status" className="v14-cart-sending">
               Sending your order. Please wait up to 15 seconds.
             </p>
           )}
           {reviewing ? (
-            <button className="v14-cart-primary" onClick={openCheckout} disabled={checkoutBlocked}>
+            <button
+              className={
+                showRecovery ? 'v14-cart-outline v14-cart-recovery-secondary' : 'v14-cart-primary'
+              }
+              onClick={openCheckout}
+              disabled={checkoutBlocked}
+            >
               Checkout · {displayTotal}
             </button>
           ) : (
@@ -2001,7 +2037,9 @@ export function CartDrawer() {
                 Back
               </button>
               <button
-                className="v14-cart-primary"
+                className={
+                  showRecovery ? 'v14-cart-outline v14-cart-recovery-secondary' : 'v14-cart-primary'
+                }
                 onClick={() => void handleCheckout()}
                 disabled={isCheckoutDisabled}
               >
