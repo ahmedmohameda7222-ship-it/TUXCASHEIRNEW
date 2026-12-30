@@ -1,3 +1,9 @@
+export {
+  selectPosDeliveryZone,
+  parseDeliveryLocation,
+  type DeliveryLocation,
+  type DeliveryPolygon,
+} from './posDeliveryLocation.ts';
 export { brandValue, type Brand } from './brand.js';
 export {
   BULK_STOCK_UNDO_WINDOW_MS,

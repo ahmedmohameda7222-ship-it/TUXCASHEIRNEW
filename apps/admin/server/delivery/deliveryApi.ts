@@ -21,46 +21,56 @@ import { AdminSupabaseClient, AdminSupabaseError } from '../supabaseAdmin.js';
 
 const uuid = z.guid();
 const version = z.number().int().safe().positive();
-export const zoneCommandSchema = z.discriminatedUnion('type', [
-  z
-    .object({
-      type: z.literal('delivery.zone.upsert'),
-      shopId: uuid,
-      zoneId: uuid.nullable(),
-      expectedVersion: version.nullable(),
-      name: z.string().trim().min(1).max(160),
-      feeMinor: z.number().int().safe().nonnegative(),
-      active: z.boolean(),
-      boundary: z
-        .object({
-          kind: z.literal('POLYGON'),
-          points: z
-            .array(
-              z
-                .object({
-                  latitude: z.number().min(-85).max(85),
-                  longitude: z.number().min(-180).max(180),
-                })
-                .strict(),
-            )
-            .min(3)
-            .max(100),
-        })
-        .strict()
-        .refine(validDeliveryPolygon)
-        .nullable()
-        .optional(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('delivery.zone.delete'),
-      shopId: uuid,
-      zoneId: uuid,
-      expectedVersion: version,
-    })
-    .strict(),
-]);
+export const zoneCommandSchema = z
+  .discriminatedUnion('type', [
+    z
+      .object({
+        type: z.literal('delivery.zone.upsert'),
+        shopId: uuid,
+        zoneId: uuid.nullable(),
+        expectedVersion: version.nullable(),
+        name: z.string().trim().min(1).max(160),
+        feeMinor: z.number().int().safe().nonnegative(),
+        active: z.boolean(),
+        customFeeAllowed: z.boolean().optional(),
+        boundary: z
+          .object({
+            kind: z.literal('POLYGON'),
+            points: z
+              .array(
+                z
+                  .object({
+                    latitude: z.number().min(-85).max(85),
+                    longitude: z.number().min(-180).max(180),
+                  })
+                  .strict(),
+              )
+              .min(3)
+              .max(100),
+          })
+          .strict()
+          .refine(validDeliveryPolygon)
+          .nullable()
+          .optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('delivery.zone.delete'),
+        shopId: uuid,
+        zoneId: uuid,
+        expectedVersion: version,
+      })
+      .strict(),
+  ])
+  .refine(
+    (command) =>
+      command.type !== 'delivery.zone.upsert' ||
+      command.customFeeAllowed === undefined ||
+      (command.boundary !== undefined &&
+        (!command.customFeeAllowed || (command.boundary === null && command.feeMinor > 0))),
+    { message: 'Custom delivery requires explicit manual coverage and a positive maximum fee.' },
+  );
 type ZoneCommand = z.infer<typeof zoneCommandSchema>;
 type ZoneRow = {
   id: string;
@@ -71,6 +81,7 @@ type ZoneRow = {
   sort_order: number | string;
   admin_version: number | string;
   boundary_json?: AdminDeliveryZone['boundary'];
+  custom_fee_allowed?: boolean;
 };
 const safeInteger = (value: number | string): number => {
   const number = Number(value);
@@ -86,7 +97,8 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
         const rows = await client.select<ZoneRow[]>(
           'delivery_zones',
           new URLSearchParams({
-            select: 'id,shop_id,name,fee_minor,active,sort_order,admin_version,boundary_json',
+            select:
+              'id,shop_id,name,fee_minor,active,sort_order,admin_version,boundary_json,custom_fee_allowed',
             shop_id: `eq.${shopId}`,
             deleted_at: 'is.null',
             order: 'sort_order.asc,id.asc',
@@ -104,6 +116,9 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
             sortOrder: safeInteger(row.sort_order),
             version: safeInteger(row.admin_version),
             ...(row.boundary_json === undefined ? {} : { boundary: row.boundary_json }),
+            ...(row.custom_fee_allowed === undefined
+              ? {}
+              : { customFeeAllowed: row.custom_fee_allowed }),
           })),
         );
         if (rows.length < 500) break;
@@ -126,6 +141,12 @@ export function createDeliveryStore(client: AdminSupabaseClient) {
       // Old native clients omit boundary entirely. The version-checked v2
       // wrapper preserves the existing polygon; explicit null is the only
       // request to remove coverage and must use v3.
+      if (upsert && command.customFeeAllowed !== undefined)
+        return client.rpc('manage_admin_delivery_zone_v4', {
+          ...args,
+          p_boundary: command.boundary ?? null,
+          p_custom_fee_allowed: command.customFeeAllowed,
+        });
       if (upsert && command.boundary === undefined)
         return client.rpc('manage_admin_delivery_zone_v2', args);
       return client.rpc('manage_admin_delivery_zone_v3', {

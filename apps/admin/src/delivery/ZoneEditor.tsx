@@ -37,16 +37,25 @@ export function ZoneEditor({
   const [name, setName] = useState(original?.name ?? '');
   const [fee, setFee] = useState(original ? formatZoneFee(original.feeMinor) : '');
   const [active, setActive] = useState(original?.active ?? true);
+  const [custom, setCustom] = useState(original?.customFeeAllowed ?? false);
   const [boundary, setBoundary] = useState(original?.boundary ?? null);
   const [validation, setValidation] = useState(false);
   const [boundaryEditing, setBoundaryEditing] = useState(false);
-  const draft = zonePayload(original, name, fee, active, boundary);
+  const draft = zonePayload(
+    original,
+    name,
+    fee,
+    active,
+    boundary,
+    custom || original?.customFeeAllowed ? custom : undefined,
+  );
   function updateDirty(nextName: string, nextFee: string, nextActive: boolean) {
     onDirty(
       nextName !== (original?.name ?? '') ||
         nextFee !== (original ? formatZoneFee(original.feeMinor) : '') ||
         nextActive !== (original?.active ?? true) ||
-        JSON.stringify(boundary) !== JSON.stringify(original?.boundary ?? null),
+        JSON.stringify(boundary) !== JSON.stringify(original?.boundary ?? null) ||
+        custom !== (original?.customFeeAllowed ?? false),
     );
   }
   function submit(event: FormEvent) {
@@ -78,7 +87,7 @@ export function ZoneEditor({
           />
         </label>
         <label className="admin-field">
-          <span>Delivery fee (EGP)</span>
+          <span>{custom ? 'Maximum custom fee (EGP)' : 'Delivery fee (EGP)'}</span>
           <input
             inputMode="decimal"
             value={fee}
@@ -109,27 +118,49 @@ export function ZoneEditor({
             }}
           />
         </label>
-        <DeliveryBoundaryEditor
-          value={boundary}
-          zones={zones}
-          restaurant={restaurant}
-          selectedZoneId={original?.id}
-          active={active}
-          editing={boundaryEditing}
-          onEditingChange={setBoundaryEditing}
-          draftName={name}
-          draftFee={fee}
-          disabled={pending}
-          onChange={(next) => {
-            setBoundary(next);
-            onDirty(
-              name !== (original?.name ?? '') ||
-                fee !== (original ? formatZoneFee(original.feeMinor) : '') ||
-                active !== (original?.active ?? true) ||
-                JSON.stringify(next) !== JSON.stringify(original?.boundary ?? null),
-            );
-          }}
-        />
+        {!boundary && (
+          <label className="delivery-zone-toggle">
+            <span>
+              <strong>Custom delivery (POS only)</strong>
+              <small>
+                Allow the cashier to enter an exceptional delivery fee up to the maximum, only for a
+                confirmed location outside mapped coverage.
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              checked={custom}
+              disabled={pending}
+              onChange={(e) => {
+                setCustom(e.target.checked);
+                onDirty(true);
+              }}
+            />
+          </label>
+        )}
+        {!custom && (
+          <DeliveryBoundaryEditor
+            value={boundary}
+            zones={zones}
+            restaurant={restaurant}
+            selectedZoneId={original?.id}
+            active={active}
+            editing={boundaryEditing}
+            onEditingChange={setBoundaryEditing}
+            draftName={name}
+            draftFee={fee}
+            disabled={pending}
+            onChange={(next) => {
+              setBoundary(next);
+              onDirty(
+                name !== (original?.name ?? '') ||
+                  fee !== (original ? formatZoneFee(original.feeMinor) : '') ||
+                  active !== (original?.active ?? true) ||
+                  JSON.stringify(next) !== JSON.stringify(original?.boundary ?? null),
+              );
+            }}
+          />
+        )}
         {validation && !draft ? (
           <InlineError>
             Enter a zone name, a valid non-negative fee, and a valid geographic boundary if

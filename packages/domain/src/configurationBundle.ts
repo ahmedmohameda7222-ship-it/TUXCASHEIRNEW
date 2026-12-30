@@ -1,3 +1,4 @@
+import { parseDeliveryPolygon } from './posDeliveryLocation.ts';
 import {
   parseIngredientRemovals,
   assertIngredientRemovalRecipeMapping,
@@ -349,6 +350,19 @@ function parseDeliveryZone(value: unknown, shopId: ShopId, seen: Set<string>): D
     feeMinor: nonNegativeMoney(source['feeMinor'], 'delivery zone feeMinor'),
     active: boolean(source['active'], 'delivery zone active'),
     sortOrder: sortOrder(source['sortOrder'], 'delivery zone'),
+    ...(source['boundary'] === undefined
+      ? {}
+      : {
+          boundary: source['boundary'] === null ? null : parseDeliveryPolygon(source['boundary']),
+        }),
+    ...(source['priority'] === undefined
+      ? {}
+      : { priority: safeInteger(source['priority'], 'delivery zone priority') }),
+    ...(source['customFeeAllowed'] === undefined
+      ? {}
+      : {
+          customFeeAllowed: boolean(source['customFeeAllowed'], 'delivery zone customFeeAllowed'),
+        }),
   };
 }
 

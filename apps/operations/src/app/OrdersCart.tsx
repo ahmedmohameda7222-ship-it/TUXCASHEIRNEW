@@ -10,6 +10,7 @@ import {
   paymentMethodSupportsChannel,
   preparePaymentParts,
   resolveEffectiveCheckoutPolicy,
+  selectPosDeliveryZone,
   subtractMoney,
   suggestCashTenders,
   type CustomerContact,
@@ -24,6 +25,13 @@ import {
 } from '@tux/domain';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EditPencilIcon, MessageIcon, PlusCircleIcon, TagIcon } from './icons';
+import { PosDeliveryMap } from './PosDeliveryMap';
+import {
+  clearPosLocation,
+  confirmPosLocation,
+  chooseManualZone,
+  chooseCustomZone,
+} from './posDeliverySelection';
 import { MoneyInput, OptionalMoneyInput } from './MoneyInput';
 import { formatMoneyMinor, moneyMinorInputValue } from './ordersView';
 
@@ -227,6 +235,7 @@ export function OrdersCart({
   readonly onClose?: () => void;
 }) {
   const cartRef = useRef<HTMLElement>(null);
+  const [mapOpen, setMapOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const submitLock = useRef(false);
   const [submitting, setSubmitting] = useState(false);
@@ -245,6 +254,21 @@ export function OrdersCart({
     (zone) => zone.active && zone.id === draft.delivery.zoneId,
   );
   const methods = activePaymentMethods(configuration, delivery ? draft.delivery.zoneId : null);
+  const location = draft.delivery.location ?? null;
+  const match = location ? selectPosDeliveryZone(configuration.deliveryZones, location) : null;
+  const identity = configuration.settings?.shopIdentity;
+  const restaurant =
+    identity?.latitude != null && identity.longitude != null
+      ? { latitude: identity.latitude, longitude: identity.longitude }
+      : null;
+  const availableZones = configuration.deliveryZones.filter(
+    (z) =>
+      z.active &&
+      (location ? (match ? z.id === match.id : z.customFeeAllowed === true) : !z.customFeeAllowed),
+  );
+  useEffect(() => {
+    setMapOpen(false);
+  }, [draft.checkoutIntentKey, delivery]);
   const itemsSubtotalMinor = useMemo(
     () => addMoney(...draft.lines.map(calculateDraftLineTotal)),
     [draft.lines],
@@ -570,6 +594,7 @@ export function OrdersCart({
             <dt>Delivery fee</dt>
             <dd>{formatMoneyMinor(draft.delivery.finalFeeMinor)}</dd>
             {selectedZone &&
+            !selectedZone.customFeeAllowed &&
             (selectedZone.feeMinor !== draft.delivery.finalFeeMinor ||
               selectedZone.feeMinor !== draft.delivery.configuredFeeMinor) ? (
               <button
@@ -820,35 +845,6 @@ export function OrdersCart({
                     }))
                   }
                 />
-                <label className="field-stack" htmlFor={controlId('delivery-zone')}>
-                  <span>Zone</span>
-                  <select
-                    id={controlId('delivery-zone')}
-                    value={draft.delivery.zoneId ?? ''}
-                    disabled={busy}
-                    onChange={(event) => {
-                      if (event.target.value === '') return;
-                      const zoneId = parseEntityId<NonNullable<OrderDraft['delivery']['zoneId']>>(
-                        event.target.value,
-                      );
-                      const zone = configuration.deliveryZones.find(
-                        (candidate) => candidate.id === zoneId && candidate.active,
-                      );
-                      if (zone !== undefined)
-                        onMutate((current) => applyDeliveryZone(current, zone));
-                    }}
-                  >
-                    <option value="">Choose a zone</option>
-                    {configuration.deliveryZones
-                      .filter((zone) => zone.active)
-                      .sort((left, right) => left.sortOrder - right.sortOrder)
-                      .map((zone) => (
-                        <option key={zone.id} value={zone.id}>
-                          {zone.name} — {formatMoneyMinor(zone.feeMinor)}
-                        </option>
-                      ))}
-                  </select>
-                </label>
                 <DraftTextField
                   id={controlId('delivery-address')}
                   label="Full address"
@@ -856,12 +852,117 @@ export function OrdersCart({
                   multiline
                   disabled={busy}
                   onCommit={(address) =>
-                    onMutate((current) => ({
-                      ...current,
-                      delivery: { ...current.delivery, address },
-                    }))
+                    onMutate((current) => {
+                      if (address === current.delivery.address) return current;
+                      const next = current.delivery.location ? clearPosLocation(current) : current;
+                      return { ...next, delivery: { ...next.delivery, address } };
+                    })
                   }
                 />
+                <button
+                  type="button"
+                  className="secondary-action pos-delivery-map-trigger"
+                  disabled={busy}
+                  onClick={() => setMapOpen(true)}
+                >
+                  {location ? 'Edit delivery location' : 'Find address on map'}
+                </button>
+                {location ? (
+                  <p role="status" className={match ? 'pos-map-covered' : 'pos-map-outside'}>
+                    {match
+                      ? `Location confirmed · ${match.name} · ${formatMoneyMinor(match.feeMinor)}`
+                      : 'Out of delivery area'}
+                  </p>
+                ) : (
+                  <p className="pos-custom-fee-note">
+                    If the address cannot be located, confirm and choose a known zone manually.
+                  </p>
+                )}
+                {mapOpen && (
+                  <PosDeliveryMap
+                    zones={configuration.deliveryZones}
+                    restaurant={restaurant}
+                    initial={location}
+                    address={draft.delivery.address}
+                    onClose={() => setMapOpen(false)}
+                    onConfirm={(point) => {
+                      onMutate((current) =>
+                        confirmPosLocation(current, configuration.deliveryZones, point),
+                      );
+                      setMapOpen(false);
+                    }}
+                  />
+                )}
+                <label className="field-stack" htmlFor={controlId('delivery-zone')}>
+                  <span>{location && !match ? 'Custom delivery' : 'Zone'}</span>
+                  <select
+                    id={controlId('delivery-zone')}
+                    value={draft.delivery.zoneId ?? ''}
+                    disabled={busy || Boolean(location && match)}
+                    onChange={(event) => {
+                      if (!event.target.value) {
+                        onMutate((current) => ({
+                          ...current,
+                          delivery: {
+                            ...current.delivery,
+                            zoneId: null,
+                            zoneLabel: '',
+                            configuredFeeMinor: ZERO_MONEY,
+                            finalFeeMinor: ZERO_MONEY,
+                          },
+                        }));
+                        return;
+                      }
+                      const zoneId = parseEntityId<NonNullable<OrderDraft['delivery']['zoneId']>>(
+                        event.target.value,
+                      );
+                      const zone = availableZones.find((candidate) => candidate.id === zoneId);
+                      if (zone)
+                        onMutate((current) =>
+                          zone.customFeeAllowed
+                            ? chooseCustomZone(current, configuration.deliveryZones, zone)
+                            : chooseManualZone(current, zone),
+                        );
+                    }}
+                  >
+                    <option value="">
+                      {location && !match ? 'Choose a custom delivery zone' : 'Choose a zone'}
+                    </option>
+                    {availableZones
+                      .slice()
+                      .sort((a, b) => a.sortOrder - b.sortOrder)
+                      .map((zone) => (
+                        <option key={zone.id} value={zone.id}>
+                          {zone.name} — {zone.customFeeAllowed ? 'up to ' : ''}
+                          {formatMoneyMinor(zone.feeMinor)}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {location && !match && !availableZones.length ? (
+                  <p className="pos-custom-fee-note">
+                    No custom delivery zone is enabled. Choose pickup or confirm another address.
+                  </p>
+                ) : null}
+                {selectedZone?.customFeeAllowed && location && !match ? (
+                  <>
+                    <MoneyInput
+                      id={controlId('delivery-custom-fee')}
+                      label="Custom delivery fee"
+                      value={draft.delivery.finalFeeMinor}
+                      disabled={busy}
+                      onCommit={(fee) =>
+                        onMutate((current) => ({
+                          ...current,
+                          delivery: { ...current.delivery, finalFeeMinor: fee },
+                        }))
+                      }
+                    />
+                    <p className="pos-custom-fee-note">
+                      Maximum permitted: {formatMoneyMinor(selectedZone.feeMinor)}
+                    </p>
+                  </>
+                ) : null}
               </>
             ) : null}
             <SectionIssues

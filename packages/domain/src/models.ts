@@ -1,3 +1,4 @@
+import type { DeliveryLocation } from './posDeliveryLocation.ts';
 import type { IngredientRemoval } from './ingredientRemovals.ts';
 import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.ts';
 import type { BusinessDayId } from './businessDay.ts';
@@ -155,6 +156,7 @@ export type OrderFulfillmentSnapshot =
         readonly customerName: string;
         readonly normalizedPhone: string;
         readonly address: string;
+        readonly location?: DeliveryLocation | null;
         readonly zoneId: DeliveryZoneId;
         readonly zoneLabel: string;
         readonly configuredFeeMinor: MoneyMinor;

@@ -10,6 +10,7 @@ export type AdminDeliveryZone = {
   sortOrder: number;
   version: number;
   boundary?: DeliveryZonePolygon | null;
+  customFeeAllowed?: boolean;
 };
 
 export type AdminDeliveryWorkspace = {

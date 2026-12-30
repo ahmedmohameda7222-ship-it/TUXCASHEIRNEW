@@ -142,3 +142,49 @@ describe('zone-only delivery authority', () => {
     expect(rpc).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('owner POS custom fee command', () => {
+  it('requires explicit geometry and a positive manual cap, and routes only the new option through v4', async () => {
+    const cmd = {
+      type: 'delivery.zone.upsert',
+      shopId,
+      zoneId,
+      expectedVersion: 7,
+      name: 'Custom Zone',
+      feeMinor: 8000,
+      active: true,
+      customFeeAllowed: true,
+      boundary: null,
+    };
+    expect(zoneCommandSchema.safeParse({ ...cmd, boundary: undefined }).success).toBe(false);
+    expect(zoneCommandSchema.safeParse({ ...cmd, feeMinor: 0 }).success).toBe(false);
+    expect(
+      zoneCommandSchema.safeParse({
+        ...cmd,
+        boundary: {
+          kind: 'POLYGON',
+          points: [
+            { latitude: 29, longitude: 31 },
+            { latitude: 30, longitude: 31 },
+            { latitude: 29, longitude: 32 },
+          ],
+        },
+      }).success,
+    ).toBe(false);
+    const rpc = vi.fn().mockResolvedValue({ ok: true, version: 8, zoneId });
+    await createDeliveryStore({ rpc } as unknown as AdminSupabaseClient).mutate(
+      employeeId,
+      zoneCommandSchema.parse(cmd),
+    );
+    expect(rpc).toHaveBeenCalledWith(
+      'manage_admin_delivery_zone_v4',
+      expect.objectContaining({
+        p_employee_id: employeeId,
+        p_custom_fee_allowed: true,
+        p_fee_minor: 8000,
+        p_boundary: null,
+        p_expected_version: 7,
+      }),
+    );
+  });
+});

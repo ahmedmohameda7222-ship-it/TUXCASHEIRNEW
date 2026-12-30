@@ -1605,6 +1605,7 @@ export function OrdersWorkspace({
         normalizedPhone: '',
         customerName: '',
         address: '',
+        location: null,
         zoneId: null,
         zoneLabel: '',
         configuredFeeMinor: ZERO_MONEY,
@@ -1647,6 +1648,15 @@ export function OrdersWorkspace({
           normalizedPhone: normalized.normalizedPhone,
           customerName: name,
           address,
+          ...(changed
+            ? {
+                location: null,
+                zoneId: null,
+                zoneLabel: '',
+                configuredFeeMinor: ZERO_MONEY,
+                finalFeeMinor: ZERO_MONEY,
+              }
+            : {}),
         },
       };
     });

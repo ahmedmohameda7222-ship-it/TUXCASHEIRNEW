@@ -10,6 +10,7 @@ export type DeliveryZoneDraft = {
   feeMinor: number;
   active: boolean;
   boundary?: DeliveryZonePolygon | null;
+  customFeeAllowed?: boolean;
 };
 
 export function formatZoneFee(minor: number): string {
@@ -29,9 +30,15 @@ export function zonePayload(
   fee: string,
   active: boolean,
   boundary?: DeliveryZonePolygon | null,
+  customFeeAllowed?: boolean,
 ): DeliveryZoneDraft | null {
   const feeMinor = parseZoneFee(fee);
-  if (!name.trim() || feeMinor === null || (boundary && !validDeliveryPolygon(boundary)))
+  if (
+    !name.trim() ||
+    feeMinor === null ||
+    (boundary && !validDeliveryPolygon(boundary)) ||
+    (customFeeAllowed && (boundary || feeMinor <= 0))
+  )
     return null;
   return {
     zoneId: zone?.id ?? null,
@@ -40,6 +47,7 @@ export function zonePayload(
     feeMinor,
     active,
     ...(boundary === undefined ? {} : { boundary }),
+    ...(customFeeAllowed === undefined ? {} : { customFeeAllowed }),
   };
 }
 

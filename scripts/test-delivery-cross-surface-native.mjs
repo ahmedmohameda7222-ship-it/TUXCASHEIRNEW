@@ -78,6 +78,10 @@ try {
     await client.query(readFileSync(join('scripts', name), 'utf8'));
     console.log('PASS ' + name);
   }
+  await client.query(
+    readFileSync(join('supabase', 'tests', 'operations_pos_delivery_location.sql'), 'utf8'),
+  );
+  console.log('PASS operations_pos_delivery_location.sql');
   const browser = spawnSync(
     process.execPath,
     [

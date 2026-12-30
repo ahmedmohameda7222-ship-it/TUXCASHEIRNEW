@@ -1284,6 +1284,7 @@ export class OperationsOrdersService {
         customerName: draft.delivery.customerName.trim(),
         normalizedPhone: normalizedDeliveryPhone,
         address: draft.delivery.address.trim(),
+        ...(draft.delivery.location === undefined ? {} : { location: draft.delivery.location }),
         zoneId: draft.delivery.zoneId,
         zoneLabel: draft.delivery.zoneLabel,
         configuredFeeMinor: draft.delivery.configuredFeeMinor,

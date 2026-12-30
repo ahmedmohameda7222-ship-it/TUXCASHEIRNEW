@@ -1,3 +1,4 @@
+import { selectPosDeliveryZone, parseDeliveryLocation } from './posDeliveryLocation.ts';
 import {
   assertIngredientRemovalRecipeMapping,
   resolveIngredientRemovals,
@@ -197,7 +198,59 @@ export function validateOrderDraft(
           (candidate) => candidate.id === draft.delivery.zoneId && candidate.active,
         )
       : undefined;
+  const isCustomPos =
+    channel === 'POS' &&
+    activeDeliveryZone?.customFeeAllowed === true &&
+    !activeDeliveryZone.boundary;
   if (orderType?.behavior === 'DELIVERY') {
+    if (!canonicalPendingDelivery) {
+      if (activeDeliveryZone?.customFeeAllowed && !isCustomPos) {
+        issues.push({
+          path: 'delivery.zone',
+          code: 'DELIVERY_CUSTOM_POS_ONLY',
+          message: 'Custom delivery is only available for POS orders.',
+        });
+      }
+      if (draft.delivery.location) {
+        try {
+          const point = parseDeliveryLocation(draft.delivery.location);
+          const matched = selectPosDeliveryZone(configuration.deliveryZones, point);
+          if (matched ? matched.id !== draft.delivery.zoneId : !isCustomPos) {
+            issues.push({
+              path: 'delivery.zone',
+              code: 'DELIVERY_OUTSIDE_ZONE',
+              message: matched
+                ? 'Choose the zone matching the confirmed location.'
+                : 'Out of delivery area.',
+            });
+          }
+        } catch {
+          issues.push({
+            path: 'delivery.zone',
+            code: 'DELIVERY_LOCATION_INVALID',
+            message: 'Confirm a valid delivery location.',
+          });
+        }
+      } else if (isCustomPos) {
+        issues.push({
+          path: 'delivery.zone',
+          code: 'DELIVERY_CUSTOM_LOCATION_REQUIRED',
+          message: 'Confirm an outside-area location first.',
+        });
+      }
+      if (
+        isCustomPos &&
+        (draft.delivery.finalFeeMinor <= 0 ||
+          !Number.isSafeInteger(draft.delivery.finalFeeMinor) ||
+          draft.delivery.finalFeeMinor > activeDeliveryZone!.feeMinor)
+      ) {
+        issues.push({
+          path: 'delivery.fee',
+          code: 'DELIVERY_CUSTOM_FEE_INVALID',
+          message: 'Enter a positive custom fee within the permitted maximum.',
+        });
+      }
+    }
     const normalized = normalizeEgyptianPhone(draft.delivery.displayPhone);
     if (!normalized.valid) {
       issues.push({
@@ -267,7 +320,7 @@ export function validateOrderDraft(
   try {
     checkoutPolicy = resolveEffectiveCheckoutPolicy(configuration);
     // New delivery orders always use the selected zone price, even with a stale legacy policy.
-    checkoutPolicy = { ...checkoutPolicy, allowDeliveryFeeOverride: false };
+    checkoutPolicy = { ...checkoutPolicy, allowDeliveryFeeOverride: isCustomPos };
     if (
       orderType?.behavior !== 'DELIVERY' &&
       (checkoutPolicy.requireCustomerPhone || draft.delivery.displayPhone.trim().length > 0)

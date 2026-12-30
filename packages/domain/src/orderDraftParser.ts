@@ -1,3 +1,4 @@
+import { parseDeliveryLocation } from './posDeliveryLocation.ts';
 import { parseIngredientRemovals } from './ingredientRemovals.ts';
 import { DomainInvariantError } from './errors.js';
 import {
@@ -251,6 +252,12 @@ export function parseOrderDraft(value: unknown): OrderDraft {
         ),
         customerName: stringValue(delivery['customerName'], 'OrderDraft.delivery.customerName'),
         address: stringValue(delivery['address'], 'OrderDraft.delivery.address'),
+        ...(delivery['location'] === undefined
+          ? {}
+          : {
+              location:
+                delivery['location'] === null ? null : parseDeliveryLocation(delivery['location']),
+            }),
         zoneId:
           zoneId === null ? null : entityId<DeliveryZoneId>(zoneId, 'OrderDraft.delivery.zoneId'),
         zoneLabel: stringValue(delivery['zoneLabel'], 'OrderDraft.delivery.zoneLabel'),

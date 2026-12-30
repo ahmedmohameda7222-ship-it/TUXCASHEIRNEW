@@ -155,3 +155,53 @@ describe('delivery fee override authority', () => {
     );
   });
 });
+
+describe('phone order geographic delivery', () => {
+  const boundary = {
+    kind: 'POLYGON' as const,
+    points: [
+      { latitude: 29, longitude: 31 },
+      { latitude: 29, longitude: 32 },
+      { latitude: 30, longitude: 32 },
+      { latitude: 30, longitude: 31 },
+    ],
+  };
+  const point = { latitude: 29.5, longitude: 31.5 };
+  const outside = { latitude: 28, longitude: 31.5 };
+  const configured = () => ({
+    ...config(),
+    deliveryZones: [{ ...config().deliveryZones[0]!, boundary, priority: 0 }],
+  });
+  const located = (location: typeof point, final = 2000) => ({
+    ...draft(final),
+    delivery: { ...draft(final).delivery, location },
+  });
+  it('accepts a pin inside a published mapped zone and at its edge', () => {
+    expect(validateOrderDraft(located(point), configured()).valid).toBe(true);
+    expect(validateOrderDraft(located({ latitude: 29, longitude: 31.5 }), configured()).valid).toBe(
+      true,
+    );
+  });
+  it('rejects a known outside pin even if a cashier manually selects a normal zone', () => {
+    expect(issueCodes(validateOrderDraft(located(outside), configured()))).toContain(
+      'DELIVERY_OUTSIDE_ZONE',
+    );
+  });
+  it('preserves ordinary manual selection if no pin could be resolved', () => {
+    expect(validateOrderDraft(draft(2000), configured()).valid).toBe(true);
+  });
+  it('allows only a published POS custom zone outside coverage with a positive fee no greater than its cap', () => {
+    const customConfig = {
+      ...config(),
+      deliveryZones: [{ ...config().deliveryZones[0]!, customFeeAllowed: true, boundary: null }],
+    };
+    expect(validateOrderDraft(located(outside, 1500), customConfig).valid).toBe(true);
+    expect(issueCodes(validateOrderDraft(located(outside, 2100), customConfig))).toContain(
+      'DELIVERY_CUSTOM_FEE_INVALID',
+    );
+    expect(issueCodes(validateOrderDraft(draft(1500), customConfig))).toContain(
+      'DELIVERY_CUSTOM_LOCATION_REQUIRED',
+    );
+    expect(validateOrderDraft(located(outside, 1500), customConfig, 'ONLINE').valid).toBe(false);
+  });
+});
