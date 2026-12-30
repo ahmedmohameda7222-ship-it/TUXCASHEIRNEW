@@ -456,3 +456,77 @@ for (const width of [390, 1440]) {
     expect(submissions).toBe(0);
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`bag blocks a product that becomes unpriced while a paid product remains (${width}px)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const initialTime = new Date('2026-12-30T13:30:00Z');
+    await page.clock.setFixedTime(initialTime);
+    const fixture = catalogFixture(openOrdering);
+    const burger = fixture.products[0]!;
+    fixture.products.push({
+      ...burger,
+      id: '30000000-0000-4000-8000-000000000002',
+      name: 'Second paid burger',
+      slug: 'second-paid-burger',
+      sortOrder: 1,
+    });
+    let submissions = 0;
+    await page.route(`${ORDER_INTAKE_URL}**`, (route) => {
+      submissions++;
+      return route.abort();
+    });
+    await page.route(`${CATALOG_URL}**`, (route) => route.fulfill({ json: fixture }));
+    await page.goto('/menu', { waitUntil: 'networkidle' });
+    for (const name of ['Canonical Tux Burger', 'Second paid burger']) {
+      await page
+        .getByRole('button', { name: new RegExp(`^${name},`) })
+        .first()
+        .click();
+      await page
+        .getByRole('dialog', { name })
+        .getByRole('button', { name: /^Add ·/ })
+        .click();
+    }
+    await bagTrigger(page).click();
+    const bag = page.getByRole('dialog', { name: 'Your bag', exact: true });
+    const checkout = bag.getByRole('button', { name: /^Checkout ·/ });
+    await expect(checkout).toBeEnabled();
+    const saved = await readSavedCart(page);
+    expect(saved).toHaveLength(2);
+    burger.priceMinor = 0;
+    await page.clock.setFixedTime(new Date(initialTime.valueOf() + 2000));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(bag.getByRole('alert')).toHaveText(
+      'A product or extra in your bag is no longer available. Edit this product or remove it before checkout.',
+    );
+    await expect(checkout).toBeDisabled();
+    expect(await readSavedCart(page)).toEqual(saved);
+    await expect(
+      bag.locator('.v14-cart-line').filter({ hasText: 'Canonical Tux Burger' }),
+    ).toContainText('Price unavailable');
+    await bag.getByRole('button', { name: 'Close cart' }).click();
+    if (width <= 620) {
+      await expect(page.getByRole('button', { name: 'View bag' })).toContainText(
+        'Price unavailable',
+      );
+    } else {
+      const desktopBag = page.locator('aside.desktop-bag');
+      await expect(desktopBag.getByRole('button', { name: 'Review bag' })).toBeVisible();
+      await expect(desktopBag.locator('.total-row')).toContainText('Unavailable');
+    }
+    await bagTrigger(page).click();
+    await expect(checkout).toBeDisabled();
+    await bag
+      .locator('.v14-cart-line')
+      .filter({ hasText: 'Canonical Tux Burger' })
+      .getByRole('button', { name: 'Remove Canonical Tux Burger', exact: true })
+      .click();
+    await expect(checkout).toBeEnabled();
+    await expect(bag.getByRole('alert')).toHaveCount(0);
+    expect((await readSavedCart(page)).length).toBe(1);
+    expect(submissions).toBe(0);
+  });
+}

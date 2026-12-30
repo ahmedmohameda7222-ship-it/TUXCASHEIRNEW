@@ -13,6 +13,7 @@ export function DesktopBag() {
     const current = products.find((product) => product.id === id);
     if (
       !current?.is_active ||
+      current.price_minor <= 0 ||
       resolveMenuIngredientRemovals(
         current.removableIngredients ?? [],
         item.removedIngredients ?? [],

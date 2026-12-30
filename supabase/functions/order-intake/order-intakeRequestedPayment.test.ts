@@ -13,6 +13,8 @@ const categoryId = '22222222-2222-4222-8222-222222222222';
 const productId = '33333333-3333-4333-8333-333333333333';
 const idem = '44444444-4444-4444-8444-444444444444';
 const token = 'a'.repeat(64);
+const zeroProductId = '77777777-7777-4777-8777-777777777777';
+const freeModifierId = '88888888-8888-4888-8888-888888888888';
 const strict = { requireRequestedPaymentAllocation: true };
 function request(overrides: Record<string, unknown> = {}) {
   return new Request('https://fixture.invalid/order-intake', {
@@ -45,7 +47,7 @@ function request(overrides: Record<string, unknown> = {}) {
     }),
   });
 }
-function fixture() {
+function fixture(includeZeroProduct = false, paidCombo = false) {
   let price = 19000;
   let paused = false;
   let stored: OnlineOrderStoredRequest | null = null;
@@ -93,12 +95,41 @@ function fixture() {
         priceMinor: price,
         active: true,
         soldOut: false,
-        isCombo: false,
+        isCombo: paidCombo,
       },
+      ...(includeZeroProduct
+        ? [
+            {
+              id: zeroProductId,
+              categoryId,
+              shopId,
+              name: 'Unpriced Fries',
+              priceMinor: 0,
+              active: true,
+              soldOut: false,
+              isCombo: false,
+            },
+          ]
+        : []),
     ],
-    modifiers: [],
-    productModifierLinks: [],
-    comboBeverageOptions: [],
+    modifiers: includeZeroProduct
+      ? [
+          {
+            id: freeModifierId,
+            shopId,
+            name: 'Complimentary sauce',
+            priceMinor: 0,
+            active: true,
+            standaloneProductId: null,
+          },
+        ]
+      : [],
+    productModifierLinks: includeZeroProduct
+      ? [{ productId, modifierId: freeModifierId, maxQuantity: 1 }]
+      : [],
+    comboBeverageOptions: paidCombo
+      ? [{ comboProductId: productId, beverageProductId: zeroProductId }]
+      : [],
   });
   const store: OnlineOrderIntakeStore = {
     loadCatalog: vi.fn(async () => catalog()),
@@ -120,6 +151,9 @@ function fixture() {
   return {
     store,
     inserted,
+    zeroBasePrice: () => {
+      price = 0;
+    },
     change: () => {
       price = 22000;
       paused = true;
@@ -401,4 +435,81 @@ it('prices a newly linked direct modifier authoritatively and replays the same r
   const inactive = await handleOrderIntakeRequest(request(freshRequest), store, strict);
   expect(inactive.status).toBe(400);
   expect(inserted).toHaveLength(1);
+});
+
+const baseOrderLine = (id: string) => ({
+  productId: id,
+  quantity: 1,
+  addonProductIds: [],
+  modifierSelections: [],
+  comboBeverageProductId: null,
+  note: null,
+});
+
+describe('public zero-price base product parity', () => {
+  it('rejects a fresh mixed paid and zero-price base order before inserting anything', async () => {
+    const { store, inserted } = fixture(true);
+    const result = await handleOrderIntakeRequest(
+      request({ items: [baseOrderLine(productId), baseOrderLine(zeroProductId)] }),
+      store,
+      strict,
+    );
+    expect(result.status).toBe(409);
+    await expect(result.json()).resolves.toMatchObject({ error: { code: 'item_unavailable' } });
+    expect(inserted).toHaveLength(0);
+  });
+  it('rejects a fresh unpriced standalone order on the legacy route too', async () => {
+    const { store, inserted } = fixture(true);
+    const result = await handleOrderIntakeRequest(
+      request({
+        items: [baseOrderLine(zeroProductId)],
+        paymentPreference: 'CASH',
+        quotedTotalMinor: undefined,
+        paymentAllocations: undefined,
+      }),
+      store,
+    );
+    expect(result.status).toBe(409);
+    await expect(result.json()).resolves.toMatchObject({ error: { code: 'item_unavailable' } });
+    expect(inserted).toHaveLength(0);
+  });
+  it('replays an already-received exact order if its original base price changes to zero', async () => {
+    const { store, inserted, zeroBasePrice } = fixture();
+    expect((await handleOrderIntakeRequest(request(), store, strict)).status).toBe(202);
+    zeroBasePrice();
+    const replay = await handleOrderIntakeRequest(request(), store, strict);
+    expect(replay.status).toBe(200);
+    await expect(replay.json()).resolves.toMatchObject({
+      orderNumber: 'ON-4',
+      trackingToken: token,
+    });
+    expect(inserted).toHaveLength(1);
+  });
+  it('keeps a zero-priced included beverage in a paid combo valid', async () => {
+    const { store, inserted } = fixture(true, true);
+    const result = await handleOrderIntakeRequest(
+      request({ items: [{ ...baseOrderLine(productId), comboBeverageProductId: zeroProductId }] }),
+      store,
+      strict,
+    );
+    expect(result.status).toBe(202);
+    expect(inserted).toHaveLength(1);
+  });
+  it('keeps complimentary modifiers on paid products valid', async () => {
+    const { store, inserted } = fixture(true);
+    const result = await handleOrderIntakeRequest(
+      request({
+        items: [
+          {
+            ...baseOrderLine(productId),
+            modifierSelections: [{ modifierId: freeModifierId, quantity: 1 }],
+          },
+        ],
+      }),
+      store,
+      strict,
+    );
+    expect(result.status).toBe(202);
+    expect(inserted).toHaveLength(1);
+  });
 });

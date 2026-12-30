@@ -477,7 +477,12 @@ export function CartDrawer() {
   const canonicalUnitPrice = (item: (typeof items)[number]): number | null => {
     const productId = item.baseProductId ?? item.id;
     const currentProduct = products.find((product) => product.id === productId);
-    if (currentProduct === undefined || !currentProduct.is_active) return null;
+    if (
+      currentProduct === undefined ||
+      !currentProduct.is_active ||
+      currentProduct.price_minor <= 0
+    )
+      return null;
 
     const selected = resolveMenuExtraSelections(
       extrasByProduct[productId] ?? [],
@@ -560,6 +565,7 @@ export function CartDrawer() {
         !selected ||
         removals === null ||
         !product?.is_active ||
+        product.price_minor <= 0 ||
         (product.is_combo &&
           !comboBeveragesByProduct[productId]?.some((option) => option.id === beverage))
       )
@@ -1042,7 +1048,8 @@ export function CartDrawer() {
           }
         } catch (error) {
           if (error instanceof OnlineOrderRejected) {
-            if (isOrderingClosure(error.code)) invalidateCheckoutPolicy();
+            if (isOrderingClosure(error.code) || error.code === 'item_unavailable')
+              invalidateCheckoutPolicy();
             // A prior timed-out request may still be executing at the server.
             // A rejection after an uncertain earlier submission cannot prove it did not arrive.
             if (!shared) {
