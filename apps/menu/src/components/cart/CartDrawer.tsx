@@ -1422,12 +1422,28 @@ export function CartDrawer() {
     !submitting &&
     submissionStatus !== 'success',
   );
+  // The rejection describes this replay, not the outcome of an earlier
+  // unacknowledged POST. Keep the durable recovery warning, but include
+  // explicit closure feedback rather than suppressing it with uncertainty.
+  const recoveryClosureMessage =
+    showRecovery && uncertainChanged && isOrderingClosure(rejectedCode)
+      ? rejectedCode === 'shop_temporarily_closed'
+        ? "We're temporarily closed."
+        : rejectedCode === 'online_orders_paused'
+          ? 'Online orders are currently paused.'
+          : rejectedCode === 'fulfillment_outside_hours'
+            ? pendingAttempt &&
+              originalCheckoutRequest(pendingAttempt).fulfillmentPreference === 'DELIVERY'
+              ? 'Delivery is closed right now.'
+              : 'Pickup is closed right now.'
+            : 'Online ordering is closed right now.'
+      : null;
   const recoveryMessage = invalidJournal
     ? 'Your previous checkout could not be restored. An order may already have reached TUX. Verify its status with TUX before clearing this attempt.'
     : pendingIdentityMismatch
       ? 'Your previous order may already have reached TUX. Sign in to the original account, or sign out if it was a guest order, before retrying. Do not start a new order until its status is verified.'
       : uncertainChanged
-        ? 'Your previous request may already have reached TUX. Restore your original order details and retry, or verify its status with TUX before clearing and creating a new order.'
+        ? `${recoveryClosureMessage ? recoveryClosureMessage + ' ' : ''}Your previous request may already have reached TUX. Restore your original order details and retry, or verify its status with TUX before clearing and creating a new order.`
         : submissionStatus === 'error' && !rejectedCode
           ? 'We could not place your order or confirm its receipt. Your bag is saved. Retry without changing the order to avoid a duplicate request.'
           : 'A previous order may have reached TUX. Retry its exact original details before creating another order.';

@@ -246,6 +246,11 @@ test('a closure following a lost acknowledgement preserves the exact pending att
   await retry.click();
   await expect(checkout.getByText('Pickup is closed right now.', { exact: false })).toBeVisible();
   await expect(retry).toBeVisible();
+  await expect(retry).toBeEnabled();
+  await expect(
+    checkout.getByRole('alert').filter({ hasText: 'Pickup is closed right now.' }),
+  ).toContainText('Your previous request may already have reached TUX.');
+  await expect(checkout.getByRole('button', { name: /^Place order ·/ })).toBeDisabled();
   expect(
     await page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
   ).toBe(prior);
