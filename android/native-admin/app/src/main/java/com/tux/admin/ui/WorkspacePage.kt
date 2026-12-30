@@ -21,15 +21,16 @@ import androidx.compose.ui.unit.dp
 import com.tux.admin.data.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab:(String)->Unit,
     onDetail:(String)->Unit,onNavigate:(Destination,String?)->Unit) {
-    var data by remember{mutableStateOf<Workspace?>(null)}
-    var error by remember{mutableStateOf<String?>(null)}
-    var loading by remember{mutableStateOf(true)}
     var query by rememberSaveable(destination){mutableStateOf("")}
     var searchTerm by remember{mutableStateOf("")}
     var stateFilter by rememberSaveable{mutableStateOf<String?>(null)}
@@ -60,29 +61,87 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
     var editCategory by remember{mutableStateOf(false)}
     var newZone by remember{mutableStateOf(false)}
     var chosenCategory by rememberSaveable{mutableStateOf<String?>(null)}
-    var moreBusy by remember{mutableStateOf(false)}
-    var kpis by remember { mutableStateOf<JsonObject?>(null) }
     val session=requireNotNull(repo.api.session)
     val scope=rememberCoroutineScope()
     val hasSearch=destination in listOf(Destination.ORDERS,Destination.CATALOG,Destination.INVENTORY,Destination.CUSTOMERS,Destination.STAFF,Destination.PURCHASING,Destination.DELIVERY)
     LaunchedEffect(query){delay(280);searchTerm=query}
     val fromArg=if(destination==Destination.ORDERS){if(orderPeriod=="All")null else orderFrom}else financeFrom
     val toArg=if(destination==Destination.ORDERS){if(orderPeriod=="All")null else orderTo}else financeTo
-    LaunchedEffect(destination,tab,searchTerm,stateFilter,reload,fromArg,toArg) {
-        if(destination==Destination.ORDERS&&!orderValid)return@LaunchedEffect
-        if(destination==Destination.FINANCE&&tab in listOf("Daily Close","Expenses")&&!financeRangeValid)return@LaunchedEffect
-        loading=true;error=null
-        try {
-            data=repo.workspace(destination,searchTerm,status=stateFilter,tab=tab,from=fromArg,to=toArg)
-            if(destination==Destination.ORDERS) kpis=runCatching{repo.orderKpis(fromArg,toArg)}.getOrNull()
-        }catch(e:Exception){error=readableError(e)}finally{loading=false}
-    }
-    LaunchedEffect(chosenCategory,data?.summary?.long("currentPublishVersion")){
-        if(destination==Destination.CATALOG&&chosenCategory=="__extras"){
-            modifierBundle=null
-            try{modifierBundle=repo.catalogAdvanced(requireNotNull(data?.summary?.long("currentPublishVersion")))}catch(e:Exception){error=readableError(e)}
+    // Key results and interaction states by the exact read identity. A late page from an
+    // old filter cannot mutate the next filter's state, even if its transport ignores cancel.
+    val readKey=listOf(destination,tab,searchTerm,stateFilter,fromArg,toArg)
+    var data by remember(readKey){mutableStateOf<Workspace?>(null)}
+    var error by remember(readKey){mutableStateOf<String?>(null)}
+    var loading by remember(readKey){mutableStateOf(true)}
+    var moreBusy by remember(readKey){mutableStateOf(false)}
+    var refreshing by remember(readKey){mutableStateOf(false)}
+    var backgroundWarning by remember(readKey){mutableStateOf<String?>(null)}
+    var pagesLoaded by remember(readKey){mutableIntStateOf(1)}
+    var snapshotRefreshVersion by remember(readKey){mutableIntStateOf(0)}
+    var kpis by remember(readKey){mutableStateOf<JsonObject?>(null)}
+    val generation=remember(readKey){WorkspaceReadGeneration()}
+    var pageJob by remember{mutableStateOf<Job?>(null)}
+    val latestReadKey by rememberUpdatedState(readKey)
+    val validRange=!(destination==Destination.ORDERS&&!orderValid || destination==Destination.FINANCE&&tab in listOf("Daily Close","Expenses")&&!financeRangeValid)
+    fun editing()=zoneEditor!=null||restaurantEditor||financeEditor||newStaff||removeOwner!=null||newPurchase||newSupplier||supplierEditor!=null||newInventory||catalogEditor!=null||newCatalog||selectedModifier!=null||createModifier||newZone
+    fun current(ticket:Long,startedReload:Int)=generation.accepts(ticket)&&reload==startedReload&&latestReadKey==readKey
+    suspend fun refreshWorkspace(background:Boolean):Boolean {
+        if(!validRange || (background&&(editing()||query!=searchTerm||loading||moreBusy||refreshing)))return false
+        val startedReload=reload
+        val ticket=generation.begin()
+        if(background)refreshing=true else { loading=true;error=null;moreBusy=false;refreshing=false }
+        try{
+            val desiredPages=if(background) minOf(pagesLoaded,10) else 1
+            var snapshot=repo.workspace(destination,searchTerm,status=stateFilter,tab=tab,from=fromArg,to=toArg)
+            var actualPages=1
+            while(actualPages<desiredPages&&(snapshot.nextCursor!=null||snapshot.nextOffset!=null)){
+                if(!current(ticket,startedReload)||editing())return false
+                val next=repo.workspace(destination,searchTerm,snapshot.nextCursor,snapshot.nextOffset,stateFilter,tab,fromArg,toArg)
+                if(next.nextCursor==snapshot.nextCursor&&next.nextOffset==snapshot.nextOffset&&(next.nextCursor!=null||next.nextOffset!=null))break
+                snapshot=next.copy(rows=(snapshot.rows+next.rows).distinctBy{it.string("id")?:it.toString()})
+                actualPages++
+            }
+            val nextKpis=if(destination==Destination.ORDERS)try{repo.orderKpis(fromArg,toArg)}catch(e:CancellationException){throw e}catch(_:Exception){null}else null
+            currentCoroutineContext().ensureActive()
+            if(!current(ticket,startedReload)||(background&&(editing()||query!=searchTerm)))return false
+            val shortened=background&&pagesLoaded>desiredPages
+            data=snapshot;pagesLoaded=actualPages;error=null;snapshotRefreshVersion++
+            if(destination==Destination.ORDERS&&nextKpis!=null)kpis=nextKpis
+            val missingKpis=destination==Destination.ORDERS&&nextKpis==null
+            backgroundWarning=when{
+                missingKpis->"Could not refresh order totals. Showing last updated records."
+                shortened->"List updated. Load more to continue browsing older records."
+                else->null
+            }
+            return !missingKpis
+        }catch(e:CancellationException){throw e}catch(e:Exception){
+            if(current(ticket,startedReload)){
+                if(background&&data!=null)backgroundWarning="Could not refresh. Showing last updated records."
+                else error=readableError(e)
+            }
+            return false
+        }finally{
+            if(current(ticket,startedReload)){if(background)refreshing=false else loading=false}
         }
     }
+    LaunchedEffect(readKey,reload){
+        pageJob?.cancel();pageJob=null
+        if(!validRange){loading=false;return@LaunchedEffect}
+        refreshWorkspace(false)
+    }
+    ForegroundAdminRefresh(repo,readKey+reload,destination,enabled=destination!=Destination.REPORTS&&validRange,
+        blocked={editing()||loading||moreBusy||refreshing||query!=searchTerm},refresh={refreshWorkspace(true)})
+    LaunchedEffect(chosenCategory,data?.summary?.long("currentPublishVersion")){
+        if(destination==Destination.CATALOG&&chosenCategory=="__extras"){
+            val version=data?.summary?.long("currentPublishVersion")?:return@LaunchedEffect
+            try{
+                val next=repo.catalogAdvanced(version)
+                currentCoroutineContext().ensureActive()
+                if(chosenCategory=="__extras"&&data?.summary?.long("currentPublishVersion")==version)modifierBundle=next
+            }catch(e:CancellationException){throw e}catch(e:Exception){error=readableError(e)}
+        }
+    }
+    val extrasReady=modifierBundle!=null&&modifierBundle?.long("currentPublishVersion")==data?.summary?.long("currentPublishVersion")
     val tabs=when(destination){
         Destination.ORDERS->listOf("Order history","Online orders")
         Destination.PURCHASING->listOf("Purchases","Contacts")
@@ -109,7 +168,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                     if(chosenCategory=="__extras")"Extras" else data?.summary?.rows("categories")?.find{it.string("id")==chosenCategory}?.string("name")?:destination.label else destination.label,
                     style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                     if(destination==Destination.HOME)Text(session.shopName,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                IconButton(onClick={reload++}){Icon(Icons.Default.Refresh,"Refresh")}
+                IconButton(onClick={reload++},enabled=!loading&&!refreshing&&!editing()){Icon(Icons.Default.Refresh,"Refresh")}
 
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
@@ -119,7 +178,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                 if(destination==Destination.STAFF&&session.permits("staff.manage")&&(tab!="Owners"||session.isOwner))Button(onClick={newStaff=true}){Text(if(tab=="Owners")"Add owner" else "Add employee")}
                 if(destination==Destination.PURCHASING&&session.permits("purchasing.manage")&&data!=null)Button(onClick={if(tab=="Contacts")newSupplier=true else newPurchase=true}){Text(if(tab=="Contacts")"Add contact" else "Record purchase")}
                 if(destination==Destination.INVENTORY&&session.permits("purchasing.manage"))Button(onClick={newInventory=true}){Text("Add item")}
-                if(destination==Destination.CATALOG&&session.permits("catalog.edit")&&session.permits("catalog.publish")&&data!=null)Button(onClick={if(chosenCategory=="__extras")createModifier=true else{editCategory=false;newCatalog=true}},enabled=chosenCategory!="__extras"||modifierBundle!=null){Text(if(chosenCategory==null)"Add category" else if(chosenCategory=="__extras")"Add extra" else "Add product")}
+                if(destination==Destination.CATALOG&&session.permits("catalog.edit")&&session.permits("catalog.publish")&&data!=null)Button(onClick={if(chosenCategory=="__extras")createModifier=true else{editCategory=false;newCatalog=true}},enabled=chosenCategory!="__extras"||extrasReady){Text(if(chosenCategory==null)"Add category" else if(chosenCategory=="__extras")"Add extra" else "Add product")}
                 }
             }
         }
@@ -167,7 +226,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         if(destination==Destination.FINANCE&&data!=null&&(tab==null||tab=="Overview"))item {
             MetricTile("Total money",money(data!!.summary.obj("moneyPosition")?.long("totalTrackedMoneyMinor")))
         }
-        if(destination==Destination.WHATSAPP)item{WhatsAppStatus(repo)}
+        if(destination==Destination.WHATSAPP)item{WhatsAppStatus(repo,snapshotRefreshVersion)}
         if(destination==Destination.CUSTOMERS&&tab==ONLINE_ACCOUNTS_TAB&&data!=null&&!loading&&error==null)item{
             MetricTile("Registered accounts",data!!.summary.long("total")?.toString()?:"—")
         }
@@ -215,6 +274,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
         }
         if(loading && data==null)item{LoadingCards()}
         if(error!=null)item{EmptyState("Could not load "+destination.label.lowercase(),error!!){reload++}}
+        backgroundWarning?.let{message->item{Text(message,color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)}}
         if(data!=null && (!loading || destination!=Destination.CUSTOMERS) && (error==null || destination!=Destination.CUSTOMERS)) {
             when(destination) {
                 Destination.HOME -> item { HomeContent(data!!.summary,onNavigate,if(session.permits("settings.manage")){{restaurantEditor=true}}else null) }
@@ -229,7 +289,7 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                             Destination.CATALOG->if(chosenCategory==null)
                                 ListRow(row.string("name")?:"Category",
                                     "${data!!.summary.rows("products").count{it.string("categoryId")==row.string("id")}} products",onClick={chosenCategory=row.string("id")})
-                                else if(chosenCategory=="__extras")ListRow(row.string("name")?:"Extra",amount=money(row.long("priceMinor")),status=if(row.bool("active")==true)"Available" else "Inactive",onClick=if(session.permits("catalog.edit")&&session.permits("catalog.publish")&&session.permits("catalog.pricing")){{selectedModifier=row}}else null)
+                                else if(chosenCategory=="__extras")ListRow(row.string("name")?:"Extra",amount=money(row.long("priceMinor")),status=if(row.bool("active")==true)"Available" else "Inactive",onClick=if(extrasReady&&session.permits("catalog.edit")&&session.permits("catalog.publish")&&session.permits("catalog.pricing")){{selectedModifier=row}}else null)
                                 else ProductRow(repo,row,if(session.permits("catalog.edit")&&session.permits("catalog.publish")){{editCategory=false;catalogEditor=row}}else null)
                             Destination.ORDERS->if(tab=="Online orders")ListRow(onlineRequestTitle(row),onlineRequestSubtitle(row),money(row.long("itemsSubtotalMinor")),humanize(row.string("status")),positive=if(row.string("status")=="REJECTED")false else null,onClick=row.string("acceptedOrderId")?.let{oid->{onDetail(oid)}})else ListRow(historyOrderReference(row),
                                 historyOrderSubtitle(row),
@@ -262,10 +322,22 @@ fun WorkspacePage(repo:AdminRepository,destination:Destination,tab:String?,onTab
                         }
                     }
                     if(data!!.nextCursor!=null||data!!.nextOffset!=null)item{
-                        OutlinedButton(enabled=!moreBusy,onClick={moreBusy=true;scope.launch{
-                            try{val prev=data!!;val next=repo.workspace(destination,searchTerm,prev.nextCursor,prev.nextOffset,stateFilter,tab,fromArg,toArg);data=next.copy(rows=(prev.rows+next.rows).distinctBy{it.string("id")?:it.toString()})}
-                            catch(e:Exception){error=readableError(e)}finally{moreBusy=false}
-                        }}){Text(if(moreBusy)"Loading…" else "Load more")}
+                        OutlinedButton(enabled=!moreBusy&&!loading&&!refreshing&&query==searchTerm&&validRange,onClick={
+                            val prev=data?:return@OutlinedButton
+                            val ticket=generation.current();val startedReload=reload
+                            moreBusy=true
+                            pageJob=scope.launch{
+                                try{
+                                    val next=repo.workspace(destination,searchTerm,prev.nextCursor,prev.nextOffset,stateFilter,tab,fromArg,toArg)
+                                    currentCoroutineContext().ensureActive()
+                                    if(current(ticket,startedReload)&&query==searchTerm&&!editing()){
+                                        if(next.nextCursor==prev.nextCursor&&next.nextOffset==prev.nextOffset&&(next.nextCursor!=null||next.nextOffset!=null))throw IllegalStateException("Page did not advance")
+                                        data=next.copy(rows=(prev.rows+next.rows).distinctBy{it.string("id")?:it.toString()})
+                                        pagesLoaded++
+                                    }
+                                }catch(e:CancellationException){throw e}catch(e:Exception){if(current(ticket,startedReload)&&query==searchTerm&&!editing())error=readableError(e)}finally{if(current(ticket,startedReload))moreBusy=false}
+                            }
+                        }){Text(if(moreBusy)"Loading…" else "Load more")}
                     }
                 }
             }
@@ -383,12 +455,33 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
 @Composable fun DetailPage(repo:AdminRepository,destination:Destination,id:String,onBack:()->Unit,onOrder:(String)->Unit={}) {
     var openingStock by remember{mutableStateOf(false)};var staffAccess by remember{mutableStateOf(false)}
     var purchaseAction by remember{mutableStateOf<String?>(null)}
-    var staffEditor by remember{mutableStateOf(false)};var resumeStaff by remember{mutableStateOf(false)};var resetPin by remember{mutableStateOf(false)}
+    var staffEditor by remember{mutableStateOf(false)};var resumeStaff by remember{mutableStateOf(false)};var resetPin by remember{mutableStateOf(false)};var payrollEditor by remember{mutableStateOf(false)}
     var inventoryEditor by remember{mutableStateOf(false)};var adjustment by remember{mutableStateOf(false)}
     var data by remember{mutableStateOf<JsonObject?>(null)};var error by remember{mutableStateOf<String?>(null)};var attempt by remember{mutableIntStateOf(0)}
-    LaunchedEffect(id,attempt){try{data=repo.detail(destination,id);error=null}catch(e:Exception){error=readableError(e)}}
+    var detailBusy by remember{mutableStateOf(false)}
+    var refreshWarning by remember{mutableStateOf<String?>(null)}
+    fun editingDetail()=openingStock||staffAccess||purchaseAction!=null||staffEditor||resumeStaff||resetPin||payrollEditor||inventoryEditor||adjustment
+    suspend fun refreshDetail(background:Boolean):Boolean{
+        if(background&&(editingDetail()||detailBusy))return false
+        val startedAttempt=attempt
+        detailBusy=true
+        try{
+            val next=repo.detail(destination,id)
+            currentCoroutineContext().ensureActive()
+            if(attempt!=startedAttempt||background&&editingDetail())return false
+            data=next;error=null;refreshWarning=null
+            return true
+        }catch(e:CancellationException){throw e}catch(e:Exception){
+            if(attempt==startedAttempt){if(background&&data!=null)refreshWarning="Could not refresh. Showing last updated records." else error=readableError(e)}
+            return false
+        }finally{if(attempt==startedAttempt)detailBusy=false}
+    }
+    LaunchedEffect(id,attempt){refreshDetail(false)}
+    ForegroundAdminRefresh(repo,id to attempt,destination,enabled=!(destination==Destination.CUSTOMERS&&id.startsWith(ONLINE_ACCOUNT_PREFIX)),
+        blocked={editingDetail()||detailBusy},refresh={refreshDetail(true)})
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         SectionHeading(destination.label+" detail")
+        refreshWarning?.let{Text(it,color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)}
         if(error!=null)EmptyState("Could not load detail",error!!){attempt++}
         else if(data==null)LoadingCards()
         else {
@@ -455,7 +548,7 @@ private fun ZoneDialog(repo:AdminRepository,zone:JsonObject?,onClose:()->Unit,on
                                 OutlinedButton(onClick={resumeStaff=true}){Text("Finish setup")}
                         }
                     }
-                    StaffPayroll(repo,employee,{attempt++})
+                    StaffPayroll(repo,employee,{attempt++},{payrollEditor=it})
                     TuxCard{Text("Attendance",style=MaterialTheme.typography.titleLarge);employee.rows("attendanceSummaries").forEach{ListRow(it.string("businessDayStartedAt")?.take(10)?:"Attendance",it.string("actualStartsAt"),it.long("workedMinutes")?.let{"$it min"})}}
                     TuxCard{Text("Salary payments",style=MaterialTheme.typography.titleLarge);employee.rows("payments").forEach{ListRow(it.string("paymentDate")?:"Payment",amount=money(it.long("paidAmountMinor")))}}
                 }

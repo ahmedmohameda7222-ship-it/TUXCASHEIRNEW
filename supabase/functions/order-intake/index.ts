@@ -4,7 +4,6 @@ import type { OnlineOrderRequestV1 } from '../../../packages/order-intake-contra
 import {
   resolveDeliveryRouting,
   type DeliveryRoutingBoundary,
-  type DeliveryRoutingHours,
   type DeliveryRoutingZone,
 } from '../../../packages/domain/src/deliveryRouting.ts';
 import {
@@ -119,16 +118,6 @@ function mapDeliveryZone(value: unknown): DeliveryRoutingZone {
         : stringField(row.fallback_shop_id, 'delivery zone.fallback_shop_id'),
     fallbackEnabled: booleanField(row.fallback_enabled, 'delivery zone.fallback_enabled'),
     sortOrder: integerField(row.sort_order, 'delivery zone.sort_order'),
-  };
-}
-
-function mapDeliveryHours(value: unknown): DeliveryRoutingHours {
-  const row = record(value, 'delivery hours');
-  return {
-    dayOfWeek: integerField(row.day_of_week, 'delivery hours.day_of_week'),
-    opensLocal: stringField(row.opens_local, 'delivery hours.opens_local'),
-    closesLocal: stringField(row.closes_local, 'delivery hours.closes_local'),
-    active: booleanField(row.active, 'delivery hours.active'),
   };
 }
 
@@ -317,6 +306,7 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
     longitude: number;
     subtotalMinor: number;
     at: string;
+    publishedAuthority: OnlineOrderPublishedCheckoutAuthority;
   }): Promise<OnlineOrderDeliveryRouteResult> {
     const membership = await this.client
       .from('business_shops')
@@ -346,15 +336,21 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
         !booleanField(row.temporary_closed, 'delivery shop.temporary_closed')
       );
     };
-    const loadHours = async (shopId: string): Promise<DeliveryRoutingHours[]> => {
-      const result = await this.client
-        .from('shop_weekly_hours')
-        .select('day_of_week,opens_local,closes_local,active')
-        .eq('business_id', businessId)
-        .eq('shop_id', shopId)
-        .eq('service_kind', 'DELIVERY');
-      if (result.error) throw result.error;
-      return (result.data ?? []).map(mapDeliveryHours);
+    const loadSchedule = async (shopId: string) => {
+      // Use the exact same published configuration that authorized checkout,
+      // rather than a second mutable read that could choose a different schedule.
+      const authority =
+        shopId === input.requestedShopId
+          ? input.publishedAuthority
+          : await this.loadPublishedCheckoutAuthority(shopId);
+      return authority === null
+        ? null
+        : {
+            hours: (authority.weeklyHours ?? []).filter((row) => row.serviceKind === 'DELIVERY'),
+            specialHours: (authority.specialHours ?? []).filter(
+              (row) => row.serviceKind === 'DELIVERY',
+            ),
+          };
     };
     const zoneVersions = new Map<string, number>();
     const loadZones = async (shopId: string): Promise<DeliveryRoutingZone[]> => {
@@ -373,11 +369,12 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       });
     };
 
-    const [requestedShopAvailable, requestedShopHours, zones] = await Promise.all([
+    const [requestedShopAvailable, requestedSchedule, zones] = await Promise.all([
       loadShop(input.requestedShopId),
-      loadHours(input.requestedShopId),
+      loadSchedule(input.requestedShopId),
       loadZones(input.requestedShopId),
     ]);
+    if (!requestedSchedule) return { ok: false, code: 'delivery_unavailable' };
     const fallbackIds = [
       ...new Set(
         zones
@@ -389,7 +386,8 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       string,
       {
         available: boolean;
-        hours: DeliveryRoutingHours[];
+        hours: NonNullable<OnlineOrderPublishedCheckoutAuthority['weeklyHours']>;
+        specialHours: NonNullable<OnlineOrderPublishedCheckoutAuthority['specialHours']>;
         zones: DeliveryRoutingZone[];
       }
     > = {};
@@ -409,19 +407,26 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
         fallbackIds
           .filter((shopId) => allowedIds.has(shopId))
           .map(async (shopId) => {
-            const [available, hours, fallbackZones] = await Promise.all([
+            const [available, schedule, fallbackZones] = await Promise.all([
               loadShop(shopId),
-              loadHours(shopId),
+              loadSchedule(shopId),
               loadZones(shopId),
             ]);
-            fallbackShops[shopId] = { available, hours, zones: fallbackZones };
+            if (schedule)
+              fallbackShops[shopId] = {
+                available,
+                hours: schedule.hours,
+                specialHours: schedule.specialHours,
+                zones: fallbackZones,
+              };
           }),
       );
     }
     const result = resolveDeliveryRouting(
       {
         requestedShopAvailable,
-        requestedShopHours,
+        requestedShopHours: requestedSchedule.hours,
+        requestedShopSpecialHours: requestedSchedule.specialHours,
         zones: zones.filter((zone) => zone.boundary?.kind === 'POLYGON'),
         fallbackShops,
       },

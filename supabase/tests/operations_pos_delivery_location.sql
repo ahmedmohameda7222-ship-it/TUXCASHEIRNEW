@@ -28,12 +28,16 @@ begin
  perform private.assert_pos_delivery_fee_v2(s,env);
  perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery,location}','{"latitude":29,"longitude":31.5}'));
  perform private.assert_pos_delivery_fee_v2(s,env#-'{payload,order,fulfillment,delivery,location}');
+ perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery,location}','{"latitude":30,"longitude":31.5}'));
+ begin perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery,location}','{"latitude":30.000000001,"longitude":31.5}'));raise exception 'near outside accepted';exception when raise_exception then if sqlerrm<>'TUX_POS_DELIVERY_OUTSIDE_ZONE' then raise;end if;end;
  begin perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery,location}',outer_point));raise exception 'outside accepted';exception when raise_exception then if sqlerrm<>'TUX_POS_DELIVERY_OUTSIDE_ZONE' then raise;end if;end;
  begin perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery}',jsonb_build_object('zoneId',b,'zoneLabel','B','configuredFeeMinor',3000,'finalFeeMinor',3000,'location',inside_point)));raise exception 'incorrect overlap zone accepted';exception when raise_exception then if sqlerrm<>'TUX_POS_DELIVERY_OUTSIDE_ZONE' then raise;end if;end;
  d:=jsonb_build_object('zoneId',c,'zoneLabel','Custom','configuredFeeMinor',6000,'finalFeeMinor',4500,'location',outer_point);env:=jsonb_set(env,'{payload,order,fulfillment,delivery}',d);
  perform private.assert_pos_delivery_fee_v2(s,env);
  begin perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery,finalFeeMinor}','6001'));raise exception 'over cap accepted';exception when raise_exception then if sqlerrm<>'TUX_POS_DELIVERY_ZONE_FEE_MISMATCH' then raise;end if;end;
- begin perform private.assert_pos_delivery_fee_v2(s,env#-'{payload,order,fulfillment,delivery,location}');raise exception 'unlocated custom accepted';exception when raise_exception then if sqlerrm<>'TUX_POS_CUSTOM_LOCATION_REQUIRED' then raise;end if;end;
+ begin perform private.assert_pos_delivery_fee_v2(s,env#-'{payload,order,fulfillment,delivery,location}');
+ perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery,location}','{"latitude":30,"longitude":31.5}'));
+ begin perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery,location}','{"latitude":30.000000001,"longitude":31.5}'));raise exception 'near outside accepted';exception when raise_exception then if sqlerrm<>'TUX_POS_DELIVERY_OUTSIDE_ZONE' then raise;end if;end;raise exception 'unlocated custom accepted';exception when raise_exception then if sqlerrm<>'TUX_POS_CUSTOM_LOCATION_REQUIRED' then raise;end if;end;
  begin perform private.assert_pos_delivery_fee_v2(s,jsonb_set(env,'{payload,order,fulfillment,delivery,location}',inside_point));raise exception 'custom inside accepted';exception when raise_exception then if sqlerrm<>'TUX_POS_DELIVERY_OUTSIDE_ZONE' then raise;end if;end;
 end $$;
 rollback;

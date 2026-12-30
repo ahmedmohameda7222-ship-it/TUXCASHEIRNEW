@@ -336,6 +336,9 @@ async function fixture(
     rejectNext: () => {
       rejectNext = true;
     },
+    changeFee: (fee: number) => {
+      feeOverride = fee;
+    },
   };
 }
 async function checkout(page: Page) {
@@ -668,6 +671,14 @@ test('no saved address prompts create using four fields and editable GPS result'
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation({ latitude: 29.97, longitude: 31.25 });
   const f = await fixture(page, []);
+  const reference = { latitude: 29.51, longitude: 31.71 };
+  await page.route('https://catalog.test/**', (route) =>
+    respond(route, {
+      ...catalog,
+      shop: { ...catalog.shop, ...reference },
+      ordering: { ...catalog.ordering, fulfillmentPreferences: ['PICKUP', 'DELIVERY'] },
+    }),
+  );
   const bag = await checkout(page);
   await expect(bag.getByText('Ordering with your account', { exact: true })).toBeVisible();
   await expect(bag.getByRole('button', { name: /Use my account/ })).toHaveCount(0);
@@ -676,6 +687,20 @@ test('no saved address prompts create using four fields and editable GPS result'
     bag.getByText('Add an address to see if delivery is available at your location.'),
   ).toBeVisible();
   await bag.getByRole('button', { name: 'Create new address' }).click();
+  const initialMap = bag.getByRole('group', { name: 'Delivery location map' });
+  const expectedTileX = Math.floor(((reference.longitude + 180) / 360) * 2 ** 16);
+  await expect(initialMap.locator(`img[src*="/16/${expectedTileX}/"]`).first()).toBeVisible();
+  const wheel = await initialMap.evaluate((node) => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    const unfocused = new WheelEvent('wheel', { deltaY: -120, cancelable: true, bubbles: true });
+    node.dispatchEvent(unfocused);
+    (node as HTMLElement).focus();
+    const focused = new WheelEvent('wheel', { deltaY: -120, cancelable: true, bubbles: true });
+    node.dispatchEvent(focused);
+    return { unfocused: unfocused.defaultPrevented, focused: focused.defaultPrevented };
+  });
+  expect(wheel).toEqual({ unfocused: false, focused: true });
+  await expect(initialMap.locator('img[src*="/17/"]').first()).toBeVisible();
   await bag.getByRole('button', { name: 'Detect my location' }).click();
   await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Detected street');
   await bag.getByLabel('Address', { exact: true }).fill('Edited detected street');
@@ -714,6 +739,30 @@ test('no saved address prompts create using four fields and editable GPS result'
   await expect(bag.getByRole('button', { name: 'Place order · EGP 215' })).toBeEnabled();
   expect(f.orders).toHaveLength(0);
 });
+test('pre-submit requote catches a changed delivery fee before any order POST', async ({
+  page,
+}) => {
+  const f = await fixture(page, [row(first, 'First Street')]);
+  const drawer = await checkout(page);
+  await drawer.getByRole('button', { name: 'Delivery', exact: true }).click();
+  await drawer.getByRole('button', { name: /First Street/ }).click();
+  await expect(drawer.getByText('Zone A · Delivery EGP 25')).toBeVisible();
+  await drawer.getByRole('button', { name: 'Cash', exact: true }).click();
+  f.changeFee(4500);
+  await drawer.getByRole('button', { name: 'Place order · EGP 205' }).click();
+  await expect(
+    drawer.getByText('Your updated delivery fee is EGP 45 and total is EGP 225.'),
+  ).toBeVisible();
+  expect(f.orders).toHaveLength(0);
+  await expect(drawer.getByRole('button', { name: 'Place order · EGP 225' })).toBeDisabled();
+  await drawer.getByRole('button', { name: 'Confirm updated total' }).click();
+  await drawer.getByRole('button', { name: 'Cash', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Place order · EGP 225' }).click();
+  await expect(page.getByText('ON-9', { exact: true })).toBeVisible();
+  expect(f.orders).toHaveLength(1);
+  expect(f.orders[0]).toMatchObject({ quotedTotalMinor: 22500, deliveryQuote: { feeMinor: 4500 } });
+});
+
 test('requires explicit review of updated fee before sending a fresh order', async ({ page }) => {
   const f = await fixture(page, [row(first, 'First Street')]);
   const bag = await checkout(page);

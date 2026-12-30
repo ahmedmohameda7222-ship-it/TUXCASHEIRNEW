@@ -12,6 +12,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.tux.admin.data.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
@@ -28,9 +31,12 @@ import java.time.temporal.TemporalAdjusters
     var period by remember{mutableStateOf("Today")}
     var from by remember{mutableStateOf(today.toString())}
     var to by remember{mutableStateOf(today.toString())}
-    var result by remember{mutableStateOf<JsonObject?>(null)}
-    var error by remember{mutableStateOf<String?>(null)}
-    var loading by remember{mutableStateOf(true)}
+    val reportKey=Triple(area,from,to)
+    var result by remember(reportKey){mutableStateOf<JsonObject?>(null)}
+    var error by remember(reportKey){mutableStateOf<String?>(null)}
+    var loading by remember(reportKey){mutableStateOf(true)}
+    var backgroundWarning by remember(reportKey){mutableStateOf<String?>(null)}
+    val latestReportKey by rememberUpdatedState(reportKey)
     var exporting by remember{mutableStateOf(false)}
     var file by remember{mutableStateOf<ByteArray?>(null)}
     val scope=rememberCoroutineScope()
@@ -42,11 +48,22 @@ import java.time.temporal.TemporalAdjusters
         }}catch(e:Exception){error=readableError(e)}finally{exporting=false}}}else exporting=false
     }
     val valid=runCatching{java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(from),LocalDate.parse(to)) in 0..730}.getOrDefault(false)
-    LaunchedEffect(area,from,to){
-        result=null;error=null
-        if(valid){loading=true;try{result=repo.report(area,from,to)}catch(e:Exception){error=readableError(e)}finally{loading=false}}
-        else loading=false
+    suspend fun refreshReport(background:Boolean):Boolean {
+        if(!valid)return false
+        if(!background){loading=true;error=null}
+        try{
+            val next=repo.report(reportKey.first,reportKey.second,reportKey.third)
+            currentCoroutineContext().ensureActive()
+            if(latestReportKey!=reportKey||background&&exporting)return false
+            result=next;error=null;backgroundWarning=null
+            return true
+        }catch(e:CancellationException){throw e}catch(e:Exception){
+            if(latestReportKey==reportKey){if(background&&result!=null)backgroundWarning="Could not refresh. Showing last updated report." else error=readableError(e)}
+            return false
+        }finally{if(latestReportKey==reportKey&&!background)loading=false}
     }
+    LaunchedEffect(reportKey){if(valid)refreshReport(false)else loading=false}
+    ForegroundAdminRefresh(repo,reportKey,Destination.REPORTS,enabled=valid,blocked={loading||exporting},refresh={refreshReport(true)})
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){areas.entries.forEach{entry->
             FilterChip(selected=area==entry.key,onClick={area=entry.key},label={Text(entry.value)})
@@ -66,6 +83,7 @@ import java.time.temporal.TemporalAdjusters
         Text("$from  ·  $to",style=MaterialTheme.typography.bodySmall)
         if(loading)LoadingCards()
         error?.let{EmptyState("Report unavailable",it)}
+        backgroundWarning?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         result?.let{r->
             val metrics=when(area){
                 "sales"->listOf("Net sales" to "netSalesMinor","Paid orders" to "paidOrderCount","Total orders" to "totalOrderCount","Average order" to "averageOrderMinor")

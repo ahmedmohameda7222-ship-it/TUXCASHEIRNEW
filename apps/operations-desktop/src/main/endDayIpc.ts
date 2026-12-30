@@ -6,6 +6,7 @@ import {
 } from '@tux/application';
 import {
   moneyMinor,
+  instant,
   parseEntityId,
   type BusinessDayId,
   type Instant,
@@ -143,10 +144,28 @@ export class EndDayIpcRuntime {
       return this.#service.beginEndDay(assertDraftScope(draftScopeId));
     });
 
-    ipcMain.handle(IPC_END_DAY_DISCARD_DRAFT, async (event, draftScopeId: unknown) => {
-      assertTrustedIpcSender(event, window.webContents.id);
-      return this.#service.discardDraft(assertDraftScope(draftScopeId));
-    });
+    ipcMain.handle(
+      IPC_END_DAY_DISCARD_DRAFT,
+      async (event, draftScopeId: unknown, reviewed: unknown) => {
+        assertTrustedIpcSender(event, window.webContents.id);
+        if (reviewed === undefined)
+          return this.#service.discardDraft(assertDraftScope(draftScopeId));
+        assertObjectPayload(reviewed, 'Reviewed draft');
+        if (
+          typeof reviewed['checkoutIntentKey'] !== 'string' ||
+          typeof reviewed['updatedAt'] !== 'string' ||
+          !Number.isSafeInteger(reviewed['revision']) ||
+          Number(reviewed['revision']) < 0
+        )
+          throw new TypeError('Reviewed draft identity is invalid.');
+        return this.#service.discardDraft(assertDraftScope(draftScopeId), {
+          businessDayId: assertBusinessDayId(reviewed['businessDayId']),
+          checkoutIntentKey: reviewed['checkoutIntentKey'],
+          revision: Number(reviewed['revision']),
+          updatedAt: instant(reviewed['updatedAt']),
+        });
+      },
+    );
 
     ipcMain.handle(IPC_END_DAY_PREVIEW, async (event, input: unknown) => {
       assertTrustedIpcSender(event, window.webContents.id);

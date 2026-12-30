@@ -617,9 +617,13 @@ async function closeMobileCartIfOpen(page: Page, testInfo: TestInfo): Promise<vo
 
 async function expectOrderPlaced(
   page: Page,
+  expectedNumber: number,
   expectedAllocation?: readonly number[],
+  expectedDelivery?: { customerName: string; address: string; feeMinor: number },
 ): Promise<void> {
-  const status = page.getByRole('status').filter({ hasText: /Placed order POS-[1-9]\d*/ });
+  const status = page
+    .getByRole('status')
+    .filter({ hasText: new RegExp(`^Placed order POS-${expectedNumber}$`) });
   await expect(status).toBeVisible();
   const facts = await page.evaluate(async (databaseName) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -657,6 +661,19 @@ async function expectOrderPlaced(
     }
   }, DATABASE);
   expect(facts.latest).toBeDefined();
+  if (expectedDelivery) {
+    expect(facts.latest).toMatchObject({
+      fulfillment: {
+        behavior: 'DELIVERY',
+        delivery: {
+          customerName: expectedDelivery.customerName,
+          address: expectedDelivery.address,
+          finalFeeMinor: expectedDelivery.feeMinor,
+        },
+      },
+      deliveryFeeMinor: expectedDelivery.feeMinor,
+    });
+  }
   if (expectedAllocation) {
     const payments = facts.latest?.payments as { allocatedMinor: number }[];
     expect(payments.map((part) => part.allocatedMinor).sort((a, b) => a - b)).toEqual(
@@ -665,6 +682,7 @@ async function expectOrderPlaced(
   }
   const number = facts.latest?.posOrderNumber;
   expect(Number.isSafeInteger(number)).toBe(true);
+  expect(number).toBe(expectedNumber);
   const label = `POS-${number}`;
   expect(facts.latest?.displayOrderLabel).toBe(label);
   expect(facts.modern.filter((o) => o.displayOrderLabel === label)).toHaveLength(1);
@@ -689,11 +707,15 @@ async function placeCashOrder(page: Page, testInfo: TestInfo): Promise<void> {
   await cart.getByLabel('Cash received').fill('200');
   await cart.getByLabel('Cash received').blur();
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expectOrderPlaced(page);
+  await expectOrderPlaced(page, 1);
   await closeMobileCartIfOpen(page, testInfo);
 }
 
-async function placeDeliveryInstapayOrder(page: Page, testInfo: TestInfo): Promise<void> {
+async function placeDeliveryInstapayOrder(
+  page: Page,
+  testInfo: TestInfo,
+  expectedNumber: number,
+): Promise<void> {
   await page.getByRole('button', { name: 'Add one Double Smashed Patty' }).click();
   await openCartIfMobile(page, testInfo);
   const cart = currentOrderCart(page, testInfo);
@@ -711,11 +733,27 @@ async function placeDeliveryInstapayOrder(page: Page, testInfo: TestInfo): Promi
   await expect(breakdown.locator('input')).toHaveCount(0);
   await cart.getByLabel('Full address').fill('12 Nile Street, Cairo');
   await cart.getByLabel('Full address').blur();
+  // Changing an address invalidates any formerly selected manual zone and fee.
+  await expect(cart.getByLabel('Zone')).toHaveValue('');
   await cart.getByRole('button', { name: 'Instapay', exact: true }).click();
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(cart.getByText('Delivery Zone is required.', { exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: new RegExp(`^Placed order POS-${expectedNumber}$`) }),
+  ).toHaveCount(0);
+  // The worker has confirmed the new address and may now reselect the zone.
+  await cart.getByLabel('Zone').selectOption({ value: uuid('90000000', 1) });
+  await expect(breakdown.getByText('EGP 35.00', { exact: true })).toBeVisible();
   await cart.locator('.cart-totals').scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('delivery-zone-price.png') });
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expectOrderPlaced(page);
+  await expectOrderPlaced(page, expectedNumber, undefined, {
+    customerName: 'Mona Adel',
+    address: '12 Nile Street, Cairo',
+    feeMinor: 3500,
+  });
   await closeMobileCartIfOpen(page, testInfo);
 }
 
@@ -734,7 +772,7 @@ async function placeSplitComboOrder(page: Page, testInfo: TestInfo): Promise<voi
   await cart.getByLabel('Amount A').fill('50');
   await cart.getByLabel('Amount A').blur();
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expectOrderPlaced(page);
+  await expectOrderPlaced(page, 3);
   await closeMobileCartIfOpen(page, testInfo);
 }
 
@@ -922,7 +960,7 @@ test('Operations V2 full browser-fallback workflow stays durable and responsive'
   await expectNoHorizontalOverflow(page);
 
   await placeCashOrder(page, testInfo);
-  await placeDeliveryInstapayOrder(page, testInfo);
+  await placeDeliveryInstapayOrder(page, testInfo, 2);
   await placeSplitComboOrder(page, testInfo);
   await resolveBoardAndExerciseExceptions(page);
   await exerciseExpenses(page);
@@ -1394,7 +1432,7 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   await cashReceived.blur();
   await expect(cashReceived).toHaveValue('');
   await cart.getByRole('button', { name: 'Place Order' }).click();
-  await expectOrderPlaced(page);
+  await expectOrderPlaced(page, 1);
   await closeMobileCartIfOpen(page, testInfo);
 
   await page.getByRole('button', { name: 'Add one Triple Smashed Patty' }).click();
@@ -1438,7 +1476,7 @@ test('cash entry stays optional and split stays allocation-only', async ({ page 
   await cart.getByRole('button', { name: 'Place Order' }).click();
   // Wait for the second order, not the still-visible first order toast.
   await expect(page.getByRole('status').filter({ hasText: 'Placed order POS-2' })).toBeVisible();
-  await expectOrderPlaced(page, [31999, 7001]);
+  await expectOrderPlaced(page, 2, [31999, 7001]);
 });
 
 test('resize Current Order rail persists device-local width', async ({ page }, testInfo) => {
@@ -2616,8 +2654,9 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
   await cart.getByRole('button', { name: 'Delivery', exact: true }).click();
   await cart.getByLabel('Contact number', { exact: true }).fill('01000000000');
   await cart.getByLabel('Customer name').fill('Evidence Customer');
-  await cart.getByLabel('Zone').selectOption({ index: 1 });
   await cart.getByLabel('Full address').fill('Evidence address');
+  await cart.getByLabel('Full address').blur();
+  await cart.getByLabel('Zone').selectOption({ index: 1 });
   const deliveryTotal = cart.locator('.cart-totals');
   await expect(deliveryTotal.getByText('Delivery fee', { exact: true })).toBeVisible();
   await expect(deliveryTotal.getByText('EGP 35.00', { exact: true })).toBeVisible();
@@ -3284,7 +3323,7 @@ test('manual Delivery uses zone fee and dispatches before settlement or failed r
   page,
 }, testInfo) => {
   await enterActiveOrdersForCategoryTests(page);
-  await placeDeliveryInstapayOrder(page, testInfo);
+  await placeDeliveryInstapayOrder(page, testInfo, 1);
   await page.getByRole('button', { name: 'Orders Board', exact: true }).click();
   const card = page.locator('.active-order-card').filter({ hasText: 'Mona Adel' });
   await expect(card.getByRole('button', { name: 'Out for delivery', exact: true })).toBeVisible();
@@ -3316,7 +3355,7 @@ test('manual Delivery uses zone fee and dispatches before settlement or failed r
     .getByRole('button', { name: 'Close', exact: true })
     .click();
   await page.getByRole('button', { name: 'Orders', exact: true }).click();
-  await placeDeliveryInstapayOrder(page, testInfo);
+  await placeDeliveryInstapayOrder(page, testInfo, 2);
   await page.getByRole('button', { name: 'Orders Board', exact: true }).click();
   const activeDelivery = page.locator('.active-order-card').filter({ hasText: 'Mona Adel' });
   await activeDelivery.getByRole('button', { name: 'Out for delivery', exact: true }).click();

@@ -1056,7 +1056,8 @@ export class OperationsOrdersService {
     if (!committed.value.replayed) {
       try {
         const printed = await this.#printer.print(committed.value.order);
-        if (!printed.ok) warnings.push('PRINT_FAILED');
+        if (!printed.ok)
+          warnings.push(printed.status === 'UNKNOWN' ? 'PRINT_STATUS_UNKNOWN' : 'PRINT_FAILED');
       } catch {
         warnings.push('PRINT_FAILED');
       }

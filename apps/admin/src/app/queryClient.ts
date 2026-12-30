@@ -3,7 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { AdminApiError } from '../lib/adminApi';
 
 export function shouldRetryAdminQuery(failureCount: number, error: unknown): boolean {
-  if (failureCount >= 1) return false;
+  if (failureCount >= 1 || (error instanceof Error && error.name === 'AbortError')) return false;
   if (error instanceof AdminApiError) return error.status >= 500;
   return true;
 }

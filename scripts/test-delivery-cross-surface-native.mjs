@@ -65,6 +65,97 @@ try {
     }
   }
   console.log('APPLIED ' + migrations.length + ' exact migrations in disposable PG');
+  // The public route and POS must agree with the database geometric authority,
+  // including exact top/right edges and vertices (previously ray-cast only).
+  const { deliveryZoneContains, isDeliveryRoutingOpen } = await import('@tux/domain');
+  const points = [
+    { latitude: 30, longitude: 31 },
+    { latitude: 30, longitude: 31.02 },
+    { latitude: 30.02, longitude: 31.02 },
+    { latitude: 30.02, longitude: 31 },
+  ];
+  const zone = { active: true, boundary: { kind: 'POLYGON', points } };
+  const polygon = JSON.stringify({ kind: 'POLYGON', points });
+  const probes = [
+    ...points,
+    { latitude: 30.02, longitude: 31.01 },
+    { latitude: 30.01, longitude: 31.02 },
+    { latitude: 30.01, longitude: 31.01 },
+    { latitude: 30.0201, longitude: 31.01 },
+    { latitude: 30.020000001, longitude: 31.01 },
+    { latitude: 29.999999999, longitude: 31.01 },
+  ];
+  for (const point of probes) {
+    const { rows } = await client.query(
+      'select private.delivery_polygon_contains_v2($3::jsonb,$2::double precision,$1::double precision) as inside',
+      [point.longitude, point.latitude, polygon],
+    );
+    if (rows[0].inside !== deliveryZoneContains(zone, point))
+      throw Error('Delivery polygon disagreement at ' + JSON.stringify(point));
+  }
+  const weeklyHours = [
+    {
+      serviceKind: 'DELIVERY',
+      dayOfWeek: 3,
+      active: true,
+      opensLocal: '15:00:00',
+      closesLocal: '23:00:00',
+    },
+  ];
+  const scheduleProbes = [
+    { at: '2026-12-30T12:59:59.999Z', weeklyHours, specialHours: [] },
+    { at: '2026-12-30T13:00:00Z', weeklyHours, specialHours: [] },
+    { at: '2026-12-30T21:00:00Z', weeklyHours, specialHours: [] },
+    {
+      at: '2026-12-30T10:00:00Z',
+      weeklyHours,
+      specialHours: [
+        {
+          serviceKind: 'DELIVERY',
+          serviceDate: '2026-12-30',
+          closed: false,
+          opensLocal: '12:00:00',
+          closesLocal: '13:00:00',
+        },
+      ],
+    },
+    {
+      at: '2026-12-30T13:00:00Z',
+      weeklyHours,
+      specialHours: [
+        {
+          serviceKind: 'DELIVERY',
+          serviceDate: '2026-12-30',
+          closed: true,
+          opensLocal: null,
+          closesLocal: null,
+        },
+      ],
+    },
+    {
+      at: '2026-12-31T00:59:59Z',
+      weeklyHours: [],
+      specialHours: [
+        {
+          serviceKind: 'DELIVERY',
+          serviceDate: '2026-12-30',
+          closed: false,
+          opensLocal: '23:00:00',
+          closesLocal: '03:00:00',
+        },
+      ],
+    },
+  ];
+  for (const { at, weeklyHours, specialHours } of scheduleProbes) {
+    const { rows } = await client.query(
+      "select private.catalog_public_service_kind_open_v1($1::jsonb,'DELIVERY',$2::timestamptz) as opened",
+      [JSON.stringify({ weeklyHours, specialHours }), at],
+    );
+    if (rows[0].opened !== isDeliveryRoutingOpen(weeklyHours, at, specialHours))
+      throw Error('Delivery schedule disagreement at ' + at);
+  }
+  console.log('PASS SQL/TypeScript delivery parity: 10 geometry, 6 schedule cases');
+
   for (const name of [
     'menu-customer-saved-addresses-postgres.sql',
     'menu-owned-delivery-quote-postgres.sql',

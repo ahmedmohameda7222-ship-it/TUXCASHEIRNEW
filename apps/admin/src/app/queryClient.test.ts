@@ -32,6 +32,10 @@ describe('Admin query retry policy', () => {
     expect(shouldRetryAdminQuery(0, new AdminApiError(status, 'rejected'))).toBe(false);
   });
 
+  it('does not retry a read discarded because its session or search changed', () => {
+    expect(shouldRetryAdminQuery(0, new DOMException('Session changed', 'AbortError'))).toBe(false);
+  });
+
   it('allows at most one retry for transient failures', () => {
     expect(shouldRetryAdminQuery(0, new AdminApiError(503, 'unavailable'))).toBe(true);
     expect(shouldRetryAdminQuery(1, new AdminApiError(503, 'unavailable'))).toBe(false);

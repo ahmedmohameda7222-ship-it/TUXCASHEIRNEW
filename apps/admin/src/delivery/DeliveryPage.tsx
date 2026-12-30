@@ -31,31 +31,60 @@ export function DeliveryPage() {
   const queryClient = useQueryClient();
   const [location, navigate] = useLocation();
   const shopId = scope.kind === 'shop' ? scope.shopId : undefined;
+  const namespace = `${principal.businessId}:${principal.employeeId}`;
   const canManage = principal.role === 'OWNER' && principal.permissions.includes('delivery.manage');
   const restaurantQuery = useQuery({
-    queryKey: ['admin', 'delivery-restaurant', shopId],
+    queryKey: ['admin', 'delivery-restaurant', namespace, shopId],
     enabled: Boolean(shopId && canManage && principal.permissions.includes('settings.manage')),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       adminFetch<RestaurantControlWorkspace>(
         `/api/admin/settings?shopId=${encodeURIComponent(shopId!)}&view=restaurant`,
+        { signal },
       ),
   });
-  const restaurant = restaurantQuery.data?.shop;
+  const restaurant =
+    restaurantQuery.data?.shop.id === shopId ? restaurantQuery.data?.shop : undefined;
   const reference =
     restaurant && restaurant.latitude !== null && restaurant.longitude !== null
       ? { latitude: restaurant.latitude, longitude: restaurant.longitude }
       : undefined;
   const [pin, setPin] = useState<DeliveryZonePoint | null>(null);
   const [address, setAddress] = useState('');
+  const [locationBase, setLocationBase] = useState<RestaurantControlWorkspace | null>(null);
   const [locationError, setLocationError] = useState('');
   useEffect(() => {
-    setAddress(restaurant?.address ?? '');
+    // Refetches may update canonical data, but cannot overwrite an unsaved location draft.
+    if (!pin) setAddress(restaurant?.address ?? '');
+  }, [restaurant?.address, pin]);
+  useEffect(() => {
     setPin(null);
-  }, [restaurant?.id, restaurant?.address]);
+    setLocationBase(null);
+    setLocationError('');
+  }, [shopId]);
+
+  function discardLocation() {
+    setPin(null);
+    setLocationBase(null);
+    setAddress(restaurant?.address ?? '');
+    setLocationError('');
+  }
+
+  function beginLocation(point: DeliveryZonePoint) {
+    if (!restaurantQuery.data || restaurantQuery.data.shop.id !== shopId) return;
+    if (!pin) setLocationBase(restaurantQuery.data);
+    setPin(point);
+    setLocationError('');
+  }
   const locationMutation = useMutation({
     mutationFn: async () => {
-      const current = restaurantQuery.data;
-      if (!current || !pin || !address.trim() || session.state.status !== 'authenticated')
+      const current = locationBase;
+      if (
+        !current ||
+        current.shop.id !== shopId ||
+        !pin ||
+        !address.trim() ||
+        session.state.status !== 'authenticated'
+      )
         throw new Error('Select a location and enter the address.');
       const s = current.shop;
       const result = await adminFetch<{ ok: boolean; code?: string }>(
@@ -89,11 +118,16 @@ export function DeliveryPage() {
     onSuccess: async () => {
       setLocationError('');
       setPin(null);
+      setLocationBase(null);
       await restaurantQuery.refetch();
       void queryClient.invalidateQueries({ queryKey: ['admin', 'restaurant-control'] });
     },
     onError: (err) =>
-      setLocationError(err instanceof Error ? err.message : 'Could not save restaurant location.'),
+      setLocationError(
+        err instanceof Error && err.message.includes('stale')
+          ? 'Restaurant settings changed while editing. Cancel and select the location again to review the latest values.'
+          : 'Could not save restaurant location. Your changes are still here.',
+      ),
   });
   const [selectedId, setSelectedId] = useState<string | null | undefined>();
   const [dirty, setDirty] = useState(false);
@@ -148,18 +182,26 @@ export function DeliveryPage() {
     onError: () => setConfirmDelete(null),
   });
   const pending = mutation.isPending;
-  useUnsavedShopDraft(dirty || pending);
+  const locationPending = locationMutation.isPending;
+  const hasDraft = dirty || pin !== null;
+  const anyPending = pending || locationPending;
+  useUnsavedShopDraft(hasDraft || anyPending);
   const selectedZone = workspaceQuery.data?.zones.find((zone) => zone.id === selectedId) ?? null;
   function select(id: string | null | undefined) {
-    if (id === selectedId || pending || (dirty && !window.confirm('Discard unsaved changes?')))
+    if (
+      id === selectedId ||
+      anyPending ||
+      (hasDraft && !window.confirm('Discard unsaved changes?'))
+    )
       return;
     setDirty(false);
+    discardLocation();
     mutation.reset();
     setNotice('');
     setSelectedId(id);
   }
   useEffect(() => {
-    if (!dirty && !pending) return;
+    if (!hasDraft && !anyPending) return;
     const guard = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
@@ -187,17 +229,27 @@ export function DeliveryPage() {
       const url = new URL(link.getAttribute('href') ?? '', window.location.href);
       if (url.origin !== window.location.origin || url.pathname + url.search + url.hash === path)
         return;
-      if (pending || !window.confirm('Discard unsaved changes?')) {
+      if (anyPending || !window.confirm('Discard unsaved changes?')) {
         event.preventDefault();
         event.stopPropagation();
-      } else setDirty(false);
+      } else {
+        setDirty(false);
+        setPin(null);
+        setLocationBase(null);
+        setLocationError('');
+      }
     };
     const onPop = (event: PopStateEvent) => {
       if (window.location.pathname + window.location.search + window.location.hash === path) return;
-      if (pending || !window.confirm('Discard unsaved changes?')) {
+      if (anyPending || !window.confirm('Discard unsaved changes?')) {
         event.stopImmediatePropagation();
         window.history.pushState(window.history.state, '', path);
-      } else setDirty(false);
+      } else {
+        setDirty(false);
+        setPin(null);
+        setLocationBase(null);
+        setLocationError('');
+      }
     };
     window.addEventListener('beforeunload', guard);
     document.addEventListener('click', onClick, true);
@@ -207,7 +259,7 @@ export function DeliveryPage() {
       document.removeEventListener('click', onClick, true);
       window.removeEventListener('popstate', onPop, true);
     };
-  }, [dirty, pending]);
+  }, [hasDraft, anyPending]);
   const error = mutation.isError
     ? 'The delivery zone could not be saved or deleted. Refresh to check for recent changes and try again.'
     : null;
@@ -223,7 +275,7 @@ export function DeliveryPage() {
             type="button"
             className="admin-primary-button"
             onClick={() => select(null)}
-            disabled={pending}
+            disabled={anyPending}
           >
             Add zone
           </button>
@@ -269,14 +321,18 @@ export function DeliveryPage() {
           <h2>Restaurant location and delivery areas</h2>
           <p>{restaurant.address || 'Restaurant location not set'}</p>
           <DeliveryBoundaryEditor
-            key={restaurant.id + String(restaurant.latitude) + String(restaurant.longitude)}
+            key={
+              restaurant.id +
+              String(locationBase ? locationBase.shop.latitude : restaurant.latitude) +
+              String(locationBase ? locationBase.shop.longitude : restaurant.longitude)
+            }
             value={null}
             onChange={() => {}}
-            disabled={false}
+            disabled={locationPending}
             overview
             restaurant={pin ?? reference}
             zones={workspace.zones}
-            onUseCenter={setPin}
+            onUseCenter={beginLocation}
           />
           {pin && (
             <div>
@@ -285,6 +341,7 @@ export function DeliveryPage() {
                 <input
                   aria-label="Restaurant address"
                   value={address}
+                  disabled={locationPending}
                   onChange={(e) => setAddress(e.target.value)}
                 />
               </label>
@@ -298,13 +355,7 @@ export function DeliveryPage() {
               >
                 Confirm restaurant location
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPin(null);
-                  setAddress(restaurant.address ?? '');
-                }}
-              >
+              <button type="button" disabled={locationPending} onClick={discardLocation}>
                 Cancel location edit
               </button>
             </div>
@@ -366,7 +417,7 @@ export function DeliveryPage() {
                       key={zone.id}
                       type="button"
                       aria-current={selectedId === zone.id ? 'true' : undefined}
-                      disabled={pending}
+                      disabled={anyPending}
                       onClick={() => select(zone.id)}
                     >
                       {content}

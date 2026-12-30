@@ -6,6 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   ApplicationCommandCoordinator,
   OperationsOrdersService,
+  OperationsOnlineOrderAcceptanceService,
+  OperationsOrdersBoardService,
+  OperationsEndDayService,
   type OrderPrinter,
 } from '@tux/application';
 import {
@@ -33,10 +36,12 @@ import {
 import type { OperationsDatabase, OperationsTransaction } from '@tux/persistence';
 import {
   SqliteOperationsDatabase,
+  SqliteExpenseLedgerStore,
   SqliteOperatorSessionReadModel,
   SqliteOrderDraftStore,
 } from '@tux/persistence/sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { startupUpdateReadiness } from './startupUpdateDatabase';
 
 const SHOP_ID = parseEntityId<ShopId>('10000000-0000-4000-8000-000000000001');
 const WORKER_ID = parseEntityId<WorkerId>('20000000-0000-4000-8000-000000000001');
@@ -240,6 +245,7 @@ async function fixture(
     databasePath,
     database,
     draftStore,
+    readModel,
     service,
     coordinator,
     setNow(value: string) {
@@ -707,6 +713,124 @@ describe('OperationsOrdersService with SQLite', () => {
     expect(replay.value.order.id).toBe(first.value.order.id);
     expect(replay.value.postCommitWarnings).toContain('PRINT_STATUS_UNKNOWN');
     expect(printer.orders).toHaveLength(1);
+  });
+
+  it('permits updater after real online acceptance, payment collection, End Day and acknowledged outbox', async () => {
+    const fx = await fixture();
+    const runtime = { now: () => instant('2026-08-18T14:00:00.000Z'), createUuid: randomUUID };
+    const acceptance = new OperationsOnlineOrderAcceptanceService(fx.service, runtime);
+    const orderId = randomUUID();
+    const requestId = randomUUID();
+    const result = await acceptance.accept(
+      {
+        requestId,
+        onlineOrderNumber: 'ON-1',
+        shopId: SHOP_ID,
+        status: 'PROCESSING',
+        catalogRevision: 'a'.repeat(64),
+        fulfillmentPreference: 'PICKUP',
+        paymentPreference: 'CASH',
+        requestedTotalMinor: 16000,
+        paymentAllocations: [{ method: 'CASH', amountMinor: moneyMinor(16000) }],
+        customerName: 'Fixture customer',
+        normalizedPhone: '01012345678',
+        deliveryAddress: null,
+        requestedShopId: SHOP_ID,
+        deliveryZoneId: null,
+        deliveryZoneName: null,
+        deliveryFeeMinor: null,
+        deliveryMinimumOrderMinor: null,
+        deliveryFallbackUsed: false,
+        trustedItems: [
+          {
+            productId: PRODUCT_ID,
+            productName: 'Double Smash',
+            unitPriceMinor: 16000,
+            quantity: 1,
+            modifiers: [],
+            comboBeverage: null,
+            note: null,
+          },
+        ],
+        itemsSubtotalMinor: 16000,
+        orderNote: null,
+        createdAt: STARTED_AT,
+        processingOrderId: orderId,
+        processingStartedAt: STARTED_AT,
+        processingExpiresAt: instant('2026-08-18T15:00:00.000Z'),
+        processingDeviceId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        reservationOriginDeviceId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      },
+      {
+        orderTypeId: TAKE_AWAY_ID,
+        deliveryZoneId: null,
+        finalDeliveryFeeMinor: null,
+        payment: { mode: 'NONE' },
+      },
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const accepted = result.value.order;
+    const board = new OperationsOrdersBoardService(
+      fx.database,
+      fx.readModel,
+      runtime,
+      fx.coordinator,
+    );
+    expect(await board.readyForPickup(accepted.id)).toMatchObject({ ok: true });
+    // Same workspace load used by the cashier collection dialog.
+    expect(await fx.service.loadWorkspace('online-collection:' + accepted.id)).toMatchObject({
+      ok: true,
+    });
+    expect(
+      await board.markDone(accepted.id, {
+        mode: 'SINGLE',
+        methodId: CASH_ID,
+        cashReceivedMinor: moneyMinor(16000),
+      }),
+    ).toMatchObject({ ok: true, value: { status: 'DONE' } });
+    const expenses = new SqliteExpenseLedgerStore(fx.databasePath);
+    await expenses.initialize();
+    try {
+      const endDay = new OperationsEndDayService(
+        fx.database,
+        fx.readModel,
+        fx.draftStore,
+        expenses,
+        runtime,
+        fx.coordinator,
+      );
+      const closed = await endDay.closeDay({
+        businessDayId: BUSINESS_DAY_ID,
+        draftScopeId: DRAFT_SCOPE,
+        actualPayments: [
+          { paymentMethodId: CASH_ID, actualMinor: moneyMinor(16000) },
+          { paymentMethodId: DIGITAL_ID, actualMinor: moneyMinor(0) },
+        ],
+        varianceReasons: [
+          { paymentMethodId: CASH_ID, reason: null },
+          { paymentMethodId: DIGITAL_ID, reason: null },
+        ],
+      });
+      if (!closed.ok) throw new Error(closed.error.message);
+      expect(await startupUpdateReadiness(fx.databasePath)).toMatchObject({
+        ready: false,
+        reason: 'DEFERRED_PENDING_SYNC',
+      });
+      await fx.database.transaction(async (tx) => {
+        for (const event of await tx.outbox.listPending(runtime.now(), 100))
+          await tx.outbox.markDelivered(event.id, runtime.now());
+      });
+      expect(await startupUpdateReadiness(fx.databasePath)).toEqual({ ready: true });
+      const scopes = await fx.draftStore.listByBusinessDay(SHOP_ID, BUSINESS_DAY_ID);
+      expect(scopes.map((draft) => draft.draftScopeId).sort()).toEqual([
+        'online-collection:' + accepted.id,
+        'online-order:' + requestId,
+      ]);
+      expect(scopes.every((draft) => draft.lines.length === 0)).toBe(true);
+      expect(scalar(fx.databasePath, 'SELECT COUNT(*) AS value FROM orders')).toBe(1);
+    } finally {
+      await expenses.close();
+    }
   });
 
   it('keeps a failed print order durable and reprints without duplicating business effects', async () => {

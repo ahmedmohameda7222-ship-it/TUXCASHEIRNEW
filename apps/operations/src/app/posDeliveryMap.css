@@ -175,3 +175,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.pos-map-address-confirmation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 8px;
+}
+.pos-map-address-confirmation input {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+}

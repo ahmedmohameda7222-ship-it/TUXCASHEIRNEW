@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { useMenu } from '@/context/MenuContext';
 import { ProductOrderCard } from '@/components/order/ProductOrderCard';
@@ -17,6 +17,7 @@ export default function OrderNow({
   const [familyFilter, setFamilyFilter] = useState(family);
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState('');
+  const appliedHash = useRef<string | null>(null);
   const menuSections = useMemo(
     () =>
       sections
@@ -39,24 +40,32 @@ export default function OrderNow({
       ? selectedCategory
       : (routeCategory ?? 'all');
   const selectCategory = (id: string) => {
+    appliedHash.current = window.location.hash;
     setSelectedCategory(id);
     setFamilyFilter(null);
     setTarget('');
   };
   useEffect(() => {
     const apply = () => {
-      const id = window.location.hash.slice(1);
+      const hash = window.location.hash;
+      if (appliedHash.current === hash) return;
+      const id = hash.slice(1);
       if (!isOrderProductElementId(id)) return;
       const product = products.find((item) => getOrderProductElementId(item.id) === id);
       if (!product) return;
+      appliedHash.current = hash;
       setQuery('');
       setSelectedCategory(product.section_id);
       setFamilyFilter(null);
       setTarget(id);
     };
     apply();
-    window.addEventListener('hashchange', apply);
-    return () => window.removeEventListener('hashchange', apply);
+    const onHashChange = () => {
+      appliedHash.current = null;
+      apply();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, [products]);
   useEffect(() => {
     if (!target) return;
@@ -129,6 +138,7 @@ export default function OrderNow({
                   placeholder="Search menu"
                   value={query}
                   onChange={(event) => {
+                    appliedHash.current = window.location.hash;
                     setQuery(event.target.value);
                     setTarget('');
                   }}

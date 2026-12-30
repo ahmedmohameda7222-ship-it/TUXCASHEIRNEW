@@ -365,3 +365,23 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.end-day-other-drafts {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+.end-day-other-drafts li {
+  border: 1px solid var(--tux-border, #84908a);
+  border-radius: 10px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  text-align: left;
+}
+.end-day-other-drafts li p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

@@ -1,5 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { resolveCatalogProductImageUrl, validatedCatalogImageOrigin } from './catalogProductImage';
+import {
+  applyCatalogProductImageCsp,
+  resolveCatalogProductImageUrl,
+  validatedCatalogImageOrigin,
+} from './catalogProductImage';
 
 const origin = 'https://project.supabase.co';
 const shopId = 'c5579c9a-b2f2-5aa2-b1ed-a3a9b2492b46';
@@ -40,6 +45,17 @@ describe('catalog product photos', () => {
     ];
     for (const candidate of invalid) expect(resolve(candidate)).toBeNull();
     expect(resolve(key, null)).toBeNull();
+  });
+  it('preserves the map image authority and appends exactly the trusted Catalog origin', () => {
+    const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+    const original = html.match(/img-src [^;]+;/)?.[0];
+    expect(original).toContain('https://maps.geoapify.com');
+    const result = applyCatalogProductImageCsp(html, origin);
+    const expected = original!.replace(/;$/, ` ${origin};`);
+    expect(result).toBe(html.replace(original!, expected));
+    expect(applyCatalogProductImageCsp(result, origin)).toBe(result);
+    expect(applyCatalogProductImageCsp(html, 'https://evil.example/extra')).toBe(html);
+    expect(() => applyCatalogProductImageCsp('<html/>', origin)).toThrow('CSP image directive');
   });
   it('accepts only a configured plain HTTPS origin', () => {
     expect(validatedCatalogImageOrigin(`${origin}/`)).toBe(origin);

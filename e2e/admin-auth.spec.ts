@@ -144,3 +144,41 @@ test('archived owner branches remain historically authorized but are excluded fr
   await expect(page.getByText('Old branch A')).toHaveCount(0);
   await expect(page.getByText('All Shops', { exact: true })).toHaveCount(0);
 });
+
+test('revoked background session clears authenticated screen without manual refresh', async ({
+  page,
+}) => {
+  let revoked = false;
+  await page.route('**/api/admin/session', (route) => route.fulfill({ json: staffSession }));
+  await page.route('**/api/admin/session?revisions=1', (route) =>
+    route.fulfill({
+      status: revoked ? 401 : 503,
+      json: { error: revoked ? 'session_expired' : 'temporary_unavailable' },
+    }),
+  );
+  await page.route('**/api/admin/session?realtime=1', (route) =>
+    route.fulfill({ status: 503, json: { error: 'realtime_unavailable' } }),
+  );
+  await page.goto('/orders');
+  await expect(page.getByRole('heading', { name: 'Orders', exact: true })).toBeVisible();
+  revoked = true;
+  await expect(page.getByRole('heading', { name: 'Enter PIN' })).toBeVisible({ timeout: 20000 });
+  await expect(page.getByRole('heading', { name: 'Orders', exact: true })).toHaveCount(0);
+});
+
+test('expired logout succeeds locally instead of preserving authenticated screen', async ({
+  page,
+}) => {
+  await page.route('**/api/admin/session', (route) => route.fulfill({ json: staffSession }));
+  await page.route('**/api/admin/logout', (route) =>
+    route.fulfill({ status: 401, json: { error: 'session_required' } }),
+  );
+  await page.goto('/orders');
+  await expect(page.getByRole('heading', { name: 'Orders', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'User menu' }).click();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('heading', { name: 'Enter PIN' })).toBeVisible();
+  await expect(page.getByText('Sign-out could not complete. Reconnect and try again.')).toHaveCount(
+    0,
+  );
+});

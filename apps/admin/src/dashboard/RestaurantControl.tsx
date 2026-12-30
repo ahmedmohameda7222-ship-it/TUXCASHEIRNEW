@@ -192,6 +192,13 @@ function ScopedRestaurantControl({
         command.type === 'shop.identity.update' || command.type === 'shop.operational-state.update';
       await Promise.all([
         cache.invalidateQueries({ queryKey: readKey, exact: true }),
+        ...(command.type === 'shop.identity.update'
+          ? [
+              cache.invalidateQueries({
+                queryKey: ['admin', 'delivery-restaurant', namespace, shopId],
+              }),
+            ]
+          : []),
         ...(refreshShell ? [session.refresh().catch(() => undefined)] : []),
       ]);
       setNotice(

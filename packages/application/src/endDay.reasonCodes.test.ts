@@ -154,6 +154,7 @@ function fixture() {
   } as unknown as OperatorSessionReadModel;
   const draftStore = {
     get: async () => emptyDraft,
+    listByBusinessDay: async () => [emptyDraft],
     listParked: async () => [],
     delete: async () => undefined,
   } as unknown as OrderDraftStore;

@@ -141,10 +141,23 @@ test('phone delivery map resolves the published zone, outside exception, manual 
   await map.getByRole('button', { name: 'Inside street', exact: true }).click();
   await expect(map.getByRole('button', { name: 'Confirm location' })).toBeEnabled();
   await expect(map.getByRole('status')).toContainText('Maadi');
+  const confirmedAddress = map.getByLabel('Full delivery address (confirm with customer)');
+  await expect(confirmedAddress).toHaveValue('Inside street');
+  await confirmedAddress.fill('Inside street, building 5');
+  const viewport = map.getByRole('region', { name: 'Interactive delivery zone map' });
+  await viewport.press('ArrowRight');
+  await expect(map.getByRole('button', { name: 'Confirm location' })).toBeDisabled();
+  await expect(confirmedAddress).toHaveValue('Inside street, building 5');
+  const ack = map.getByRole('checkbox', {
+    name: 'I confirmed this address matches the pin with the customer.',
+  });
+  await ack.check();
+  await expect(map.getByRole('button', { name: 'Confirm location' })).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath('delivery-map-inside.png') });
   await map.getByRole('button', { name: 'Confirm location' }).click();
   await expect(cart.getByRole('combobox', { name: 'Zone', exact: true })).toHaveValue(zone);
   await expect(cart.getByText('Location confirmed', { exact: false })).toBeVisible();
+  await expect(cart.getByLabel('Full address')).toHaveValue('Inside street, building 5');
   await cart.getByLabel('Full address').fill('Outside street');
   await cart.getByLabel('Full address').blur();
   await expect(cart.getByRole('combobox', { name: 'Zone', exact: true })).toHaveValue('');
@@ -188,6 +201,7 @@ test('phone delivery map resolves the published zone, outside exception, manual 
     fulfillment: {
       delivery: {
         zoneId: custom,
+        address: 'Outside street',
         location: { latitude: 30.02, longitude: 31.33 },
         finalFeeMinor: 5000,
       },

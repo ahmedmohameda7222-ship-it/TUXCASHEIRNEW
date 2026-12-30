@@ -9,6 +9,8 @@
     "../../../packages/domain/src/bulkStock.js": "../../../packages/domain/src/bulkStock.ts",
     "../../../packages/domain/src/businessDay": "../../../packages/domain/src/businessDay.ts",
     "../../../packages/domain/src/businessDay.js": "../../../packages/domain/src/businessDay.ts",
+    "../../../packages/domain/src/cairoServiceHours": "../../../packages/domain/src/cairoServiceHours.ts",
+    "../../../packages/domain/src/cairoServiceHours.js": "../../../packages/domain/src/cairoServiceHours.ts",
     "../../../packages/domain/src/catalog": "../../../packages/domain/src/catalog.ts",
     "../../../packages/domain/src/catalog.js": "../../../packages/domain/src/catalog.ts",
     "../../../packages/domain/src/checkoutPolicy": "../../../packages/domain/src/checkoutPolicy.ts",

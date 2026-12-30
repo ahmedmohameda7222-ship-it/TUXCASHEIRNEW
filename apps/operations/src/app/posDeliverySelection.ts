@@ -20,14 +20,24 @@ export function clearPosLocation(draft: OrderDraft): OrderDraft {
     },
   };
 }
+export function editPosAddress(draft: OrderDraft, address: string): OrderDraft {
+  if (address === draft.delivery.address) return draft;
+  const cleared = clearPosLocation(draft);
+  return { ...cleared, delivery: { ...cleared.delivery, address } };
+}
 export function confirmPosLocation(
   draft: OrderDraft,
   zones: readonly DeliveryZone[],
   location: DeliveryLocation,
+  address: string,
 ): OrderDraft {
+  if (!address.trim()) return draft;
   const cleared = clearPosLocation(draft);
   const matched = selectPosDeliveryZone(zones, location);
-  const located = { ...cleared, delivery: { ...cleared.delivery, location } };
+  const located = {
+    ...cleared,
+    delivery: { ...cleared.delivery, location, address: address.trim() },
+  };
   return matched ? applyDeliveryZone(located, matched) : located;
 }
 export function chooseManualZone(draft: OrderDraft, zone: DeliveryZone): OrderDraft {

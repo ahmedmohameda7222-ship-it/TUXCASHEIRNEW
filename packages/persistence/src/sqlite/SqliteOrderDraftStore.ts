@@ -14,6 +14,7 @@ import type {
   ParkAndReplaceOrderDraftInput,
   ResolveParkedOrderDraftInput,
   RestoreParkedOrderDraftInput,
+  ReviewedOrderDraftVersion,
 } from '../orderDraftStore';
 
 function serialize(value: OrderDraft | ParkedOrderDraft): string {
@@ -156,6 +157,42 @@ CREATE INDEX IF NOT EXISTS idx_parked_order_drafts_authority_scope ON parked_ord
           `DELETE FROM order_drafts WHERE shop_id = ? AND business_day_id = ? AND draft_scope_id = ?`,
         )
         .run(key.shopId, key.businessDayId, key.draftScopeId);
+    });
+  }
+  async deleteReviewed(key: OrderDraftKey, version: ReviewedOrderDraftVersion): Promise<boolean> {
+    return withSqliteFileWrite(this.#database, () => {
+      this.#assertInitialized();
+      return this.#transaction(() => {
+        const current = this.#activeDraft(key);
+        if (
+          !current ||
+          current.checkoutIntentKey !== version.checkoutIntentKey ||
+          current.revision !== version.revision ||
+          current.updatedAt !== version.updatedAt
+        )
+          return false;
+        this.#database
+          .prepare(
+            'DELETE FROM order_drafts WHERE shop_id = ? AND business_day_id = ? AND draft_scope_id = ?',
+          )
+          .run(key.shopId, key.businessDayId, key.draftScopeId);
+        return true;
+      });
+    });
+  }
+  async listByBusinessDay(
+    shopId: ShopId,
+    businessDayId: BusinessDayId,
+  ): Promise<readonly OrderDraft[]> {
+    this.#assertInitialized();
+    const rows = this.#database
+      .prepare('SELECT payload_json FROM order_drafts WHERE shop_id = ? AND business_day_id = ?')
+      .all(shopId, businessDayId);
+    return rows.map((row) => {
+      const parsed = parseDraft(row);
+      if (parsed === null || parsed.shopId !== shopId || parsed.businessDayId !== businessDayId)
+        throw new Error('Invalid order draft authority.');
+      return parsed;
     });
   }
   async listParked(

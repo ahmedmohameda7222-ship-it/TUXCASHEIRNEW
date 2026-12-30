@@ -60,6 +60,35 @@ do $$ begin
  if public.read_tux_admin_revision_probe_v1(repeat('a',64))#>>'{scopes,staff}' is distinct from '3' then raise exception 'committed revision did not advance';end if;
  if public.read_tux_admin_revision_probe_v1(repeat('b',64))#>>'{scopes,staff}' is distinct from '1' then raise exception 'other shop changed';end if;
 end $$;
+-- Public delivery release is independently versioned and must wake the
+-- exact configuration scope without exposing its contents or another shop.
+begin;
+insert into private.public_delivery_release(shop_id,enabled,version)
+values('10000000-0000-0000-0000-000000000001',false,1);
+update private.public_delivery_release set enabled=true,version=2
+where shop_id='10000000-0000-0000-0000-000000000001';
+commit;
+do $$ begin
+ if public.read_tux_admin_revision_probe_v1(repeat('a',64))#>>'{scopes,configuration}' is distinct from '1' or
+ public.read_tux_admin_revision_probe_v1(repeat('b',64))#>>'{scopes,configuration}' is distinct from '0' then
+ raise exception 'delivery release did not advance exact configuration scope';end if;
+end $$;
+begin;
+update private.public_delivery_release set enabled=false,version=3
+where shop_id='10000000-0000-0000-0000-000000000001';
+rollback;
+do $$ begin
+ if public.read_tux_admin_revision_probe_v1(repeat('a',64))#>>'{scopes,configuration}' is distinct from '1' then
+ raise exception 'rolled-back delivery release advanced config revision';end if;
+end $$;
+update private.public_delivery_release set enabled=false,version=3
+where shop_id='10000000-0000-0000-0000-000000000001';
+do $$ begin
+ if public.read_tux_admin_revision_probe_v1(repeat('a',64))#>>'{scopes,configuration}' is distinct from '2' or
+ public.read_tux_admin_revision_probe_v1(repeat('b',64))#>>'{scopes,configuration}' is distinct from '0' then
+ raise exception 'committed delivery release did not advance exact configuration scope';end if;
+end $$;
+select 'PASS delivery release configuration revision, transaction coalescing, rollback and shop scope' result;
 update public.admin_sessions set revoked_at=now() where token_hash=repeat('a',64);
 update public.shop_memberships set active=false where auth_user_id='13000000-0000-0000-0000-000000000001';
 do $$ begin

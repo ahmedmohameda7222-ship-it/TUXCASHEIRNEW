@@ -188,6 +188,11 @@ test('a definite rejection cannot attach an earlier guest note to a cart changed
   await catalogFixture(other, () => catalog);
   await other.goto('/menu');
   await addProduct(other);
+  await expect
+    .poll(() =>
+      other.evaluate(() => JSON.parse(localStorage.getItem('tux-cart') ?? '[]')[0]?.quantity),
+    )
+    .toBe(2);
   const updated = await other.evaluate(() => localStorage.getItem('tux-cart'));
   expect(JSON.parse(updated ?? '[]')[0].quantity).toBe(2);
   release();

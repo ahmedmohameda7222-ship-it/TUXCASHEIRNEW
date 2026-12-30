@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import { defineConfig } from 'vite';
-import { validatedCatalogImageOrigin } from './src/app/catalogProductImage.ts';
+import {
+  applyCatalogProductImageCsp,
+  validatedCatalogImageOrigin,
+} from './src/app/catalogProductImage.ts';
 
 // The renderer needs only an already-public project origin. Reuse the same deployment
 // setting as browser gateways and the Windows package, never any API or service key.
@@ -33,13 +36,7 @@ export default defineConfig({
     {
       name: 'catalog-image-origin-csp',
       // Preserve the existing public catalog image rule.
-      transformIndexHtml: (html) =>
-        imageOrigin
-          ? html.replace(
-              "img-src 'self' data: blob:;",
-              `img-src 'self' data: blob: ${imageOrigin};`,
-            )
-          : html,
+      transformIndexHtml: (html) => applyCatalogProductImageCsp(html, imageOrigin),
     },
     {
       name: 'tux-operations-realtime-csp',

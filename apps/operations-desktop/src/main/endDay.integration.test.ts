@@ -465,6 +465,80 @@ describe('Operations End Day SQLite integration', () => {
     expect(JSON.stringify(ready.value)).not.toContain('expectedMinor');
   });
 
+  it('blocks End Day for an unfinished order in another local workspace and preserves it', async () => {
+    const fx = await fixture();
+    const base = createEmptyOrderDraft({
+      shopId: SHOP_ID,
+      businessDayId: DAY_ID,
+      draftScopeId: 'other-tab',
+      configuration: configuration(),
+      now: instant('2026-08-19T02:00:00.000Z'),
+      checkoutIntentKey: randomUUID(),
+    });
+    await fx.draftStore.put({ ...base, orderNote: 'Do not lose customer request' });
+    await fx.draftStore.put({
+      ...base,
+      draftScopeId: 'online-collection:empty',
+      checkoutIntentKey: randomUUID(),
+    });
+    expect(await fx.service.beginEndDay(DRAFT_SCOPE)).toEqual({
+      ok: true,
+      value: {
+        kind: 'OTHER_DRAFTS_BLOCKED',
+        businessDayId: DAY_ID,
+        otherDraftCount: 1,
+        otherDrafts: [
+          {
+            draftScopeId: 'other-tab',
+            checkoutIntentKey: base.checkoutIntentKey,
+            revision: base.revision,
+            updatedAt: base.updatedAt,
+            items: [],
+          },
+        ],
+      },
+    });
+    await fx.service.discardDraft(DRAFT_SCOPE);
+    expect(
+      await fx.draftStore.get({
+        shopId: SHOP_ID,
+        businessDayId: DAY_ID,
+        draftScopeId: 'other-tab',
+      }),
+    ).toMatchObject({ orderNote: 'Do not lose customer request' });
+    const preview = await fx.service.previewReconciliation({
+      businessDayId: DAY_ID,
+      draftScopeId: DRAFT_SCOPE,
+      actualPayments: [],
+    });
+    expect(preview).toMatchObject({ ok: false, error: { code: 'CONFLICT_ERROR' } });
+    const reviewed = {
+      businessDayId: DAY_ID,
+      checkoutIntentKey: base.checkoutIntentKey,
+      revision: base.revision,
+      updatedAt: base.updatedAt,
+    };
+    const newer = { ...base, revision: base.revision + 1, orderNote: 'Updated customer request' };
+    await fx.draftStore.put(newer);
+    expect(await fx.service.discardDraft('other-tab', reviewed)).toMatchObject({
+      ok: false,
+      error: { code: 'CONFLICT_ERROR' },
+    });
+    expect(
+      await fx.draftStore.get({
+        shopId: SHOP_ID,
+        businessDayId: DAY_ID,
+        draftScopeId: 'other-tab',
+      }),
+    ).toMatchObject({ orderNote: 'Updated customer request' });
+    expect(
+      await fx.service.discardDraft('other-tab', { ...reviewed, revision: newer.revision }),
+    ).toEqual({ ok: true, value: true });
+    expect(await fx.service.beginEndDay(DRAFT_SCOPE)).toMatchObject({
+      ok: true,
+      value: { kind: 'READY' },
+    });
+  });
   it('reveals exact Cash/Instapay expectations only after blind actual submission', async () => {
     const fx = await fixture();
     await putOrder(

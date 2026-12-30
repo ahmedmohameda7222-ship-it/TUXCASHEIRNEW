@@ -13,6 +13,12 @@ export interface OrderDraftKey {
   readonly draftScopeId: string;
 }
 
+export interface ReviewedOrderDraftVersion {
+  readonly checkoutIntentKey: string;
+  readonly revision: number;
+  readonly updatedAt: Instant;
+}
+
 export interface ParkAndReplaceOrderDraftInput {
   readonly activeKey: OrderDraftKey;
   readonly expectedActiveRevision: number;
@@ -47,6 +53,8 @@ export interface OrderDraftStore {
   get(key: OrderDraftKey): Promise<OrderDraft | null>;
   put(draft: OrderDraft): Promise<void>;
   delete(key: OrderDraftKey): Promise<void>;
+  deleteReviewed(key: OrderDraftKey, version: ReviewedOrderDraftVersion): Promise<boolean>;
+  listByBusinessDay(shopId: ShopId, businessDayId: BusinessDayId): Promise<readonly OrderDraft[]>;
   listParked(shopId: ShopId, businessDayId: BusinessDayId): Promise<readonly ParkedOrderDraft[]>;
   parkAndReplace(input: ParkAndReplaceOrderDraftInput): Promise<ParkedOrderDraft>;
   restoreParked(input: RestoreParkedOrderDraftInput): Promise<{

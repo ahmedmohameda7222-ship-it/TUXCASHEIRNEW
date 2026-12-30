@@ -166,6 +166,15 @@ describe('revision probe', () => {
       ),
     ).toBe(false);
   });
+  it('refreshes restaurant map and delivery release cache for configuration only in the authorized scope', () => {
+    const key = ['admin', 'delivery-restaurant', namespace, shop];
+    const release = ['admin', 'public-delivery-release', namespace, shop, 'OWNER'];
+    expect(isRevisionAffectedQuery(key, shop, namespace, ['configuration'])).toBe(true);
+    expect(isRevisionAffectedQuery(release, shop, namespace, ['configuration'])).toBe(true);
+    expect(isRevisionAffectedQuery(release, shop, 'business:other', ['configuration'])).toBe(false);
+    expect(isRevisionAffectedQuery(key, 'other', namespace, ['configuration'])).toBe(false);
+    expect(isRevisionAffectedQuery(key, shop, namespace, ['orders'])).toBe(false);
+  });
   it('invalidates matching inactive caches but refetches only active affected real QueryObservers', async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },

@@ -54,6 +54,14 @@ export interface EndDayPaymentMethod {
   readonly logicType: PaymentLogicType;
 }
 
+export interface EndDayReviewedDraft {
+  readonly draftScopeId: string;
+  readonly checkoutIntentKey: string;
+  readonly revision: number;
+  readonly updatedAt: Instant;
+  readonly items: readonly { readonly name: string; readonly quantity: number }[];
+}
+
 export type EndDayGate =
   | {
       readonly kind: 'ACTIVE_ORDERS_BLOCKED';
@@ -65,6 +73,12 @@ export type EndDayGate =
   | {
       readonly kind: 'UNFINISHED_DRAFT';
       readonly businessDayId: BusinessDayId;
+    }
+  | {
+      readonly kind: 'OTHER_DRAFTS_BLOCKED';
+      readonly businessDayId: BusinessDayId;
+      readonly otherDraftCount: number;
+      readonly otherDrafts: readonly EndDayReviewedDraft[];
     }
   | {
       readonly kind: 'PARKED_DRAFTS_BLOCKED';
@@ -239,16 +253,32 @@ export class OperationsEndDayService {
     });
   }
 
-  async discardDraft(draftScopeId: string): Promise<Result<true, ApplicationError>> {
+  async discardDraft(
+    draftScopeId: string,
+    reviewed?: Pick<EndDayReviewedDraft, 'checkoutIntentKey' | 'revision' | 'updatedAt'> & {
+      readonly businessDayId: BusinessDayId;
+    },
+  ): Promise<Result<true, ApplicationError>> {
     return this.#coordinator.runExclusive(async () => {
       try {
         const context = await this.#resolveCurrentContext();
         if (!context.ok) return context;
-        await this.#draftStore.delete({
+        const key = {
           shopId: context.value.shopId,
           businessDayId: context.value.day.id,
           draftScopeId: normalizedDraftScopeId(draftScopeId),
-        });
+        };
+        if (reviewed) {
+          if (
+            reviewed.businessDayId !== key.businessDayId ||
+            !(await this.#draftStore.deleteReviewed(key, reviewed))
+          )
+            return err({
+              code: 'CONFLICT_ERROR',
+              message:
+                'The reviewed draft changed. Check the unfinished orders again before discarding.',
+            });
+        } else await this.#draftStore.delete(key);
         return ok(true as const);
       } catch (cause) {
         return this.#validationOrPersistence(
@@ -377,6 +407,9 @@ export class OperationsEndDayService {
           preview.purchaseProjection,
         );
 
+        const finalGate = await this.#gate(context.value, draftScopeId);
+        if (finalGate.kind !== 'READY') return err(this.#gateError(finalGate));
+
         await this.#database.transaction(async (transaction) => {
           const currentDay = await transaction.businessDays.getById(context.value.day.id);
           const currentOpen = await transaction.businessDays.getOpenForShop(context.value.shopId);
@@ -463,6 +496,23 @@ export class OperationsEndDayService {
       return { kind: 'UNFINISHED_DRAFT', businessDayId: context.day.id };
     }
 
+    const otherDrafts = (
+      await this.#draftStore.listByBusinessDay(context.shopId, context.day.id)
+    ).filter((other) => other.draftScopeId !== draftScopeId && hasMeaningfulOrderDraft(other));
+    if (otherDrafts.length > 0) {
+      return {
+        kind: 'OTHER_DRAFTS_BLOCKED',
+        businessDayId: context.day.id,
+        otherDraftCount: otherDrafts.length,
+        otherDrafts: otherDrafts.map((draft) => ({
+          draftScopeId: draft.draftScopeId,
+          checkoutIntentKey: draft.checkoutIntentKey,
+          revision: draft.revision,
+          updatedAt: draft.updatedAt,
+          items: draft.lines.map((line) => ({ name: line.productName, quantity: line.quantity })),
+        })),
+      };
+    }
     const parkedDrafts = await this.#draftStore.listParked(context.shopId, context.day.id);
     if (parkedDrafts.length > 0) {
       return {
@@ -620,6 +670,13 @@ export class OperationsEndDayService {
       return {
         code: 'CONFLICT_ERROR',
         message: `End Day is blocked by Active orders: ${(gate.activeOrderLabels ?? gate.activeOrderNos.map((number) => `#${number}`)).join(', ')}.`,
+      };
+    }
+    if (gate.kind === 'OTHER_DRAFTS_BLOCKED') {
+      return {
+        code: 'CONFLICT_ERROR',
+        message:
+          'End Day is blocked by unfinished orders in another local workspace. Resolve them there first.',
       };
     }
     if (gate.kind === 'PARKED_DRAFTS_BLOCKED') {
