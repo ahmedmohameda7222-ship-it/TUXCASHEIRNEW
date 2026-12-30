@@ -513,3 +513,115 @@ describe('public zero-price base product parity', () => {
     expect(inserted).toHaveLength(1);
   });
 });
+
+it.each([1, 3])(
+  'published max %i: priced standalone quantities, rejects forged over-max and preserves immutable replay',
+  async (max) => {
+    const { store, inserted } = fixture();
+    const base = await store.loadCatalog(shopId);
+    if (!base) throw new Error('Missing fixture authority');
+    const modifierId = '82000000-0000-4000-8000-000000000022';
+    const addonId = '82000000-0000-4000-8000-000000000023';
+    const published = {
+      ...base,
+      products: [
+        ...base.products,
+        { ...base.products[0]!, id: addonId, name: 'Extra patty', priceMinor: 1500 },
+      ],
+      modifiers: [
+        {
+          id: modifierId,
+          shopId,
+          name: 'Extra patty',
+          priceMinor: 1500,
+          active: true,
+          standaloneProductId: addonId,
+        },
+      ],
+      productModifierLinks: [{ productId, modifierId, maxQuantity: max }],
+    };
+    vi.mocked(store.loadCatalog).mockResolvedValue(published);
+    const items = (quantity: number) => [
+      {
+        productId,
+        quantity: 2,
+        addonProductIds: [],
+        modifierSelections: [{ modifierId, quantity }],
+        comboBeverageProductId: null,
+        note: null,
+      },
+    ];
+    const forged = await handleOrderIntakeRequest(
+      request({ items: items(max + 1) }),
+      store,
+      strict,
+    );
+    expect(forged.status).toBe(400);
+    await expect(forged.json()).resolves.toMatchObject({ error: { code: 'invalid_selection' } });
+    expect(inserted).toHaveLength(0);
+    const subtotal = (19000 + 1500 * max) * 2;
+    const total = Math.round((subtotal + Math.round(subtotal * 0.05)) * 1.14);
+    const body = {
+      items: items(max),
+      paymentPreference: 'CASH',
+      quotedTotalMinor: total,
+      paymentAllocations: [{ method: 'CASH', amountMinor: total }],
+    };
+    const accepted = await handleOrderIntakeRequest(request(body), store, strict);
+    expect(accepted.status).toBe(202);
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({
+      itemsSubtotalMinor: subtotal,
+      trustedItems: [
+        { quantity: 2, modifiers: [{ modifierId, quantity: max, unitPriceMinor: 1500 }] },
+      ],
+    });
+    vi.mocked(store.loadCatalog).mockResolvedValue({ ...published, productModifierLinks: [] });
+    const replay = await handleOrderIntakeRequest(request(body), store, strict);
+    expect(replay.status).toBe(200);
+    expect(inserted).toHaveLength(1);
+  },
+);
+
+it('rejects a fresh pickup if Admin publishes while the catalog is being read, then accepts current quote and preserves exact replay', async () => {
+  const { store, inserted } = fixture();
+  const authority = await store.loadPublishedCheckoutAuthority!(shopId);
+  if (!authority) throw new Error('Missing fixture authority');
+  const current = { ...authority, configurationVersion: authority.configurationVersion + 1 };
+  vi.mocked(store.loadPublishedCheckoutAuthority!)
+    .mockReset()
+    .mockResolvedValueOnce(authority)
+    .mockResolvedValueOnce(current)
+    .mockResolvedValue(current);
+  const stale = await handleOrderIntakeRequest(request(), store, strict);
+  expect(stale.status).toBe(409);
+  await expect(stale.json()).resolves.toMatchObject({
+    error: { code: 'checkout_configuration_changed' },
+  });
+  expect(inserted).toHaveLength(0);
+  const fresh = await handleOrderIntakeRequest(request(), store, strict);
+  expect(fresh.status).toBe(202);
+  expect(inserted).toHaveLength(1);
+  expect(inserted[0]).toMatchObject({ checkoutConfigurationVersion: current.configurationVersion });
+  const reads = vi.mocked(store.loadPublishedCheckoutAuthority!).mock.calls.length;
+  vi.mocked(store.loadPublishedCheckoutAuthority!).mockResolvedValue({
+    ...current,
+    configurationVersion: 999,
+    temporaryClosed: true,
+  });
+  const replay = await handleOrderIntakeRequest(request(), store, strict);
+  expect(replay.status).toBe(200);
+  expect(inserted).toHaveLength(1);
+  expect(vi.mocked(store.loadPublishedCheckoutAuthority!).mock.calls).toHaveLength(reads);
+});
+
+it('maps the transactional pickup configuration fence to a definite stale checkout rejection', async () => {
+  const { store, inserted } = fixture();
+  vi.mocked(store.insertPending).mockRejectedValueOnce({ message: 'TUX_CHECKOUT_CONFIG_CHANGED' });
+  const stale = await handleOrderIntakeRequest(request(), store, strict);
+  expect(stale.status).toBe(409);
+  await expect(stale.json()).resolves.toMatchObject({
+    error: { code: 'checkout_configuration_changed' },
+  });
+  expect(inserted).toHaveLength(0);
+});

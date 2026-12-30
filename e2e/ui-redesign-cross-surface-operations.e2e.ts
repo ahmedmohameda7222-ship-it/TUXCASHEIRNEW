@@ -257,7 +257,7 @@ test('phone checkout, split debit, deferred delivery and closing retain exactly 
   await waitForActiveShell(page);
 
   await context.setOffline(true);
-  await page.getByRole('button', { name: 'Extra', exact: true }).click();
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
   await page.getByRole('button', { name: 'Add one Extra Cheese' }).click();
   await page.getByRole('button', { name: 'Add to order' }).click();
   const cart = await openCart(page);

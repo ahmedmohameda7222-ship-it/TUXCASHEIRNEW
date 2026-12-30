@@ -729,6 +729,7 @@ class SupabaseOnlineOrderIntakeStore implements OnlineOrderIntakeStore {
       customer_auth_user_id: recordToInsert.customerAuthUserId ?? null,
       source_fingerprint: recordToInsert.sourceFingerprint,
       catalog_revision: recordToInsert.catalogRevision,
+      checkout_configuration_version: recordToInsert.checkoutConfigurationVersion,
       status: recordToInsert.status,
       fulfillment_preference: recordToInsert.fulfillmentPreference,
       payment_preference: recordToInsert.paymentPreference,

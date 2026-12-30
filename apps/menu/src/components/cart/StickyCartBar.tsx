@@ -1,7 +1,12 @@
 import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
 import './cart-v14.css';
-import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
+import {
+  menuUnitPrice,
+  sumMenuPrices,
+  resolveMenuExtraSelections,
+  resolveMenuIngredientRemovals,
+} from '@/context/menuProjection';
 
 export function StickyCartBar() {
   const { items, totalItems, setIsCartOpen, isCartOpen } = useCart();
@@ -24,14 +29,18 @@ export function StickyCartBar() {
     )
       return null;
 
-    let unitPrice = currentProduct.price;
-    const availableExtras = extrasByProduct[productId] ?? [];
-    for (const selectedExtra of item.extras ?? []) {
-      const currentExtra = availableExtras.find((extra) => extra.id === selectedExtra.id);
-      if (currentExtra === undefined) return null;
-      unitPrice += currentExtra.price;
-    }
-    return total + unitPrice * item.quantity;
+    const selected = resolveMenuExtraSelections(
+      extrasByProduct[productId] ?? [],
+      item.extras ?? [],
+    );
+    if (selected === null) return null;
+    return sumMenuPrices([
+      { unitPrice: total, quantity: 1 },
+      {
+        unitPrice: menuUnitPrice(currentProduct.price, selected, item.quantity),
+        quantity: item.quantity,
+      },
+    ]);
   }, 0);
 
   if (totalItems === 0 || isCartOpen) return null;

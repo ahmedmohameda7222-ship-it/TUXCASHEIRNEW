@@ -75,12 +75,13 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
   const mountedRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const pendingRef = useRef<Promise<void> | null>(null);
+  const pendingWakeRef = useRef(false);
   const catchupRef = useRef(false);
   const queuedWakeRef = useRef(false);
   const lastReadAtRef = useRef(Number.NEGATIVE_INFINITY);
   const lastWakeAtRef = useRef(Number.NEGATIVE_INFINITY);
 
-  const refreshMenu = useCallback(function refreshMenu(): Promise<void> {
+  const refreshMenu = useCallback(function refreshMenu(forWake = false): Promise<void> {
     if (navigator.onLine === false || document.hidden) return Promise.resolve();
     // A timer, focus event, and reconnect can arrive together. Never issue overlapping
     // reads or let an older response roll back a newly published menu.
@@ -88,6 +89,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
 
     const controller = new AbortController();
     controllerRef.current = controller;
+    pendingWakeRef.current = forWake;
     lastReadAtRef.current = Date.now();
     let timedOut = false;
     const deadline = window.setTimeout(() => {
@@ -161,6 +163,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
     void pending.then(() => {
       if (pendingRef.current === pending) {
         pendingRef.current = null;
+        pendingWakeRef.current = false;
         controllerRef.current = null;
         if (
           queuedWakeRef.current &&
@@ -169,7 +172,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
           !document.hidden
         ) {
           queuedWakeRef.current = false;
-          void refreshMenu();
+          void refreshMenu(true);
         }
       }
     });
@@ -185,7 +188,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       queuedWakeRef.current = true;
       controllerRef.current?.abort();
     } else {
-      void refreshMenu();
+      void refreshMenu(true);
     }
   }, [refreshMenu]);
 
@@ -218,6 +221,16 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
         }
         // Focus/visibility/online arrive together. A read which just began is
         // current unless an actual offline/hidden transition invalidated it.
+        // A wake-triggered read is already checking the current foreground
+        // epoch. Repeated focus/online hints must not restart it even if the
+        // debounce elapsed. Real hidden/offline transitions set catchup and
+        // still fence an obsolete response.
+        if (
+          !catchupRef.current &&
+          pendingRef.current &&
+          (pendingWakeRef.current || queuedWakeRef.current)
+        )
+          return;
         const now = Date.now();
         if (
           !catchupRef.current &&
@@ -234,7 +247,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
           // start exactly one fresh request after the old promise settles.
           queuedWakeRef.current = true;
           controllerRef.current?.abort();
-        } else void refreshMenu();
+        } else void refreshMenu(true);
       },
       pause,
     );
@@ -246,6 +259,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       controllerRef.current?.abort();
       controllerRef.current = null;
       pendingRef.current = null;
+      pendingWakeRef.current = false;
     };
   }, [refreshMenu]);
 

@@ -24,7 +24,7 @@ import {
   type PaymentMethodId,
 } from '@tux/domain';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { EditPencilIcon, MessageIcon, PlusCircleIcon, TagIcon } from './icons';
+import { EditPencilIcon, MessageIcon, TagIcon } from './icons';
 import { PosDeliveryMap } from './PosDeliveryMap';
 import {
   confirmPosLocation,
@@ -205,8 +205,7 @@ export function OrdersCart({
   placing,
   checkoutNotice,
   onMutate,
-  onEditLine,
-  onEditLineExtras,
+  onCustomizeLine,
   onDecrementLine,
   onIncrementLine,
   onClear,
@@ -223,8 +222,7 @@ export function OrdersCart({
   readonly placing: boolean;
   readonly checkoutNotice?: string | null;
   readonly onMutate: (mutation: DraftMutation) => void;
-  readonly onEditLine: (lineId: DraftLineId) => void;
-  readonly onEditLineExtras: (lineId: DraftLineId) => void;
+  readonly onCustomizeLine: (lineId: DraftLineId) => void;
   readonly onDecrementLine: (lineId: DraftLineId) => void;
   readonly onIncrementLine: (lineId: DraftLineId) => void;
   readonly onClear: () => void;
@@ -256,6 +254,11 @@ export function OrdersCart({
   const methods = activePaymentMethods(configuration, delivery ? draft.delivery.zoneId : null);
   const location = draft.delivery.location ?? null;
   const match = location ? selectPosDeliveryZone(configuration.deliveryZones, location) : null;
+  const currentMappedZoneNeedsReview =
+    match !== null &&
+    (draft.delivery.zoneId !== match.id ||
+      draft.delivery.configuredFeeMinor !== match.feeMinor ||
+      draft.delivery.finalFeeMinor !== match.feeMinor);
   const identity = configuration.settings?.shopIdentity;
   const restaurant =
     identity?.latitude != null && identity.longitude != null
@@ -269,10 +272,13 @@ export function OrdersCart({
   useEffect(() => {
     setMapOpen(false);
   }, [draft.checkoutIntentKey, delivery]);
-  const itemsSubtotalMinor = useMemo(
-    () => addMoney(...draft.lines.map(calculateDraftLineTotal)),
-    [draft.lines],
-  );
+  const itemsSubtotalMinor = useMemo(() => {
+    try {
+      return addMoney(...draft.lines.map(calculateDraftLineTotal));
+    } catch {
+      return null;
+    }
+  }, [draft.lines]);
   const checkoutPolicy = useMemo(() => {
     try {
       return resolveEffectiveCheckoutPolicy(configuration);
@@ -576,7 +582,7 @@ export function OrdersCart({
         {!onClose ? (
           <div>
             <dt>Items</dt>
-            <dd>{formatMoneyMinor(itemsSubtotalMinor)}</dd>
+            <dd>{itemsSubtotalMinor === null ? '—' : formatMoneyMinor(itemsSubtotalMinor)}</dd>
           </div>
         ) : null}
         {!onClose || draft.discountMinor !== ZERO_MONEY ? (
@@ -678,7 +684,7 @@ export function OrdersCart({
         >
           <div className="section-heading-row">
             <h2 id={controlId('cart-items-title')}>Items</h2>
-            <span>{formatMoneyMinor(itemsSubtotalMinor)}</span>
+            <span>{itemsSubtotalMinor === null ? '—' : formatMoneyMinor(itemsSubtotalMinor)}</span>
           </div>
           {draft.lines.length === 0 ? (
             <div className="cart-empty">
@@ -689,6 +695,13 @@ export function OrdersCart({
             <div className="cart-lines">
               {draft.lines.map((line) => {
                 const lineIssues = issues.filter((issue) => issue.path === `line:${line.id}`);
+                const lineTotal = (() => {
+                  try {
+                    return calculateDraftLineTotal(line);
+                  } catch {
+                    return null;
+                  }
+                })();
                 return (
                   <article className="cart-line" key={line.id} data-checkout-line={line.id}>
                     <div className="cart-line-top">
@@ -696,7 +709,7 @@ export function OrdersCart({
                         <strong>{line.productName}</strong>
                         <span>× {line.quantity}</span>
                       </div>
-                      <strong>{formatMoneyMinor(calculateDraftLineTotal(line))}</strong>
+                      <strong>{lineTotal === null ? '—' : formatMoneyMinor(lineTotal)}</strong>
                     </div>
                     {line.modifiers.length > 0 ? (
                       <p className="line-meta">
@@ -746,21 +759,14 @@ export function OrdersCart({
                           +
                         </button>
                       </div>
-                      <button type="button" disabled={busy} onClick={() => onEditLine(line.id)}>
-                        Edit
-                      </button>
                       <button
                         type="button"
                         className="line-extra-action"
                         disabled={busy}
-                        onClick={() => onEditLineExtras(line.id)}
+                        onClick={() => onCustomizeLine(line.id)}
                       >
-                        {line.modifiers.length > 0 ? (
-                          <EditPencilIcon data-icon="edit-pencil" />
-                        ) : (
-                          <PlusCircleIcon data-icon="plus-circle" />
-                        )}
-                        <span>Extra</span>
+                        <EditPencilIcon data-icon="edit-pencil" />
+                        <span>Customize</span>
                       </button>
                     </div>
                   </article>
@@ -938,6 +944,32 @@ export function OrdersCart({
                       ))}
                   </select>
                 </label>
+                {currentMappedZoneNeedsReview && match ? (
+                  <button
+                    type="button"
+                    className="secondary-action"
+                    disabled={busy}
+                    onClick={() =>
+                      onMutate((current) => {
+                        const currentMatch = current.delivery.location
+                          ? selectPosDeliveryZone(
+                              configuration.deliveryZones,
+                              current.delivery.location,
+                            )
+                          : null;
+                        return currentMatch &&
+                          currentMatch.id === match.id &&
+                          currentMatch.feeMinor === match.feeMinor
+                          ? applyDeliveryZone(current, currentMatch)
+                          : current;
+                      })
+                    }
+                  >
+                    {draft.delivery.zoneId === match.id
+                      ? 'Apply updated delivery fee'
+                      : 'Apply updated delivery zone'}
+                  </button>
+                ) : null}
                 {location && !match && !availableZones.length ? (
                   <p className="pos-custom-fee-note">
                     No custom delivery zone is enabled. Choose pickup or confirm another address.
@@ -1354,6 +1386,12 @@ export function OrdersCart({
 
       <div className="cart-totals">
         {!onClose ? summary : null}
+        {itemsSubtotalMinor === null ? (
+          <p className="section-errors checkout-notice" role="alert">
+            Order total could not be calculated. Reduce quantities or remove items before placing
+            the order.
+          </p>
+        ) : null}
         {!onClose && checkoutNotice ? (
           <div className="section-errors checkout-notice" role="alert">
             <p>{checkoutNotice}</p>
@@ -1367,7 +1405,14 @@ export function OrdersCart({
           aria-description={
             pricing === null ? undefined : `Payable total ${formatMoneyMinor(pricing.totalMinor)}`
           }
-          disabled={busy || placing || submitting || invalidSplitInput || draft.lines.length === 0}
+          disabled={
+            busy ||
+            placing ||
+            submitting ||
+            invalidSplitInput ||
+            itemsSubtotalMinor === null ||
+            draft.lines.length === 0
+          }
           onPointerDown={(event) => {
             if (currentEdit && !invalidSplitInput) event.preventDefault();
           }}

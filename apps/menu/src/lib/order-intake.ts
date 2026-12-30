@@ -46,6 +46,7 @@ const definiteRejections = new Set([
   'fulfillment_outside_hours',
   'online_ordering_outside_hours',
   'checkout_details_required',
+  'checkout_configuration_changed',
   'quote_changed',
   'fulfillment_unavailable',
   'minimum_order_not_met',

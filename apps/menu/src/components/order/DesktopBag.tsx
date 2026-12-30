@@ -1,5 +1,11 @@
 import { Minus, Plus, ShoppingBag, Pencil, Trash2 } from 'lucide-react';
-import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
+import {
+  menuExtraLabel,
+  menuUnitPrice,
+  sumMenuPrices,
+  resolveMenuExtraSelections,
+  resolveMenuIngredientRemovals,
+} from '@/context/menuProjection';
 import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
 import { menuMoney } from '@/lib/menu-presentation';
@@ -20,16 +26,13 @@ export function DesktopBag() {
       ) === null
     )
       return null;
-    let amount = current.price;
-    for (const selected of item.extras ?? []) {
-      const extra = extrasByProduct[id]?.find((option) => option.id === selected.id);
-      if (!extra) return null;
-      amount += extra.price;
-    }
-    return amount;
+    const selected = resolveMenuExtraSelections(extrasByProduct[id] ?? [], item.extras ?? []);
+    return selected === null ? null : menuUnitPrice(current.price, selected, item.quantity);
   });
-  const valid = units.every((unit) => unit !== null);
-  const subtotal = items.reduce((sum, item, i) => sum + (units[i] ?? 0) * item.quantity, 0);
+  const subtotal = sumMenuPrices(
+    items.map((item, i) => ({ unitPrice: units[i] ?? null, quantity: item.quantity })),
+  );
+  const valid = subtotal !== null;
   return (
     <aside className="desktop-bag" aria-label="Your bag">
       <div className="cart-head">
@@ -58,7 +61,7 @@ export function DesktopBag() {
                   <div className="line-description">
                     <span>{item.baseProductName || item.name}</span>
                     {item.extras?.length ? (
-                      <p>{item.extras.map((e) => e.name).join(' · ')}</p>
+                      <p>{item.extras.map(menuExtraLabel).join(' · ')}</p>
                     ) : null}
                     {item.removedIngredients?.map((entry) => (
                       <p key={entry.id} className="ingredient-without">
@@ -111,7 +114,7 @@ export function DesktopBag() {
           </div>
           <div className="total-row">
             <span>Subtotal</span>
-            <span>{valid ? menuMoney(subtotal) : 'Unavailable'}</span>
+            <span>{subtotal !== null ? menuMoney(subtotal) : 'Unavailable'}</span>
           </div>
           <button className="primary" type="button" onClick={() => setIsCartOpen(true)}>
             {checkoutPolicy?.available && valid ? 'Checkout' : 'Review bag'}

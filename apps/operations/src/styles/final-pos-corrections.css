@@ -1471,3 +1471,71 @@
   max-height: calc(100dvh - 24px);
   overflow: auto;
 }
+
+/* Shared full customization: compact media and text with an independently
+   reachable quantity control, without changing price/stock authority. */
+.product-card-footer > .product-extra-action {
+  min-width: 0;
+  white-space: normal;
+}
+.product-card-footer > .product-extra-action span {
+  overflow-wrap: anywhere;
+}
+.customizer-line-scope {
+  margin: 0.3rem 0 0;
+  color: var(--tux-text-secondary);
+  font-size: var(--tux-font-size-xs);
+}
+.product-customizer .modifier-row {
+  flex-wrap: wrap;
+  min-width: 0;
+  border-bottom: 1px solid var(--tux-border-subtle);
+}
+.product-customizer .modifier-row:last-child {
+  border-bottom: 0;
+}
+.product-customizer .modifier-row > .customizer-extra-description {
+  display: flex;
+  align-items: center;
+  flex: 1 1 11rem;
+  gap: var(--tux-space-2);
+  min-width: 0;
+}
+.customizer-extra-media {
+  display: grid;
+  place-items: center;
+  flex: 0 0 3rem;
+  width: 3rem;
+  height: 3rem;
+  overflow: hidden;
+  border: 1px solid var(--tux-border-subtle);
+  border-radius: var(--tux-radius-sm);
+  background: var(--tux-surface-panel);
+}
+.customizer-extra-media > .product-image,
+.customizer-extra-media > .product-image-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.customizer-extra-media > .product-image-fallback,
+.customizer-extra-media > .customizer-no-image {
+  color: var(--tux-text-secondary);
+  font-size: var(--tux-font-size-xs);
+}
+.customizer-extra-copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.product-customizer .modifier-row > .quantity-control {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+.product-customizer .ingredient-removal-control input {
+  accent-color: var(--tux-accent-strong);
+}

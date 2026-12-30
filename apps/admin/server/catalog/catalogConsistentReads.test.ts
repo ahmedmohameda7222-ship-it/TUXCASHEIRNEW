@@ -8,7 +8,19 @@ function fixture(versions: number[]) {
       return [{ publish_version: versions.shift() ?? 11 }];
     }
     if (table === 'catalog_publish_versions')
-      return [{ bundle_json: { snapshot: { shopId: 'shop', products: [] } } }];
+      return [
+        {
+          bundle_json: {
+            snapshot: {
+              shopId: 'shop',
+              products: [],
+              modifiers: [],
+              productModifierLinks: [],
+              comboBeverageOptions: [],
+            },
+          },
+        },
+      ];
     return [];
   });
   return createSupabaseCatalogStore({ select } as unknown as AdminSupabaseClient);
@@ -47,7 +59,18 @@ it('returns inventory cost only when authorized and scopes its source to the sel
     if (table === 'catalog_publish_versions' && query.get('select') === 'publish_version')
       return [{ publish_version: 11 }];
     if (table === 'catalog_publish_versions')
-      return [{ bundle_json: { snapshot: { shopId: 'shop' } } }];
+      return [
+        {
+          bundle_json: {
+            snapshot: {
+              shopId: 'shop',
+              modifiers: [],
+              productModifierLinks: [],
+              comboBeverageOptions: [],
+            },
+          },
+        },
+      ];
     if (table === 'inventory_items')
       return [
         {
@@ -94,4 +117,60 @@ it('returns inventory cost only when authorized and scopes its source to the sel
       ],
     }),
   ]);
+});
+
+it('never represents a missing published catalog snapshot as a new empty catalog', async () => {
+  const select = vi.fn(async (table: string, query: URLSearchParams) => {
+    if (table === 'catalog_publish_versions' && query.get('select') === 'publish_version')
+      return [{ publish_version: 11 }];
+    if (table === 'catalog_publish_versions') return [];
+    return [];
+  });
+  const store = createSupabaseCatalogStore({ select } as unknown as AdminSupabaseClient);
+  await expect(store.loadAdvanced!('shop', 'business')).rejects.toMatchObject({
+    code: 'backend_contract_invalid',
+  });
+});
+
+for (const missing of ['modifiers', 'productModifierLinks', 'comboBeverageOptions']) {
+  it(`rejects a published snapshot missing ${missing}`, async () => {
+    const snapshot: Record<string, unknown> = {
+      shopId: 'shop',
+      modifiers: [],
+      productModifierLinks: [],
+      comboBeverageOptions: [],
+    };
+    delete snapshot[missing];
+    const select = vi.fn(async (table: string, query: URLSearchParams) => {
+      if (table === 'catalog_publish_versions' && query.get('select') === 'publish_version')
+        return [{ publish_version: 11 }];
+      if (table === 'catalog_publish_versions') return [{ bundle_json: { snapshot } }];
+      return [];
+    });
+    await expect(
+      createSupabaseCatalogStore({ select } as unknown as AdminSupabaseClient).loadAdvanced!(
+        'shop',
+        'business',
+      ),
+    ).rejects.toMatchObject({ code: 'backend_contract_invalid' });
+  });
+}
+
+it('keeps the legitimate empty never-published restaurant editable', async () => {
+  const select = vi.fn(async () => []);
+  await expect(
+    createSupabaseCatalogStore({ select } as unknown as AdminSupabaseClient).loadAdvanced!(
+      'shop',
+      'business',
+    ),
+  ).resolves.toMatchObject({
+    currentPublishVersion: 0,
+    snapshot: {
+      shopId: 'shop',
+      modifiers: [],
+      productModifierLinks: [],
+      comboBeverageOptions: [],
+      recipeLines: [],
+    },
+  });
 });

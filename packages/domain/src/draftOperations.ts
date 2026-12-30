@@ -1,5 +1,12 @@
 import { resolveIngredientRemovals, sameIngredientRemovals } from './ingredientRemovals.ts';
-import type { DeliveryZone, OperationsConfigurationSnapshot, Product } from './catalog.js';
+import {
+  isCatalogProductVisible,
+  isCatalogProductOrderable,
+  isCatalogModifierOrderable,
+  type DeliveryZone,
+  type OperationsConfigurationSnapshot,
+  type Product,
+} from './catalog.js';
 import { DomainInvariantError } from './errors.js';
 import type { DraftLineId, ProductId } from './ids.js';
 import type {
@@ -52,7 +59,9 @@ function buildModifierSnapshots(
         );
       }
       const modifier = configuration.modifiers.find(
-        (candidate) => candidate.id === selection.modifierId && candidate.active,
+        (candidate) =>
+          candidate.id === selection.modifierId &&
+          isCatalogModifierOrderable(configuration, candidate),
       );
       if (modifier === undefined) {
         throw new DomainInvariantError('Selected modifier is unavailable.');
@@ -97,7 +106,8 @@ function buildComboBeverageSnapshots(
       throw new DomainInvariantError('Selected beverage is not allowed for this combo.');
     }
     const beverage = configuration.products.find(
-      (candidate) => candidate.id === beverageProductId && candidate.active && !candidate.soldOut,
+      (candidate) =>
+        candidate.id === beverageProductId && isCatalogProductOrderable(configuration, candidate),
     );
     if (beverage === undefined) {
       throw new DomainInvariantError('Selected combo beverage is unavailable.');
@@ -111,7 +121,7 @@ function resolveProduct(
   productId: ProductId,
 ): Product {
   const product = configuration.products.find((candidate) => candidate.id === productId);
-  if (product === undefined || !product.active) {
+  if (product === undefined || !isCatalogProductVisible(configuration, product)) {
     throw new DomainInvariantError('Product is unavailable.');
   }
   return product;

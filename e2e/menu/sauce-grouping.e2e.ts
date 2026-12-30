@@ -105,17 +105,19 @@ for (const width of [390, 1440]) {
         others.locator('.mod-option').filter({ has: page.getByText(cup.name, { exact: true }) }),
       ).toHaveCount(0);
     }
-    await expect(others.getByRole('checkbox', { name: /Fresh direct extra/ })).toHaveCount(1);
+    await expect(
+      others.getByRole('button', { name: 'Increase Fresh direct extra quantity' }),
+    ).toHaveCount(1);
     await sauces
       .locator('.mod-option')
       .filter({ has: page.getByText('Cup BBQ', { exact: true }) })
-      .getByRole('checkbox')
-      .check();
+      .getByRole('button', { name: /^Increase .* quantity$/ })
+      .click();
     await sauces
       .locator('.mod-option')
       .filter({ has: page.getByText('Cup Sweet Chili', { exact: true }) })
-      .getByRole('checkbox')
-      .check();
+      .getByRole('button', { name: /^Increase .* quantity$/ })
+      .click();
     await sauces.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`cup-sauces-${width}.png`) });
     await detail.getByRole('button', { name: /^Add ·/ }).click();

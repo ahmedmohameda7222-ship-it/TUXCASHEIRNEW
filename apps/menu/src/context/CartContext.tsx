@@ -2,11 +2,14 @@ import React, { createContext, useContext, useState, useEffect, useRef } from 'r
 import { withCartMutationLock } from '../lib/checkout-attempt';
 import { toast } from '../hooks/use-toast';
 import { assertCartLimits, cartLimitExcess, splitCartLine } from './cartLimits';
+import { savedExtraQuantity } from './menuProjection';
 
 export interface CartExtra {
   id: string;
   name: string;
   price: number;
+  /** Older saved carts predate quantity controls and imply one selected extra. */
+  quantity?: number;
 }
 
 export interface CartProduct {
@@ -62,7 +65,15 @@ function isSavedCart(value: unknown): value is CartItem[] {
           (Array.isArray(item.extras) &&
             item.extras.every(
               (extra: unknown) =>
-                isRecord(extra) && isText(extra.id) && isText(extra.name) && isPrice(extra.price),
+                isRecord(extra) &&
+                isText(extra.id) &&
+                isText(extra.name) &&
+                isPrice(extra.price) &&
+                (extra.quantity === undefined ||
+                  (typeof extra.quantity === 'number' &&
+                    Number.isSafeInteger(extra.quantity) &&
+                    extra.quantity >= 1 &&
+                    extra.quantity <= 100)),
             ))) &&
         (item.removedIngredients === undefined ||
           (Array.isArray(item.removedIngredients) &&
@@ -243,7 +254,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return (
           (item.baseProductId ?? item.id) === (product.baseProductId ?? product.id) &&
           existingExtras.length === newExtras.length &&
-          existingExtras.every((entry) => newExtras.some((extra) => extra.id === entry.id)) &&
+          existingExtras.every((entry) =>
+            newExtras.some(
+              (extra) =>
+                extra.id === entry.id && savedExtraQuantity(extra) === savedExtraQuantity(entry),
+            ),
+          ) &&
           sameRemovals(item, product)
         );
       });

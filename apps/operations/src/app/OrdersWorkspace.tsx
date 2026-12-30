@@ -56,6 +56,7 @@ import {
   type Product,
   type ProductId,
   type WorkerMenuLayout,
+  isCatalogProductVisible,
 } from '@tux/domain';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
@@ -1072,7 +1073,9 @@ export function OrdersWorkspace({
   const products = useMemo(
     () =>
       filterProductsForMenuWithPreference(
-        configuration?.products ?? [],
+        configuration?.products.filter((product) =>
+          isCatalogProductVisible(configuration, product),
+        ) ?? [],
         {
           selectedCategoryId,
           selectedFamily,
@@ -2266,11 +2269,10 @@ export function OrdersWorkspace({
                 onQuickInfo={() => setQuickInfoProductId(product.id)}
                 onDecrement={() => decrementProduct(product)}
                 onAdd={() => addProduct(product)}
-                onExtras={() =>
+                onCustomize={() =>
                   setCustomizer({
                     kind: 'ADD',
                     productId: product.id,
-                    focusSection: 'EXTRAS',
                   })
                 }
               />
@@ -2388,10 +2390,7 @@ export function OrdersWorkspace({
             placing={placing}
             checkoutNotice={checkoutNotice}
             onMutate={enqueueMutation}
-            onEditLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
-            onEditLineExtras={(lineId) =>
-              setCustomizer({ kind: 'EDIT', lineId, focusSection: 'EXTRAS' })
-            }
+            onCustomizeLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
             onDecrementLine={decrementLine}
             onIncrementLine={incrementLine}
             onClear={() => setClearConfirmOpen(true)}
@@ -2441,10 +2440,7 @@ export function OrdersWorkspace({
             placing={placing}
             checkoutNotice={checkoutNotice}
             onMutate={enqueueMutation}
-            onEditLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
-            onEditLineExtras={(lineId) =>
-              setCustomizer({ kind: 'EDIT', lineId, focusSection: 'EXTRAS' })
-            }
+            onCustomizeLine={(lineId) => setCustomizer({ kind: 'EDIT', lineId })}
             onDecrementLine={decrementLine}
             onIncrementLine={incrementLine}
             onClear={() => setClearConfirmOpen(true)}
@@ -2464,9 +2460,7 @@ export function OrdersWorkspace({
       {customizer === null ? null : (
         <ProductCustomizer
           key={
-            customizer.kind === 'ADD'
-              ? `add:${customizer.productId}:${customizer.focusSection ?? 'FULL'}`
-              : `edit:${customizer.lineId}:${customizer.focusSection ?? 'FULL'}`
+            customizer.kind === 'ADD' ? `add:${customizer.productId}` : `edit:${customizer.lineId}`
           }
           target={customizer}
           draft={draft}

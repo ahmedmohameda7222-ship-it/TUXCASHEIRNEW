@@ -586,6 +586,7 @@ psql(
 // applied schema, before legacy suites reset their isolated test schemas.
 for (const fixture of [
   'admin_delivery_zones_v2.sql',
+  'admin_settings_delivery_zone_publication.sql',
   'admin_direct_purchases.sql',
   'admin_finance_unknown_consumption_cost.sql',
   'admin_payment_mapping_noop.sql',
@@ -593,6 +594,9 @@ for (const fixture of [
   'admin_inventory_stocktake_unknown_cost.sql',
   'admin_inventory_delete.sql',
   'admin_catalog_delete.sql',
+  'admin_extras_quantity_cross_surface.sql',
+  'admin_checkout_configuration_cross_surface.sql',
+  'online_checkout_configuration_insert_fence.sql',
   'admin_owner_profiles.sql',
   'admin_owner_credentials.sql',
   'admin_inventory_units.sql',

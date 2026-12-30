@@ -57,7 +57,7 @@ for (const width of [390, 1440])
     await tile.click();
     const detail = page.getByRole('dialog', { name: 'TUXIFY Double' });
     await detail.getByRole('checkbox', { name: 'Without Onion' }).check();
-    await detail.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+    await detail.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
     await detail.getByRole('button', { name: 'Increase quantity' }).click();
     await expect(detail.getByRole('button', { name: 'Add · EGP 480' })).toBeEnabled();
     await detail.getByRole('button', { name: /^Add ·/ }).click();
@@ -87,10 +87,12 @@ for (const width of [390, 1440])
     const edit = page.getByRole('dialog', { name: 'Edit TUXIFY Double', exact: true });
     await expect(edit).toBeVisible();
     await expect(edit.getByRole('checkbox', { name: 'Without Onion' })).toBeChecked();
-    await expect(edit.getByRole('checkbox', { name: /Extra Smashed Patty/ })).toBeChecked();
+    await expect(
+      edit.getByRole('button', { name: 'Decrease Extra Smashed Patty quantity' }),
+    ).toBeEnabled();
     await expect(edit.getByRole('button', { name: 'Update product · EGP 480' })).toBeEnabled();
     await edit.getByRole('checkbox', { name: 'Without Onion' }).uncheck();
-    await edit.getByRole('checkbox', { name: /Extra Smashed Patty/ }).uncheck();
+    await edit.getByRole('button', { name: 'Decrease Extra Smashed Patty quantity' }).click();
     await expect(edit.getByRole('button', { name: 'Update product · EGP 360' })).toBeEnabled();
     await edit.getByRole('button', { name: 'Close dialog' }).click();
     await expect(bag).toBeVisible();
@@ -101,9 +103,11 @@ for (const width of [390, 1440])
     await expect(bag.getByRole('button', { name: 'Edit product', exact: true })).toHaveCount(2);
     await bag.getByRole('button', { name: 'Edit product', exact: true }).nth(1).click();
     await expect(edit.getByRole('checkbox', { name: 'Without Onion' })).not.toBeChecked();
-    await expect(edit.getByRole('checkbox', { name: /Extra Smashed Patty/ })).not.toBeChecked();
+    await expect(
+      edit.getByRole('button', { name: 'Decrease Extra Smashed Patty quantity' }),
+    ).toBeDisabled();
     await edit.getByRole('checkbox', { name: 'Without Onion' }).check();
-    await edit.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+    await edit.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
     await expect(edit.getByRole('button', { name: 'Update product · EGP 240' })).toBeEnabled();
     await edit.screenshot({ path: info.outputPath('edit-product.png') });
     await edit.getByRole('button', { name: 'Update product · EGP 240' }).click();
@@ -133,7 +137,7 @@ for (const width of [390, 1440])
     await bag.getByRole('button', { name: 'Edit product', exact: true }).nth(1).click();
     await expect(edit.getByRole('checkbox', { name: 'Without Onion' })).toBeChecked();
     await edit.getByRole('checkbox', { name: 'Without Onion' }).uncheck();
-    await edit.getByRole('checkbox', { name: /Extra Smashed Patty/ }).uncheck();
+    await edit.getByRole('button', { name: 'Decrease Extra Smashed Patty quantity' }).click();
     await edit.getByRole('button', { name: 'Update product · EGP 180' }).click();
     await expect(bag.getByText('Without Onion', { exact: true })).toHaveCount(1);
     await bag.getByRole('button', { name: /^Checkout ·/ }).click();

@@ -20,6 +20,7 @@ import {
 import { moneyMinor, ZERO_MONEY } from './money';
 import type { OrderDraft } from './orderDraft';
 import { instant } from './time';
+import { validateOrderDraft } from './orderValidation';
 
 const SHOP_ID = parseEntityId<ShopId>('10000000-0000-4000-8000-000000000001');
 const BUSINESS_DAY_ID = parseEntityId<BusinessDayId>('20000000-0000-4000-8000-000000000001');
@@ -329,5 +330,111 @@ describe('draft operations', () => {
     expect(withZone.delivery.zoneLabel).toBe('Nasr City');
     expect(withZone.delivery.configuredFeeMinor).toBe(moneyMinor(3_500));
     expect(withZone.delivery.finalFeeMinor).toBe(moneyMinor(3_500));
+  });
+});
+
+describe('published POS availability parity', () => {
+  it('rejects adding a direct product when its category is disabled', () => {
+    const config = configuration();
+    const changed = {
+      ...config,
+      categories: config.categories.map((row) => ({ ...row, active: false })),
+    };
+    expect(() =>
+      addProductUnit({
+        draft: emptyDraft(),
+        configuration: changed,
+        productId: BURGER_ID,
+        lineId: lineId(1),
+        addedSequence: 1,
+      }),
+    ).toThrow(/unavailable/i);
+  });
+
+  it('rejects a linked extra whose standalone product is sold out', () => {
+    const base = configuration();
+    const config = {
+      ...base,
+      modifiers: base.modifiers.map((row) => ({ ...row, standaloneProductId: SOLD_OUT_ID })),
+    };
+    expect(() =>
+      addProductUnit({
+        draft: emptyDraft(),
+        configuration: config,
+        productId: BURGER_ID,
+        lineId: lineId(1),
+        addedSequence: 1,
+        customization: {
+          modifiers: [{ modifierId: MODIFIER_ID, quantity: 1 }],
+          comboBeverageProductIds: [],
+          itemNote: null,
+        },
+      }),
+    ).toThrow(/unavailable/i);
+  });
+
+  it('rejects a combo beverage whose category becomes inactive', () => {
+    const base = configuration();
+    const drinksId = parseEntityId<MenuCategoryId>('30000000-0000-4000-8000-000000000002');
+    const changed = {
+      ...base,
+      categories: [
+        ...base.categories,
+        { id: drinksId, shopId: SHOP_ID, name: 'Drinks', sortOrder: 1, active: false },
+      ],
+      products: base.products.map((row) =>
+        row.id === DRINK_ID ? { ...row, categoryId: drinksId } : row,
+      ),
+    };
+    expect(() =>
+      addProductUnit({
+        draft: emptyDraft(),
+        configuration: changed,
+        productId: COMBO_ID,
+        lineId: lineId(1),
+        addedSequence: 1,
+        customization: { modifiers: [], comboBeverageProductIds: [DRINK_ID], itemNote: null },
+      }),
+    ).toThrow(/unavailable/i);
+  });
+
+  it('requires an uncommitted POS draft to review newly unavailable product and extra after refresh', () => {
+    const base = configuration();
+    const config = {
+      ...base,
+      modifiers: base.modifiers.map((row) => ({ ...row, standaloneProductId: DRINK_ID })),
+    };
+    const draft = addProductUnit({
+      draft: emptyDraft(),
+      configuration: config,
+      productId: BURGER_ID,
+      lineId: lineId(1),
+      addedSequence: 1,
+      customization: {
+        modifiers: [{ modifierId: MODIFIER_ID, quantity: 1 }],
+        comboBeverageProductIds: [],
+        itemNote: null,
+      },
+    });
+    const changedExtra = {
+      ...config,
+      version: 2,
+      products: config.products.map((row) =>
+        row.id === DRINK_ID ? { ...row, soldOut: true } : row,
+      ),
+    };
+    expect(validateOrderDraft(draft, changedExtra, 'POS').issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'MODIFIER_UNAVAILABLE' })]),
+    );
+    const changedProduct = {
+      ...config,
+      version: 2,
+      products: config.products.map((row) =>
+        row.id === BURGER_ID ? { ...row, soldOut: true } : row,
+      ),
+    };
+    expect(validateOrderDraft(draft, changedProduct, 'POS').issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'PRODUCT_UNAVAILABLE' })]),
+    );
   });
 });

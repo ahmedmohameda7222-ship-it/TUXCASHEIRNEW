@@ -158,6 +158,54 @@ test('phone delivery map resolves the published zone, outside exception, manual 
   await expect(cart.getByRole('combobox', { name: 'Zone', exact: true })).toHaveValue(zone);
   await expect(cart.getByText('Location confirmed', { exact: false })).toBeVisible();
   await expect(cart.getByLabel('Full address')).toHaveValue('Inside street, building 5');
+  // An owner can publish a fee revision while the cashier is preparing this order.
+  await cart.getByRole('button', { name: 'Cash', exact: true }).click();
+  await cart.getByLabel('Cash received').fill('200');
+  await cart.getByLabel('Cash received').blur();
+  await page.evaluate(
+    async ({ dbName, zone }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const r = indexedDB.open(dbName);
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('configurationSnapshots', 'readwrite');
+          const store = tx.objectStore('configurationSnapshots');
+          const r = store.getAll();
+          r.onsuccess = () => {
+            const latest = r.result.sort((a, b) => b.version - a.version)[0];
+            store.put({
+              ...latest,
+              version: latest.version + 1,
+              deliveryZones: latest.deliveryZones.map((z: { id: string }) =>
+                z.id === zone ? { ...z, feeMinor: 4000 } : z,
+              ),
+            });
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { dbName: DATABASE, zone },
+  );
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(cart.getByText(/menu or checkout settings changed/i)).toBeVisible();
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(cart.getByText(/delivery zone fee changed/i)).toBeVisible();
+  await expect(cart.getByRole('combobox', { name: 'Zone', exact: true })).toBeDisabled();
+  await cart.getByRole('button', { name: 'Apply updated delivery fee' }).click({ timeout: 10_000 });
+  await expect(cart.getByLabel('Full address')).toHaveValue('Inside street, building 5');
+  await expect(cart.getByText('Location confirmed · Maadi · EGP 40.00')).toBeVisible();
+  await expect(cart.getByRole('button', { name: 'Place Order' })).toHaveAttribute(
+    'aria-description',
+    'Payable total EGP 160.00',
+  );
+
   await cart.getByLabel('Full address').fill('Outside street');
   await cart.getByLabel('Full address').blur();
   await expect(cart.getByRole('combobox', { name: 'Zone', exact: true })).toHaveValue('');

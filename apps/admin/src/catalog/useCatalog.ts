@@ -39,6 +39,79 @@ function isJsonObject(value: CatalogJsonValue | undefined): value is CatalogJson
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// A partial HTTP 200 must not become an empty relationship replacement on publish.
+// The editor submits complete per-product relations, not a scalar-only patch.
+function requireAdvancedCollection(value: CatalogJsonValue | undefined): CatalogJsonObject[] {
+  if (
+    !Array.isArray(value) ||
+    value.some((row) => !isJsonObject(row) || typeof row.shopId !== 'string')
+  )
+    throw new CatalogUiError('catalog_bundle_invalid');
+  return value as CatalogJsonObject[];
+}
+function requireCompleteAdvancedBundle(
+  bundle: CatalogJsonObject,
+  shopId: string,
+  products: readonly CatalogProductDetail[],
+): void {
+  if (!isJsonObject(bundle.snapshot) || bundle.snapshot.shopId !== shopId)
+    throw new CatalogUiError('catalog_bundle_invalid');
+  const scoped = (value: CatalogJsonValue | undefined) =>
+    requireAdvancedCollection(value).filter((row) => row.shopId === shopId);
+  const modifiers = scoped(bundle.snapshot.modifiers);
+  const inventory = scoped(bundle.inventoryItems);
+  const recipes = scoped(bundle.snapshot.recipeLines);
+  const links = scoped(bundle.snapshot.productModifierLinks);
+  const combos = scoped(bundle.snapshot.comboBeverageOptions);
+  const id = (v: CatalogJsonValue | undefined): v is string =>
+    typeof v === 'string' && v.trim().length > 0;
+  const integer = (v: CatalogJsonValue | undefined, min: number): v is number =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
+  const invalid = () => {
+    throw new CatalogUiError('catalog_bundle_invalid');
+  };
+  const modifierIds = new Set(modifiers.map((row) => row.id));
+  const inventoryIds = new Set(inventory.map((row) => row.id));
+  const productIds = new Set(products.map((row) => row.id));
+  for (const row of modifiers)
+    if (
+      !id(row.id) ||
+      !id(row.name) ||
+      typeof row.active !== 'boolean' ||
+      !integer(row.sortOrder, 0) ||
+      !integer(row.priceMinor, 0)
+    )
+      invalid();
+  for (const row of inventory)
+    if (!id(row.id) || !id(row.name) || !id(row.unitLabel) || typeof row.active !== 'boolean')
+      invalid();
+  for (const row of recipes)
+    if (
+      !id(row.productId) ||
+      !id(row.inventoryItemId) ||
+      !inventoryIds.has(row.inventoryItemId) ||
+      !integer(row.quantityMicros, 1)
+    )
+      invalid();
+  for (const row of links)
+    if (
+      !id(row.productId) ||
+      !id(row.modifierId) ||
+      !modifierIds.has(row.modifierId) ||
+      !integer(row.sortOrder, 0) ||
+      (row.maxQuantity !== null && !integer(row.maxQuantity, 1))
+    )
+      invalid();
+  for (const row of combos)
+    if (
+      !id(row.comboProductId) ||
+      !id(row.beverageProductId) ||
+      (productIds.has(row.comboProductId) && !productIds.has(row.beverageProductId)) ||
+      !integer(row.sortOrder, 0)
+    )
+      invalid();
+}
+
 function productJson(product: CatalogProductDetail): CatalogJsonObject {
   return {
     id: product.id,
@@ -125,6 +198,7 @@ export function useCatalog(shopId: string | undefined) {
         void queryClient.invalidateQueries({ queryKey: workspaceKey, exact: true });
         throw new CatalogUiError('catalog_changed_during_read');
       }
+      requireCompleteAdvancedBundle(result, shopId!, workspaceQuery.data?.products ?? []);
       return result;
     },
   });
@@ -177,7 +251,7 @@ export function useCatalog(shopId: string | undefined) {
     const products = workspaceQuery.data?.products;
     if (!raw || !products || !isJsonObject(raw.snapshot)) return null;
     const scoped = (items: CatalogJsonValue | undefined) =>
-      Array.isArray(items) ? items.filter((row) => isJsonObject(row) && row.shopId === shopId) : [];
+      requireAdvancedCollection(items).filter((row) => row.shopId === shopId);
     return {
       ...raw,
       inventoryItems: scoped(raw.inventoryItems),

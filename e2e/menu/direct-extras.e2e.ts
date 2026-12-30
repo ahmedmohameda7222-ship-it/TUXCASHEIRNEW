@@ -69,11 +69,13 @@ test('new published direct extra renders and checkout sends exact modifier ident
   const detail = page.getByRole('dialog', { name: 'TUXIFY Double' });
   await expect(detail).toBeVisible();
   await page.screenshot({ path: info.outputPath('direct-extras-detail.png') });
-  await expect(detail.getByRole('checkbox', { name: new RegExp(directName) })).toBeVisible({
-    timeout: 3000,
-  });
-  await detail.getByRole('checkbox', { name: new RegExp(directName) }).check();
-  await detail.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+  await expect(detail.getByRole('button', { name: `Increase ${directName} quantity` })).toBeVisible(
+    {
+      timeout: 3000,
+    },
+  );
+  await detail.getByRole('button', { name: `Increase ${directName} quantity` }).click();
+  await detail.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
   await detail.getByRole('button', { name: /^Add ·/ }).click();
   await page.getByRole('button', { name: 'View bag' }).click();
   const bag = page.getByRole('dialog', { name: 'Your bag' });
@@ -129,13 +131,13 @@ test('direct extra is not global, offline retains visible choice, removal on rec
   await expect(
     page
       .getByRole('dialog', { name: 'TUXIFY Single' })
-      .getByRole('checkbox', { name: new RegExp(directName) }),
+      .getByRole('button', { name: `Increase ${directName} quantity` }),
   ).toHaveCount(0);
   await page.getByRole('button', { name: 'Close dialog' }).click();
   await search.fill('TUXIFY Double');
   await page.locator(`[data-product="${product}"]`).click();
   const detail = page.getByRole('dialog', { name: 'TUXIFY Double' });
-  await detail.getByRole('checkbox', { name: new RegExp(directName) }).check();
+  await detail.getByRole('button', { name: `Increase ${directName} quantity` }).click();
   await detail.getByRole('button', { name: /^Add ·/ }).click();
   await page.getByRole('button', { name: 'View bag' }).click();
   await page

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CHECKING_MENU_AVAILABILITY, orderingStatus, storeContact } from './menu-presentation';
+import {
+  CHECKING_MENU_AVAILABILITY,
+  fulfillmentStatus,
+  orderingStatus,
+  storeContact,
+} from './menu-presentation';
 import type { PublishedCheckoutPolicy } from './published-checkout-policy';
 import type { PublicCatalogShopV2 } from '@tux/catalog-contracts';
 
@@ -116,6 +121,14 @@ describe('truthful ordering availability copy', () => {
     );
     expect(orderingStatus(unavailable, shop, false, null, cairoMorning)).toBe(
       'Online ordering is currently unavailable.',
+    );
+  });
+});
+
+describe('published fulfillment availability', () => {
+  it('does not advertise pickup when no fulfillment types are enabled', () => {
+    expect(fulfillmentStatus({ ...unavailable, available: true, orderTypes: [] })).toBe(
+      'Pickup and delivery are currently unavailable.',
     );
   });
 });

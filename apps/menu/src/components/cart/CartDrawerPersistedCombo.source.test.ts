@@ -22,7 +22,8 @@ describe('persisted combo checkout authority', () => {
     expect(source).toContain('canonicalUnitPrice');
     expect(source).toContain('canonicalCartTotal');
     expect(source).toContain('currentProduct.price');
-    expect(source).toContain('currentExtra.price');
+    expect(source).toContain('menuUnitPrice(currentProduct.price');
+    expect(source).toContain('resolveMenuExtraSelections(');
     expect(source).not.toContain('totalPrice,');
   });
 });

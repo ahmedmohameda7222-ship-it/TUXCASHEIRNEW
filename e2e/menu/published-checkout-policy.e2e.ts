@@ -530,3 +530,115 @@ for (const width of [390, 1440]) {
     expect(submissions).toBe(0);
   });
 }
+
+for (const code of [
+  'payment_method_unavailable',
+  'minimum_order_not_met',
+  'fulfillment_unavailable',
+  'invalid_selection',
+] as const) {
+  test(`authoritative ${code} immediately fences stale pickup settings without another POST`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openCart(page, openOrdering);
+    const original = await readSavedCart(page);
+    const checkout = await openCheckout(page);
+    let reads = 0,
+      posts = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`${CATALOG_URL}**`, async (route) => {
+      reads++;
+      await held;
+      const ordering: OrderingFixture = {
+        ...openOrdering,
+        ...(code === 'payment_method_unavailable' ? { paymentPreferences: ['INSTAPAY'] } : {}),
+        ...(code === 'minimum_order_not_met' ? { minimumOrderMinor: 100000 } : {}),
+        ...(code === 'fulfillment_unavailable' ? { fulfillmentPreferences: ['DELIVERY'] } : {}),
+      };
+      const catalog = catalogFixture(ordering);
+      if (code === 'invalid_selection') catalog.products[0]!.soldOut = true;
+      await route.fulfill({ json: { ...catalog, revision: 'c'.repeat(64) } });
+    });
+    await page.route(`${ORDER_INTAKE_URL}**`, async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
+      posts++;
+      return route.fulfill({ status: 409, json: { schemaVersion: 1, error: { code } } });
+    });
+    try {
+      await checkout.getByLabel('Your name').fill('Fixture customer');
+      await checkout.getByLabel('Contact number').fill('01012345678');
+      await checkout.getByRole('button', { name: 'Cash', exact: true }).click();
+      await placeOrder(page).click();
+      await expect.poll(() => posts).toBe(1);
+      await expect.poll(() => reads, { timeout: 1500 }).toBe(1);
+      await expect(placeOrder(page)).toBeDisabled();
+      expect(await readSavedCart(page)).toEqual(original);
+      release();
+      if (code === 'payment_method_unavailable') {
+        await expect(checkout.getByRole('button', { name: 'Cash', exact: true })).toHaveCount(0);
+        await expect(checkout.getByRole('button', { name: 'InstaPay', exact: true })).toBeVisible();
+      }
+      await expect(placeOrder(page)).toBeDisabled();
+      expect(posts).toBe(1);
+    } finally {
+      release();
+    }
+  });
+}
+
+test('ambiguous pickup response followed by configuration rejection retains exact journal and accepts only exact replay', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openCart(page, openOrdering);
+  const original = await readSavedCart(page);
+  const checkout = await openCheckout(page);
+  const requests: unknown[] = [];
+  await page.route(`${ORDER_INTAKE_URL}**`, async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204 });
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) return route.abort('failed');
+    if (requests.length === 2)
+      return route.fulfill({
+        status: 409,
+        json: { schemaVersion: 1, error: { code: 'checkout_configuration_changed' } },
+      });
+    return route.fulfill({
+      status: 200,
+      json: {
+        schemaVersion: 1,
+        requestId: '70000000-0000-4000-8000-000000000001',
+        status: 'PENDING',
+      },
+    });
+  });
+  await checkout.getByLabel('Your name').fill('Fixture customer');
+  await checkout.getByLabel('Contact number').fill('01012345678');
+  await checkout.getByRole('button', { name: 'Cash', exact: true }).click();
+  await placeOrder(page).click();
+  const retry = page.getByRole('button', { name: 'Retry previous order' });
+  await expect(retry).toBeEnabled();
+  const journal = await page.evaluate(() =>
+    localStorage.getItem('tux:menu:pending-online-order-attempt:v1'),
+  );
+  expect(journal).not.toBeNull();
+  await retry.click();
+  await expect.poll(() => requests.length).toBe(2);
+  await expect(page.getByRole('region', { name: 'Previous checkout recovery' })).toContainText(
+    'may already have reached TUX',
+  );
+  expect(
+    await page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+  ).toBe(journal);
+  expect(await readSavedCart(page)).toEqual(original);
+  await retry.click();
+  await expect(page.getByRole('heading', { name: 'Order received', exact: true })).toBeVisible();
+  expect(requests).toHaveLength(3);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[2]).toEqual(requests[0]);
+  expect(await readSavedCart(page)).toEqual([]);
+});

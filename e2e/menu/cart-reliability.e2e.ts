@@ -246,6 +246,11 @@ test('a closure following a lost acknowledgement preserves the exact pending att
   await retry.click();
   await expect(checkout.getByText('Pickup is closed right now.', { exact: false })).toBeVisible();
   await expect(retry).toBeVisible();
+  await expect(retry).toBeEnabled();
+  await expect(
+    checkout.getByRole('alert').filter({ hasText: 'Pickup is closed right now.' }),
+  ).toContainText('Your previous request may already have reached TUX.');
+  await expect(checkout.getByRole('button', { name: /^Place order ·/ })).toBeDisabled();
   expect(
     await page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
   ).toBe(prior);
@@ -301,11 +306,13 @@ test('published unlink of selected extra cannot silently change product customiz
   await page.goto('/menu', { waitUntil: 'networkidle' });
   await page.locator(`[data-product="${productId}"]`).click();
   const detail = page.getByRole('dialog', { name: 'TUXIFY Double' });
-  await detail.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
+  await detail.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }).click();
   await expect(detail.getByRole('button', { name: 'Add · EGP 240', exact: true })).toBeEnabled();
   updated = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(detail.getByRole('checkbox', { name: /Extra Smashed Patty/ })).toHaveCount(0);
+  await expect(
+    detail.getByRole('button', { name: 'Increase Extra Smashed Patty quantity' }),
+  ).toHaveCount(0);
   await expect(detail.getByRole('alert')).toContainText('Extra choices changed.');
   await expect(detail.getByRole('button', { name: /^Add ·/ })).toBeDisabled();
   await detail.screenshot({ path: info.outputPath('stale-extra-protected.png') });

@@ -7,7 +7,12 @@ import {
 } from './ingredientRemovals.ts';
 import { requestedOnlinePaymentMethods } from './onlinePaymentPlan.js';
 import type { RequestedOnlinePaymentIntent } from './onlinePaymentIntent.js';
-import type { OperationsConfigurationSnapshot, OrderType } from './catalog.js';
+import {
+  isCatalogProductOrderable,
+  isCatalogModifierOrderable,
+  type OperationsConfigurationSnapshot,
+  type OrderType,
+} from './catalog.js';
 import {
   calculateCheckoutPricing,
   resolveEffectiveCheckoutPolicy,
@@ -86,7 +91,11 @@ export function validateOrderDraft(
     }
 
     const product = configuration.products.find((candidate) => candidate.id === line.productId);
-    if (product === undefined || !product.active) {
+    if (
+      product === undefined ||
+      !product.active ||
+      (channel === 'POS' && !isCatalogProductOrderable(configuration, product))
+    ) {
       issues.push({
         path: `line:${line.id}`,
         code: 'PRODUCT_UNAVAILABLE',
@@ -135,7 +144,9 @@ export function validateOrderDraft(
             candidate.productId === line.productId && candidate.modifierId === selection.modifierId,
         );
         const modifier = configuration.modifiers.find(
-          (candidate) => candidate.id === selection.modifierId && candidate.active,
+          (candidate) =>
+            candidate.id === selection.modifierId &&
+            isCatalogModifierOrderable(configuration, candidate),
         );
         const invalidQuantity =
           !Number.isSafeInteger(selection.quantity) ||
@@ -178,7 +189,8 @@ export function validateOrderDraft(
         !allowed ||
         beverageProduct === undefined ||
         !beverageProduct.active ||
-        beverageProduct.soldOut
+        beverageProduct.soldOut ||
+        (channel === 'POS' && !isCatalogProductOrderable(configuration, beverageProduct))
       ) {
         issues.push({
           path: `line:${line.id}`,

@@ -35,7 +35,7 @@ describe('shared Product Card presentation', () => {
         onQuickInfo={() => undefined}
         onDecrement={() => undefined}
         onAdd={() => undefined}
-        onExtras={() => undefined}
+        onCustomize={() => undefined}
       />,
     );
     const edit = renderToStaticMarkup(
@@ -56,7 +56,7 @@ describe('shared Product Card presentation', () => {
     );
 
     expect(edit).not.toContain('Quick Info');
-    expect(edit).not.toContain('Extra');
+    expect(edit).not.toContain('Customize');
     expect(edit).not.toContain('Add one');
     expect(edit).not.toContain('Remove one');
     expect(edit).not.toContain('<button');
