@@ -442,3 +442,24 @@ for (const width of [390, 768, 1440])
       await expect(target).toBeFocused();
     }
   });
+
+test('visual polish keeps customer order amounts intact at 150% text size', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mock(page);
+  await page.goto('/customers');
+  await page
+    .getByRole('region', { name: 'Customer directory' })
+    .getByRole('button', { name: /Mona Saleh/ })
+    .click();
+  await page.addStyleTag({ content: 'html { font-size: 150% !important; }' });
+  const amount = page.locator('.admin-customer-order-list li > a > strong').first();
+  await expect(amount).toContainText('425.00');
+  expect(
+    await amount.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set(Array.from(range.getClientRects(), (rect) => rect.y)).size;
+    }),
+  ).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

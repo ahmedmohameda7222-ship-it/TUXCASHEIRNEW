@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { useCustomerAccount } from './CustomerAccount';
 import {
   draftStorageKey,
@@ -116,26 +117,38 @@ export function SavedAddresses({ subject }: { subject: string }) {
           <div className="tux-account-actions">
             <button
               type="button"
+              className="tux-account-small-action"
               disabled={!!editor || !!removing}
               onClick={() => setEditor({ id: row.id, initial: row })}
             >
-              Edit address
+              <Pencil size={15} aria-hidden="true" /> Edit address
             </button>
             <button
               type="button"
+              className="tux-account-danger-action"
               disabled={!!editor || !!removing}
               onClick={() => setConfirm(row.id)}
             >
-              Remove address
+              <Trash2 size={15} aria-hidden="true" /> Remove address
             </button>
           </div>
           {confirm === row.id && (
-            <div className="tux-account-actions">
+            <div className="tux-account-actions tux-account-remove-confirm">
               <p>Remove this saved address?</p>
-              <button type="button" disabled={!!removing} onClick={() => void remove(row)}>
+              <button
+                className="tux-account-confirm-remove"
+                type="button"
+                disabled={!!removing}
+                onClick={() => void remove(row)}
+              >
                 Remove
               </button>
-              <button type="button" disabled={!!removing} onClick={() => setConfirm(null)}>
+              <button
+                className="tux-account-small-action"
+                type="button"
+                disabled={!!removing}
+                onClick={() => setConfirm(null)}
+              >
                 Cancel
               </button>
             </div>

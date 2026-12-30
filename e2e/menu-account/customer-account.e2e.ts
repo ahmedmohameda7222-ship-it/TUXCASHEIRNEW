@@ -375,6 +375,26 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect(account.getByRole('link', { name: 'Back to menu' })).toHaveCount(0);
   await expect(account.getByRole('link', { name: 'Continue as guest' })).toHaveCount(1);
+  const signIn = account.getByRole('button', { name: 'Sign in', exact: true });
+  const forgot = account.getByRole('button', { name: 'Forgot password?' });
+  const create = account.getByRole('button', { name: 'Create account', exact: true });
+  const guest = account.getByRole('link', { name: 'Continue as guest' });
+  const passwordBox = await account.getByLabel('Password', { exact: true }).boundingBox();
+  const forgotBox = await forgot.boundingBox();
+  const signInBox = await signIn.boundingBox();
+  expect(forgotBox!.y).toBeGreaterThanOrEqual(passwordBox!.y + passwordBox!.height);
+  expect(forgotBox!.y + forgotBox!.height).toBeLessThanOrEqual(signInBox!.y);
+  await expect(signIn).toHaveClass('tux-account-primary');
+  await expect(create).toHaveClass('tux-account-outline');
+  await expect(
+    account.locator('form').getByRole('link', { name: 'Continue as guest' }),
+  ).toHaveCount(0);
+  await expect(guest).toBeVisible();
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Main navigation' })
+      .getByRole('link', { name: 'My account' }),
+  ).toHaveAttribute('aria-current', 'page');
   await page.screenshot({ path: info.outputPath('account-sign-in.png') });
   await account.getByRole('button', { name: 'Forgot password?' }).click();
   await expect(
@@ -525,6 +545,8 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   const map = account.getByRole('group', { name: 'Delivery location map' });
   await expect(map).toBeVisible();
   expect((await map.boundingBox())?.height).toBeGreaterThanOrEqual(280);
+  await map.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('account-location-map.png') });
   await expect(account.getByRole('button', { name: 'Move map north' })).toHaveCount(0);
   if (!directGeoapify) {
     await map.scrollIntoViewIfNeeded();

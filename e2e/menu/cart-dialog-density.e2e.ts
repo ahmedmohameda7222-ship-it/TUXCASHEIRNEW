@@ -29,6 +29,19 @@ for (const width of [320, 390, 768, 1440]) {
     await add('TUXIFY Double');
     let bag = await open();
     await expect(bag.locator('.v14-cart-line')).toHaveCount(1);
+    await expect(bag.getByRole('button', { name: 'Clear cart', exact: true })).toBeVisible();
+    await expect(bag.getByRole('button', { name: 'Clear previous attempt' })).toHaveCount(0);
+    const image = bag.locator('.bag-line-photo img');
+    await expect(image).toBeVisible();
+    await expect
+      .poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
+      .toBe(true);
+    await expect(
+      bag.getByRole('button', { name: 'Edit product', exact: true }).locator('svg'),
+    ).toHaveCount(1);
+    await expect(
+      bag.getByRole('button', { name: 'Remove TUXIFY Double' }).locator('svg'),
+    ).toHaveCount(1);
     const actions = bag.locator('.v14-cart-line-actions button');
     await expect(actions).toHaveCount(4);
     for (const action of await actions.all()) {
@@ -75,5 +88,21 @@ for (const width of [320, 390, 768, 1440]) {
     await bag.getByRole('button', { name: /^Checkout ·/ }).click();
     await expect(page.getByRole('dialog', { name: 'Checkout' })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Place order ·/ })).toBeInViewport();
+    const checkout = page.getByRole('dialog', { name: 'Checkout' });
+    await checkout.getByRole('button', { name: 'Split payment', exact: true }).click();
+    const scrollingBody = checkout.locator('.v14-cart-body');
+    await scrollingBody.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    const total = checkout.locator('.v14-cart-total').last();
+    const [totalBox, footerBox] = await Promise.all([
+      total.boundingBox(),
+      checkout.locator('.v14-cart-footer').boundingBox(),
+    ]);
+    expect(totalBox).not.toBeNull();
+    expect(footerBox).not.toBeNull();
+    expect(totalBox!.y + totalBox!.height).toBeLessThanOrEqual(footerBox!.y);
+    await expect(page.getByRole('button', { name: /^Place order ·/ })).toBeInViewport();
+    await page.screenshot({ path: info.outputPath(`checkout-total-${width}.png`) });
   });
 }

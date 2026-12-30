@@ -107,43 +107,43 @@ export function ExpensesPage() {
         <EmptyState title="Restaurant unavailable" />
       ) : (
         <section className="tux-finance-flow">
-          <div className="tux-finance-list-heading">
+          <div className="tux-finance-list-heading tux-finance-expense-toolbar">
             <h2>Expense history</h2>
-            <label>
-              Source{' '}
-              <select
-                aria-label="Expense source"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value as typeof filter)}
-              >
-                <option value="ALL">All expenses</option>
-                <option value="MANUAL">Manual</option>
-                <option value="EMPLOYEE_SALARY">Salaries</option>
-                <option value="PURCHASE_PAYMENT">Purchases</option>
-              </select>
-            </label>
-          </div>
-          <div className="tux-finance-date-controls">
-            <label>
-              Period
-              <select value={period} onChange={(e) => setPeriod(e.target.value as typeof period)}>
-                {(['day', 'week', 'month', 'year'] as const).map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Date
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => {
-                  if (e.target.value) setDate(e.target.value);
-                }}
-              />
-            </label>
+            <div className="tux-finance-date-controls">
+              <label>
+                Source{' '}
+                <select
+                  aria-label="Expense source"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value as typeof filter)}
+                >
+                  <option value="ALL">All expenses</option>
+                  <option value="MANUAL">Manual</option>
+                  <option value="EMPLOYEE_SALARY">Salaries</option>
+                  <option value="PURCHASE_PAYMENT">Purchases</option>
+                </select>
+              </label>
+              <label>
+                Period
+                <select value={period} onChange={(e) => setPeriod(e.target.value as typeof period)}>
+                  {(['day', 'week', 'month', 'year'] as const).map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Date
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => {
+                    if (e.target.value) setDate(e.target.value);
+                  }}
+                />
+              </label>
+            </div>
           </div>
           {operations.expensesQuery.isSuccess &&
           operations.expensesQuery.data.paidMinor !== undefined ? (

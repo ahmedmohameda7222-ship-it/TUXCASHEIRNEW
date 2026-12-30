@@ -257,6 +257,9 @@ img {
 .head-nav a[aria-current='page'] {
   color: var(--red);
 }
+.head-nav a[aria-current='page'] {
+  box-shadow: inset 0 -2px 0 currentColor;
+}
 .hero-top .head-cart {
   background: #fff1;
   border-color: #fff5;
@@ -392,7 +395,7 @@ img {
 }
 .store-section {
   display: grid;
-  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
   margin: 0 0 25px;
   align-items: center;
   border: 1px solid var(--line);
@@ -419,7 +422,7 @@ img {
   justify-content: center;
   align-items: flex-start;
   gap: 8px;
-  padding: 22px 26px;
+  padding: clamp(24px, 3vw, 42px);
   min-width: 0;
 }
 .section-kicker {
@@ -875,14 +878,88 @@ img {
   border-top: 0;
 }
 .line-main {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr) minmax(0, max-content);
+  align-items: start;
   gap: 8px;
   font-weight: 750;
+  font-size: 14px;
+}
+.line-main > span:last-child {
+  overflow-wrap: anywhere;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.line-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .line-item p {
   font-size: 12px;
   margin: 4px 0;
+  font-weight: 400;
+}
+.bag-line-photo {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  align-self: start;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #f1efec;
+  color: #777;
+}
+.bag-line-photo img,
+.bag-line-photo .product-photo-sources {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.bag-line-photo .photo-alt span {
+  display: none;
+}
+.bag-line-photo .photo-alt svg {
+  width: 20px;
+  height: 20px;
+  color: #777;
+}
+.bag-line-edit,
+.bag-line-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 5px 7px;
+  font-size: 12px !important;
+  font-weight: 650 !important;
+  line-height: 1.2;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.bag-line-edit {
+  color: #1c1c1c;
+  background: #fff;
+  border: 1px solid #c9c5c1;
+  margin-inline-start: auto;
+}
+.bag-line-remove {
+  color: #9f1c21;
+  background: transparent;
+  border: 1px solid transparent;
+}
+.bag-line-edit:hover:not(:disabled) {
+  background: #f6f5f3;
+}
+.bag-line-remove:hover:not(:disabled) {
+  background: #fff1f2;
+}
+.bag-line-edit svg,
+.bag-line-remove svg {
+  flex: 0 0 auto;
 }
 .line-quantity {
   display: flex;
@@ -1011,9 +1088,9 @@ img {
 .extras-group h4 {
   margin: 0 0 4px;
   padding: 5px 0;
-  color: #626262;
-  font-size: 12px;
-  font-weight: 700;
+  color: #393633;
+  font-size: 13px;
+  font-weight: 750;
   letter-spacing: 0.015em;
 }
 .mod-option {
@@ -1092,7 +1169,44 @@ img {
   color: #991e26;
 }
 .tracking-page {
+  width: min(600px, calc(100% - 32px));
   padding: 22px 0 34px;
+}
+.tracking-page .menu-heading {
+  margin-inline: 0;
+}
+.tracking-back-link {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #484643;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.product-dialog .menu-modal-head .icon {
+  background: #f5f4f2;
+  border-color: transparent;
+}
+.product-dialog .menu-modal-foot .stepper {
+  border: 1px solid #dedbd8;
+  border-radius: 9px;
+  gap: 2px;
+  background: #f8f7f5;
+}
+.product-dialog .menu-modal-foot .stepper button {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+.product-dialog .menu-modal-foot .stepper button:hover:not(:disabled) {
+  background: #eeece9;
+}
+.product-dialog .menu-modal-foot .stepper span {
+  min-width: 14px;
+  font-variant-numeric: tabular-nums;
 }
 .tracking-card {
   max-width: 600px;
@@ -1121,8 +1235,14 @@ img {
   grid-template-columns: 35px 1fr;
   gap: 12px;
   align-items: start;
-  min-height: 72px;
+  min-height: 66px;
   position: relative;
+}
+.stage:last-child {
+  min-height: 48px;
+}
+.tracking-card .status-label {
+  justify-self: start;
 }
 .stage:not(:last-child):before {
   content: '';
@@ -1509,7 +1629,7 @@ img {
     margin: 5px 0 3px;
   }
   .extras-group h4 {
-    font-size: 11px;
+    font-size: 12px;
     padding: 4px 0;
   }
   .mod-option {

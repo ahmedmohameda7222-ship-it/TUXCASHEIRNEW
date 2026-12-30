@@ -1442,6 +1442,10 @@
 .product-card:not(.menu-edit-product-card) {
   display: flex;
   flex-direction: column;
+  /* Align quantity and Extra controls in the same grid row without fixing card
+     heights or clipping long bilingual names. Keep drag-edit geometry intact. */
+  align-self: stretch;
+  height: auto;
   box-shadow: var(--tux-shadow-xs);
 }
 .product-card:not(.menu-edit-product-card) > .product-main {

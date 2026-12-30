@@ -106,6 +106,9 @@ for (const accepted of [true, false]) {
       expect(await page.evaluate((key) => localStorage.getItem(key), storageKey)).toBeNull();
     } else {
       await expect(page.getByRole('alert')).toContainText('TUX could not accept this order');
+      await expect(
+        page.getByRole('region', { name: 'Previous checkout recovery' }).getByRole('status'),
+      ).toContainText('A previous order may have reached TUX.');
       expect(
         await page.evaluate(
           (key) => JSON.parse(localStorage.getItem(key)!).idempotencyKey,

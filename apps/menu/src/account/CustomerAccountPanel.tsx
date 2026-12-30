@@ -336,176 +336,193 @@ export function CustomerAccountPanel() {
               <p className="tux-account-notice">Sign in after confirming your email.</p>
             )}
           {account.recovery || profileForm || !account.verified ? (
-            <form className="tux-account-card tux-account-form" onSubmit={(e) => void submit(e)}>
-              {profileForm ? (
-                <>
-                  {!account.profile && (
-                    <p>Complete your contact details before placing an order.</p>
-                  )}
-                  <label>
-                    Your name
-                    <input
-                      autoComplete="name"
-                      required
-                      maxLength={100}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Contact number
-                    <input
-                      autoComplete="tel"
-                      type="tel"
-                      inputMode="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                    />
-                  </label>
-                  <p className="tux-account-caption">So TUX can contact you about your order.</p>
-                </>
-              ) : (
-                <>
-                  {!account.recovery && mode === 'signup' && (
-                    <>
-                      <label>
-                        Your name
-                        <input
-                          autoComplete="name"
-                          required
-                          maxLength={100}
-                          value={name}
-                          onChange={(e) => setName(e.target.value)}
-                        />
-                      </label>
-                      <label>
-                        Contact number
-                        <input
-                          autoComplete="tel"
-                          type="tel"
-                          inputMode="tel"
-                          required
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                        />
-                      </label>
-                      <p className="tux-account-caption">
-                        So TUX can contact you about your order.
-                      </p>
-                    </>
-                  )}
-                  {!account.recovery && (
+            <>
+              <form className="tux-account-card tux-account-form" onSubmit={(e) => void submit(e)}>
+                {profileForm ? (
+                  <>
+                    {!account.profile && (
+                      <p>Complete your contact details before placing an order.</p>
+                    )}
                     <label>
-                      Email
+                      Your name
                       <input
-                        autoComplete="email"
-                        type="email"
+                        autoComplete="name"
                         required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
+                        maxLength={100}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
                       />
                     </label>
-                  )}
-                  {passwordForm && (
-                    <>
-                      <PasswordField
-                        key={`password-${mode}-${account.recovery}-${account.userId ?? 'guest'}`}
-                        label={account.recovery ? 'New password' : 'Password'}
-                        autoComplete={
-                          account.recovery || mode === 'signup'
-                            ? 'new-password'
-                            : 'current-password'
-                        }
+                    <label>
+                      Contact number
+                      <input
+                        autoComplete="tel"
+                        type="tel"
+                        inputMode="tel"
                         required
-                        minLength={account.recovery || mode === 'signup' ? 8 : undefined}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
                       />
-                      {(account.recovery || mode === 'signup') && (
-                        <PasswordField
-                          key={`confirm-${mode}-${account.recovery}-${account.userId ?? 'guest'}`}
-                          label="Confirm password"
-                          autoComplete="new-password"
-                          required
-                          minLength={8}
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                        />
-                      )}
-                    </>
-                  )}
-                </>
-              )}
-              <button type="submit" className="tux-account-primary" disabled={busy}>
-                {busy
-                  ? 'Please wait…'
-                  : account.recovery
-                    ? 'Update password'
-                    : profileForm
-                      ? 'Save profile'
-                      : mode === 'signup'
-                        ? 'Create account'
-                        : mode === 'reset'
-                          ? 'Send reset link'
-                          : 'Sign in'}
-              </button>
-              {account.googleEnabled &&
-                !account.recovery &&
-                !profileForm &&
-                !account.verified &&
-                mode !== 'reset' && (
+                    </label>
+                    <p className="tux-account-caption">So TUX can contact you about your order.</p>
+                  </>
+                ) : (
                   <>
-                    <div className="tux-google-separator">
-                      <span>or</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="tux-google-signin"
-                      disabled={busy}
-                      onClick={() => void googleSignIn()}
-                    >
-                      <img alt="" aria-hidden="true" src="/google-signin-g.svg" />
-                      Continue with Google
-                    </button>
+                    {!account.recovery && mode === 'signup' && (
+                      <>
+                        <label>
+                          Your name
+                          <input
+                            autoComplete="name"
+                            required
+                            maxLength={100}
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                          />
+                        </label>
+                        <label>
+                          Contact number
+                          <input
+                            autoComplete="tel"
+                            type="tel"
+                            inputMode="tel"
+                            required
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                          />
+                        </label>
+                        <p className="tux-account-caption">
+                          So TUX can contact you about your order.
+                        </p>
+                      </>
+                    )}
+                    {!account.recovery && (
+                      <label>
+                        Email
+                        <input
+                          autoComplete="email"
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    {passwordForm && (
+                      <>
+                        <PasswordField
+                          key={`password-${mode}-${account.recovery}-${account.userId ?? 'guest'}`}
+                          label={account.recovery ? 'New password' : 'Password'}
+                          autoComplete={
+                            account.recovery || mode === 'signup'
+                              ? 'new-password'
+                              : 'current-password'
+                          }
+                          required
+                          minLength={account.recovery || mode === 'signup' ? 8 : undefined}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                        />
+                        {!account.recovery && mode === 'signin' && (
+                          <button
+                            className="tux-account-forgot"
+                            type="button"
+                            onClick={() => changeMode('reset')}
+                          >
+                            Forgot password?
+                          </button>
+                        )}
+                        {(account.recovery || mode === 'signup') && (
+                          <PasswordField
+                            key={`confirm-${mode}-${account.recovery}-${account.userId ?? 'guest'}`}
+                            label="Confirm password"
+                            autoComplete="new-password"
+                            required
+                            minLength={8}
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                          />
+                        )}
+                      </>
+                    )}
                   </>
                 )}
-              {profileForm ? (
-                <div className="tux-account-actions">
-                  {account.profile && (
-                    <button type="button" onClick={() => setEditing(false)}>
-                      Cancel edit
-                    </button>
+                <button type="submit" className="tux-account-primary" disabled={busy}>
+                  {busy
+                    ? 'Please wait…'
+                    : account.recovery
+                      ? 'Update password'
+                      : profileForm
+                        ? 'Save profile'
+                        : mode === 'signup'
+                          ? 'Create account'
+                          : mode === 'reset'
+                            ? 'Send reset link'
+                            : 'Sign in'}
+                </button>
+                {account.googleEnabled &&
+                  !account.recovery &&
+                  !profileForm &&
+                  !account.verified &&
+                  mode !== 'reset' && (
+                    <>
+                      <div className="tux-google-separator">
+                        <span>or</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="tux-google-signin"
+                        disabled={busy}
+                        onClick={() => void googleSignIn()}
+                      >
+                        <img alt="" aria-hidden="true" src="/google-signin-g.svg" />
+                        Continue with Google
+                      </button>
+                    </>
                   )}
-                  <button type="button" onClick={() => void signOut()} disabled={busy}>
-                    Sign out
-                  </button>
-                </div>
-              ) : (
-                !account.recovery && (
+                {profileForm ? (
                   <div className="tux-account-actions">
-                    {mode !== 'signin' && (
-                      <button type="button" onClick={() => changeMode('signin')}>
-                        {mode === 'reset' ? 'Back to sign in' : 'Already have an account? Sign in'}
+                    {account.profile && (
+                      <button type="button" onClick={() => setEditing(false)}>
+                        Cancel edit
                       </button>
                     )}
-                    {mode === 'signin' && (
-                      <button type="button" onClick={() => changeMode('signup')}>
+                    <button type="button" onClick={() => void signOut()} disabled={busy}>
+                      Sign out
+                    </button>
+                  </div>
+                ) : (
+                  !account.recovery &&
+                  (mode === 'signin' ? (
+                    <div className="tux-account-signup-option">
+                      <p>New to TUX?</p>
+                      <button
+                        type="button"
+                        className="tux-account-outline"
+                        onClick={() => changeMode('signup')}
+                      >
                         Create account
                       </button>
-                    )}
-                    {mode === 'signin' && (
-                      <button type="button" onClick={() => changeMode('reset')}>
-                        Forgot password?
-                      </button>
-                    )}
-                    <Link href="/menu" className="tux-account-back">
-                      Continue as guest
-                    </Link>
-                  </div>
-                )
+                    </div>
+                  ) : (
+                    <button
+                      className="tux-account-return-link"
+                      type="button"
+                      onClick={() => changeMode('signin')}
+                    >
+                      {mode === 'reset' ? 'Back to sign in' : 'Already have an account? Sign in'}
+                    </button>
+                  ))
+                )}
+              </form>
+              {!account.recovery && !profileForm && (
+                <div className="tux-account-guest-option">
+                  <Link href="/menu" className="tux-account-back">
+                    Continue as guest
+                  </Link>
+                </div>
               )}
-            </form>
+            </>
           ) : (
             account.profile && (
               <>
@@ -530,14 +547,6 @@ export function CustomerAccountPanel() {
                       <dd>{account.profile.contactNumber}</dd>
                     </div>
                   </dl>
-                  <button
-                    type="button"
-                    className="tux-account-outline"
-                    onClick={() => void signOut()}
-                    disabled={busy}
-                  >
-                    Sign out
-                  </button>
                 </div>
                 <div className="tux-account-card">
                   <h2>Order history</h2>
@@ -552,14 +561,22 @@ export function CustomerAccountPanel() {
                   <>
                     <SavedAddresses key={subject} subject={subject} />
                     <ChangePasswordCard key={subject} />
-                    {accountDeletionEnabled && (
-                      <DeleteAccountCard
-                        key={subject + '-delete'}
-                        subject={subject}
-                        onDeleted={onDeleted}
-                      />
-                    )}
                   </>
+                )}
+                <button
+                  type="button"
+                  className="tux-account-outline tux-account-signout"
+                  onClick={() => void signOut()}
+                  disabled={busy}
+                >
+                  Sign out
+                </button>
+                {subject && accountDeletionEnabled && (
+                  <DeleteAccountCard
+                    key={subject + '-delete'}
+                    subject={subject}
+                    onDeleted={onDeleted}
+                  />
                 )}
               </>
             )

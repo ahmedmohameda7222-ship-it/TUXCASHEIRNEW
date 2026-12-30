@@ -423,8 +423,12 @@ select {
     height: 100vh;
     display: flex;
     flex-direction: column;
-    background: var(--tux-surface-canvas);
-    backdrop-filter: blur(var(--tux-backdrop-blur));
+    background: var(--tux-surface-panel);
+    border-inline-end: 1px solid var(--tux-border-subtle);
+  }
+  .admin-topbar {
+    background: var(--tux-surface-panel);
+    border-bottom: 1px solid var(--tux-border-subtle);
   }
   .admin-sidebar__identity {
     min-height: 60px;

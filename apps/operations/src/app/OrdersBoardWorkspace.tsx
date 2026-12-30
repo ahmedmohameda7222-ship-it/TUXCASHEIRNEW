@@ -1135,8 +1135,13 @@ export function OrdersBoardWorkspace({
                   </div>
                 ) : null}
                 {order.source === 'ONLINE' && order.fulfillment.behavior === 'TAKE_AWAY' ? (
-                  <div className="delivery-card-meta">
-                    <strong className="board-dispatch-status">{displayStatus(order)}</strong>
+                  <div className="delivery-card-meta pickup-card-meta">
+                    <strong
+                      className="board-dispatch-status"
+                      data-pickup-state={needsPickupReady(order) ? 'preparing' : 'ready'}
+                    >
+                      {displayStatus(order)}
+                    </strong>
                     {order.fulfillment.customerName ? (
                       <span>{order.fulfillment.customerName}</span>
                     ) : null}

@@ -1,8 +1,9 @@
-import { Minus, Plus, ShoppingBag } from 'lucide-react';
+import { Minus, Plus, ShoppingBag, Pencil, Trash2 } from 'lucide-react';
 import { resolveMenuIngredientRemovals } from '@/context/menuProjection';
 import { useCart } from '@/context/CartContext';
 import { useMenu } from '@/context/MenuContext';
 import { menuMoney } from '@/lib/menu-presentation';
+import { CartLinePhoto } from './ProductOrderCard';
 export function DesktopBag() {
   const { items, totalItems, removeFromCart, updateQuantity, setIsCartOpen, requestProductEdit } =
     useCart();
@@ -48,17 +49,26 @@ export function DesktopBag() {
             {items.map((item, i) => (
               <div className="line-item" key={item.id}>
                 <div className="line-main">
-                  <span>{item.name}</span>
+                  <CartLinePhoto
+                    product={products.find(
+                      (product) => product.id === (item.baseProductId ?? item.id),
+                    )}
+                  />
+                  <div className="line-description">
+                    <span>{item.baseProductName || item.name}</span>
+                    {item.extras?.length ? (
+                      <p>{item.extras.map((e) => e.name).join(' · ')}</p>
+                    ) : null}
+                    {item.removedIngredients?.map((entry) => (
+                      <p key={entry.id} className="ingredient-without">
+                        Without {entry.label}
+                      </p>
+                    ))}
+                  </div>
                   <span>
                     {units[i] === null ? 'Unavailable' : menuMoney((units[i] ?? 0) * item.quantity)}
                   </span>
                 </div>
-                {item.extras?.length ? <p>{item.extras.map((e) => e.name).join(' · ')}</p> : null}
-                {item.removedIngredients?.map((entry) => (
-                  <p key={entry.id} className="ingredient-without">
-                    Without {entry.label}
-                  </p>
-                ))}
                 <div className="line-quantity">
                   <div className="stepper">
                     <button
@@ -79,16 +89,18 @@ export function DesktopBag() {
                   </div>
                   <button
                     type="button"
-                    className="tiny remove-item"
+                    className="bag-line-edit"
                     onClick={() => requestProductEdit(item.id)}
                   >
+                    <Pencil size={14} aria-hidden="true" />
                     Edit product
                   </button>
                   <button
                     type="button"
-                    className="tiny remove-item"
+                    className="bag-line-remove"
                     onClick={() => removeFromCart(item.id)}
                   >
+                    <Trash2 size={14} aria-hidden="true" />
                     Remove
                   </button>
                 </div>
