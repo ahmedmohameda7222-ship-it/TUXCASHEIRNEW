@@ -24,7 +24,7 @@ import {
 import { X, Plus, Minus, ShoppingBag, Check, Pencil, Trash2 } from 'lucide-react';
 import { rememberTrackedOrder } from '@/lib/order-tracking';
 import './cart-v14.css';
-import { storeContact } from '@/lib/menu-presentation';
+import { CHECKING_MENU_AVAILABILITY, orderingStatus, storeContact } from '@/lib/menu-presentation';
 import {
   checkoutAttemptIdentityMatches,
   checkoutGeneration,
@@ -127,6 +127,7 @@ export function CartDrawer() {
     displayCheckoutPolicy,
     checkoutPolicyEpoch,
     error: menuError,
+    loading: menuLoading,
     refreshMenu,
     shop,
     invalidateCheckoutPolicy,
@@ -875,11 +876,11 @@ export function CartDrawer() {
     if (items.length === 0 || submittingRef.current || storageStatus !== 'ready') return;
     if (pendingIdentityMismatch || accountModeUnavailable || contactScopeChanged) return;
     if (!checkoutPolicy || checkoutPolicyBlock === 'unavailable') {
-      alert('Online ordering is temporarily unavailable.');
+      alert(orderingStatus(checkoutPolicy, shop, menuLoading, menuError));
       return;
     }
     if (checkoutPolicyBlock === 'minimum_order') {
-      alert(`Minimum order is ${checkoutPolicy.minimumOrderMinor / 100} EGP.`);
+      alert(`Minimum order is ${money(checkoutPolicy.minimumOrderMinor / 100)}.`);
       return;
     }
     if (isCustomerNameMissing) {
@@ -911,7 +912,7 @@ export function CartDrawer() {
       alert(
         staleIngredientChoice
           ? 'Ingredient choices changed. Edit this product or remove it before checkout.'
-          : 'A product or extra in your cart is no longer available. Please remove it and choose it again.',
+          : 'A product or extra in your bag is no longer available. Please remove it and choose it again.',
       );
       return;
     }
@@ -1206,7 +1207,7 @@ export function CartDrawer() {
     : uncertainChanged
       ? 'Your previous request may already have reached TUX. Restore your original order details and retry, or verify its status with TUX before clearing and creating a new order.'
       : submissionStatus === 'error' && !rejectedCode
-        ? 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'
+        ? 'We could not place your order or confirm its receipt. Your bag is saved. Retry without changing the order to avoid a duplicate request.'
         : 'A previous order may have reached TUX. Retry its exact original details before creating another order.';
   const alerts = (
     <>
@@ -1224,12 +1225,10 @@ export function CartDrawer() {
       )}
       {checkoutPolicyBlock === 'unavailable' && !isOrderingClosure(rejectedCode) && (
         <p
-          role={menuError === 'Checking current menu availability…' ? 'status' : 'alert'}
+          role={menuLoading || menuError === CHECKING_MENU_AVAILABILITY ? 'status' : 'alert'}
           className="v14-cart-alert"
         >
-          {menuError === 'Checking current menu availability…'
-            ? 'Checking current menu availability…'
-            : 'Online ordering is temporarily unavailable.'}
+          {orderingStatus(checkoutPolicy, shop, menuLoading, menuError)}
         </p>
       )}
       {checkoutPolicyBlock === 'minimum_order' && checkoutPolicy && (
@@ -1239,7 +1238,7 @@ export function CartDrawer() {
       )}
       {checkoutPolicy?.available && publishedMethods.length === 0 && (
         <p role="alert" className="v14-cart-alert">
-          No pickup payment method is currently available.
+          No payment methods are currently available.
         </p>
       )}
       {comboSelectionMissing && (
@@ -1252,7 +1251,7 @@ export function CartDrawer() {
         <p role="alert" className="v14-cart-alert">
           {staleIngredientChoice
             ? 'Ingredient choices changed. Edit this product or remove it before checkout.'
-            : 'A product or extra in your cart is no longer available. Edit this product or remove it before checkout.'}
+            : 'A product or extra in your bag is no longer available. Edit this product or remove it before checkout.'}
         </p>
       )}
       {pendingIdentityMismatch && !showRecovery && (
@@ -1279,14 +1278,16 @@ export function CartDrawer() {
         <p role="alert" className="v14-cart-alert">
           {isOrderingClosure(rejectedCode)
             ? rejectedCode === 'shop_temporarily_closed'
-              ? 'The restaurant is temporarily closed. Your bag is saved.'
+              ? "We're temporarily closed. Your bag is saved."
               : rejectedCode === 'online_orders_paused'
-                ? 'Online orders are paused. Your bag is saved.'
+                ? 'Online orders are currently paused. Your bag is saved.'
                 : rejectedCode === 'fulfillment_outside_hours'
                   ? isDelivery
                     ? 'Delivery is closed right now. Your bag is saved.'
                     : 'Pickup is closed right now. Your bag is saved.'
-                  : 'Online ordering is closed right now. Your bag is saved.'
+                  : checkoutPolicy && !checkoutPolicy.available
+                    ? `${orderingStatus(checkoutPolicy, shop, menuLoading, menuError)} Your bag is saved.`
+                    : 'Online ordering is closed right now. Your bag is saved.'
             : rejectedCode === 'customer_auth_unavailable'
               ? 'Sign in again using the account you selected. No new order was sent.'
               : rejectedCode === 'delivery_quote_changed'
@@ -1297,30 +1298,32 @@ export function CartDrawer() {
                       rejectedCode === 'delivery_address_unavailable' ||
                       rejectedCode === 'delivery_address_required'
                     ? 'Select your saved address again before placing your order.'
-                    : rejectedCode === 'delivery_unavailable' ||
-                        rejectedCode === 'delivery_closed' ||
-                        rejectedCode === 'public_delivery_temporarily_disabled'
+                    : rejectedCode === 'delivery_unavailable'
                       ? 'Sorry, we don’t deliver to this address yet. Choose pickup or another address.'
-                      : rejectedCode === 'customer_auth_required'
-                        ? 'Delivery requires a signed-in verified account.'
-                        : rejectedCode === 'invalid_phone' ||
-                            rejectedCode === 'customer_phone_required'
-                          ? 'Enter a valid contact number and try again.'
-                          : rejectedCode === 'quote_changed'
-                            ? 'Your order total changed. Review the updated total before placing an order.'
-                            : rejectedCode === 'checkout_details_required'
-                              ? 'Checkout details changed. Reload the menu and review your payment choice.'
-                              : rejectedCode === 'checkout_changed_in_another_tab'
-                                ? 'Checkout changed in another tab. Refresh this page before placing another order.'
-                                : rejectedCode === 'checkout_lock_busy'
-                                  ? 'Another tab is sending an order. Wait and retry after checking its status.'
-                                  : rejectedCode === 'checkout_storage_unavailable'
-                                    ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
-                                    : rejectedCode === 'request_resolved'
-                                      ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
-                                      : rejectedCode
-                                        ? 'TUX could not accept this order. Check your details and try again.'
-                                        : 'We could not place your order or confirm its receipt. Your cart is saved. Retry without changing the order to avoid a duplicate request.'}
+                      : rejectedCode === 'delivery_closed'
+                        ? 'Delivery is closed right now. Choose pickup or try again during delivery hours.'
+                        : rejectedCode === 'public_delivery_temporarily_disabled'
+                          ? 'Delivery is temporarily unavailable. Choose pickup or try again later.'
+                          : rejectedCode === 'customer_auth_required'
+                            ? 'Delivery requires a signed-in verified account.'
+                            : rejectedCode === 'invalid_phone' ||
+                                rejectedCode === 'customer_phone_required'
+                              ? 'Enter a valid contact number and try again.'
+                              : rejectedCode === 'quote_changed'
+                                ? 'Your order total changed. Review the updated total before placing an order.'
+                                : rejectedCode === 'checkout_details_required'
+                                  ? 'Checkout details changed. Reload the menu and review your payment choice.'
+                                  : rejectedCode === 'checkout_changed_in_another_tab'
+                                    ? 'Checkout changed in another tab. Refresh this page before placing another order.'
+                                    : rejectedCode === 'checkout_lock_busy'
+                                      ? 'Another tab is sending an order. Wait and retry after checking its status.'
+                                      : rejectedCode === 'checkout_storage_unavailable'
+                                        ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
+                                        : rejectedCode === 'request_resolved'
+                                          ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
+                                          : rejectedCode
+                                            ? 'TUX could not accept this order. Check your details and try again.'
+                                            : 'We could not place your order or confirm its receipt. Your bag is saved. Retry without changing the order to avoid a duplicate request.'}
         </p>
       )}
     </>
@@ -1439,10 +1442,7 @@ export function CartDrawer() {
                 ) : (
                   <p>Your order number is not available yet. Contact TUX if you need help.</p>
                 )}
-                <p>
-                  Your order is pending confirmation. TUX will confirm the final order details
-                  before it is processed.
-                </p>
+                <p>Your order has been received. Track it for confirmation and updates.</p>
                 {trackedOrderNumber && (
                   <button
                     type="button"
@@ -1613,9 +1613,11 @@ export function CartDrawer() {
             )}
             <div className="v14-cart-bag-note-row">
               <p className="v14-cart-note">
-                {deliveryPublished
-                  ? 'Pickup or delivery with a customer account. Pay when your order arrives or is collected.'
-                  : 'Pickup only. Pay when you collect.'}
+                {checkoutPolicy?.available
+                  ? deliveryPublished
+                    ? 'Pickup or delivery with an account. Pay at pickup or delivery.'
+                    : 'Pickup only. Pay when you collect.'
+                  : 'You can review or edit your bag while ordering is unavailable.'}
               </p>
               {!showRecovery && (
                 <button
@@ -1623,7 +1625,7 @@ export function CartDrawer() {
                   disabled={submitting}
                   className="v14-cart-text v14-cart-clear"
                 >
-                  {storageStatus === 'invalid' ? 'Clear saved bag' : 'Clear cart'}
+                  {storageStatus === 'invalid' ? 'Clear saved bag' : 'Clear bag'}
                 </button>
               )}
             </div>
@@ -1824,10 +1826,11 @@ export function CartDrawer() {
                     <p role="alert" className="v14-cart-alert">
                       {currentDeliveryError === 'minimum_order_not_met'
                         ? 'The order does not meet the minimum for this delivery zone.'
-                        : currentDeliveryError === 'delivery_unavailable' ||
-                            currentDeliveryError === 'delivery_closed'
-                          ? 'Sorry, we don’t deliver to this address yet.'
-                          : 'Could not verify delivery or its price. Select or refresh the address and try again.'}
+                        : currentDeliveryError === 'delivery_closed'
+                          ? 'Delivery is closed right now.'
+                          : currentDeliveryError === 'delivery_unavailable'
+                            ? 'Sorry, we don’t deliver to this address yet.'
+                            : 'Could not verify delivery or its price. Select or refresh the address and try again.'}
                     </p>
                     <button
                       type="button"
@@ -1841,7 +1844,7 @@ export function CartDrawer() {
                 ) : deliveryRequest ? (
                   <p role="status">Checking delivery availability and fee…</p>
                 ) : (
-                  <p role="status">Complete your cart before checking delivery.</p>
+                  <p role="status">Complete your bag before checking delivery.</p>
                 )}
               </section>
             )}

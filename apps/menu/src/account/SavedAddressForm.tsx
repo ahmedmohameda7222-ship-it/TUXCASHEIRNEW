@@ -174,14 +174,16 @@ export function SavedAddressForm({
           confirmed: true,
           ...(manual.current ? {} : { address: '' }),
         });
-        setNotice('Delivery location detected. Check your street and building details.');
+        setNotice('Delivery location detected. Check the pin and your address details.');
         setLocating(false);
         reverse(latitude, longitude);
       },
       () => {
         if (!active.current) return;
         setLocating(false);
-        setError('Could not detect your location. Allow location access and try again.');
+        setError(
+          'Could not detect your location. Allow location access or select a location on the map.',
+        );
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
     );
@@ -305,7 +307,7 @@ export function SavedAddressForm({
             {locating
               ? 'Detecting location…'
               : cooldown
-                ? 'Location lookup cooling down'
+                ? 'Try location again shortly'
                 : 'Detect my location'}
           </button>
           <SavedAddressMap
@@ -372,7 +374,7 @@ export function SavedAddressForm({
       )}
       {conflict && (
         <>
-          <p>Reloading discards your unsaved changes and shows the latest saved addresses.</p>
+          <p>Reload to see your latest saved addresses. Unsaved changes will be lost.</p>
           <button
             type="button"
             className="tux-account-outline"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PublicCatalogShopV2 } from '@tux/catalog-contracts';
-import { openingHours } from './opening-hours';
+import { openingHours, scheduledOrderingClosure } from './opening-hours';
 
 const shop = { displayName: 'Shop', address: null, phone: null, latitude: null, longitude: null };
 const weekly = {
@@ -81,5 +81,105 @@ describe('public opening hours', () => {
       { date: '2 January 2030', label: '4:00 PM – 1:30 AM (next day)' },
       { date: '3 January 2030', label: 'Closed' },
     ]);
+  });
+});
+
+const regular = {
+  ...shop,
+  timezone: 'Africa/Cairo',
+  weeklyHours: Array.from({ length: 7 }, (_, dayOfWeek) => ({
+    serviceKind: 'OPEN' as const,
+    dayOfWeek,
+    opensLocal: '15:00:00',
+    closesLocal: '03:00:00',
+    active: dayOfWeek !== 6,
+  })),
+  specialHours: [],
+} satisfies PublicCatalogShopV2;
+
+describe('scheduled ordering closure explanation', () => {
+  it('recognizes the previous overnight window and exclusive closing boundary', () => {
+    expect(scheduledOrderingClosure(regular, new Date('2026-12-30T00:59:59Z'))).toBeNull();
+    expect(scheduledOrderingClosure(regular, new Date('2026-12-30T01:00:00Z'))).toBe(
+      "We're currently closed. We open at 3:00 PM.",
+    );
+    expect(scheduledOrderingClosure(regular, new Date('2026-12-30T13:00:00Z'))).toBeNull();
+  });
+  it('names tomorrow or the subsequent weekday when the next day is closed', () => {
+    expect(scheduledOrderingClosure(regular, new Date('2026-12-31T23:00:00Z'))).toBeNull(); // Fri 1 AM
+    expect(scheduledOrderingClosure(regular, new Date('2027-01-02T11:00:00Z'))).toBe(
+      "We're currently closed. We open tomorrow at 3:00 PM.",
+    );
+    expect(scheduledOrderingClosure(regular, new Date('2027-01-02T00:00:00Z'))).toBeNull(); // Sat 2 AM, Friday overnight
+    const saturdayClosed = {
+      ...regular,
+      specialHours: [{ ...special, serviceDate: '2027-01-02' }],
+    };
+    expect(scheduledOrderingClosure(saturdayClosed, new Date('2027-01-02T00:00:00Z'))).toBe(
+      "We're currently closed. We open tomorrow at 3:00 PM.",
+    );
+    const twoClosed = {
+      ...saturdayClosed,
+      specialHours: [...saturdayClosed.specialHours, { ...special, serviceDate: '2027-01-03' }],
+    };
+    expect(scheduledOrderingClosure(twoClosed, new Date('2027-01-02T11:00:00Z'))).toBe(
+      "We're currently closed. We open on Monday at 3:00 PM.",
+    );
+  });
+  it('honors distinct ONLINE windows and special overrides without promising an early checkout', () => {
+    const online = {
+      ...regular,
+      weeklyHours: [
+        ...regular.weeklyHours,
+        ...regular.weeklyHours.map((row) => ({
+          ...row,
+          serviceKind: 'ONLINE' as const,
+          opensLocal: '17:00',
+          closesLocal: '22:00',
+        })),
+      ],
+    };
+    expect(scheduledOrderingClosure(online, new Date('2026-12-30T11:00:00Z'))).toBe(
+      "We're currently closed. Online ordering resumes at 5:00 PM.",
+    );
+    expect(scheduledOrderingClosure(online, new Date('2026-12-30T14:00:00Z'))).toBe(
+      'Online ordering is closed right now. Online ordering resumes at 5:00 PM.',
+    );
+    expect(scheduledOrderingClosure(online, new Date('2026-12-30T15:00:00Z'))).toBeNull();
+    const override = {
+      ...online,
+      specialHours: [
+        {
+          ...special,
+          serviceDate: '2026-12-30',
+          closed: false,
+          opensLocal: '18:00',
+          closesLocal: '01:00',
+        },
+        {
+          ...special,
+          serviceKind: 'ONLINE' as const,
+          serviceDate: '2026-12-30',
+          closed: false,
+          opensLocal: '19:00',
+          closesLocal: '23:00',
+        },
+      ],
+    };
+    expect(scheduledOrderingClosure(override, new Date('2026-12-30T11:00:00Z'))).toBe(
+      "We're currently closed. Online ordering resumes at 7:00 PM.",
+    );
+  });
+  it('does not fabricate future hours when unpublished or explicitly all closed', () => {
+    expect(scheduledOrderingClosure(shop, now)).toBeNull();
+    expect(
+      scheduledOrderingClosure({ ...regular, weeklyHours: [], specialHours: [] }, now),
+    ).toBeNull();
+    expect(
+      scheduledOrderingClosure(
+        { ...regular, weeklyHours: regular.weeklyHours.map((row) => ({ ...row, active: false })) },
+        now,
+      ),
+    ).toBe("We're currently closed.");
   });
 });

@@ -334,7 +334,7 @@ function FeaturedMenu() {
   );
 }
 export default function Home() {
-  const { shop } = useMenu();
+  const { shop, loading } = useMenu();
   const contact = storeContact(shop);
   useEffect(() => {
     document.title = 'TUX | Burgers Worth the Chase';
@@ -378,18 +378,20 @@ export default function Home() {
             <div className="store-details">
               <div>
                 <strong>Location</strong>
-                <span>{contact.address ?? 'Location not published'}</span>
+                <span>
+                  {contact.address ?? (loading ? 'Loading location…' : 'Location unavailable')}
+                </span>
               </div>
               <div>
                 <strong>Opening hours</strong>
-                <OpeningHoursSummary shop={shop} />
+                <OpeningHoursSummary shop={shop} loading={loading} />
               </div>
               <div>
                 <strong>Contact</strong>
                 {contact.phone ? (
                   <a href={`tel:${contact.phone}`}>{contact.displayPhone}</a>
                 ) : (
-                  <span>Contact number not published</span>
+                  <span>{loading ? 'Loading contact details…' : 'Contact number unavailable'}</span>
                 )}
               </div>
             </div>

@@ -17,24 +17,56 @@ import {
   type TrackedOrder,
 } from '@/lib/order-tracking';
 const pickupStages = [
-  { id: 'SUBMITTED', label: 'Submitted', description: 'TUX has received your order.' },
+  {
+    id: 'SUBMITTED',
+    label: 'Submitted',
+    description: 'TUX has received your order.',
+    pending: 'Awaiting your order.',
+  },
   {
     id: 'PREPARING',
     label: 'Approved · Preparing',
     description: 'The kitchen has accepted your order.',
+    pending: 'Awaiting approval from the kitchen.',
   },
   {
     id: 'READY_FOR_PICKUP',
     label: 'Ready for pickup',
     description: 'Your order is ready to collect at TUX.',
+    pending: 'Not ready for pickup yet.',
   },
-  { id: 'COLLECTED', label: 'Collected', description: 'Thank you for ordering at TUX.' },
+  {
+    id: 'COLLECTED',
+    label: 'Collected',
+    description: 'Thank you for ordering at TUX.',
+    pending: 'Not collected yet.',
+  },
 ] as const;
 const deliveryStages = [
-  { id: 'SUBMITTED', label: 'Submitted', description: 'TUX has received your order.' },
-  { id: 'PREPARING', label: 'Approved', description: 'The kitchen has accepted your order.' },
-  { id: 'OUT_FOR_DELIVERY', label: 'In delivery', description: 'Your order is on its way.' },
-  { id: 'DELIVERED', label: 'Delivered', description: 'Thank you for ordering at TUX.' },
+  {
+    id: 'SUBMITTED',
+    label: 'Submitted',
+    description: 'TUX has received your order.',
+    pending: 'Awaiting your order.',
+  },
+  {
+    id: 'PREPARING',
+    label: 'Approved',
+    description: 'The kitchen has accepted your order.',
+    pending: 'Awaiting approval from the kitchen.',
+  },
+  {
+    id: 'OUT_FOR_DELIVERY',
+    label: 'In delivery',
+    description: 'Your order is on its way.',
+    pending: 'Not out for delivery yet.',
+  },
+  {
+    id: 'DELIVERED',
+    label: 'Delivered',
+    description: 'Thank you for ordering at TUX.',
+    pending: 'Not delivered yet.',
+  },
 ] as const;
 const terminalStatuses = ['REJECTED', 'CANCELLED', 'RETURNED'];
 export default function TrackOrder() {
@@ -134,7 +166,7 @@ function TrackingPane({
   useEffect(() => {
     setResult(null);
     const coolingDown = Date.now() < cooldownUntil.current;
-    setError(coolingDown ? 'Too many checks. Try again shortly.' : '');
+    setError(coolingDown ? 'Too many status checks. Please try again shortly.' : '');
     setRateLimited(coolingDown);
     setLoading(false);
     if (!selected) return;
@@ -217,8 +249,8 @@ function TrackingPane({
           denied
             ? 'This order is not available in your account.'
             : limited
-              ? 'Too many checks. Try again shortly.'
-              : 'Could not refresh order status. Try again.',
+              ? 'Too many status checks. Please try again shortly.'
+              : 'Could not refresh order status. Please try again.',
         );
         delay = backoff;
       } finally {
@@ -377,7 +409,7 @@ function TrackingPane({
                         </span>
                         <div>
                           <h3>{stage.label}</h3>
-                          <p>{stage.description}</p>
+                          <p>{index <= current ? stage.description : stage.pending}</p>
                         </div>
                       </li>
                     ))}

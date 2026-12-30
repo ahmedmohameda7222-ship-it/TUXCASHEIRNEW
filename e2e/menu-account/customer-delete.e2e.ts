@@ -109,6 +109,29 @@ test('account deletion requires confirmation, fresh password, blocks active orde
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'My account', exact: true })).toBeVisible();
   const deletion = page.getByRole('button', { name: 'Delete account', exact: true });
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+  // The account-ending actions should look like a compact, coherent pair at every size.
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await deletion.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`account-actions-${width}.png`) });
+    await expect(signOut).toHaveCSS('background-color', 'rgb(36, 36, 36)');
+    await expect(signOut).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(deletion).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(deletion).toHaveCSS('border-top-color', 'rgb(179, 32, 40)');
+    const [signOutBox, deleteBox] = await Promise.all([
+      signOut.boundingBox(),
+      deletion.boundingBox(),
+    ]);
+    expect(signOutBox).not.toBeNull();
+    expect(deleteBox).not.toBeNull();
+    expect(Math.abs(signOutBox!.y - deleteBox!.y)).toBeLessThan(2);
+    expect(Math.abs(signOutBox!.height - deleteBox!.height)).toBeLessThan(2);
+    expect(deleteBox!.height).toBeGreaterThanOrEqual(44);
+    expect(deleteBox!.height).toBeLessThanOrEqual(48);
+    await expect(page.getByRole('heading', { name: 'Delete account', exact: true })).toHaveCount(0);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await deletion.click();
   await expect(
     page.getByText('Do you want to delete your account?', { exact: true }),
@@ -121,7 +144,12 @@ test('account deletion requires confirmation, fresh password, blocks active orde
       exact: false,
     }),
   ).toBeVisible();
+  await page.screenshot({
+    path: info.outputPath('account-delete-confirmation.png'),
+    fullPage: true,
+  });
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(deletion).toBeFocused();
   expect(prepares).toBe(0);
   await deletion.click();
   await page.getByLabel('Current password', { exact: true }).fill('bad-password');

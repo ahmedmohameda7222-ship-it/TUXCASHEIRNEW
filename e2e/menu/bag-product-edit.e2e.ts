@@ -157,7 +157,7 @@ test('unresolved checkout prevents Bag editing and preserves its original journa
   expect(journal).not.toBeNull();
   await checkout.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(bag.getByRole('button', { name: 'Edit product', exact: true })).toBeDisabled();
-  await expect(bag.getByRole('button', { name: 'Clear cart', exact: true })).toHaveCount(0);
+  await expect(bag.getByRole('button', { name: 'Clear bag', exact: true })).toHaveCount(0);
   await expect(bag.getByRole('button', { name: 'Clear previous attempt' })).toHaveCount(1);
   await page.screenshot({ path: info.outputPath('bag-recovery-hierarchy.png') });
   await bag.getByRole('button', { name: 'Close cart' }).click();

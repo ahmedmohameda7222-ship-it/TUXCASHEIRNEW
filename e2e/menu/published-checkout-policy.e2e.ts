@@ -57,12 +57,19 @@ const catalogFixture = (ordering: OrderingFixture) => ({
   ordering,
 });
 
-async function openCart(page: Page, ordering: OrderingFixture): Promise<void> {
+async function openCart(
+  page: Page,
+  ordering: OrderingFixture,
+  shop: Record<string, unknown> = {},
+): Promise<void> {
   await page.route(`${CATALOG_URL}**`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(catalogFixture(ordering)),
+      body: JSON.stringify({
+        ...catalogFixture(ordering),
+        shop: { ...catalogFixture(ordering).shop, ...shop },
+      }),
     });
   });
   await page.goto('/order-now', { waitUntil: 'networkidle' });
@@ -137,9 +144,7 @@ test('blocks checkout UX when published online ordering is unavailable', async (
     onlineOrdersPaused: true,
   });
 
-  await expect(page.getByRole('alert')).toContainText(
-    'Online ordering is temporarily unavailable.',
-  );
+  await expect(page.getByRole('alert')).toContainText('Online orders are currently paused.');
   await expect(
     page.getByRole('dialog', { name: 'Your bag' }).getByRole('button', { name: /^Checkout ·/ }),
   ).toBeDisabled();
@@ -178,11 +183,11 @@ test('stale published delivery-only capability cannot enable website checkout', 
   // Delivery-only authority blocks entry to checkout itself; no fulfillment option can be submitted.
   await expect(page.getByText('Delivery currently unavailable', { exact: true })).toBeVisible();
   await expect(
-    page.locator('.pickup-status').getByText('Pickup currently unavailable', { exact: true }),
+    page
+      .locator('.pickup-status')
+      .getByText('Online ordering is currently unavailable.', { exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('alert')).toContainText(
-    'Online ordering is temporarily unavailable.',
-  );
+  await expect(page.getByRole('alert')).toContainText('Online ordering is currently unavailable.');
   await expect(
     page.getByRole('dialog', { name: 'Your bag' }).getByRole('button', { name: /^Checkout ·/ }),
   ).toBeDisabled();
@@ -345,7 +350,7 @@ test('checkout timeout leaves original cart and reuses exact key even after dela
   try {
     await expect.poll(() => requests.length).toBe(1);
     await page.clock.fastForward(15_001);
-    await expect(page.getByRole('alert')).toContainText('Your cart is saved');
+    await expect(page.getByRole('alert')).toContainText('Your bag is saved');
     expect(await readSavedCart(page)).toEqual(originalCart);
     await expect(page.getByLabel('Your name')).toHaveValue('Demo customer');
     await page.getByLabel('Your name').fill('Changed customer');
@@ -407,3 +412,47 @@ test('recognized authoritative rejection allows correction and fresh intent whil
   expect(requests[1]!.idempotencyKey).not.toBe(requests[0]!.idempotencyKey);
   expect(await readSavedCart(page)).toEqual([]);
 });
+
+for (const width of [390, 1440]) {
+  test(`explains opening hours in Menu and bag at ${width}px without authorizing checkout`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.clock.setFixedTime(new Date('2026-12-30T11:13:00Z'));
+    let submissions = 0;
+    await page.route(`${ORDER_INTAKE_URL}**`, (route) => {
+      submissions++;
+      return route.abort();
+    });
+    await openCart(
+      page,
+      { ...openOrdering, available: false, fulfillmentPreferences: [] },
+      {
+        timezone: 'Africa/Cairo',
+        weeklyHours: Array.from({ length: 7 }, (_, dayOfWeek) => ({
+          serviceKind: 'OPEN',
+          dayOfWeek,
+          opensLocal: '15:00:00',
+          closesLocal: '03:00:00',
+          active: dayOfWeek !== 6,
+        })),
+        specialHours: [],
+      },
+    );
+    const message = "We're currently closed. We open at 3:00 PM.";
+    const bag = page.getByRole('dialog', { name: 'Your bag', exact: true });
+    await expect(bag.getByRole('alert')).toHaveText(message);
+    await expect(bag.getByRole('button', { name: /^Checkout ·/ })).toBeDisabled();
+    await expect(
+      bag.getByText('You can review or edit your bag while ordering is unavailable.'),
+    ).toBeVisible();
+    await bag.screenshot({ path: testInfo.outputPath('closed-bag.png') });
+    await bag.getByRole('button', { name: 'Close cart' }).click();
+    await expect(page.locator('.pickup-status')).toContainText(message);
+    await expect(page.locator('footer')).toContainText(message);
+    await page
+      .locator('.pickup')
+      .screenshot({ path: testInfo.outputPath('closed-menu-banner.png') });
+    expect(submissions).toBe(0);
+  });
+}

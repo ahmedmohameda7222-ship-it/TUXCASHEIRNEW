@@ -127,7 +127,7 @@ export async function deletionStatus(attempt: Attempt) {
 const failure = (result: Result) =>
   new Error(
     result === 'ORDER_IN_PROGRESS'
-      ? 'You still have an order in progress or awaiting daily close. Please try again after the restaurant finishes it.'
+      ? 'An order is still in progress, or the restaurant has not closed that business day. Try again once both are complete.'
       : result === 'RATE_LIMITED'
         ? 'Too many attempts. Please try again in a few minutes.'
         : result === 'AUTH_REQUIRED' || result === 'FORBIDDEN' || result === 'FRESH_AUTH_REQUIRED'

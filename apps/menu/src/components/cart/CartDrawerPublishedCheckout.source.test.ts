@@ -18,7 +18,7 @@ describe('CartDrawer published checkout policy integration', () => {
     expect(source).toContain('deliveryPublished');
     expect(source).toContain('checkoutPolicy?.paymentMethods');
     expect(source).toContain("'minimum_order'");
-    expect(source).toContain('Online ordering is temporarily unavailable.');
+    expect(source).toContain('orderingStatus(checkoutPolicy, shop, menuLoading, menuError)');
     expect(source).toContain('Minimum order is');
     expect(source).not.toContain("(['Pick up', 'Delivery'] as const)");
     expect(source).not.toContain("(['Cash', 'InstaPay', 'Mixed Payment'] as const)");

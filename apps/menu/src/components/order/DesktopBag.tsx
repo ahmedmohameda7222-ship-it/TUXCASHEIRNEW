@@ -114,7 +114,13 @@ export function DesktopBag() {
           <button className="primary" type="button" onClick={() => setIsCartOpen(true)}>
             {checkoutPolicy?.available && valid ? 'Checkout' : 'Review bag'}
           </button>
-          <p className="tiny">Pay when you collect</p>
+          {checkoutPolicy?.available && (
+            <p className="tiny">
+              {checkoutPolicy.orderTypes.includes('Delivery')
+                ? 'Pay at pickup or delivery.'
+                : 'Pay when you collect.'}
+            </p>
+          )}
         </>
       )}
     </aside>

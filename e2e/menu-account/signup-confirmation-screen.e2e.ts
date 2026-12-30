@@ -139,7 +139,7 @@ test('signup provider error never claims email confirmation and retains retry fo
 }) => {
   const auth = await setup(page, 'error');
   const account = await submitSignup(page);
-  await expect(account.getByRole('alert')).toContainText('Could not start account registration');
+  await expect(account.getByRole('alert')).toContainText('Could not create your account');
   await expect(account.getByRole('heading', { name: 'Check your email' })).toHaveCount(0);
   await expect(account.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled();
   expect(auth.signupCalls()).toBeGreaterThan(0);

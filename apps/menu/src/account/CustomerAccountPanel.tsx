@@ -115,7 +115,7 @@ export function CustomerAccountPanel() {
       } else if (account.verified && (!account.profile || editing)) {
         await account.saveProfile(name, phone);
         setEditing(false);
-        setMessage('Your profile is saved.');
+        setMessage('Your profile has been updated.');
       } else if (mode === 'signup') {
         if (password !== confirmPassword) throw new Error('Passwords do not match.');
         const submittedEmail = email.trim();
@@ -126,9 +126,7 @@ export function CustomerAccountPanel() {
         }
       } else if (mode === 'reset') {
         await account.requestPasswordReset(email);
-        setMessage(
-          'If the email belongs to an account, you will receive a reset link. Follow the secure link in your email.',
-        );
+        setMessage('If the email belongs to an account, you will receive a password reset link.');
       } else {
         await account.signIn(email, password);
       }
@@ -197,7 +195,7 @@ export function CustomerAccountPanel() {
           {account.email ? (
             <>
               <p>An account is already signed in. Your current session has not been changed.</p>
-              <p>To use another account, sign out from My Account first.</p>
+              <p>To use another account, sign out from My account first.</p>
               <Link href="/account" className="tux-account-primary">
                 My account
               </Link>
@@ -236,11 +234,11 @@ export function CustomerAccountPanel() {
           <p>Finish setting up your TUX account.</p>
         </div>
         <div className="tux-account-card">
-          <p>If confirmation is needed, check your inbox for a verification link at:</p>
+          <p>If confirmation is needed, look for a verification email sent to:</p>
           <strong className="tux-signup-email">{signupEmail}</strong>
           <p>
-            Open the link to confirm your email, then sign in. Check your spam folder if needed. If
-            you already have an account, you can sign in.
+            Open the verification link, then sign in. Check your spam folder if you cannot find the
+            email. If you already have an account, you can sign in.
           </p>
           <button
             type="button"
@@ -289,7 +287,7 @@ export function CustomerAccountPanel() {
           {account.error ? (
             <p role="alert">{account.error} Refresh this page to try again.</p>
           ) : (
-            <p>You can still order and track your pickup as a guest. No account is required.</p>
+            <p>You can still place and track pickup orders as a guest.</p>
           )}
           <Link href="/menu" className="tux-account-primary">
             Continue as guest
@@ -304,7 +302,12 @@ export function CustomerAccountPanel() {
                 <button type="button" onClick={account.retry}>
                   Retry
                 </button>
-                <button type="button" onClick={() => void signOut()} disabled={busy}>
+                <button
+                  type="button"
+                  className="tux-account-signout"
+                  onClick={() => void signOut()}
+                  disabled={busy}
+                >
                   Sign out
                 </button>
               </div>
@@ -340,9 +343,7 @@ export function CustomerAccountPanel() {
               <form className="tux-account-card tux-account-form" onSubmit={(e) => void submit(e)}>
                 {profileForm ? (
                   <>
-                    {!account.profile && (
-                      <p>Complete your contact details before placing an order.</p>
-                    )}
+                    {!account.profile && <p>Enter your contact details to place an order.</p>}
                     <label>
                       Your name
                       <input
@@ -364,7 +365,9 @@ export function CustomerAccountPanel() {
                         onChange={(e) => setPhone(e.target.value)}
                       />
                     </label>
-                    <p className="tux-account-caption">So TUX can contact you about your order.</p>
+                    <p className="tux-account-caption">
+                      We use this number to contact you about your order.
+                    </p>
                   </>
                 ) : (
                   <>
@@ -392,7 +395,7 @@ export function CustomerAccountPanel() {
                           />
                         </label>
                         <p className="tux-account-caption">
-                          So TUX can contact you about your order.
+                          We use this number to contact you about your order.
                         </p>
                       </>
                     )}
@@ -487,7 +490,12 @@ export function CustomerAccountPanel() {
                         Cancel edit
                       </button>
                     )}
-                    <button type="button" onClick={() => void signOut()} disabled={busy}>
+                    <button
+                      type="button"
+                      className="tux-account-signout"
+                      onClick={() => void signOut()}
+                      disabled={busy}
+                    >
                       Sign out
                     </button>
                   </div>
@@ -550,9 +558,7 @@ export function CustomerAccountPanel() {
                 </div>
                 <div className="tux-account-card">
                   <h2>Order history</h2>
-                  <p className="tux-account-caption">
-                    View your previous orders, track your order and see receipts.
-                  </p>
+                  <p className="tux-account-caption">Track your orders and view receipts.</p>
                   <Link href="/account/orders" className="tux-account-outline">
                     View order history
                   </Link>
@@ -563,21 +569,23 @@ export function CustomerAccountPanel() {
                     <ChangePasswordCard key={subject} />
                   </>
                 )}
-                <button
-                  type="button"
-                  className="tux-account-outline tux-account-signout"
-                  onClick={() => void signOut()}
-                  disabled={busy}
-                >
-                  Sign out
-                </button>
-                {subject && accountDeletionEnabled && (
-                  <DeleteAccountCard
-                    key={subject + '-delete'}
-                    subject={subject}
-                    onDeleted={onDeleted}
-                  />
-                )}
+                <section className="tux-account-session-actions" aria-label="Account actions">
+                  <button
+                    type="button"
+                    className="tux-account-signout"
+                    onClick={() => void signOut()}
+                    disabled={busy}
+                  >
+                    Sign out
+                  </button>
+                  {subject && accountDeletionEnabled && (
+                    <DeleteAccountCard
+                      key={subject + '-delete'}
+                      subject={subject}
+                      onDeleted={onDeleted}
+                    />
+                  )}
+                </section>
               </>
             )
           )}

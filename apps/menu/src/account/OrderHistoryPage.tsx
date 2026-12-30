@@ -80,7 +80,7 @@ function OwnedHistory({ subject }: { subject: string }) {
         if (generation.current !== current) return;
         if (cause instanceof Error && cause.message === 'history_access_denied') {
           setHistory(null);
-          setHistoryError('Order history is no longer available. Please sign in again or retry.');
+          setHistoryError('Order history is no longer available. Sign in again or retry.');
         } else setHistoryError('Could not load your order history. Please retry.');
       })
       .finally(() => {
@@ -123,7 +123,7 @@ function OwnedHistory({ subject }: { subject: string }) {
       if (generation.current === current) {
         if (cause instanceof Error && cause.message === 'history_access_denied') {
           setHistory(null);
-          setHistoryError('Order history is no longer available. Please sign in again or retry.');
+          setHistoryError('Order history is no longer available. Sign in again or retry.');
         } else setHistoryError('Could not load more orders. Please retry.');
       }
     } finally {
@@ -164,7 +164,7 @@ function OwnedHistory({ subject }: { subject: string }) {
         {historyBusy && !visibleHistory ? (
           <p role="status">Loading orders…</p>
         ) : visibleHistory?.orders.length === 0 ? (
-          <p>No account orders yet.</p>
+          <p>You have no orders on this account yet.</p>
         ) : (
           visibleHistory?.orders.map((order, index) => (
             <article
@@ -198,7 +198,7 @@ function OwnedHistory({ subject }: { subject: string }) {
                 ))}
               </ul>
               <p>
-                Estimated items total: <strong>{money(order.estimatedItemsSubtotalMinor)}</strong>
+                Estimated subtotal: <strong>{money(order.estimatedItemsSubtotalMinor)}</strong>
               </p>
               <div className="tux-account-actions">
                 <Link

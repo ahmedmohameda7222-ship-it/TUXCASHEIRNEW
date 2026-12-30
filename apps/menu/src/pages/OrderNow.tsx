@@ -5,7 +5,7 @@ import { ProductOrderCard } from '@/components/order/ProductOrderCard';
 import { RestaurantInfo } from '@/components/order/RestaurantInfo';
 import { DesktopBag } from '@/components/order/DesktopBag';
 import { getOrderProductElementId, isOrderProductElementId } from '@/lib/product-routes';
-import { orderingStatus } from '@/lib/menu-presentation';
+import { CHECKING_MENU_AVAILABILITY, orderingStatus } from '@/lib/menu-presentation';
 import { OpeningHoursSummary } from '@/components/order/OpeningHours';
 
 export default function OrderNow({
@@ -95,16 +95,24 @@ export default function OrderNow({
         <div className="pickup-left">
           <div className="pickup-status">
             <strong>
-              <span className={`dot${available ? '' : ' closed'}`} />
-              {orderingStatus(checkoutPolicy, loading)}
+              <span
+                className={`dot${!checkoutPolicy || loading ? ' unknown' : available ? '' : ' closed'}`}
+              />
+              {orderingStatus(checkoutPolicy, shop, loading, error)}
             </strong>
             <p>
-              <OpeningHoursSummary shop={shop} />
+              <OpeningHoursSummary shop={shop} loading={loading} />
             </p>
           </div>
           <div className="separator" />
           <span className="tiny delivery">
-            {hasDelivery ? 'Delivery for account customers' : 'Delivery currently unavailable'}
+            {loading || error === CHECKING_MENU_AVAILABILITY
+              ? 'Checking delivery availability…'
+              : !checkoutPolicy
+                ? 'Delivery availability not confirmed'
+                : hasDelivery
+                  ? 'Delivery available with an account'
+                  : 'Delivery currently unavailable'}
           </span>
         </div>
         <RestaurantInfo />
@@ -206,9 +214,9 @@ export default function OrderNow({
           {!loading && !visibleSections.length && (
             <div className="empty-section">
               {error
-                ? 'No items to display.'
+                ? 'Menu items could not be loaded.'
                 : query
-                  ? 'No matching items. Try another search.'
+                  ? 'No results. Try another search.'
                   : 'No menu items available yet.'}
             </div>
           )}

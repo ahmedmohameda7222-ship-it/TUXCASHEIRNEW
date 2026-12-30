@@ -278,7 +278,7 @@ export function EmailActionPanel() {
             <p>
               {action.type === 'signup'
                 ? 'Confirm your email to finish setting up your TUX account.'
-                : 'Continue to choose a new password for your TUX account.'}
+                : 'Continue to reset your TUX account password.'}
             </p>
             <button
               type="button"

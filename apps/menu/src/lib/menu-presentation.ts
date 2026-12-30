@@ -1,5 +1,6 @@
 import type { PublicCatalogShopV2 } from '@tux/catalog-contracts';
 import type { PublishedCheckoutPolicy } from './published-checkout-policy';
+import { scheduledOrderingClosure } from './opening-hours';
 
 export const menuMoney = (major: number): string =>
   `EGP ${new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(major)}`;
@@ -37,27 +38,42 @@ export function storeContact(shop: PublicCatalogShopV2 | null) {
   };
 }
 
-export function orderingStatus(policy: PublishedCheckoutPolicy | null, loading = false): string {
-  if (loading) return 'Checking order availability';
-  if (!policy) return 'Order availability not confirmed';
-  if (policy.temporaryClosed) return 'Restaurant temporarily closed';
-  if (policy.onlineOrdersPaused) return 'Online orders paused';
-  const pickup = policy.available && policy.orderTypes.includes('Pick up');
-  const delivery = policy.available && policy.orderTypes.includes('Delivery');
+export const CHECKING_MENU_AVAILABILITY = 'Checking current menu availability…';
+
+export function orderingStatus(
+  policy: PublishedCheckoutPolicy | null,
+  shop: PublicCatalogShopV2 | null,
+  loading = false,
+  error: string | null = null,
+  now = new Date(),
+): string {
+  if (loading || error === CHECKING_MENU_AVAILABILITY) return CHECKING_MENU_AVAILABILITY;
+  if (!policy)
+    return error
+      ? "We couldn't confirm online ordering. Please try again."
+      : 'Online ordering is currently unavailable.';
+  if (policy.temporaryClosed) return "We're temporarily closed.";
+  if (policy.onlineOrdersPaused) return 'Online orders are currently paused.';
+  if (!policy.available)
+    return scheduledOrderingClosure(shop, now) ?? 'Online ordering is currently unavailable.';
+  const pickup = policy.orderTypes.includes('Pick up');
+  const delivery = policy.orderTypes.includes('Delivery');
   return pickup
     ? delivery
       ? 'Accepting pickup and delivery orders'
       : 'Accepting pickup orders'
     : delivery
       ? 'Accepting delivery orders'
-      : 'Pickup currently unavailable';
+      : 'Online ordering is currently unavailable.';
 }
 
-export function fulfillmentStatus(policy: PublishedCheckoutPolicy | null): string {
-  if (!policy?.available) return 'Online ordering currently unavailable';
+export function fulfillmentStatus(policy: PublishedCheckoutPolicy | null, loading = false): string {
+  if (loading) return 'Checking pickup and delivery availability…';
+  if (!policy) return 'Pickup and delivery availability could not be confirmed.';
+  if (!policy.available) return 'Pickup and delivery are currently unavailable.';
   if (policy.orderTypes.includes('Delivery'))
     return policy.orderTypes.includes('Pick up')
-      ? 'Pickup & delivery for account customers'
-      : 'Delivery for account customers';
-  return 'Pickup · Delivery currently unavailable';
+      ? 'Pickup available. Delivery requires an account.'
+      : 'Delivery requires an account.';
+  return 'Pickup available. Delivery is currently unavailable.';
 }
