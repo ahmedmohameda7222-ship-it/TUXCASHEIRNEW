@@ -1169,19 +1169,67 @@ test('partial advanced catalog response cannot erase a published recipe; retry r
   await expect.poll(() => f.advancedReads).toBeGreaterThan(0);
   await page.getByRole('button', { name: /Classic Smash/ }).click();
   const editor = page.getByRole('complementary', { name: 'Catalog editor' });
-  const alert = page.getByText('Recipes and extras could not refresh.');
+  const alert = page
+    .getByRole('alert')
+    .filter({ hasText: 'Recipes and extras could not refresh.' });
+  const retry = alert.getByRole('button', { name: 'Retry', exact: true });
   await expect(alert).toBeVisible();
   await expect(editor.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
   expect(f.commands).toEqual([]);
   expect(f.recipeLines).toHaveLength(1);
   f.incompleteAdvanced('orphan');
-  const reads = f.advancedReads;
-  await alert.locator('..').getByRole('button', { name: 'Retry' }).click();
-  await expect.poll(() => f.advancedReads).toBeGreaterThan(reads);
+  const orphanResponse = page.waitForResponse(async (response) => {
+    if (!response.ok() || new URL(response.url()).searchParams.get('view') !== 'advanced')
+      return false;
+    const body = await response.json();
+    return (
+      body.snapshot?.recipeLines?.some(
+        (row: { inventoryItemId: string }) => row.inventoryItemId === 'missing',
+      ) === true
+    );
+  });
+  await retry.click();
+  await orphanResponse;
   await expect(alert).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
   expect(f.commands).toEqual([]);
-  f.incompleteAdvanced(false);
-  await alert.locator('..').getByRole('button', { name: 'Retry' }).click();
+  expect(f.recipeLines).toHaveLength(1);
+
+  // Keep the fixture corrupt through background refetches: only a real click
+  // on this Retry action allows the next advanced response to recover.
+  await page.evaluate(() => {
+    document.addEventListener(
+      'click',
+      (event) => {
+        const button = event.target instanceof Element ? event.target.closest('button') : null;
+        if (
+          button?.textContent?.trim() === 'Retry' &&
+          button
+            .closest('[role="alert"]')
+            ?.textContent?.includes('Recipes and extras could not refresh.')
+        )
+          document.documentElement.dataset.catalogFixtureRetry = 'clicked';
+      },
+      { capture: true },
+    );
+  });
+  let recoveredReads = 0;
+  await page.route('**/api/admin/catalog**', async (route) => {
+    const request = route.request();
+    if (
+      request.method() === 'GET' &&
+      new URL(request.url()).searchParams.get('view') === 'advanced' &&
+      (await page.evaluate(
+        () => document.documentElement.dataset.catalogFixtureRetry === 'clicked',
+      ))
+    ) {
+      f.incompleteAdvanced(false);
+      recoveredReads++;
+    }
+    await route.fallback();
+  });
+  await retry.click();
+  await expect.poll(() => recoveredReads).toBeGreaterThan(0);
   await expect(editor.getByLabel('Meat quantity in g')).toHaveValue('0.25');
   await editor.getByLabel('Name', { exact: true }).fill('Renamed Smash');
   await editor.getByRole('button', { name: 'Publish', exact: true }).click();
