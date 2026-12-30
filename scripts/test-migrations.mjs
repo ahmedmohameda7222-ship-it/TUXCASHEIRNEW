@@ -586,6 +586,7 @@ psql(
 // applied schema, before legacy suites reset their isolated test schemas.
 for (const fixture of [
   'admin_delivery_zones_v2.sql',
+  'admin_settings_delivery_zone_publication.sql',
   'admin_direct_purchases.sql',
   'admin_finance_unknown_consumption_cost.sql',
   'admin_payment_mapping_noop.sql',
