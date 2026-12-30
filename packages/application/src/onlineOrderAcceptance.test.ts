@@ -5,6 +5,7 @@ import {
   type BusinessDayId,
   type DeliveryZoneId,
   type MenuCategoryId,
+  type ModifierId,
   type OperationsConfigurationSnapshot,
   type OrderTypeId,
   type PaymentMethodId,
@@ -339,6 +340,104 @@ describe('prepareOnlineOrderAcceptanceDraft', () => {
         runtime,
       }),
     ).toThrow(/canonical delivery|delivery authority|delivery fee/i);
+  });
+
+  it('rejects a zero-price base product even when a paid line makes the online order payable', () => {
+    const freeProductId = parseEntityId<ProductId>('12345678-1234-4234-8234-123456789abc');
+    const configuration = {
+      ...CONFIGURATION,
+      products: [
+        ...CONFIGURATION.products,
+        {
+          ...CONFIGURATION.products[0]!,
+          id: freeProductId,
+          name: 'Unavailable free product',
+          priceMinor: moneyMinor(0),
+        },
+      ],
+    };
+    const paidRequest = request();
+    expect(() =>
+      prepareOnlineOrderAcceptanceDraft({
+        request: request({
+          trustedItems: [
+            ...paidRequest.trustedItems,
+            {
+              productId: freeProductId,
+              productName: 'Unavailable free product',
+              unitPriceMinor: 0,
+              quantity: 1,
+              modifiers: [],
+              comboBeverage: null,
+              note: null,
+            },
+          ],
+          requestedTotalMinor: 22_000,
+          paymentAllocations: [{ method: 'CASH', amountMinor: 22_000 }],
+        }),
+        workspace: workspace(configuration),
+        confirmation: deliveryConfirmation(),
+        runtime,
+      }),
+    ).toThrow(/base product|product price/i);
+  });
+
+  it('preserves a zero-cost linked modifier and an included beverage for a paid combo', () => {
+    const beverageId = parseEntityId<ProductId>('12345678-1234-4234-8234-123456789abc');
+    const modifierId = parseEntityId<ModifierId>('01234567-1234-4234-8234-123456789abc');
+    const product = CONFIGURATION.products[0]!;
+    const configuration = {
+      ...CONFIGURATION,
+      products: [
+        { ...product, isCombo: true },
+        { ...product, id: beverageId, name: 'Included drink', priceMinor: moneyMinor(0) },
+      ],
+      modifiers: [
+        {
+          id: modifierId,
+          shopId: SHOP_ID,
+          name: 'Free sauce',
+          priceMinor: moneyMinor(0),
+          standaloneProductId: null,
+          active: true,
+          sortOrder: 0,
+        },
+      ],
+      productModifierLinks: [
+        { shopId: SHOP_ID, productId: PRODUCT_ID, modifierId, maxQuantity: 1, sortOrder: 0 },
+      ],
+      comboBeverageOptions: [
+        {
+          shopId: SHOP_ID,
+          comboProductId: PRODUCT_ID,
+          beverageProductId: beverageId,
+          sortOrder: 0,
+        },
+      ],
+    };
+    const draft = prepareOnlineOrderAcceptanceDraft({
+      request: request({
+        trustedItems: [
+          {
+            productId: PRODUCT_ID,
+            productName: 'Online Burger',
+            unitPriceMinor: 19_000,
+            quantity: 1,
+            modifiers: [{ modifierId, label: 'Free sauce', unitPriceMinor: 0, quantity: 1 }],
+            comboBeverage: { productId: beverageId, label: 'Included drink' },
+            note: null,
+          },
+        ],
+      }),
+      workspace: workspace(configuration),
+      confirmation: deliveryConfirmation(),
+      runtime,
+    });
+    expect(draft.lines[0]).toMatchObject({
+      unitPriceMinor: 19_000,
+      modifiers: [{ modifierId, label: 'Free sauce', unitPriceMinor: 0, quantity: 1 }],
+      comboBeverages: [{ productId: beverageId, label: 'Included drink' }],
+    });
   });
 
   it('refuses stale trusted prices instead of silently accepting an old catalog snapshot', () => {

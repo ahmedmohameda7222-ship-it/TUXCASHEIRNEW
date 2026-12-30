@@ -177,7 +177,7 @@ for (const width of [390, 1440]) {
         'href',
         'tel:+201155555555',
       );
-      await expect(footer.getByText('Restaurant temporarily closed')).toBeVisible();
+      await expect(footer.getByText("We're temporarily closed.")).toBeVisible();
     });
 
     test('does not fabricate unpublished schedule, phone, directions or pickup availability', async ({
@@ -190,8 +190,8 @@ for (const width of [390, 1440]) {
       );
       await page.goto('/menu');
       const footer = page.locator('footer');
-      await expect(footer.getByText('Opening hours not published')).toBeVisible();
-      await expect(footer.getByText('Online orders paused')).toBeVisible();
+      await expect(footer.getByText('Opening hours unavailable')).toBeVisible();
+      await expect(footer.getByText('Online orders are currently paused.')).toBeVisible();
       await expect(footer.locator('a[href^="tel:"]')).toHaveCount(0);
       await expect(footer.locator('a[href*="wa.me"]')).toHaveCount(0);
       await expect(footer.getByRole('link', { name: 'Location' })).toHaveCount(0);
@@ -200,3 +200,87 @@ for (const width of [390, 1440]) {
     });
   });
 }
+
+test('loading is not described as an unpublished schedule or closure', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`${catalogUrl}**`, async (route) => {
+    await held;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        schemaVersion: 2,
+        shopId,
+        revision: 'c'.repeat(64),
+        categories: [],
+        products: [],
+        modifiers: [],
+        productModifierLinks: [],
+        comboBeverageOptions: [],
+        shop: { ...identity, ...schedule },
+        ordering,
+      }),
+    });
+  });
+  try {
+    await page.goto('/menu');
+    const footer = page.locator('footer');
+    await expect(footer.getByText('Loading opening hours…')).toBeVisible();
+    await expect(footer.getByText('Opening hours unavailable')).toHaveCount(0);
+    await expect(footer.getByText('Checking current menu availability…')).toBeVisible();
+    release();
+    await expect(footer.getByRole('list', { name: 'Opening hours', exact: true })).toBeVisible();
+    await expect(footer.getByText('Accepting pickup orders')).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
+test('restaurant info consistently shows checking during catalog revalidation', async ({
+  page,
+}) => {
+  let hold = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`${catalogUrl}**`, async (route) => {
+    if (hold) await held;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        schemaVersion: 2,
+        shopId,
+        revision: 'c'.repeat(64),
+        categories: [],
+        products: [],
+        modifiers: [],
+        productModifierLinks: [],
+        comboBeverageOptions: [],
+        shop: { ...identity, ...schedule },
+        ordering,
+      }),
+    });
+  });
+  try {
+    await page.goto('/menu', { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Restaurant info →' }).click();
+    const info = page.getByRole('dialog', { name: 'Restaurant information' });
+    await expect(info.getByText('Accepting pickup orders')).toBeVisible();
+    hold = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(info.getByText('Checking current menu availability…')).toBeVisible();
+    await expect(info.getByText('Checking pickup and delivery availability…')).toBeVisible();
+    await expect(
+      info.getByText('Pickup and delivery availability could not be confirmed.'),
+    ).toHaveCount(0);
+    release();
+    await expect(info.getByText('Accepting pickup orders')).toBeVisible();
+  } finally {
+    release();
+  }
+});

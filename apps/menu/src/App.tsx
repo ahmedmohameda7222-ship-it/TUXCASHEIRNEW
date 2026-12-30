@@ -21,6 +21,7 @@ import { CustomerAccountPanel } from '@/account/CustomerAccountPanel';
 import { OrderHistoryPage } from '@/account/OrderHistoryPage';
 import { EmailActionPanel } from '@/account/EmailActionPanel';
 import { resolveCanonicalCategoryRoute } from '@/lib/product-routes';
+import { CHECKING_MENU_AVAILABILITY } from '@/lib/menu-presentation';
 import { homeHeroAsset } from '@/lib/approved-photos';
 
 const queryClient = new QueryClient();
@@ -32,7 +33,10 @@ function CatalogAvailabilityBanner() {
   const { error } = useMenu();
   if (!error) return null;
   return (
-    <div role="alert" className="catalog-banner">
+    <div
+      role={error === CHECKING_MENU_AVAILABILITY ? 'status' : 'alert'}
+      className="catalog-banner"
+    >
       {error}
     </div>
   );

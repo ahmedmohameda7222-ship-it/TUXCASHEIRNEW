@@ -161,7 +161,7 @@ test('rate-limited tracking respects cooldown during manual and lifecycle wake a
         : reply(route, token, 'READY_FOR_PICKUP'),
     true,
   );
-  await expect(page.getByText('Too many checks. Try again shortly.')).toBeVisible();
+  await expect(page.getByText('Too many status checks. Please try again shortly.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh status' })).toBeDisabled();
   await page.getByLabel('Choose an order').selectOption({ label: 'ON-2' });
   await expect(page.getByRole('button', { name: 'Refresh status' })).toBeDisabled();
@@ -325,6 +325,17 @@ test('confirmed tracking milestones are green including current and final', asyn
     await expect(page.locator('.stage.done')).toHaveCount(index);
     await expect(page.locator('.stage.current')).toHaveCount(1);
     await expect(page.locator('.stage.current')).toHaveAttribute('aria-current', 'step');
+    if (index === 0) {
+      await expect(page.getByText('Awaiting approval from the kitchen.')).toBeVisible();
+      await expect(page.getByText('Not ready for pickup yet.')).toBeVisible();
+      await expect(page.getByText('Not collected yet.')).toBeVisible();
+      await expect(page.getByText('The kitchen has accepted your order.')).toHaveCount(0);
+    }
+    if (index === 1) {
+      await expect(page.getByText('The kitchen has accepted your order.')).toBeVisible();
+      await expect(page.getByText('Not ready for pickup yet.')).toBeVisible();
+    }
+    if (index === 3) await expect(page.getByText('Not collected yet.')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('tracking-' + next + '.png') });
   }
 });

@@ -161,7 +161,7 @@ test('direct extra is not global, offline retains visible choice, removal on rec
   await context.setOffline(false);
   await expect.poll(() => reads).toBeGreaterThan(before);
   await expect(
-    checkout.getByText(/A product or extra in your cart is no longer available/),
+    checkout.getByText(/A product or extra in your bag is no longer available/),
   ).toBeVisible();
   await expect(place).toBeDisabled();
   expect(posts).toBe(0);

@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useMenu } from '@/context/MenuContext';
-import { fulfillmentStatus, orderingStatus, storeContact } from '@/lib/menu-presentation';
+import {
+  CHECKING_MENU_AVAILABILITY,
+  fulfillmentStatus,
+  orderingStatus,
+  storeContact,
+} from '@/lib/menu-presentation';
 import { OpeningHours } from './OpeningHours';
 export function RestaurantInfo() {
-  const { shop, checkoutPolicy } = useMenu();
+  const { shop, checkoutPolicy, loading, error } = useMenu();
   const contact = storeContact(shop);
+  const checking = loading || error === CHECKING_MENU_AVAILABILITY;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -48,15 +54,17 @@ export function RestaurantInfo() {
             </button>
           </div>
           <div className="menu-modal-body">
-            <div className={`status-label${checkoutPolicy?.available ? '' : ' closed'}`}>
-              {orderingStatus(checkoutPolicy)}
+            <div
+              className={`status-label${!checkoutPolicy || loading ? ' unknown' : checkoutPolicy.available ? '' : ' closed'}`}
+            >
+              {orderingStatus(checkoutPolicy, shop, loading, error)}
             </div>
             <h3>Location</h3>
-            <p>{contact.address ?? 'Location not published'}</p>
+            <p>{contact.address ?? (loading ? 'Loading location…' : 'Location unavailable')}</p>
             <h3>Opening hours</h3>
-            <OpeningHours shop={shop} />
+            <OpeningHours shop={shop} loading={loading} />
             <h3>Pickup & delivery</h3>
-            <p>{fulfillmentStatus(checkoutPolicy)}</p>
+            <p>{fulfillmentStatus(checkoutPolicy, checking)}</p>
             <div className="store-links">
               {contact.directions && (
                 <a

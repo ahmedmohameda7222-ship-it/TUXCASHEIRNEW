@@ -313,7 +313,8 @@ test('owner can save geographic boundary and retain it across reload while manua
     await page.getByLabel('Longitude', { exact: true }).fill(lng!);
     await page.getByRole('button', { name: 'Add point' }).click();
   }
-  await expect(page.getByText('Boundary ready')).toBeVisible();
+  await page.getByRole('button', { name: 'Finish drawing' }).click();
+  await expect(page.getByText(/Boundary ready/)).toBeVisible();
   // Do not publish a synthetic fixture raster as real visual map evidence.
   if (!process.env.VITE_GEOAPIFY_API_KEY)
     await capturePremiumScreenshot(page, 'delivery-geographic-boundary');
@@ -329,7 +330,7 @@ test('owner can save geographic boundary and retain it across reload while manua
   });
   await page.getByRole('button', { name: /GPS Area/ }).click();
   await expect(page.getByLabel('Map delivery area')).toBeChecked();
-  await expect(page.getByText('Boundary ready')).toBeVisible();
+  await expect(page.getByText(/Boundary ready/)).toBeVisible();
   await page.getByLabel('Manual zone (Operations only)').check();
   await page.getByRole('button', { name: 'Save zone' }).click();
   await expect(page.getByRole('button', { name: /GPS Area/ })).toContainText(
@@ -361,7 +362,7 @@ test('unavailable map imagery cannot create a geographic point', async ({ page }
   await expect(page.getByLabel('Click to add boundary point')).toHaveCount(0);
   await page.getByRole('group', { name: 'Delivery area map' }).click();
   await expect(page.getByText('0 of 3 points needed')).toBeVisible();
-  await page.getByRole('button', { name: 'Save zone' }).click();
+  await expect(page.getByRole('button', { name: 'Save zone' })).toBeDisabled();
   expect(commands).toHaveLength(0);
   await page.getByLabel('Latitude', { exact: true }).fill('30');
   await page.getByLabel('Longitude', { exact: true }).fill('31');
@@ -432,8 +433,9 @@ test('pointer-drawn geographic boundary persists exact Web Mercator coordinates 
     );
     expected.push({ latitude, longitude });
   }
-  await expect(page.getByText('Boundary ready')).toBeVisible();
   await expect(overlay.locator('circle')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Finish drawing' }).click();
+  await expect(page.getByText(/Boundary ready/)).toBeVisible();
   await page.getByRole('button', { name: 'Save zone' }).click();
   await expect(page.getByRole('button', { name: /Pointer area/ })).toBeVisible();
   expect(commands[0]).toMatchObject({
@@ -445,7 +447,7 @@ test('pointer-drawn geographic boundary persists exact Web Mercator coordinates 
   await page.reload();
   await page.getByRole('button', { name: /Pointer area/ }).click();
   await expect(page.getByLabel('Map delivery area')).toBeChecked();
-  await page.getByRole('button', { name: 'Draw boundary' }).click();
+  await page.getByRole('button', { name: 'Edit boundary' }).click();
   await expect(overlay).toBeVisible();
   await expect(overlay.locator('circle')).toHaveCount(3);
   for (const point of expected)
@@ -582,7 +584,8 @@ test('navigate by dragging and zooming, then draw only after selecting Draw boun
       ),
     });
   }
-  await expect(page.getByText('Boundary ready')).toBeVisible();
+  await page.getByRole('button', { name: 'Finish drawing' }).click();
+  await expect(page.getByText(/Boundary ready/)).toBeVisible();
   await page.getByRole('button', { name: 'Save zone' }).click();
   await expect(page.getByRole('button', { name: /Navigated GPS zone/ })).toBeVisible();
   expect((commands[0]?.boundary as DeliveryZonePolygon).points).toEqual(expected);
@@ -713,17 +716,54 @@ test.describe('touch map workspace', () => {
     for (const [x, y] of [
       [0.25, 0.25],
       [0.75, 0.25],
-      [0.5, 0.75],
+      [0.75, 0.75],
+      [0.25, 0.75],
     ]) {
       await page.touchscreen.tap(pos.x + pos.width * x!, pos.y + pos.height * y!);
     }
-    await expect(dialog.getByText('Boundary ready — close map to save zone')).toBeVisible();
+    await expect(dialog.getByText('4 points · Keep drawing or finish')).toBeVisible();
+    const vertex = map.locator('[data-vertex-index="1"]');
+    const before = await vertex.getAttribute('cx');
+    const centerBefore = await map.getAttribute('data-center');
+    const vbox = (await vertex.boundingBox())!;
+    const vx = vbox.x + vbox.width / 2,
+      vy = vbox.y + vbox.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: vx, y: vy, id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: vx + 14, y: vy + 7, id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(vertex).not.toHaveAttribute('cx', before!);
+    await expect(map).toHaveAttribute('data-center', centerBefore!);
+    await expect(map.locator('[data-vertex-index]')).toHaveCount(4);
+    // Settle programmatic scrolling before a genuine touchscreen tap.
+    const finish = dialog.getByRole('button', { name: 'Finish drawing' });
+    await finish.scrollIntoViewIfNeeded();
+    await expect(finish).toBeEnabled();
+    await finish.evaluate(async (el) => {
+      const position = () => el.getBoundingClientRect().y;
+      let previous = position(),
+        stable = 0;
+      while (stable < 4) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        const next = position();
+        stable = next === previous ? stable + 1 : 0;
+        previous = next;
+      }
+    });
+    await page.screenshot({ path: info.outputPath('mobile-custom-polygon-edit-fixture.png') });
+    await finish.tap();
+    await expect(dialog.getByText('Boundary ready · 4 points')).toBeVisible();
     await dialog.getByRole('button', { name: 'Close large map' }).tap();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText('Boundary ready', { exact: true })).toBeVisible();
+    await expect(page.getByText('Boundary ready · 4 points', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Save zone' }).tap();
     await expect(page.getByRole('button', { name: /Touch area/ })).toBeVisible();
-    expect((commands[0]?.boundary as DeliveryZonePolygon).points).toHaveLength(3);
+    expect((commands[0]?.boundary as DeliveryZonePolygon).points).toHaveLength(4);
   });
 });
 
@@ -887,4 +927,90 @@ test('owner searches the map, confirms canonical restaurant location, and reload
     path: info.outputPath('confirmed-restaurant-location.png'),
     fullPage: true,
   });
+});
+
+test('custom polygon stays editable after three points, requires finish, and supports vertex edits and overlap review', async ({
+  page,
+}) => {
+  test.skip(!process.env.VITE_GEOAPIFY_API_KEY, 'Requires fixture map key at Vite build time');
+  const { commands } = await mockDelivery(page, session.principal.permissions, true);
+  await page.goto('/delivery');
+  await page.getByRole('button', { name: 'Add zone' }).click();
+  await page.getByLabel('Zone name').fill('Custom area');
+  await page.getByLabel('Delivery fee (EGP)').fill('35');
+  await page.getByLabel('Map delivery area').check();
+  await expect(page.getByText('3 minimum, up to 100 points')).toBeVisible();
+  for (const [lat, lng] of [
+    ['30.039', '31.205'],
+    ['30.06', '31.205'],
+    ['30.06', '31.23'],
+    ['30.039', '31.23'],
+  ]) {
+    await page.getByLabel('Latitude', { exact: true }).fill(lat!);
+    await page.getByLabel('Longitude', { exact: true }).fill(lng!);
+    await page.getByRole('button', { name: 'Add point', exact: true }).click();
+  }
+  await expect(page.getByRole('button', { name: 'Save zone' })).toBeDisabled();
+  await expect(page.getByText(/Overlaps Maadi Core/)).toBeVisible();
+  await page.screenshot({
+    path: test.info().outputPath('custom-polygon-draft.png'),
+    fullPage: true,
+  });
+  await page.getByRole('button', { name: 'Finish drawing' }).click();
+  await expect(page.getByRole('button', { name: 'Save zone' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Edit boundary' }).click();
+  await page.getByRole('button', { name: 'Fit zones' }).click();
+  const map = page.getByRole('group', { name: 'Delivery area map' });
+  await expect(map).toHaveAttribute('data-map-ready', 'true');
+  await map.scrollIntoViewIfNeeded();
+  const vertex = map.locator('[data-vertex-index="1"]');
+  const before = await vertex.getAttribute('cx');
+  const bounds = (await vertex.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width / 2 + 12, bounds.y + bounds.height / 2 - 9, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  await expect(vertex).not.toHaveAttribute('cx', before!);
+  await page.getByRole('button', { name: 'Insert point after 2' }).click();
+  await expect(map.locator('[data-vertex-index]')).toHaveCount(5);
+  await page.getByRole('button', { name: 'Remove point 3' }).click();
+  await expect(map.locator('[data-vertex-index]')).toHaveCount(4);
+  await page.getByRole('button', { name: 'Finish drawing' }).click();
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  await expect(page.getByRole('button', { name: /Custom area/ })).toBeVisible();
+  expect((commands[0]?.boundary as DeliveryZonePolygon).points).toHaveLength(4);
+  expect(commands[0]?.feeMinor).toBe(3500);
+});
+
+test('rejects crossed boundary until repaired and preserves changes with undo', async ({
+  page,
+}) => {
+  const { commands } = await mockDelivery(page);
+  await page.goto('/delivery');
+  await page.getByRole('button', { name: 'Add zone' }).click();
+  await page.getByLabel('Zone name').fill('Crossed zone');
+  await page.getByLabel('Delivery fee (EGP)').fill('10');
+  await page.getByLabel('Map delivery area').check();
+  for (const [lat, lng] of [
+    ['30', '31'],
+    ['30.02', '31.02'],
+    ['30', '31.02'],
+    ['30.02', '31'],
+  ]) {
+    await page.getByLabel('Latitude', { exact: true }).fill(lat!);
+    await page.getByLabel('Longitude', { exact: true }).fill(lng!);
+    await page.getByRole('button', { name: 'Add point', exact: true }).click();
+  }
+  await expect(page.getByText(/Boundary is invalid/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Finish drawing' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Save zone' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Undo point' }).click();
+  await expect(page.getByRole('button', { name: 'Finish drawing' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Finish drawing' }).click();
+  expect(commands).toHaveLength(0);
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  await expect(page.getByRole('button', { name: /Crossed zone/ })).toBeVisible();
+  expect((commands[0]?.boundary as DeliveryZonePolygon).points).toHaveLength(3);
 });

@@ -311,7 +311,7 @@ export function ProductCustomizationDialog({
         {!!product.removableIngredients?.length && (
           <section className="extras-group ingredient-removals" aria-label="Without ingredients">
             <h3>
-              {editing ? 'Ingredients' : 'Without'} <span className="tiny">· Optional</span>
+              Remove ingredients <span className="tiny">· Optional</span>
             </h3>
             {product.removableIngredients.map((entry) => (
               <label
@@ -343,7 +343,7 @@ export function ProductCustomizationDialog({
         {extras.length > 0 && (
           <>
             <h3>
-              {editing ? 'Extras' : 'Make it yours'} <span className="tiny">· Optional extras</span>
+              Extras <span className="tiny">· Optional</span>
             </h3>
             {groupedExtras(extras).map((group) => (
               <section key={group.title} className="extras-group">

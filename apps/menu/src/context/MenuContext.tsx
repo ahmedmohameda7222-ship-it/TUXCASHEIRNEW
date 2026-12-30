@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { CHECKING_MENU_AVAILABILITY } from '@/lib/menu-presentation';
 import { fetchPublicCatalog } from '@/lib/catalog-public';
 import { MENU_REFRESH_TIMEOUT_MS, startMenuRefreshLifecycle } from './menuRefreshLifecycle';
 import {
@@ -144,7 +145,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
         }
         setCheckoutPolicy(null);
         setCheckoutPolicyEpoch((value) => value + 1);
-        setError('Menu temporarily unavailable. Please try again.');
+        setError("We couldn't load the menu. Please try again.");
       } finally {
         window.clearTimeout(deadline);
         if ((!controller.signal.aborted || timedOut) && mountedRef.current) setLoading(false);
@@ -196,7 +197,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
       setCheckoutPolicy(null);
       setCheckoutPolicyEpoch((value) => value + 1);
       if (reason === 'offline') {
-        setError('Menu temporarily unavailable. Reconnect to verify online ordering.');
+        setError("You're offline. Reconnect to check menu and order availability.");
         setLoading(false);
       }
     };
@@ -222,7 +223,7 @@ export function MenuProvider({ children }: { children: React.ReactNode }) {
         lastWakeAtRef.current = now;
         setCheckoutPolicy(null);
         setCheckoutPolicyEpoch((value) => value + 1);
-        if (hasLoadedSnapshotRef.current) setError('Checking current menu availability…');
+        if (hasLoadedSnapshotRef.current) setError(CHECKING_MENU_AVAILABILITY);
         if (pendingRef.current) {
           // Never allow a pre-wake response to restore checkout. Abort it and
           // start exactly one fresh request after the old promise settles.

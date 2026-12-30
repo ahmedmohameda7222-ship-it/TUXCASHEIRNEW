@@ -198,7 +198,7 @@ export function SavedAddressMap({
   };
   return (
     <>
-      <p>Move the map under the pin, then confirm your location.</p>
+      <p>Move the map until the pin marks your delivery location.</p>
       <div
         ref={mapRef}
         className="tux-address-map"
@@ -309,7 +309,7 @@ export function SavedAddressMap({
       {failed ? (
         <>
           <p role="alert" className="tux-account-alert">
-            Map unavailable. Retry the map or use Detect my location before saving.
+            Map unavailable. Retry or use Detect my location before saving.
           </p>
           <button type="button" className="tux-account-outline" disabled={disabled} onClick={retry}>
             Retry map

@@ -328,7 +328,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         if (active) {
           setSession(null);
           setChecking(false);
-          setError('Could not initialize customer accounts. You can still order as a guest.');
+          setError('Could not load your account. You can still order as a guest.');
         }
       });
     return () => {
@@ -379,7 +379,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
         if (active && !observed) {
           setSession(null);
           setChecking(false);
-          setError('Could not restore your sign-in. Please try again.');
+          setError('Could not restore your session. Please sign in again.');
         }
       });
     return () => {
@@ -487,7 +487,9 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
       const result = await auth.signInWithPassword({ email: email.trim(), password });
       if (result.error) {
         // Do not distinguish a non-existent account from a rejected credential.
-        throw new Error('Could not sign in. Check your email, password and email confirmation.');
+        throw new Error(
+          'Could not sign in. Check your email and password, and make sure your email is verified.',
+        );
       }
       clearRecovery();
       setEmailConfirmationPending(false);
@@ -537,7 +539,7 @@ export function CustomerAccountProvider({ children }: { children: ReactNode }) {
           data: { tux_name: profile.name, tux_contact_number: profile.contactNumber },
         },
       });
-      if (result.error) throw new Error('Could not start account registration. Please try later.');
+      if (result.error) throw new Error('Could not create your account. Please try again later.');
       const confirmationPending = !result.data.session;
       setEmailConfirmationPending(confirmationPending);
       if (result.data.session) setSession(result.data.session);

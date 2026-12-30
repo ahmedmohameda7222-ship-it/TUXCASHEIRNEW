@@ -310,13 +310,6 @@
   background: #f8faff;
 }
 
-.tux-delete-account .tux-delete-link {
-  color: #b32028;
-}
-.tux-delete-account h3 {
-  margin: 0;
-  font-size: 1.15rem;
-}
 .tux-delete-confirm {
   min-height: 48px;
   padding: 10px 16px;
@@ -525,9 +518,51 @@
   border-radius: 9px;
   padding-inline: 14px;
 }
-.tux-account .tux-account-signout {
-  justify-self: start;
+/* Keep session actions together; reveal the destructive form only on request. */
+.tux-account-session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+}
+.tux-account-session-actions > button {
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 44px;
+  padding: 9px 10px;
+  border: 1px solid;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 750;
+  text-align: center;
+}
+.tux-account-actions button.tux-account-signout,
+.tux-account-session-actions > .tux-account-signout {
+  background: #242424;
+  border-color: #242424;
+  color: #fff;
+}
+.tux-account-actions button.tux-account-signout:hover:not(:disabled),
+.tux-account-session-actions > .tux-account-signout:hover:not(:disabled) {
+  background: #111;
+}
+.tux-account-actions button.tux-account-signout {
+  border: 1px solid #242424;
+  border-radius: 12px;
+  padding: 9px 16px;
+  text-align: center;
+}
+.tux-account-session-actions > .tux-delete-link {
+  background: #fff;
+  color: #b32028;
+  border-color: #b32028;
+}
+.tux-account-session-actions > .tux-delete-link:hover:not(:disabled) {
+  background: #fff1f2;
+}
+.tux-account-session-actions > .tux-delete-account {
+  flex: 1 0 100%;
+  box-sizing: border-box;
 }
 .tux-account-actions button.tux-customer-receipt-button {
   color: #484643;

@@ -97,7 +97,9 @@ test('stalled catalogue read fails checkout closed while retaining cart and igno
     await expect(checkout.getByRole('button', { name: /^Place order ·/ })).toBeDisabled({
       timeout: 3000,
     });
-    await expect(checkout.getByText('Online ordering is temporarily unavailable.')).toBeVisible();
+    await expect(
+      checkout.getByText("We couldn't confirm online ordering. Please try again."),
+    ).toBeVisible();
     await expect(checkout.getByLabel('Your name')).toHaveValue('Fixture customer');
     await expect(checkout.getByLabel('Contact number')).toHaveValue('01000000000');
     // New authoritative pause must win even if the old available response arrives later.

@@ -240,7 +240,7 @@ test('shows explicit unavailable state instead of checked-in catalog data', asyn
   });
   await page.goto('/order-now', { waitUntil: 'networkidle' });
 
-  await expect(page.getByText(/Menu temporarily unavailable/i)).toBeVisible();
+  await expect(page.getByText(/We couldn't load the menu/i)).toBeVisible();
   await expect(page.getByText('Single Tux Burger', { exact: true })).toHaveCount(0);
 });
 
@@ -321,7 +321,7 @@ test('pickup-only checkout persists a PENDING canonical order before any WhatsAp
   await page.getByRole('button', { name: /^Place order ·/ }).click();
 
   await expect(page.getByText(/Order received/i)).toBeVisible();
-  await expect(page.getByText(/pending confirmation/i)).toBeVisible();
+  await expect(page.getByText(/Track it for confirmation and updates/i)).toBeVisible();
   await expect(page.getByText(REQUEST_ID, { exact: false })).toHaveCount(0);
   await expect(
     page.getByText('Your order number is not available yet.', { exact: false }),

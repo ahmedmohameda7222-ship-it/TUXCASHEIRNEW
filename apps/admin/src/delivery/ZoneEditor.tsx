@@ -39,6 +39,7 @@ export function ZoneEditor({
   const [active, setActive] = useState(original?.active ?? true);
   const [boundary, setBoundary] = useState(original?.boundary ?? null);
   const [validation, setValidation] = useState(false);
+  const [boundaryEditing, setBoundaryEditing] = useState(false);
   const draft = zonePayload(original, name, fee, active, boundary);
   function updateDirty(nextName: string, nextFee: string, nextActive: boolean) {
     onDirty(
@@ -50,7 +51,7 @@ export function ZoneEditor({
   }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!draft) {
+    if (!draft || boundaryEditing) {
       setValidation(true);
       return;
     }
@@ -114,6 +115,10 @@ export function ZoneEditor({
           restaurant={restaurant}
           selectedZoneId={original?.id}
           active={active}
+          editing={boundaryEditing}
+          onEditingChange={setBoundaryEditing}
+          draftName={name}
+          draftFee={fee}
           disabled={pending}
           onChange={(next) => {
             setBoundary(next);
@@ -152,7 +157,11 @@ export function ZoneEditor({
             >
               Cancel
             </button>
-            <button type="submit" className="admin-primary-button" disabled={pending}>
+            <button
+              type="submit"
+              className="admin-primary-button"
+              disabled={pending || boundaryEditing}
+            >
               {pending ? 'Working…' : 'Save zone'}
             </button>
           </div>

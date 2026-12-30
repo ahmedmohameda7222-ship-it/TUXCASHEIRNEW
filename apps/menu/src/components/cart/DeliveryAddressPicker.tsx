@@ -39,7 +39,7 @@ export function DeliveryAddressPicker({
         if (active) setList({ userId, addresses });
       })
       .catch(() => {
-        if (active) setError('Could not load your saved addresses. Try again.');
+        if (active) setError("We couldn't load your saved addresses. Try again.");
       });
     return () => {
       active = false;

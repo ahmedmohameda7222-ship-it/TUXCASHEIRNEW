@@ -233,6 +233,9 @@ function assertCurrentCatalogItem(
   if (product === undefined) {
     fail('The online-order product or its category is unavailable in the current catalog.');
   }
+  if (product.priceMinor <= 0) {
+    fail('The online-order base product price is unavailable in the current catalog.');
+  }
   if (product.priceMinor !== item.unitPriceMinor) {
     fail('The online-order product price is stale against the current catalog.');
   }

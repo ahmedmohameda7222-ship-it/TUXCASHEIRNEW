@@ -5,6 +5,7 @@ import {
   zonePayload,
   legacyDeliveryDestination,
   pinZoneDeletion,
+  polygonsShareCoverage,
 } from './deliveryZone';
 
 describe('delivery zone settings', () => {
@@ -79,5 +80,59 @@ describe('geographic delivery polygon', () => {
     ]) {
       expect(zonePayload(null, 'Zone', '1', true, { kind: 'POLYGON', points: invalid })).toBeNull();
     }
+  });
+});
+
+describe('polygon overlap warning', () => {
+  const polygon = (points: number[][]) => ({
+    kind: 'POLYGON' as const,
+    points: points.map(([longitude, latitude]) => ({ longitude: longitude!, latitude: latitude! })),
+  });
+  const rect = (x: number, y: number, w: number, h: number) =>
+    polygon([
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h],
+    ]);
+  it('distinguishes actual coverage intersection, containment and shared boundary from disjoint zones', () => {
+    const zone = rect(30, 30, 4, 4);
+    expect(polygonsShareCoverage(zone, rect(31, 31, 1, 1))).toBe(true);
+    expect(polygonsShareCoverage(zone, rect(33, 29, 2, 2))).toBe(true);
+    expect(polygonsShareCoverage(zone, rect(34, 30, 2, 2))).toBe(true);
+    expect(polygonsShareCoverage(zone, rect(35, 30, 1, 1))).toBe(false);
+    expect(
+      polygonsShareCoverage(
+        zone,
+        polygon([
+          [31, 31],
+          [33, 33],
+          [31, 33],
+          [33, 31],
+        ]),
+      ),
+    ).toBe(false);
+    const concave = polygon([
+      [30, 30],
+      [34, 30],
+      [34, 31],
+      [31, 31],
+      [31, 34],
+      [30, 34],
+    ]);
+    expect(polygonsShareCoverage(concave, rect(32, 32, 1, 1))).toBe(false);
+  });
+  it('permits 100 points and rejects 101 without altering backend geometry rules', () => {
+    const points = Array.from({ length: 100 }, (_, i) => ({
+      latitude: 30 + 0.1 * Math.sin((i * Math.PI) / 50),
+      longitude: 31 + 0.1 * Math.cos((i * Math.PI) / 50),
+    }));
+    expect(zonePayload(null, 'Zone', '1', true, { kind: 'POLYGON', points })).not.toBeNull();
+    expect(
+      zonePayload(null, 'Zone', '1', true, {
+        kind: 'POLYGON',
+        points: [...points, { latitude: 30, longitude: 31 }],
+      }),
+    ).toBeNull();
   });
 });

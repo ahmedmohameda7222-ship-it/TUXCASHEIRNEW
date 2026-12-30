@@ -575,6 +575,9 @@ img {
 .dot.closed {
   background: #a6232a;
 }
+.dot.unknown {
+  background: #858585;
+}
 .separator {
   width: 1px;
   height: 27px;
@@ -1167,6 +1170,10 @@ img {
 .status-label.closed {
   background: #f5e5e5;
   color: #991e26;
+}
+.status-label.unknown {
+  background: #f2f2f2;
+  color: #545454;
 }
 .tracking-page {
   width: min(600px, calc(100% - 32px));

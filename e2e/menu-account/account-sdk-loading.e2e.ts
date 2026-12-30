@@ -47,9 +47,7 @@ for (const failure of [false, true]) {
       release();
     }
     if (failure) {
-      await expect(page.getByRole('alert')).toContainText(
-        'Could not initialize customer accounts.',
-      );
+      await expect(page.getByRole('alert')).toContainText('Could not load your account.');
       await expect(
         page.getByRole('status').filter({ hasText: 'Checking your account…' }),
       ).toHaveCount(0);

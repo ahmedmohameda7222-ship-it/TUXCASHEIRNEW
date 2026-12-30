@@ -12,7 +12,12 @@ export function StickyCartBar() {
     if (total === null) return null;
     const productId = item.baseProductId ?? item.id;
     const currentProduct = products.find((product) => product.id === productId);
-    if (currentProduct === undefined || !currentProduct.is_active) return null;
+    if (
+      currentProduct === undefined ||
+      !currentProduct.is_active ||
+      currentProduct.price_minor <= 0
+    )
+      return null;
 
     let unitPrice = currentProduct.price;
     const availableExtras = extrasByProduct[productId] ?? [];

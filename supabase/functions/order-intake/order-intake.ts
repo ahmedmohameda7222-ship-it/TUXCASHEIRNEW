@@ -561,7 +561,9 @@ function buildTrustedItems(
 
   for (const item of request.items) {
     const product = products.get(item.productId);
-    if (!productAvailable(product)) {
+    // Match public Menu base-product availability; zero-price options may
+    // still be legitimately included in paid modifiers and combos.
+    if (!productAvailable(product) || product!.priceMinor <= 0) {
       return errorResponse(409, 'item_unavailable');
     }
     assertTrustedMoney(product!.priceMinor, 'product price');

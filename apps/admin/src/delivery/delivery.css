@@ -368,6 +368,7 @@ button.tux-delivery-zone-row:focus-visible {
   display: block;
 }
 .delivery-boundary button {
+  touch-action: manipulation;
   min-height: var(--tux-touch-target, 44px);
   border: 1px solid var(--tux-border-subtle);
   border-radius: var(--tux-radius-control);
@@ -557,4 +558,40 @@ button.tux-delivery-zone-row:focus-visible {
 .delivery-map-controls button {
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+
+.delivery-map-vertex {
+  cursor: move;
+}
+.delivery-boundary-progress {
+  display: grid;
+  gap: 8px;
+}
+.delivery-boundary-progress p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.delivery-boundary-progress > button {
+  justify-self: start;
+}
+.delivery-boundary .delivery-boundary-progress .admin-primary-button:not(:disabled) {
+  background: #2563eb;
+  color: white;
+  border-color: #2563eb;
+}
+.delivery-boundary-warning {
+  color: var(--tux-text);
+  background: var(--tux-surface-panel);
+  border: 1px solid #b7791f;
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: 8px;
+}
+.delivery-boundary-points li {
+  padding: 4px 0;
+}
+.delivery-boundary-point-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }

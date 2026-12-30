@@ -4,7 +4,12 @@ import type {
   DeliveryZonePoint,
   DeliveryZonePolygon,
 } from '@tux/admin-contracts';
-import { formatZoneFee, validDeliveryPolygon } from './deliveryZone';
+import {
+  formatZoneFee,
+  parseZoneFee,
+  polygonsShareCoverage,
+  validDeliveryPolygon,
+} from './deliveryZone';
 import { tileRectangle, tilesForViewport, type MapTile } from './mapTiles';
 const width = 640,
   height = 640;
@@ -77,6 +82,7 @@ type Gesture = {
   distance: number;
   scale: number;
   zoneId: string | null;
+  vertexIndex: number | null;
 };
 const middle = (a: Pixel, b: Pixel) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const distance = (a: Pixel, b: Pixel) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -90,6 +96,10 @@ export function DeliveryBoundaryEditor({
   restaurant,
   overview = false,
   onUseCenter,
+  editing = false,
+  onEditingChange,
+  draftName,
+  draftFee,
 }: {
   value: DeliveryZonePolygon | null;
   onChange(value: DeliveryZonePolygon | null): void;
@@ -100,6 +110,10 @@ export function DeliveryBoundaryEditor({
   restaurant?: DeliveryZonePoint | undefined;
   overview?: boolean;
   onUseCenter?: (point: DeliveryZonePoint) => void;
+  editing?: boolean;
+  onEditingChange?: (editing: boolean) => void;
+  draftName?: string;
+  draftFee?: string;
 }) {
   const others = zones.filter(
     (zone) => zone.id !== selectedZoneId && zone.boundary && validDeliveryPolygon(zone.boundary),
@@ -114,6 +128,12 @@ export function DeliveryBoundaryEditor({
   );
   const mapped = overview || Boolean(value);
   const [mode, setMode] = useState<'navigate' | 'draw'>('navigate');
+  const [history, setHistory] = useState<DeliveryZonePolygon[]>([]);
+  const finishTouch = useRef<{ id: number; x: number; y: number } | null>(null);
+  const [vertexPreview, setVertexPreview] = useState<{
+    index: number;
+    point: DeliveryZonePoint;
+  } | null>(null);
   const [focusedZone, setFocusedZone] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -170,7 +190,50 @@ export function DeliveryBoundaryEditor({
     const p = project(point, view.zoom);
     return [p.x - origin.x + width / 2, p.y - origin.y + height / 2].join(',');
   };
-  const coords = points.map(toScreen);
+  const displayPoints = vertexPreview
+    ? points.map((point, index) => (index === vertexPreview.index ? vertexPreview.point : point))
+    : points;
+  const coords = displayPoints.map(toScreen);
+  const valid = value !== null && validDeliveryPolygon(value);
+  const overlapping = valid
+    ? others.filter((zone) => polygonsShareCoverage(value!, zone.boundary!))
+    : [];
+  const applyPoints = (next: DeliveryZonePoint[]) => {
+    if (!editing || disabled || !value) return;
+    setHistory((previous) => [...previous.slice(-99), value]);
+    onChange({ kind: 'POLYGON', points: next });
+  };
+  const undo = () => {
+    const previous = history.at(-1);
+    if (!previous) return;
+    onChange(previous);
+    setHistory((stack) => stack.slice(0, -1));
+  };
+  const finish = () => {
+    if (!valid) return;
+    setMode('navigate');
+    onEditingChange?.(false);
+    setHistory([]);
+  };
+  const begin = () => {
+    setMode('draw');
+    onEditingChange?.(true);
+    setHistory([]);
+  };
+  const pointAt = (p: Pixel, viewport: View) => {
+    const center = project(viewport.center, viewport.zoom);
+    return boundedCenter(center.x + p.x - width / 2, center.y + p.y - height / 2, viewport.zoom);
+  };
+  const insertAfter = (index: number) => {
+    const a = points[index],
+      b = points[(index + 1) % points.length];
+    if (!a || !b || points.length < 2 || points.length >= 100) return;
+    const midpoint = {
+      latitude: (a.latitude + b.latitude) / 2,
+      longitude: (a.longitude + b.longitude) / 2,
+    };
+    applyPoints([...points.slice(0, index + 1), midpoint, ...points.slice(index + 1)]);
+  };
   const add = (point: DeliveryZonePoint) => {
     if (
       !disabled &&
@@ -178,7 +241,7 @@ export function DeliveryBoundaryEditor({
       Math.abs(point.latitude) <= 85 &&
       Math.abs(point.longitude) <= 180
     )
-      onChange({ kind: 'POLYGON', points: [...points, point] });
+      applyPoints([...points, point]);
   };
   const visibleTiles = tilesForViewport(origin.x, origin.y, view.zoom, width, height);
   const requestedTiles = tilesForViewport(origin.x, origin.y, view.zoom, width, height, 128);
@@ -226,6 +289,8 @@ export function DeliveryBoundaryEditor({
     event.currentTarget.setPointerCapture(event.pointerId);
     if (pointers.current.size === 1) {
       const shape = event.target instanceof Element ? event.target.closest('[data-zone-id]') : null;
+      const vertex =
+        event.target instanceof Element ? event.target.closest('[data-vertex-index]') : null;
       gesture.current = {
         start: p,
         current: p,
@@ -235,10 +300,15 @@ export function DeliveryBoundaryEditor({
         distance: 0,
         scale: 1,
         zoneId: shape?.getAttribute('data-zone-id') ?? null,
+        vertexIndex:
+          editing && mode === 'draw' && mapReady && vertex
+            ? Number(vertex.getAttribute('data-vertex-index'))
+            : null,
       };
     } else if (pointers.current.size === 2 && gesture.current) {
       const [a, b] = [...pointers.current.values()] as [Pixel, Pixel];
       const center = middle(a, b);
+      setVertexPreview(null);
       gesture.current = {
         ...gesture.current,
         start: center,
@@ -247,6 +317,7 @@ export function DeliveryBoundaryEditor({
         moved: true,
         distance: Math.max(distance(a, b), 1),
         scale: 1,
+        vertexIndex: null,
       };
     }
   }
@@ -264,7 +335,9 @@ export function DeliveryBoundaryEditor({
       g.current = p;
       g.moved ||= distance(g.start, p) > 10;
     }
-    if (g.moved) {
+    if (g.moved && g.vertexIndex !== null) {
+      setVertexPreview({ index: g.vertexIndex, point: pointAt(g.current, g.view) });
+    } else if (g.moved) {
       const box = event.currentTarget.getBoundingClientRect();
       const tx =
         ((g.current.x - g.start.x + (1 - g.scale) * (g.start.x - width / 2)) * box.width) / width;
@@ -283,15 +356,24 @@ export function DeliveryBoundaryEditor({
       pointers.current.clear();
       gesture.current = null;
       setPreview(undefined);
+      setVertexPreview(null);
       return;
     }
     if (pointers.current.size) return;
     gesture.current = null;
     setPreview(undefined);
-    if (g.moved || g.pinch) {
+    setVertexPreview(null);
+    if (g.vertexIndex !== null) {
+      if (g.moved)
+        applyPoints(
+          points.map((point, index) =>
+            index === g.vertexIndex ? pointAt(g.current, g.view) : point,
+          ),
+        );
+    } else if (g.moved || g.pinch) {
       const step = g.pinch ? Math.round(Math.log2(g.scale)) : 0;
       setView(moveView(g.view, g.start, g.current, g.view.zoom + step));
-    } else if (mode === 'draw' && mapReady) {
+    } else if (editing && mode === 'draw' && mapReady) {
       const projected = project(g.view.center, g.view.zoom);
       add(
         unproject(
@@ -412,6 +494,7 @@ export function DeliveryBoundaryEditor({
                   type="button"
                   aria-pressed={mode === 'draw'}
                   onClick={() => setMode('draw')}
+                  disabled={!editing}
                 >
                   Draw boundary
                 </button>
@@ -451,15 +534,6 @@ export function DeliveryBoundaryEditor({
                 Use map centre
               </button>
             )}
-            {mode === 'draw' && (
-              <button
-                type="button"
-                disabled={!points.length}
-                onClick={() => onChange({ kind: 'POLYGON', points: points.slice(0, -1) })}
-              >
-                Undo point
-              </button>
-            )}
             {!expanded && !overview && (
               <button
                 type="button"
@@ -472,10 +546,12 @@ export function DeliveryBoundaryEditor({
           </div>
           <p className="delivery-map-hint">
             {mode === 'draw'
-              ? 'Tap to add a point. Drag to move the map.'
+              ? 'Tap empty map to add points. Drag a point to move it; drag the map or pinch to navigate.'
               : overview
                 ? 'Drag the map or search for a place.'
-                : 'Drag to move the map. Select Draw boundary to add points.'}{' '}
+                : editing
+                  ? 'Drag to move the map. Select Draw boundary to add points.'
+                  : 'Drag the map or choose Edit boundary to change the shape.'}{' '}
             Use scroll or pinch to zoom.
           </p>
         </>
@@ -547,7 +623,7 @@ export function DeliveryBoundaryEditor({
             <svg
               viewBox={`0 0 ${width} ${height}`}
               aria-label={
-                mode === 'draw' && mapReady
+                editing && mode === 'draw' && mapReady
                   ? 'Click to add boundary point'
                   : 'Navigate delivery map'
               }
@@ -605,7 +681,13 @@ export function DeliveryBoundaryEditor({
                 points={coords.join(' ')}
                 fill={draftColor}
                 fillOpacity={0.24}
-                stroke={draftColor}
+                stroke={
+                  value &&
+                  points.length >= 3 &&
+                  !validDeliveryPolygon({ kind: 'POLYGON', points: displayPoints })
+                    ? '#b91c1c'
+                    : draftColor
+                }
                 strokeWidth="2.5"
                 strokeDasharray={active ? undefined : '6 4'}
                 vectorEffect="non-scaling-stroke"
@@ -618,11 +700,14 @@ export function DeliveryBoundaryEditor({
                     key={index}
                     cx={cx}
                     cy={cy}
-                    r="5"
+                    r={editing && mode === 'draw' ? 8 * markerScale : 5}
                     fill={draftColor}
                     stroke="white"
-                    strokeWidth="1.5"
-                    pointerEvents="none"
+                    strokeWidth={editing && mode === 'draw' ? 1.8 * markerScale : 1.5}
+                    data-vertex-index={index}
+                    aria-label={`Boundary point ${index + 1}`}
+                    pointerEvents={editing && mode === 'draw' && mapReady ? 'all' : 'none'}
+                    className={editing && mode === 'draw' ? 'delivery-map-vertex' : undefined}
                   />
                 );
               })}
@@ -675,7 +760,10 @@ export function DeliveryBoundaryEditor({
           {!overview && (
             <span className="delivery-map-legend-item">
               <i style={{ borderColor: draftColor, background: draftColor }} data-active={active} />
-              This boundary (draft)
+              {draftName?.trim() || 'This boundary'} (draft)
+              {draftFee !== undefined && parseZoneFee(draftFee) !== null
+                ? ` · ${formatZoneFee(parseZoneFee(draftFee)!)} EGP`
+                : ''}
             </span>
           )}
           {others.map((zone) => (
@@ -712,14 +800,162 @@ export function DeliveryBoundaryEditor({
           )}
         </div>
       )}
+      {!overview && value && (
+        <div className="delivery-boundary-progress">
+          <p role="status">
+            {points.length < 3
+              ? `${points.length} of 3 points needed`
+              : !valid
+                ? 'Boundary is invalid: remove duplicates, crossing edges or overlapping segments.'
+                : editing
+                  ? points.length === 100
+                    ? '100 points · Maximum reached. Finish drawing or remove a point.'
+                    : `${points.length} points · Keep drawing or finish`
+                  : `Boundary ready · ${points.length} points`}
+          </p>
+          {overlapping.length > 0 && (
+            <p className="delivery-boundary-warning" role="status">
+              Overlaps {overlapping.map((zone) => zone.name).join(', ')} or shares a boundary. The
+              server verifies coverage and price; review the other zones.
+            </p>
+          )}
+          {editing ? (
+            <div className="delivery-boundary-point-actions">
+              <button type="button" disabled={!history.length} onClick={undo}>
+                Undo point
+              </button>
+              <button
+                type="button"
+                className="admin-primary-button"
+                disabled={!valid}
+                onPointerDown={(event) => {
+                  if (event.pointerType === 'touch') {
+                    finishTouch.current =
+                      event.isPrimary && !finishTouch.current
+                        ? { id: event.pointerId, x: event.clientX, y: event.clientY }
+                        : null;
+                  }
+                }}
+                onPointerCancel={() => {
+                  finishTouch.current = null;
+                }}
+                onPointerUp={(event) => {
+                  // A touch drag can suppress the next synthetic click on Chromium.
+                  // A short, uncancelled tap on this action is safe and idempotent.
+                  const tap = finishTouch.current;
+                  finishTouch.current = null;
+                  if (
+                    event.pointerType !== 'touch' ||
+                    tap?.id !== event.pointerId ||
+                    Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 8
+                  )
+                    return;
+                  const box = event.currentTarget.getBoundingClientRect();
+                  if (
+                    event.clientX < box.left ||
+                    event.clientX > box.right ||
+                    event.clientY < box.top ||
+                    event.clientY > box.bottom
+                  )
+                    return;
+                  event.preventDefault();
+                  finish();
+                }}
+                onClick={finish}
+              >
+                Finish drawing
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="admin-secondary-button" onClick={begin}>
+              Edit boundary
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
   if (overview) return mapWorkspace;
+  const coordinateEditor = (
+    <>
+      {' '}
+      {editing && (
+        <div className="delivery-coordinate-fields">
+          <label className="admin-field">
+            Latitude
+            <input value={lat} inputMode="decimal" onChange={(e) => setLat(e.target.value)} />
+          </label>
+          <label className="admin-field">
+            Longitude
+            <input value={lng} inputMode="decimal" onChange={(e) => setLng(e.target.value)} />
+          </label>
+          <button
+            type="button"
+            className="admin-secondary-button"
+            disabled={
+              points.length >= 100 ||
+              !lat.trim() ||
+              !lng.trim() ||
+              !Number.isFinite(Number(lat)) ||
+              !Number.isFinite(Number(lng)) ||
+              Math.abs(Number(lat)) > 85 ||
+              Math.abs(Number(lng)) > 180
+            }
+            onClick={() => {
+              const point = { latitude: Number(lat), longitude: Number(lng) };
+              add(point);
+              setView((v) => ({ ...v, center: point }));
+              setLat('');
+              setLng('');
+            }}
+          >
+            Add point
+          </button>
+        </div>
+      )}
+      <ol className="delivery-boundary-points">
+        {points.map((point, index) => (
+          <li key={index}>
+            {point.latitude.toFixed(5)}, {point.longitude.toFixed(5)}{' '}
+            {editing && (
+              <span className="delivery-boundary-point-actions">
+                <button
+                  type="button"
+                  aria-label={`Insert point after ${index + 1}`}
+                  disabled={points.length < 2 || points.length >= 100}
+                  onClick={() => insertAfter(index)}
+                >
+                  Insert after
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove point ${index + 1}`}
+                  onClick={() => applyPoints(points.filter((_, i) => i !== index))}
+                >
+                  Remove
+                </button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>{' '}
+    </>
+  );
   return (
     <fieldset className="delivery-boundary" disabled={disabled}>
       <legend>Zone coverage</legend>
       <label>
-        <input type="radio" name="zone-coverage" checked={!value} onChange={() => onChange(null)} />{' '}
+        <input
+          type="radio"
+          name="zone-coverage"
+          checked={!value}
+          onChange={() => {
+            onEditingChange?.(false);
+            setMode('navigate');
+            setHistory([]);
+            onChange(null);
+          }}
+        />{' '}
         Manual zone (Operations only)
       </label>
       <label>
@@ -729,6 +965,8 @@ export function DeliveryBoundaryEditor({
           checked={!!value}
           onChange={() => {
             setMode('navigate');
+            onEditingChange?.(true);
+            setHistory([]);
             onChange({ kind: 'POLYGON', points: [] });
           }}
         />{' '}
@@ -736,7 +974,7 @@ export function DeliveryBoundaryEditor({
       </label>
       {value && (
         <>
-          <p>Mark at least three points around the delivery area.</p>
+          <p>3 minimum, up to 100 points</p>
           {expanded ? (
             <dialog
               ref={dialogRef}
@@ -751,75 +989,16 @@ export function DeliveryBoundaryEditor({
                   onClick={() => setExpanded(false)}
                   aria-label="Close large map"
                 >
-                  Done
+                  Close map
                 </button>
               </div>
               {mapWorkspace}
-              <p role="status">
-                {validDeliveryPolygon(value)
-                  ? 'Boundary ready — close map to save zone'
-                  : points.length < 3
-                    ? `${points.length} of 3 points needed`
-                    : 'Boundary must not cross itself'}
-              </p>
+              {coordinateEditor}
             </dialog>
           ) : (
             mapWorkspace
           )}
-          <div className="delivery-coordinate-fields">
-            <label className="admin-field">
-              Latitude
-              <input value={lat} inputMode="decimal" onChange={(e) => setLat(e.target.value)} />
-            </label>
-            <label className="admin-field">
-              Longitude
-              <input value={lng} inputMode="decimal" onChange={(e) => setLng(e.target.value)} />
-            </label>
-            <button
-              type="button"
-              className="admin-secondary-button"
-              disabled={
-                !lat.trim() ||
-                !lng.trim() ||
-                !Number.isFinite(Number(lat)) ||
-                !Number.isFinite(Number(lng)) ||
-                Math.abs(Number(lat)) > 85 ||
-                Math.abs(Number(lng)) > 180
-              }
-              onClick={() => {
-                const point = { latitude: Number(lat), longitude: Number(lng) };
-                add(point);
-                setView((v) => ({ ...v, center: point }));
-                setLat('');
-                setLng('');
-              }}
-            >
-              Add point
-            </button>
-          </div>
-          <ol>
-            {points.map((point, index) => (
-              <li key={index}>
-                {point.latitude.toFixed(5)}, {point.longitude.toFixed(5)}{' '}
-                <button
-                  type="button"
-                  aria-label={`Remove point ${index + 1}`}
-                  onClick={() =>
-                    onChange({ kind: 'POLYGON', points: points.filter((_, i) => i !== index) })
-                  }
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ol>
-          <p role="status">
-            {validDeliveryPolygon(value)
-              ? 'Boundary ready'
-              : points.length < 3
-                ? `${points.length} of 3 points needed`
-                : 'Boundary must not cross itself'}
-          </p>
+          {!expanded && coordinateEditor}
         </>
       )}
     </fieldset>

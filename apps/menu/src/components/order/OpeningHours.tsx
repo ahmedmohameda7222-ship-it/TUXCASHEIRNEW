@@ -1,9 +1,15 @@
 import type { PublicCatalogShopV2 } from '@tux/catalog-contracts';
 import { openingHours } from '@/lib/opening-hours';
 
-export function OpeningHours({ shop }: { shop: PublicCatalogShopV2 | null }) {
+export function OpeningHours({
+  shop,
+  loading = false,
+}: {
+  shop: PublicCatalogShopV2 | null;
+  loading?: boolean;
+}) {
   const { days, exceptions } = openingHours(shop);
-  if (!days) return <p>Opening hours not published</p>;
+  if (!days) return <p>{loading ? 'Loading opening hours…' : 'Opening hours unavailable'}</p>;
   return (
     <>
       <ul className="opening-hours" aria-label="Opening hours" role="list">
@@ -35,10 +41,16 @@ export function OpeningHours({ shop }: { shop: PublicCatalogShopV2 | null }) {
   );
 }
 
-export function OpeningHoursSummary({ shop }: { shop: PublicCatalogShopV2 | null }) {
+export function OpeningHoursSummary({
+  shop,
+  loading = false,
+}: {
+  shop: PublicCatalogShopV2 | null;
+  loading?: boolean;
+}) {
   return openingHours(shop).days ? (
     <a href="#footer-opening-hours">View opening hours</a>
   ) : (
-    <span>Opening hours not published</span>
+    <span>{loading ? 'Loading opening hours…' : 'Opening hours unavailable'}</span>
   );
 }

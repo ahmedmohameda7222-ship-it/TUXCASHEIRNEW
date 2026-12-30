@@ -29,7 +29,7 @@ for (const width of [320, 390, 768, 1440]) {
     await add('TUXIFY Double');
     let bag = await open();
     await expect(bag.locator('.v14-cart-line')).toHaveCount(1);
-    await expect(bag.getByRole('button', { name: 'Clear cart', exact: true })).toBeVisible();
+    await expect(bag.getByRole('button', { name: 'Clear bag', exact: true })).toBeVisible();
     await expect(bag.getByRole('button', { name: 'Clear previous attempt' })).toHaveCount(0);
     const image = bag.locator('.bag-line-photo img');
     await expect(image).toBeVisible();

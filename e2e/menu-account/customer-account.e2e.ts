@@ -437,6 +437,10 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await expect(account.getByText('01012345678')).toBeVisible();
   expect(profileWrites).toBe(1);
   await account.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(account.getByRole('button', { name: 'Sign out', exact: true })).toHaveCSS(
+    'background-color',
+    'rgb(36, 36, 36)',
+  );
   await account.getByLabel('Your name').fill('Changed name');
   rejectNextProfileSave = true;
   await account.getByRole('button', { name: 'Save profile' }).click();
@@ -539,7 +543,7 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     await expect(account.getByLabel('Address', { exact: true })).toHaveValue('Test Street');
     expect(reverseRequests).toBe(2);
     await expect(
-      account.getByRole('button', { name: 'Location lookup cooling down' }),
+      account.getByRole('button', { name: 'Try location again shortly' }),
     ).toBeDisabled();
   }
   const map = account.getByRole('group', { name: 'Delivery location map' });

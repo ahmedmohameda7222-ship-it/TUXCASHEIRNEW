@@ -122,7 +122,7 @@ function ReceiptInstance({
       controller.signal.throwIfAborted();
       if (active.current !== controller) return;
       if (raw === null) {
-        setError('The receipt is not available yet. Check the latest order status and try again.');
+        setError('Your receipt is not available yet. Check your order status and try again.');
         return;
       }
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('receipt');
