@@ -647,9 +647,13 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
   await page.getByRole('link', { name: 'Menu', exact: true }).click();
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();
+  // Adding a product now awaits the shared cart lock; wait for its completed
+  // UI transition instead of treating a momentarily absent mobile bag as desktop.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   const viewBag = page.getByRole('button', { name: 'View bag' });
-  if (await viewBag.isVisible()) await viewBag.click();
-  else await page.getByRole('button', { name: 'Cart', exact: true }).click();
+  await expect(viewBag).toBeVisible();
+  await viewBag.click();
+  await expect(page.getByRole('dialog', { name: 'Your bag', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   const checkout = page.getByRole('dialog', { name: 'Checkout' });
   await expect(checkout.getByRole('heading', { name: 'Order as' })).toHaveCount(0);
