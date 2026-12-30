@@ -569,12 +569,14 @@
 }
 
 /* Only the +/- stepper has square controls. Keep the line action's entire
-   icon-and-label hit area together as the surrounding row wraps if required. */
+   icon-and-label hit area together, opposite the quantity controls even when
+   the surrounding row wraps. */
 .orders-cart .line-actions > .line-extra-action {
   flex: 0 0 auto;
   width: auto;
   min-inline-size: max-content;
   max-inline-size: 100%;
+  margin-inline-start: auto;
   justify-content: center;
   white-space: nowrap;
 }

@@ -367,6 +367,10 @@ test('Customize pencil and label remain inside their real action at narrow and z
           icon: inside(icon),
           glyphs: glyphs.length > 0 && glyphs.every(inside),
           scroll: el.scrollWidth - el.clientWidth,
+          rightGap: Math.abs(actionBounds.right - bounds.right),
+          leftGap: Math.abs(actionBounds.left - quantity.left),
+          sameRow: Math.abs(quantity.top - bounds.top) <= 1,
+          roomForSameRow: actionBounds.width >= bounds.width + quantity.width + 12,
           groupFits:
             bounds.left >= actionBounds.left - 1 &&
             bounds.right <= actionBounds.right + 1 &&
@@ -378,7 +382,9 @@ test('Customize pencil and label remain inside their real action at narrow and z
         !result.glyphs ||
         result.scroll > 1 ||
         !result.groupFits ||
-        result.height < 40
+        result.height < 40 ||
+        (label === 'existing line' &&
+          (result.rightGap > 1 || result.leftGap > 1 || (result.roomForSameRow && !result.sameRow)))
       )
         issues.push(width + ' ' + label + ' ' + JSON.stringify(result));
     };
@@ -415,6 +421,6 @@ test('Customize pencil and label remain inside their real action at narrow and z
   }
   expect(
     issues,
-    'visible pencil and glyph bounds must be contained in both Customize actions',
+    'both Customize actions must contain their icon and label; existing-line action must align right with quantity left',
   ).toEqual([]);
 });
