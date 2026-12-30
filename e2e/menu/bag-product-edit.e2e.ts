@@ -17,6 +17,7 @@ async function add(page: Page, id = productId) {
     .getByRole('dialog')
     .getByRole('button', { name: /^Add ·/ })
     .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 async function openBag(page: Page) {
   await page
@@ -100,6 +101,7 @@ test('stale extra and ingredient cannot be silently removed from an edited line'
   await detail.getByRole('checkbox', { name: 'Without Onion' }).check();
   await detail.getByRole('checkbox', { name: /Extra Smashed Patty/ }).check();
   await detail.getByRole('button', { name: /^Add ·/ }).click();
+  await expect(detail).toHaveCount(0);
   const original = await readCart(page);
   const bag = await openBag(page);
   await bag.getByRole('button', { name: 'Edit product', exact: true }).click();

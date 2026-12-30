@@ -61,9 +61,11 @@ for (const width of [390, 1440])
     await detail.getByRole('button', { name: 'Increase quantity' }).click();
     await expect(detail.getByRole('button', { name: 'Add · EGP 480' })).toBeEnabled();
     await detail.getByRole('button', { name: /^Add ·/ }).click();
+    await expect(detail).toHaveCount(0);
     await tile.click();
     await expect(detail.getByRole('checkbox', { name: 'Without Onion' })).not.toBeChecked();
     await detail.getByRole('button', { name: /^Add ·/ }).click();
+    await expect(detail).toHaveCount(0);
     const before = JSON.parse(
       (await page.evaluate(() => localStorage.getItem('tux-cart'))) ?? '[]',
     ) as Array<{
@@ -127,6 +129,7 @@ for (const width of [390, 1440])
       .nth(2)
       .getByRole('button', { name: 'Remove TUXIFY Double', exact: true })
       .click();
+    await expect(bag.locator('.v14-cart-line')).toHaveCount(2);
     await bag.getByRole('button', { name: 'Edit product', exact: true }).nth(1).click();
     await expect(edit.getByRole('checkbox', { name: 'Without Onion' })).toBeChecked();
     await edit.getByRole('checkbox', { name: 'Without Onion' }).uncheck();
@@ -187,6 +190,7 @@ test('stale ingredient selection is visible but cannot be sent after product con
   const detail = page.getByRole('dialog', { name: 'TUXIFY Double' });
   await detail.getByRole('checkbox', { name: 'Without Onion' }).check();
   await detail.getByRole('button', { name: /^Add ·/ }).click();
+  await expect(detail).toHaveCount(0);
   current = { ...catalog, revision: 'b'.repeat(64) };
   await page.reload();
   await page.getByRole('button', { name: 'View bag' }).click();

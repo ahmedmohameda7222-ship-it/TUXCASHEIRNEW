@@ -20,6 +20,7 @@ for (const width of [320, 390, 768, 1440]) {
       const product = page.getByRole('dialog');
       await expect(product).toBeVisible();
       await product.getByRole('button', { name: /^Add ·/ }).click();
+      await expect(product).toHaveCount(0); // durable add completed; underlying search is no longer inert
     };
     const open = async () => {
       if (width <= 900) await page.getByRole('button', { name: 'View bag' }).click();

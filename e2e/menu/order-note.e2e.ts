@@ -72,9 +72,11 @@ for (const width of [320, 390, 1440]) {
     await expect(page.getByText('ON-14', { exact: true })).toBeVisible();
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ orderNote: NOTE });
-    expect(
-      await page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
-    ).toBeNull();
+    await expect
+      .poll(() =>
+        page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+      )
+      .toBeNull();
   });
 }
 

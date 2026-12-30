@@ -78,6 +78,7 @@ for (const accepted of [true, false]) {
       .getByRole('dialog', { name: 'TUXIFY Double' })
       .getByRole('button', { name: /^Add ·/ })
       .click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     const originalCart = await page.evaluate(() => localStorage.getItem('tux-cart'));
     // Match old main's persisted shape: no quote, allocation or cart snapshot.
     await page.evaluate(

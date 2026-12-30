@@ -120,6 +120,7 @@ export function CartDrawer() {
     removeFromCart,
     splitComboLine,
     clearCart,
+    clearBrowsingBag,
     settleSubmittedCart,
   } = useCart();
   const {
@@ -215,6 +216,23 @@ export function CartDrawer() {
   }, []);
 
   const generationRef = useRef<string | null | undefined>(undefined);
+  const [externalCheckoutChanged, setExternalCheckoutChanged] = useState(false);
+  useEffect(() => {
+    const onGenerationChange = (event: StorageEvent) => {
+      if (
+        event.key !== 'tux:menu:checkout-generation:v1' ||
+        event.newValue === generationRef.current
+      )
+        return;
+      // Preserve the original generation fence. A cleared bag should not
+      // retain a misleading checkout form or permit a second order.
+      setExternalCheckoutChanged(true);
+      setStage('bag');
+    };
+    window.addEventListener('storage', onGenerationChange);
+    return () => window.removeEventListener('storage', onGenerationChange);
+  }, []);
+
   useEffect(() => {
     try {
       generationRef.current = checkoutGeneration();
@@ -833,6 +851,7 @@ export function CartDrawer() {
   const isCheckoutDisabled =
     storageStatus !== 'ready' ||
     invalidJournal ||
+    externalCheckoutChanged ||
     cartLimitsExceeded ||
     checkoutPolicyBlock !== null ||
     submissionStatus === 'submitting' ||
@@ -920,7 +939,13 @@ export function CartDrawer() {
   };
 
   const handleCheckout = async () => {
-    if (items.length === 0 || submittingRef.current || storageStatus !== 'ready' || invalidJournal)
+    if (
+      items.length === 0 ||
+      submittingRef.current ||
+      storageStatus !== 'ready' ||
+      invalidJournal ||
+      externalCheckoutChanged
+    )
       return;
     if (pendingIdentityMismatch || accountModeUnavailable || contactScopeChanged) return;
     if (!checkoutPolicy || checkoutPolicyBlock === 'unavailable') {
@@ -1266,6 +1291,14 @@ export function CartDrawer() {
 
   const handleClearCart = async () => {
     if (submittingRef.current) return;
+    if (storageStatus === 'unavailable' && !pendingAttempt && clearBrowsingBag()) {
+      // Only clear in-memory browsing state, not the shared cart or journal.
+      setStage('bag');
+      setNoteDraft(null);
+      setPaymentMethod('');
+      setSplitDraft(null);
+      return;
+    }
     try {
       await withCheckoutLock(() =>
         withCartMutationLock(async () => {
@@ -1306,8 +1339,12 @@ export function CartDrawer() {
           setQuoteReviewMinor(null);
         }),
       );
-    } catch {
-      setRejectedCode('checkout_lock_busy');
+    } catch (reason) {
+      setRejectedCode(
+        reason instanceof Error && reason.message === 'checkout_lock_busy'
+          ? 'checkout_lock_busy'
+          : 'checkout_storage_unavailable',
+      );
       setSubmissionStatus('error');
     }
   };
@@ -1330,6 +1367,7 @@ export function CartDrawer() {
   const checkoutBlocked =
     storageStatus !== 'ready' ||
     invalidJournal ||
+    externalCheckoutChanged ||
     cartLimitsExceeded ||
     checkoutPolicyBlock !== null ||
     (!hasAllowedPickup && !hasAllowedDelivery) ||
@@ -1344,7 +1382,8 @@ export function CartDrawer() {
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
   };
   const showRecovery = Boolean(
-    (pendingAttempt || (invalidJournal && storageStatus !== 'unavailable')) &&
+    (pendingAttempt ||
+      (invalidJournal && (storageStatus !== 'unavailable' || !navigator.locks?.request))) &&
     !submitting &&
     submissionStatus !== 'success',
   );
@@ -1364,11 +1403,27 @@ export function CartDrawer() {
           {editFeedback}
         </p>
       )}
+      {externalCheckoutChanged && (
+        <div>
+          <p role="status" className="v14-cart-alert">
+            Checkout changed in another tab. Refresh this page before placing another order.
+          </p>
+          <button
+            type="button"
+            className="v14-cart-outline"
+            onClick={() => window.location.reload()}
+          >
+            Refresh menu
+          </button>
+        </div>
+      )}
       {storageStatus !== 'ready' && (
         <p role="alert" className="v14-cart-alert">
           {storageStatus === 'invalid'
             ? 'Your saved bag could not be restored safely. Clear the saved bag to start again.'
-            : 'Your bag cannot be saved in this browser. Enable browser storage and reload to order.'}
+            : !navigator.locks?.request
+              ? 'Secure checkout recovery storage is unavailable. Use an updated browser to order. Your bag is for browsing only.'
+              : 'Your bag cannot be saved in this browser. Enable browser storage and reload to order.'}
         </p>
       )}
       {checkoutPolicyBlock === 'unavailable' && !isOrderingClosure(rejectedCode) && (
@@ -1428,62 +1483,65 @@ export function CartDrawer() {
           and retry, or verify its status with TUX before clearing and creating a new order.
         </p>
       )}
-      {submissionStatus === 'error' && !uncertainChanged && (!showRecovery || rejectedCode) && (
-        <p role="alert" className="v14-cart-alert">
-          {isOrderingClosure(rejectedCode)
-            ? rejectedCode === 'shop_temporarily_closed'
-              ? "We're temporarily closed. Your bag is saved."
-              : rejectedCode === 'online_orders_paused'
-                ? 'Online orders are currently paused. Your bag is saved.'
-                : rejectedCode === 'fulfillment_outside_hours'
-                  ? isDelivery
-                    ? 'Delivery is closed right now. Your bag is saved.'
-                    : 'Pickup is closed right now. Your bag is saved.'
-                  : checkoutPolicy && !checkoutPolicy.available
-                    ? `${orderingStatus(checkoutPolicy, shop, menuLoading, menuError)} Your bag is saved.`
-                    : 'Online ordering is closed right now. Your bag is saved.'
-            : rejectedCode === 'customer_auth_unavailable'
-              ? 'Sign in again using the account you selected. No new order was sent.'
-              : rejectedCode === 'delivery_quote_unavailable'
-                ? 'Could not verify the delivery quote. Your bag is saved; try again.'
-                : rejectedCode === 'delivery_quote_changed'
-                  ? 'The delivery fee or zone changed. Review the refreshed quote before placing your order.'
-                  : rejectedCode === 'delivery_address_incomplete'
-                    ? 'Add an apartment number to your saved address before placing a delivery order.'
-                    : rejectedCode === 'delivery_address_changed' ||
-                        rejectedCode === 'delivery_address_unavailable' ||
-                        rejectedCode === 'delivery_address_required'
-                      ? 'Select your saved address again before placing your order.'
-                      : rejectedCode === 'delivery_unavailable'
-                        ? 'Sorry, we don’t deliver to this address yet. Choose pickup or another address.'
-                        : rejectedCode === 'delivery_closed'
-                          ? 'Delivery is closed right now. Choose pickup or try again during delivery hours.'
-                          : rejectedCode === 'public_delivery_temporarily_disabled'
-                            ? 'Delivery is temporarily unavailable. Choose pickup or try again later.'
-                            : rejectedCode === 'customer_auth_required'
-                              ? 'Delivery requires a signed-in verified account.'
-                              : rejectedCode === 'invalid_phone' ||
-                                  rejectedCode === 'customer_phone_required'
-                                ? 'Enter a valid contact number and try again.'
-                                : rejectedCode === 'quote_changed'
-                                  ? 'Your order total changed. Review the updated total before placing an order.'
-                                  : rejectedCode === 'checkout_details_required'
-                                    ? 'Checkout details changed. Reload the menu and review your payment choice.'
-                                    : rejectedCode === 'checkout_changed_in_another_tab'
-                                      ? 'Checkout changed in another tab. Refresh this page before placing another order.'
-                                      : rejectedCode === 'checkout_lock_busy'
-                                        ? 'Another tab is sending an order. Wait and retry after checking its status.'
-                                        : rejectedCode === 'checkout_journal_invalid'
-                                          ? 'The previous checkout could not be restored. Verify its status with TUX before clearing it.'
-                                          : rejectedCode === 'checkout_storage_unavailable'
-                                            ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
-                                            : rejectedCode === 'request_resolved'
-                                              ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
-                                              : rejectedCode
-                                                ? 'TUX could not accept this order. Check your details and try again.'
-                                                : 'We could not place your order or confirm its receipt. Your bag is saved. Retry without changing the order to avoid a duplicate request.'}
-        </p>
-      )}
+      {submissionStatus === 'error' &&
+        !uncertainChanged &&
+        !externalCheckoutChanged &&
+        (!showRecovery || rejectedCode) && (
+          <p role="alert" className="v14-cart-alert">
+            {isOrderingClosure(rejectedCode)
+              ? rejectedCode === 'shop_temporarily_closed'
+                ? "We're temporarily closed. Your bag is saved."
+                : rejectedCode === 'online_orders_paused'
+                  ? 'Online orders are currently paused. Your bag is saved.'
+                  : rejectedCode === 'fulfillment_outside_hours'
+                    ? isDelivery
+                      ? 'Delivery is closed right now. Your bag is saved.'
+                      : 'Pickup is closed right now. Your bag is saved.'
+                    : checkoutPolicy && !checkoutPolicy.available
+                      ? `${orderingStatus(checkoutPolicy, shop, menuLoading, menuError)} Your bag is saved.`
+                      : 'Online ordering is closed right now. Your bag is saved.'
+              : rejectedCode === 'customer_auth_unavailable'
+                ? 'Sign in again using the account you selected. No new order was sent.'
+                : rejectedCode === 'delivery_quote_unavailable'
+                  ? 'Could not verify the delivery quote. Your bag is saved; try again.'
+                  : rejectedCode === 'delivery_quote_changed'
+                    ? 'The delivery fee or zone changed. Review the refreshed quote before placing your order.'
+                    : rejectedCode === 'delivery_address_incomplete'
+                      ? 'Add an apartment number to your saved address before placing a delivery order.'
+                      : rejectedCode === 'delivery_address_changed' ||
+                          rejectedCode === 'delivery_address_unavailable' ||
+                          rejectedCode === 'delivery_address_required'
+                        ? 'Select your saved address again before placing your order.'
+                        : rejectedCode === 'delivery_unavailable'
+                          ? 'Sorry, we don’t deliver to this address yet. Choose pickup or another address.'
+                          : rejectedCode === 'delivery_closed'
+                            ? 'Delivery is closed right now. Choose pickup or try again during delivery hours.'
+                            : rejectedCode === 'public_delivery_temporarily_disabled'
+                              ? 'Delivery is temporarily unavailable. Choose pickup or try again later.'
+                              : rejectedCode === 'customer_auth_required'
+                                ? 'Delivery requires a signed-in verified account.'
+                                : rejectedCode === 'invalid_phone' ||
+                                    rejectedCode === 'customer_phone_required'
+                                  ? 'Enter a valid contact number and try again.'
+                                  : rejectedCode === 'quote_changed'
+                                    ? 'Your order total changed. Review the updated total before placing an order.'
+                                    : rejectedCode === 'checkout_details_required'
+                                      ? 'Checkout details changed. Reload the menu and review your payment choice.'
+                                      : rejectedCode === 'checkout_changed_in_another_tab'
+                                        ? 'Checkout changed in another tab. Refresh this page before placing another order.'
+                                        : rejectedCode === 'checkout_lock_busy'
+                                          ? 'Another tab is sending an order. Wait and retry after checking its status.'
+                                          : rejectedCode === 'checkout_journal_invalid'
+                                            ? 'The previous checkout could not be restored. Verify its status with TUX before clearing it.'
+                                            : rejectedCode === 'checkout_storage_unavailable'
+                                              ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
+                                              : rejectedCode === 'request_resolved'
+                                                ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
+                                                : rejectedCode
+                                                  ? 'TUX could not accept this order. Check your details and try again.'
+                                                  : 'We could not place your order or confirm its receipt. Your bag is saved. Retry without changing the order to avoid a duplicate request.'}
+          </p>
+        )}
     </>
   );
   const totals = (label: 'Subtotal' | 'Total') => (
@@ -1657,7 +1715,7 @@ export function CartDrawer() {
             <ShoppingBag size={36} strokeWidth={1.5} />
             <strong>Your bag is empty.</strong>
             <p>Find something delicious on the menu.</p>
-            {storageStatus !== 'ready' && alerts}
+            {(storageStatus !== 'ready' || externalCheckoutChanged) && alerts}
             {storageStatus === 'invalid' && !pendingAttempt && !invalidJournal && (
               <button type="button" className="v14-cart-outline" onClick={handleClearCart}>
                 Clear saved bag
@@ -2175,7 +2233,12 @@ export function CartDrawer() {
               type="button"
               className="v14-cart-primary"
               disabled={
-                submitting || invalidJournal || pendingIdentityMismatch || accountModeUnavailable
+                submitting ||
+                !navigator.locks?.request ||
+                externalCheckoutChanged ||
+                invalidJournal ||
+                pendingIdentityMismatch ||
+                accountModeUnavailable
               }
               onClick={() => void sendAttempt(true)}
             >
@@ -2184,7 +2247,7 @@ export function CartDrawer() {
             <button
               type="button"
               className="v14-cart-recovery-clear"
-              disabled={submitting}
+              disabled={submitting || !navigator.locks?.request || externalCheckoutChanged}
               onClick={() => void handleClearCart()}
             >
               Clear previous attempt

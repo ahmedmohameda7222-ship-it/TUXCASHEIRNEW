@@ -107,6 +107,7 @@ interface CartContextType {
   requestProductEdit: (lineId: string) => void;
   clearProductEditRequest: () => void;
   clearCart: () => void;
+  clearBrowsingBag: () => boolean;
   settleSubmittedCart: (expectedSnapshot: string | null, mayClear: boolean) => void;
   totalItems: number;
   totalPrice: number;
@@ -117,7 +118,12 @@ interface CartContextType {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [initialCart] = useState(readSavedCart);
+  const [initialCart] = useState(() => {
+    const saved = readSavedCart();
+    return !navigator.locks?.request && saved.status === 'ready'
+      ? { ...saved, status: 'unavailable' as const }
+      : saved;
+  });
   const [items, setItems] = useState<CartItem[]>(initialCart.items);
   const [storageStatus, setStorageStatus] = useState<CartStorageStatus>(initialCart.status);
 
@@ -149,6 +155,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   // Every cart writer shares the bag lock. Never let a delayed React
   // effect overwrite another tab's durable write or an order being submitted.
   const mutateCart = async (change: (current: CartItem[]) => CartItem[], expected?: string) => {
+    // Older browsers can inspect and customize local products, but must never
+    // write a shared basket or submit an order without a real atomic lock.
+    if (!navigator.locks?.request) {
+      if (storageStatus === 'invalid')
+        throw new Error('Your saved bag cannot be edited safely. Review your bag.');
+      const current = itemsRef.current;
+      if (expected !== undefined && JSON.stringify(current) !== expected)
+        throw new Error('Your bag changed. Review it and try again.');
+      const next = change(current);
+      const oldExcess = cartLimitExcess(current);
+      if (!oldExcess || cartLimitExcess(next) >= oldExcess) assertCartLimits(next);
+      ephemeral.current = true;
+      adopt(next);
+      setStorageStatus('unavailable');
+      return false;
+    }
     try {
       return await withCartMutationLock(async () => {
         const fresh = readSavedCart();
@@ -324,6 +346,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     adopt(next);
   };
 
+  const clearBrowsingBag = () => {
+    if (!ephemeral.current) return false;
+    adopt([]);
+    return true; // deliberately no durable write or journal retirement
+  };
+
   const clearCart = () => {
     localStorage.setItem('tux-cart', JSON.stringify([]));
     setStorageStatus('ready');
@@ -364,6 +392,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         requestProductEdit,
         clearProductEditRequest,
         clearCart,
+        clearBrowsingBag,
         settleSubmittedCart,
         totalItems,
         totalPrice,

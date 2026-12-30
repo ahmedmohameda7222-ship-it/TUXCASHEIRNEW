@@ -40,6 +40,7 @@ async function openBag(page: Page, add = false) {
       .getByRole('dialog', { name: 'TUXIFY Double' })
       .getByRole('button', { name: /^Add ·/ })
       .click();
+    await expect(page.getByRole('dialog', { name: 'TUXIFY Double' })).toHaveCount(0);
   }
   await page.getByRole('button', { name: 'Cart', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Your bag', exact: true })).toBeVisible();
@@ -102,10 +103,20 @@ test('two existing tabs cannot place duplicate orders even after first success',
     expect(payloads).toHaveLength(1);
     release();
     await expect(page.getByText('ON-123', { exact: true })).toBeVisible();
-    await place(second).click();
+    // The completed cart is now synchronized to the second tab rather than
+    // leaving a stale Place order button. It must still be fenced from posting.
     await expect(
       second.getByText('Checkout changed in another tab.', { exact: false }),
     ).toBeVisible();
+    await expect(second.getByText('Your bag is empty.')).toBeVisible();
+    await expect(place(second)).toHaveCount(0);
+    await expect(second.getByRole('button', { name: 'Refresh menu', exact: true })).toBeVisible();
+    await expect.poll(() => second.evaluate(() => localStorage.getItem('tux-cart'))).toBe('[]');
+    await expect
+      .poll(() =>
+        second.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+      )
+      .toBeNull();
     expect(payloads).toHaveLength(1);
   } finally {
     release();
@@ -166,13 +177,83 @@ test('browser with no atomic lock support fails closed with actionable text', as
     await route.abort();
   });
   await openBag(page, true);
-  await fillCheckout(page);
-  await place(page).click();
   await expect(
     page.getByText('Secure checkout recovery storage is unavailable.', { exact: false }),
   ).toBeVisible();
+  await expect(page.locator('.v14-cart-line')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Checkout ·/ })).toBeDisabled();
+  await expect(place(page)).toHaveCount(0);
+  // Clear browsing-only state without attempting to write or retire anything.
+  await page.getByRole('button', { name: 'Clear bag', exact: true }).click();
+  await expect(page.getByText('Your bag is empty.')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('tux-cart'))).toBeNull();
+  await expect
+    .poll(() =>
+      page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+    )
+    .toBeNull();
   expect(requests).toBe(0);
 });
+
+for (const malformed of [false, true]) {
+  test(`no atomic lock preserves ${malformed ? 'corrupt' : 'valid'} durable journal and cart`, async ({
+    page,
+    context,
+  }) => {
+    const productId = '352b11c1-16be-5ef3-99fc-f7f4e597d75d';
+    const cart = JSON.stringify([
+      { id: productId, name: 'TUXIFY Double', quantity: 1, price: 180 },
+    ]);
+    const journal = malformed
+      ? '{broken'
+      : JSON.stringify({
+          fingerprint: JSON.stringify({
+            schemaVersion: 1,
+            shopId: '11111111-1111-4111-8111-111111111111',
+            customer: { name: 'Previous fixture customer', phone: '01012345678', address: null },
+            fulfillmentPreference: 'PICKUP',
+            paymentPreference: 'CASH',
+            items: [
+              {
+                productId,
+                quantity: 1,
+                addonProductIds: [],
+                modifierSelections: [],
+                comboBeverageProductId: null,
+                note: null,
+              },
+            ],
+            orderNote: null,
+          }),
+          idempotencyKey: '90000000-0000-4000-8000-000000000011',
+          customerAuthUserId: null,
+        });
+    await context.addInitScript(
+      ({ cart, journal }) => {
+        Object.defineProperty(navigator, 'locks', { value: undefined });
+        localStorage.setItem('tux-cart', cart);
+        localStorage.setItem('tux:menu:pending-online-order-attempt:v1', journal);
+      },
+      { cart, journal },
+    );
+    await catalogRoute(context);
+    let requests = 0;
+    await context.route(url, (route) => {
+      requests++;
+      return route.abort();
+    });
+    await openBag(page);
+    await expect(page.getByRole('button', { name: 'Retry previous order' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Clear previous attempt' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Remove TUXIFY Double' }).click();
+    await expect(page.getByText('Your bag is empty.')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('tux-cart'))).toBe(cart);
+    expect(
+      await page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+    ).toBe(journal);
+    expect(requests).toBe(0);
+  });
+}
 
 test('received receipt stays successful and exact retry survives a failed durable cart clear', async ({
   context,
@@ -221,8 +302,10 @@ test('received receipt stays successful and exact retry survives a failed durabl
   await expect(page.getByText('ON-123', { exact: true })).toBeVisible();
   expect(payloads).toHaveLength(2);
   expect(payloads[1]).toEqual(payloads[0]);
-  expect(
-    await page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
-  ).toBeNull();
+  await expect
+    .poll(() =>
+      page.evaluate(() => localStorage.getItem('tux:menu:pending-online-order-attempt:v1')),
+    )
+    .toBeNull();
   expect(await page.evaluate(() => localStorage.getItem('tux-cart'))).toBe('[]');
 });

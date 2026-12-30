@@ -103,7 +103,7 @@ test('a malformed checkout journal blocks sending until explicit status-verified
   expect(sends).toBe(0);
   page.once('dialog', (dialog) => dialog.accept());
   await drawer.getByRole('button', { name: 'Clear previous attempt' }).click();
-  expect(await page.evaluate((key) => localStorage.getItem(key), journalKey)).toBeNull();
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), journalKey)).toBeNull();
 });
 
 test('two identical combos can be assigned distinct beverages', async ({ page }) => {
