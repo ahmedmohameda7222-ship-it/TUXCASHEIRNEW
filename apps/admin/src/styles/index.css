@@ -428,7 +428,6 @@ select {
   }
   .admin-topbar {
     background: var(--tux-surface-panel);
-    border-bottom: 1px solid var(--tux-border-subtle);
   }
   .admin-sidebar__identity {
     min-height: 60px;
