@@ -1206,7 +1206,7 @@ button:not(:disabled):active {
   border-radius: var(--tux-radius-sm);
 }
 
-.line-actions button:nth-child(-n + 2) {
+.line-actions .line-quantity-stepper > button {
   width: 44px;
   min-width: 44px;
   height: 44px;

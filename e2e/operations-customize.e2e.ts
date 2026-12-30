@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { blockExternal } from './ui-redesign-visual-fixtures';
 import {
   minimalConfiguration,
@@ -294,4 +294,133 @@ test('one Customize opens the full safe item editor, preserves exact independent
   expect(
     facts.movements.filter((m) => m.movementType === 'ORDER_RESERVATION' && m.itemId === onion),
   ).toMatchObject([{ reservedDeltaMicros: 9000000 }]);
+});
+
+test('Customize pencil and label remain inside their real action at narrow and zoom-equivalent cashier widths', async ({
+  page,
+  context,
+  baseURL,
+}, info) => {
+  test.skip(
+    info.project.name !== 'desktop-browser-fallback',
+    'This case measures the full viewport matrix itself.',
+  );
+  test.setTimeout(90_000);
+  await blockExternal(context);
+  await seedBrowserFallback(page, baseURL!);
+  await page.goto(baseURL!);
+  await page.getByLabel('Enter PIN to Start Day').fill('1234');
+  await page.getByRole('button', { name: 'Start Day' }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.welcome-action') !== null ||
+      document.querySelector('[aria-label="Operations"]') !== null,
+  );
+  if (await page.locator('.welcome-action').isVisible())
+    await page.locator('.welcome-action').click();
+  await waitForActiveShell(page);
+  const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' });
+  await card.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
+  await expect(card.locator('output')).toHaveText('1');
+  const issues: string[] = [];
+  // Layout widths corresponding to the reported 523px window at 100%, 125%
+  // and 150% display/page scaling; include the compact native desktop rail.
+  for (const [width, height] of [
+    [523, 1332],
+    [418, 1066],
+    [349, 888],
+    [320, 640],
+    [768, 1024],
+    [1024, 768],
+    [1366, 768],
+    [1440, 960],
+  ]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    const measure = async (button: Locator, label: string) => {
+      const result = await button.evaluate((el) => {
+        const bounds = el.getBoundingClientRect();
+        const icon = el.querySelector('svg')!.getBoundingClientRect();
+        const text = el.querySelector('span')!;
+        const r = document.createRange();
+        r.selectNodeContents(text);
+        const glyphs = Array.from(r.getClientRects()).filter(
+          (rect) => rect.width > 0 && rect.height > 0,
+        );
+        const inside = (rect: DOMRect) =>
+          rect.left >= bounds.left - 1 &&
+          rect.right <= bounds.right + 1 &&
+          rect.top >= bounds.top - 1 &&
+          rect.bottom <= bounds.bottom + 1;
+        const actions = el.parentElement!,
+          actionBounds = actions.getBoundingClientRect();
+        const quantity = actions
+          .querySelector('.line-quantity-stepper,.product-card-controls')!
+          .getBoundingClientRect();
+        const overlaps =
+          quantity.left < bounds.right - 1 &&
+          quantity.right > bounds.left + 1 &&
+          quantity.top < bounds.bottom - 1 &&
+          quantity.bottom > bounds.top + 1;
+        return {
+          width: bounds.width,
+          height: bounds.height,
+          icon: inside(icon),
+          glyphs: glyphs.length > 0 && glyphs.every(inside),
+          scroll: el.scrollWidth - el.clientWidth,
+          rightGap: Math.abs(actionBounds.right - bounds.right),
+          leftGap: Math.abs(actionBounds.left - quantity.left),
+          sameRow: Math.abs(quantity.top - bounds.top) <= 1,
+          roomForSameRow: actionBounds.width >= bounds.width + quantity.width + 12,
+          groupFits:
+            bounds.left >= actionBounds.left - 1 &&
+            bounds.right <= actionBounds.right + 1 &&
+            !overlaps,
+        };
+      });
+      if (
+        !result.icon ||
+        !result.glyphs ||
+        result.scroll > 1 ||
+        !result.groupFits ||
+        result.height < 40 ||
+        (label === 'existing line' &&
+          (result.rightGap > 1 || result.leftGap > 1 || (result.roomForSameRow && !result.sameRow)))
+      )
+        issues.push(width + ' ' + label + ' ' + JSON.stringify(result));
+    };
+    await measure(card.getByRole('button', { name: 'Customize', exact: true }), 'product card');
+    const review = page.getByRole('button', { name: /Review & pay/ });
+    if (await review.isVisible()) await review.click();
+    else {
+      const resize = page.getByRole('separator', { name: 'Resize Current Order' });
+      if (await resize.isVisible()) {
+        await resize.focus();
+        await page.keyboard.press('Home');
+      }
+    }
+    const cart = page
+      .getByRole('complementary', { name: 'Current order' })
+      .filter({ visible: true });
+    const line = cart.locator('.cart-line').filter({ hasText: 'Single Smashed Patty' });
+    const button = line.getByRole('button', { name: 'Customize', exact: true });
+    await expect(button).toBeVisible();
+    await measure(button, 'existing line');
+    if ([523, 349, 1366].includes(width!))
+      await page.screenshot({
+        path: info.outputPath(`customize-bounds-${width}.png`),
+        animations: 'disabled',
+      });
+    await button.click();
+    const dialog = page.getByRole('dialog', { name: 'Single Smashed Patty' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const overlay = page.getByRole('dialog', { name: 'Review & pay' });
+    if (await overlay.isVisible())
+      await overlay.getByRole('button', { name: 'Close', exact: true }).click();
+  }
+  expect(
+    issues,
+    'both Customize actions must contain their icon and label; existing-line action must align right with quantity left',
+  ).toEqual([]);
 });
