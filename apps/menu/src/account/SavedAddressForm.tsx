@@ -269,8 +269,14 @@ export function SavedAddressForm({
         </div>
       )}
       <label>
-        Address
+        <span>
+          Address{' '}
+          <span className="tux-address-required-mark" aria-hidden="true">
+            *
+          </span>
+        </span>
         <input
+          aria-label="Address"
           autoComplete="street-address"
           disabled={busy || draft.uncertainSave}
           required
@@ -339,8 +345,14 @@ export function SavedAddressForm({
       )}
       {notice && <p role="status">{notice}</p>}
       <label>
-        Building number
+        <span>
+          Building number{' '}
+          <span className="tux-address-required-mark" aria-hidden="true">
+            *
+          </span>
+        </span>
         <input
+          aria-label="Building number"
           required
           disabled={busy || draft.uncertainSave}
           maxLength={50}
@@ -349,8 +361,14 @@ export function SavedAddressForm({
         />
       </label>
       <label>
-        Apartment number
+        <span>
+          Apartment number{' '}
+          <span className="tux-address-required-mark" aria-hidden="true">
+            *
+          </span>
+        </span>
         <input
+          aria-label="Apartment number"
           required
           maxLength={50}
           disabled={busy || draft.uncertainSave}

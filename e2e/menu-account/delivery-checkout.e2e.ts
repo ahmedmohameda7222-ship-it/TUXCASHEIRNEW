@@ -352,8 +352,18 @@ async function checkout(page: Page) {
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();
   await page.getByRole('button', { name: 'View bag' }).click();
+  const bag = page.getByRole('dialog', { name: 'Your bag', exact: true });
+  await expect(bag.getByRole('button', { name: 'Clear bag' })).toBeVisible();
+  await expect(
+    bag.getByText('Pickup or delivery with an account. Pay at pickup or delivery.', {
+      exact: true,
+    }),
+  ).toHaveCount(0);
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
-  return page.getByRole('dialog', { name: 'Checkout' });
+  const checkout = page.getByRole('dialog', { name: 'Checkout' });
+  await expect(checkout.getByLabel('Order note (optional)')).toBeVisible();
+  await expect(checkout.locator('#checkout-order-note-hint')).toHaveCount(0);
+  return checkout;
 }
 test('signed-in account automatically selects saved addresses and only latest authoritative quote is submitted', async ({
   page,
@@ -687,6 +697,12 @@ test('no saved address prompts create using four fields and editable GPS result'
     bag.getByText('Add an address to see if delivery is available at your location.'),
   ).toBeVisible();
   await bag.getByRole('button', { name: 'Create new address' }).click();
+  const requiredMarks = bag.locator('.tux-saved-address-form .tux-address-required-mark');
+  await expect(requiredMarks).toHaveCount(3);
+  for (const mark of await requiredMarks.all()) {
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveCSS('color', 'rgb(181, 26, 41)');
+  }
   const initialMap = bag.getByRole('group', { name: 'Delivery location map' });
   const expectedTileX = Math.floor(((reference.longitude + 180) / 360) * 2 ** 16);
   await expect(initialMap.locator(`img[src*="/16/${expectedTileX}/"]`).first()).toBeVisible();
@@ -1301,7 +1317,19 @@ test('signed-out customer checks out as guest without an explicit mode choice an
   await page.getByRole('button', { name: 'View bag' }).click();
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
   const bag = page.getByRole('dialog', { name: 'Checkout' });
-  await expect(bag.getByRole('button', { name: 'Sign in or create account' })).toBeVisible();
+  const signIn = bag.getByRole('button', { name: 'Sign in or create account' });
+  await expect(signIn).toBeVisible();
+  await expect(signIn).toHaveCSS('background-color', 'rgb(28, 28, 28)');
+  await expect(signIn).toHaveCSS('color', 'rgb(255, 255, 255)');
+  for (const id of ['checkout-customer-name', 'checkout-customer-phone']) {
+    const mark = bag.locator(`label[for="${id}"] .v14-cart-required-mark`);
+    await expect(mark).toHaveText('*');
+    await expect(mark).toHaveCSS('color', 'rgb(181, 26, 41)');
+    await expect(bag.locator(`#${id}`)).toHaveAttribute('aria-required', 'true');
+  }
+  await expect(bag.locator('label[for="checkout-order-note"] .v14-cart-required-mark')).toHaveCount(
+    0,
+  );
   await expect(bag.getByRole('button', { name: 'Continue as guest' })).toHaveCount(0);
   await expect(bag.getByRole('button', { name: 'Delivery', exact: true })).toHaveCount(0);
   await expect(bag.getByLabel('Your name')).toHaveValue('');

@@ -1903,13 +1903,13 @@ export function CartDrawer() {
                 : 'Subtotal',
             )}
             <div className="v14-cart-bag-note-row">
-              <p className="v14-cart-note">
-                {checkoutPolicy?.available
-                  ? deliveryPublished
-                    ? 'Pickup or delivery with an account. Pay at pickup or delivery.'
-                    : 'Pickup only. Pay when you collect.'
-                  : 'You can review or edit your bag while ordering is unavailable.'}
-              </p>
+              {(!checkoutPolicy?.available || !deliveryPublished) && (
+                <p className="v14-cart-note">
+                  {checkoutPolicy?.available
+                    ? 'Pickup only. Pay when you collect.'
+                    : 'You can review or edit your bag while ordering is unavailable.'}
+                </p>
+              )}
               {!showRecovery && (
                 <button
                   onClick={handleClearCart}
@@ -1965,7 +1965,7 @@ export function CartDrawer() {
                 <button
                   type="button"
                   disabled={submitting}
-                  className="v14-cart-outline"
+                  className="v14-cart-outline v14-cart-account-button"
                   onClick={() => {
                     setIsCartOpen(false);
                     navigate('/account');
@@ -1983,10 +1983,14 @@ export function CartDrawer() {
             <section aria-labelledby="checkout-contact-title">
               <h3 id="checkout-contact-title">Contact details</h3>
               <label className="v14-cart-field" htmlFor="checkout-customer-name">
-                Your name
+                Your name{' '}
+                <span className="v14-cart-required-mark" aria-hidden="true">
+                  *
+                </span>
               </label>
               <input
                 id="checkout-customer-name"
+                aria-label="Your name"
                 type="text"
                 autoComplete="name"
                 maxLength={100}
@@ -2000,10 +2004,14 @@ export function CartDrawer() {
                 aria-required="true"
               />
               <label className="v14-cart-field" htmlFor="checkout-customer-phone">
-                Contact number
+                Contact number{' '}
+                <span className="v14-cart-required-mark" aria-hidden="true">
+                  *
+                </span>
               </label>
               <input
                 id="checkout-customer-phone"
+                aria-label="Contact number"
                 type="tel"
                 inputMode="tel"
                 autoComplete="tel"
@@ -2033,7 +2041,6 @@ export function CartDrawer() {
                 rows={3}
                 maxLength={1000}
                 dir="auto"
-                aria-describedby="checkout-order-note-hint"
                 disabled={submitting || pendingAttempt !== null || accountModeUnavailable}
                 value={orderNote}
                 onChange={(event) =>
@@ -2045,10 +2052,6 @@ export function CartDrawer() {
                 }
                 placeholder="Anything we should know about your order?"
               />
-              <p className="v14-cart-hint" id="checkout-order-note-hint">
-                For the restaurant preparing your order. Please do not include passwords or payment
-                details.
-              </p>
             </section>
             <section aria-labelledby="checkout-collection-title">
               <h3 id="checkout-collection-title">Pickup or delivery</h3>

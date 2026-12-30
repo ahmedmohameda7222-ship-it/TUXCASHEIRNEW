@@ -225,6 +225,10 @@
   gap: 14px;
   min-width: 0;
 }
+.tux-address-required-mark {
+  color: #b51a29;
+  font-weight: 750;
+}
 .tux-saved-address-form input {
   box-sizing: border-box;
 }
