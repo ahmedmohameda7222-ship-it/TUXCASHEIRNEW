@@ -978,6 +978,10 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
       }
       const bundle = published[0]?.bundle_json;
       if (!isRecord(bundle) || !isRecord(bundle['snapshot'])) {
+        // Do not turn a missing or unreadable published version into empty
+        // relationships; a later product edit would replace live links with [].
+        if (currentPublishVersion !== 0 || published.length !== 0)
+          throw new CatalogServiceError('backend_contract_invalid');
         // A never-published shop has no relationships yet; do not create a draft just to view.
         return {
           currentPublishVersion,
@@ -1006,6 +1010,14 @@ export function createSupabaseCatalogStore(client: AdminSupabaseClient): Catalog
           })),
         };
       }
+      const snapshot = bundle['snapshot'];
+      if (
+        snapshot.shopId !== shopId ||
+        ['modifiers', 'productModifierLinks', 'comboBeverageOptions'].some(
+          (key) => !Array.isArray(snapshot[key]),
+        )
+      )
+        throw new CatalogServiceError('backend_contract_invalid');
       return {
         ...bundle,
         currentPublishVersion,

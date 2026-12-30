@@ -77,6 +77,22 @@ function isOrderingClosure(code: string | null): boolean {
     ].includes(code)
   );
 }
+// These are authoritative policy/catalog denials, not customer input mistakes.
+function isConfigurationRejection(code: string): boolean {
+  return (
+    isOrderingClosure(code) ||
+    [
+      'checkout_configuration_changed',
+      'payment_method_unavailable',
+      'minimum_order_not_met',
+      'fulfillment_unavailable',
+      'shop_unavailable',
+      'shop_not_found',
+      'item_unavailable',
+      'invalid_selection',
+    ].includes(code)
+  );
+}
 type OrderIntent = Omit<OnlineOrderRequestV1, 'idempotencyKey'>;
 const CHECKOUT_TIMEOUT_MS = 15_000;
 const NOTE_DRAFT_KEY = 'tux:menu:order-note-draft:v1';
@@ -1207,8 +1223,7 @@ export function CartDrawer() {
           }
         } catch (error) {
           if (error instanceof OnlineOrderRejected) {
-            if (isOrderingClosure(error.code) || error.code === 'item_unavailable')
-              invalidateCheckoutPolicy();
+            if (isConfigurationRejection(error.code)) invalidateCheckoutPolicy();
             // A prior timed-out request may still be executing at the server.
             // A rejection after an uncertain earlier submission cannot prove it did not arrive.
             if (!shared) {
@@ -1268,6 +1283,7 @@ export function CartDrawer() {
                 setSplitDraft(null);
               }
             } else if (
+              isConfigurationRejection(error.code) ||
               error.code === 'quote_changed' ||
               (request.fulfillmentPreference === 'DELIVERY' &&
                 [
@@ -1546,21 +1562,23 @@ export function CartDrawer() {
                                   ? 'Enter a valid contact number and try again.'
                                   : rejectedCode === 'quote_changed'
                                     ? 'Your order total changed. Review the updated total before placing an order.'
-                                    : rejectedCode === 'checkout_details_required'
-                                      ? 'Checkout details changed. Reload the menu and review your payment choice.'
-                                      : rejectedCode === 'checkout_changed_in_another_tab'
-                                        ? 'Checkout changed in another tab. Refresh this page before placing another order.'
-                                        : rejectedCode === 'checkout_lock_busy'
-                                          ? 'Another tab is sending an order. Wait and retry after checking its status.'
-                                          : rejectedCode === 'checkout_journal_invalid'
-                                            ? 'The previous checkout could not be restored. Verify its status with TUX before clearing it.'
-                                            : rejectedCode === 'checkout_storage_unavailable'
-                                              ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
-                                              : rejectedCode === 'request_resolved'
-                                                ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
-                                                : rejectedCode
-                                                  ? 'TUX could not accept this order. Check your details and try again.'
-                                                  : 'We could not place your order or confirm its receipt. Your bag is saved. Retry without changing the order to avoid a duplicate request.'}
+                                    : rejectedCode === 'checkout_configuration_changed'
+                                      ? 'The menu changed. Review the refreshed choices and total before ordering.'
+                                      : rejectedCode === 'checkout_details_required'
+                                        ? 'Checkout details changed. Reload the menu and review your payment choice.'
+                                        : rejectedCode === 'checkout_changed_in_another_tab'
+                                          ? 'Checkout changed in another tab. Refresh this page before placing another order.'
+                                          : rejectedCode === 'checkout_lock_busy'
+                                            ? 'Another tab is sending an order. Wait and retry after checking its status.'
+                                            : rejectedCode === 'checkout_journal_invalid'
+                                              ? 'The previous checkout could not be restored. Verify its status with TUX before clearing it.'
+                                              : rejectedCode === 'checkout_storage_unavailable'
+                                                ? 'Secure checkout recovery storage is unavailable. Use an updated browser and allow local storage.'
+                                                : rejectedCode === 'request_resolved'
+                                                  ? 'This request was already resolved by TUX. Verify the result with TUX before ordering again.'
+                                                  : rejectedCode
+                                                    ? 'TUX could not accept this order. Check your details and try again.'
+                                                    : 'We could not place your order or confirm its receipt. Your bag is saved. Retry without changing the order to avoid a duplicate request.'}
           </p>
         )}
     </>

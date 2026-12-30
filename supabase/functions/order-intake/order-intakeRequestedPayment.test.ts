@@ -582,3 +582,46 @@ it.each([1, 3])(
     expect(inserted).toHaveLength(1);
   },
 );
+
+it('rejects a fresh pickup if Admin publishes while the catalog is being read, then accepts current quote and preserves exact replay', async () => {
+  const { store, inserted } = fixture();
+  const authority = await store.loadPublishedCheckoutAuthority!(shopId);
+  if (!authority) throw new Error('Missing fixture authority');
+  const current = { ...authority, configurationVersion: authority.configurationVersion + 1 };
+  vi.mocked(store.loadPublishedCheckoutAuthority!)
+    .mockReset()
+    .mockResolvedValueOnce(authority)
+    .mockResolvedValueOnce(current)
+    .mockResolvedValue(current);
+  const stale = await handleOrderIntakeRequest(request(), store, strict);
+  expect(stale.status).toBe(409);
+  await expect(stale.json()).resolves.toMatchObject({
+    error: { code: 'checkout_configuration_changed' },
+  });
+  expect(inserted).toHaveLength(0);
+  const fresh = await handleOrderIntakeRequest(request(), store, strict);
+  expect(fresh.status).toBe(202);
+  expect(inserted).toHaveLength(1);
+  expect(inserted[0]).toMatchObject({ checkoutConfigurationVersion: current.configurationVersion });
+  const reads = vi.mocked(store.loadPublishedCheckoutAuthority!).mock.calls.length;
+  vi.mocked(store.loadPublishedCheckoutAuthority!).mockResolvedValue({
+    ...current,
+    configurationVersion: 999,
+    temporaryClosed: true,
+  });
+  const replay = await handleOrderIntakeRequest(request(), store, strict);
+  expect(replay.status).toBe(200);
+  expect(inserted).toHaveLength(1);
+  expect(vi.mocked(store.loadPublishedCheckoutAuthority!).mock.calls).toHaveLength(reads);
+});
+
+it('maps the transactional pickup configuration fence to a definite stale checkout rejection', async () => {
+  const { store, inserted } = fixture();
+  vi.mocked(store.insertPending).mockRejectedValueOnce({ message: 'TUX_CHECKOUT_CONFIG_CHANGED' });
+  const stale = await handleOrderIntakeRequest(request(), store, strict);
+  expect(stale.status).toBe(409);
+  await expect(stale.json()).resolves.toMatchObject({
+    error: { code: 'checkout_configuration_changed' },
+  });
+  expect(inserted).toHaveLength(0);
+});

@@ -39,6 +39,24 @@ function isJsonObject(value: CatalogJsonValue | undefined): value is CatalogJson
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// A partial HTTP 200 must not become an empty relationship replacement on publish.
+// The editor submits complete per-product relations, not a scalar-only patch.
+function requireAdvancedCollection(value: CatalogJsonValue | undefined): CatalogJsonObject[] {
+  if (
+    !Array.isArray(value) ||
+    value.some((row) => !isJsonObject(row) || typeof row.shopId !== 'string')
+  )
+    throw new CatalogUiError('catalog_bundle_invalid');
+  return value as CatalogJsonObject[];
+}
+function requireCompleteAdvancedBundle(bundle: CatalogJsonObject, shopId: string): void {
+  if (!isJsonObject(bundle.snapshot) || bundle.snapshot.shopId !== shopId)
+    throw new CatalogUiError('catalog_bundle_invalid');
+  for (const key of ['modifiers', 'recipeLines', 'productModifierLinks', 'comboBeverageOptions'])
+    requireAdvancedCollection(bundle.snapshot[key]);
+  requireAdvancedCollection(bundle.inventoryItems);
+}
+
 function productJson(product: CatalogProductDetail): CatalogJsonObject {
   return {
     id: product.id,
@@ -125,6 +143,7 @@ export function useCatalog(shopId: string | undefined) {
         void queryClient.invalidateQueries({ queryKey: workspaceKey, exact: true });
         throw new CatalogUiError('catalog_changed_during_read');
       }
+      requireCompleteAdvancedBundle(result, shopId!);
       return result;
     },
   });
@@ -177,7 +196,7 @@ export function useCatalog(shopId: string | undefined) {
     const products = workspaceQuery.data?.products;
     if (!raw || !products || !isJsonObject(raw.snapshot)) return null;
     const scoped = (items: CatalogJsonValue | undefined) =>
-      Array.isArray(items) ? items.filter((row) => isJsonObject(row) && row.shopId === shopId) : [];
+      requireAdvancedCollection(items).filter((row) => row.shopId === shopId);
     return {
       ...raw,
       inventoryItems: scoped(raw.inventoryItems),

@@ -94,6 +94,7 @@ async function mockCatalog(
     advancedReadGate: Promise<void> | null = null,
     readFail = false;
   let advancedReads = 0;
+  let incompleteAdvanced = false;
   let authorizedShop = shopId;
   let permissions = opts.permissions ?? perms;
   const uploaded: string[] = [];
@@ -144,7 +145,7 @@ async function mockCatalog(
               categories,
               products,
               modifiers,
-              recipeLines,
+              ...(incompleteAdvanced ? {} : { recipeLines }),
               comboBeverageOptions: [],
               productModifierLinks,
             },
@@ -311,6 +312,9 @@ async function mockCatalog(
         if (readGate === gate) readGate = null;
         release();
       };
+    },
+    incompleteAdvanced(value: boolean) {
+      incompleteAdvanced = value;
     },
     get advancedReads() {
       return advancedReads;
@@ -1137,4 +1141,32 @@ test('current catalog editor hides cached data after permission denial and anoth
   await expect(page.getByText('This product is not available in the selected shop.')).toBeVisible();
   await expect(page.getByText('Classic Smash', { exact: true })).toHaveCount(0);
   expect(f.commands).toEqual([]);
+});
+
+// An HTTP 200 without its full authoritative relationships must never be treated
+// as an intentionally empty recipe when publishing an ordinary product edit.
+test('partial advanced catalog response cannot erase a published recipe; retry restores safe editing', async ({
+  page,
+}) => {
+  const f = await mockCatalog(page);
+  f.incompleteAdvanced(true);
+  await page.goto('/catalog/products');
+  await page.getByRole('button', { name: /TUX Burger/ }).click();
+  await expect.poll(() => f.advancedReads).toBeGreaterThan(0);
+  await page.getByRole('button', { name: /Classic Smash/ }).click();
+  const editor = page.getByRole('complementary', { name: 'Catalog editor' });
+  const alert = page.getByText('Recipes and extras could not refresh.');
+  await expect(alert).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Publish', exact: true })).not.toBeEnabled();
+  expect(f.commands).toEqual([]);
+  expect(f.recipeLines).toHaveLength(1);
+  f.incompleteAdvanced(false);
+  await alert.locator('..').getByRole('button', { name: 'Retry' }).click();
+  await expect(editor.getByLabel('Meat quantity in g')).toHaveValue('0.25');
+  await editor.getByLabel('Name', { exact: true }).fill('Renamed Smash');
+  await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect.poll(() => f.commands.length).toBe(1);
+  expect(f.recipeLines).toEqual([
+    { shopId, productId, inventoryItemId: ingredient, quantityMicros: 250000 },
+  ]);
 });

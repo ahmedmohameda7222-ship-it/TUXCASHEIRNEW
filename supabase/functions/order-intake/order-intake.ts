@@ -101,6 +101,7 @@ export interface OnlineOrderPendingInsert {
   customerAuthUserId?: string | null;
   sourceFingerprint: string;
   catalogRevision: string;
+  checkoutConfigurationVersion: number;
   status: 'PENDING';
   fulfillmentPreference: 'DELIVERY' | 'PICKUP';
   paymentPreference: 'CASH' | 'INSTAPAY' | 'MIXED';
@@ -1066,10 +1067,9 @@ export async function handleOrderIntakeRequest(
     const requestedShopId = parsed.shopId;
     const finalShopId = requestedShopId;
     const finalRequest = parsed;
-    const before =
-      parsed.fulfillmentPreference === 'DELIVERY'
-        ? await store.loadPublishedCheckoutAuthority?.(requestedShopId)
-        : null;
+    // Read the immutable publication epoch before and after the paged mutable
+    // catalog reads. Do not mix catalog rows from one release with settings from another.
+    const before = await store.loadPublishedCheckoutAuthority?.(requestedShopId);
     const finalCatalog = await store.loadCatalog(requestedShopId);
     if (!finalCatalog) return errorResponse(404, 'shop_not_found');
     if (!finalCatalog.shop.active) {
@@ -1086,11 +1086,13 @@ export async function handleOrderIntakeRequest(
     }
     const checkoutAuthority = await loadPublishedCheckoutAuthority.call(store, requestedShopId);
     if (!checkoutAuthority) return errorResponse(503, 'published_configuration_unavailable');
-    if (
-      parsed.fulfillmentPreference === 'DELIVERY' &&
-      (!before || before.configurationVersion !== checkoutAuthority.configurationVersion)
-    )
-      return errorResponse(409, 'delivery_quote_changed');
+    if (!before || before.configurationVersion !== checkoutAuthority.configurationVersion)
+      return errorResponse(
+        409,
+        parsed.fulfillmentPreference === 'DELIVERY'
+          ? 'delivery_quote_changed'
+          : 'checkout_configuration_changed',
+      );
 
     let ownedAddress: Awaited<
       ReturnType<NonNullable<OnlineOrderIntakeStore['loadOwnedDeliveryAddress']>>
@@ -1183,6 +1185,7 @@ export async function handleOrderIntakeRequest(
       customerAuthUserId,
       sourceFingerprint: await sourceFingerprint(httpRequest),
       catalogRevision,
+      checkoutConfigurationVersion: checkoutAuthority.configurationVersion,
       status: 'PENDING',
       fulfillmentPreference: parsed.fulfillmentPreference,
       paymentPreference: parsed.paymentPreference,
@@ -1271,6 +1274,13 @@ export async function handleOrderIntakeRequest(
       // between the Edge catalog read and the authoritative insert. The exact
       // SQL denial means no row was inserted here; check raced receipts first
       // so an already-committed identical request remains recoverable.
+      if (errorMessage(error) === 'TUX_CHECKOUT_CONFIG_CHANGED')
+        return errorResponse(
+          409,
+          parsed.fulfillmentPreference === 'DELIVERY'
+            ? 'delivery_quote_changed'
+            : 'checkout_configuration_changed',
+        );
       if (errorMessage(error) === 'TUX_INVALID_REMOVABLE_INGREDIENT')
         return errorResponse(409, 'invalid_selection');
       throw new Error('pending insert failed', { cause: error });
