@@ -352,8 +352,18 @@ async function checkout(page: Page) {
   await page.locator('[data-product="352b11c1-16be-5ef3-99fc-f7f4e597d75d"]').click();
   await page.getByRole('button', { name: 'Add · EGP 180' }).click();
   await page.getByRole('button', { name: 'View bag' }).click();
+  const bag = page.getByRole('dialog', { name: 'Your bag', exact: true });
+  await expect(bag.getByRole('button', { name: 'Clear bag' })).toBeVisible();
+  await expect(
+    bag.getByText('Pickup or delivery with an account. Pay at pickup or delivery.', {
+      exact: true,
+    }),
+  ).toHaveCount(0);
   await page.getByRole('button', { name: /^Checkout ·/ }).click();
-  return page.getByRole('dialog', { name: 'Checkout' });
+  const checkout = page.getByRole('dialog', { name: 'Checkout' });
+  await expect(checkout.getByLabel('Order note (optional)')).toBeVisible();
+  await expect(checkout.locator('#checkout-order-note-hint')).toHaveCount(0);
+  return checkout;
 }
 test('signed-in account automatically selects saved addresses and only latest authoritative quote is submitted', async ({
   page,
