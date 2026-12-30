@@ -217,10 +217,11 @@ class AdminRepository(val api: NativeAdminClient) {
             put("expectedIdentity",buildJsonObject{listOf("name","address","contactPhone","latitude","longitude").forEach{k->put(k,shop[k]?:JsonNull)}})
         })
     }
-    suspend fun saveZone(zone:JsonObject?,name:String,fee:Long,active:Boolean,boundary:JsonElement?=zone?.get("boundary")): JsonObject {
+    suspend fun saveZone(zone:JsonObject?,name:String,fee:Long,active:Boolean,boundary:JsonElement?=zone?.get("boundary"),customFeeAllowed:Boolean?=zone?.bool("customFeeAllowed")?.takeIf{it}): JsonObject {
         require(api.session?.isOwner==true&&api.session?.permits("delivery.manage")==true){"permission_denied"}
         require(name.isNotBlank()&&name.length<=160&&fee in 0..9007199254740991L)
         require(boundary==null||boundary==JsonNull||deliveryPolygonPoints(boundary)!=null){"Invalid delivery boundary"}
+        require(customFeeAllowed==null || (boundary!=null && (!customFeeAllowed || (boundary==JsonNull&&fee>0)))){"Custom delivery requires manual coverage and a positive maximum fee"}
         return api.versionedCommand("/api/admin/delivery","delivery.zone.upsert",buildJsonObject {
             put("zoneId",zone?.string("id")?.let(::JsonPrimitive)?:JsonNull)
             put("expectedVersion",zone?.long("version")?.let(::JsonPrimitive)?:JsonNull)
@@ -228,6 +229,7 @@ class AdminRepository(val api: NativeAdminClient) {
             // Legacy/manual zone edits may not erase geometry on the modern BFF.
             // Preserve the exact version-fenced boundary from the GET snapshot.
             boundary?.let { put("boundary",it) }
+            customFeeAllowed?.let{put("customFeeAllowed",it)}
         })
     }
     suspend fun deleteZone(zone:JsonObject):JsonObject{

@@ -195,6 +195,7 @@ jobs:
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 08-online-accounts 08-online-account-detail 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
           run_case nativeGeographicZoneEditor 18-geographic-preview 19-geographic-valid 20-geographic-manual || result=1
+          run_case ownerCanConfigureBoundedCustomDeliveryAndConvertMappedZone 21-custom-delivery || result=1
           run_case restaurantDeliveryPauseDoesNotPausePickup restaurant-delivery-separate-pause || result=1
           qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           # Real modern handset dimensions (~411 dp) with larger text, not a rescaled screenshot.
@@ -209,6 +210,7 @@ jobs:
           run_case actualNativeHomeDarkMode 06-home-dark || result=1
           run_case remainingNativeWorkspaces 07-purchasing 08-customers 08-online-accounts 08-online-account-detail 09-staff 10-delivery 11-finance 12-reports 12-reports-top 13-whatsapp || result=1
           run_case nativeGeographicZoneEditor 18-geographic-preview 19-geographic-valid 20-geographic-manual || result=1
+          run_case ownerCanConfigureBoundedCustomDeliveryAndConvertMappedZone 21-custom-delivery || result=1
           run_case restaurantDeliveryPauseDoesNotPausePickup restaurant-delivery-separate-pause || result=1
           qa_class=NativeOrderIdentityUiTest run_case canonicalOrderAndRejectionAndNetAcrossNativeScreens 14-online-identity 15-rejected-reason 16-customer-order-reference 17-finance-net || result=1
           cat native-evidence/*-instrumentation.txt > native-evidence/instrumentation.txt
