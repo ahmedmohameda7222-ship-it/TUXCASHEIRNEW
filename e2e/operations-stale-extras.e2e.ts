@@ -21,10 +21,20 @@ const modifier = {
 };
 const link = { shopId: SHOP, productId: PRODUCT, modifierId, maxQuantity: 4, sortOrder: 0 };
 
-async function putConfig(page: Page, change: 'BASE' | 'UNLINK' | 'LIMIT' | 'PRICE') {
+async function putConfig(
+  page: Page,
+  change: 'BASE' | 'UNLINK' | 'LIMIT' | 'PRICE' | 'INGREDIENT_BASE' | 'INGREDIENT_REMOVED',
+) {
   const snapshot = {
     ...minimalConfiguration().snapshot,
-    version: change === 'BASE' ? 1 : 2,
+    version: change === 'BASE' || change === 'INGREDIENT_BASE' ? 1 : 2,
+    products: minimalConfiguration().snapshot.products.map((product) => ({
+      ...product,
+      removableIngredients:
+        change === 'INGREDIENT_BASE'
+          ? [{ id: '82000000-0000-4000-8000-000000000011', label: 'Onion', inventoryItemId: null }]
+          : [],
+    })),
     modifiers: [{ ...modifier, priceMinor: change === 'PRICE' ? 2000 : modifier.priceMinor }],
     productModifierLinks:
       change === 'UNLINK' ? [] : [{ ...link, maxQuantity: change === 'LIMIT' ? 1 : 4 }],
@@ -55,15 +65,23 @@ async function persisted(page: Page) {
       r.onerror = () => reject(r.error);
     });
     try {
-      const tx = db.transaction(['orders', 'outboxEvents'], 'readonly');
+      const tx = db.transaction(['orders', 'outboxEvents', 'inventoryMovements'], 'readonly');
       const read = (name: string) =>
         new Promise<Record<string, unknown>[]>((resolve, reject) => {
           const r = tx.objectStore(name).getAll();
           r.onsuccess = () => resolve(r.result);
           r.onerror = () => reject(r.error);
         });
-      const [orders, outbox] = await Promise.all([read('orders'), read('outboxEvents')]);
-      return { orders, placements: outbox.filter((e) => e.eventType === 'ORDER_PLACED') };
+      const [orders, outbox, movements] = await Promise.all([
+        read('orders'),
+        read('outboxEvents'),
+        read('inventoryMovements'),
+      ]);
+      return {
+        orders,
+        movements,
+        placements: outbox.filter((e) => e.eventType === 'ORDER_PLACED'),
+      };
     } finally {
       db.close();
     }
@@ -207,4 +225,71 @@ test('changed extra price is disclosed and only accepted by saving a reviewed li
     totalMinor: 20000,
     items: [{ modifiers: [{ modifierId, unitPriceMinor: 2000, quantity: 4 }] }],
   });
+});
+
+test('stale ingredient removal blocks Save and placement until explicitly cleared', async ({
+  page,
+  context,
+  baseURL,
+}, info) => {
+  test.skip(info.project.name === 'touch-mobile-browser-fallback');
+  await blockExternal(context);
+  await seedBrowserFallback(page, baseURL!);
+  await putConfig(page, 'INGREDIENT_BASE');
+  await page.goto(baseURL!);
+  await page.getByLabel('Enter PIN to Start Day').fill('1234');
+  await page.getByRole('button', { name: 'Start Day' }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.welcome-action') !== null ||
+      document.querySelector('[aria-label="Operations"]') !== null,
+  );
+  if (await page.locator('.welcome-action').isVisible())
+    await page.locator('.welcome-action').click();
+  await waitForActiveShell(page);
+  await page
+    .locator('.product-card')
+    .filter({ hasText: 'Single Smashed Patty' })
+    .getByRole('button', { name: 'Customize', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Single Smashed Patty' });
+  await dialog.getByRole('checkbox', { name: 'Without Onion' }).check();
+  await dialog.getByRole('button', { name: 'Add to order' }).click();
+  await expect(dialog).toBeHidden();
+  if (info.project.name !== 'desktop-browser-fallback')
+    await page.getByRole('button', { name: /Review & pay/ }).click();
+  const cart = page.getByRole('complementary', { name: 'Current order' }).filter({ visible: true });
+  await expect(cart.locator('.ingredient-without')).toContainText('Without Onion');
+  await cart.getByRole('button', { name: 'Cash', exact: true }).click();
+  await cart.getByLabel('Cash received').fill('200');
+  await cart.getByLabel('Cash received').blur();
+  await putConfig(page, 'INGREDIENT_REMOVED');
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(cart.getByText(/menu or checkout settings changed/i)).toBeVisible();
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(cart.getByText(/ingredient choices changed/i)).toBeVisible();
+  expect(await persisted(page)).toMatchObject({ orders: [], placements: [], movements: [] });
+  await cart.getByRole('button', { name: 'Customize', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Ingredient choices changed');
+  const save = dialog.getByRole('button', { name: 'Save item' });
+  await expect(save).toBeDisabled();
+  await expect(dialog.locator('.customizer-price-preview')).toContainText('—');
+  expect(await persisted(page)).toMatchObject({ orders: [], placements: [], movements: [] });
+  await dialog.getByRole('button', { name: 'Clear unavailable choices' }).click();
+  await expect(save).toBeEnabled();
+  await expect(dialog.locator('.customizer-price-preview')).toContainText('120.00');
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await expect(cart.locator('.ingredient-without')).toHaveCount(0);
+  expect(await persisted(page)).toMatchObject({ orders: [], placements: [], movements: [] });
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect.poll(async () => (await persisted(page)).orders.length).toBe(1);
+  const final = (await persisted(page)).orders[0]!;
+  expect(final).toMatchObject({
+    totalMinor: 12000,
+    items: [{ productId: PRODUCT, quantity: 1, modifiers: [] }],
+  });
+  expect(
+    (final.items as { removedIngredients?: unknown[] }[])[0]?.removedIngredients ?? [],
+  ).toEqual([]);
 });

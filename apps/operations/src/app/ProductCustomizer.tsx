@@ -316,6 +316,8 @@ export function ProductCustomizer({
                   Ingredient choices changed.{' '}
                   <button
                     type="button"
+                    className="secondary-action"
+                    disabled={busy}
                     onClick={() =>
                       setRemovedIds((current) =>
                         current.filter((id) => !staleRemovals.includes(id)),
