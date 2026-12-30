@@ -730,6 +730,12 @@
   color: #5e5a56;
 }
 
+/* Required fields are identified without changing their accessible names. */
+.v14-cart-required-mark {
+  color: var(--v14-cart-red);
+  font-weight: 750;
+}
+
 /* Account is an optional checkout route, not a competing primary action. */
 .v14-cart-form .v14-cart-account-prompt {
   gap: 6px;
@@ -737,6 +743,15 @@
   border: 1px solid var(--v14-cart-line);
   border-radius: 10px;
   background: #f8f7f5;
+}
+.v14-cart-account-prompt .v14-cart-account-button {
+  background: var(--v14-cart-ink);
+  color: #fff;
+  border-color: var(--v14-cart-ink);
+}
+.v14-cart-account-prompt .v14-cart-account-button:hover:not(:disabled) {
+  background: #383838;
+  border-color: #383838;
 }
 .v14-cart-account-prompt .v14-cart-hint {
   margin: 0;

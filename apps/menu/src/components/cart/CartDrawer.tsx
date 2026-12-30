@@ -1965,7 +1965,7 @@ export function CartDrawer() {
                 <button
                   type="button"
                   disabled={submitting}
-                  className="v14-cart-outline"
+                  className="v14-cart-outline v14-cart-account-button"
                   onClick={() => {
                     setIsCartOpen(false);
                     navigate('/account');
@@ -1983,10 +1983,14 @@ export function CartDrawer() {
             <section aria-labelledby="checkout-contact-title">
               <h3 id="checkout-contact-title">Contact details</h3>
               <label className="v14-cart-field" htmlFor="checkout-customer-name">
-                Your name
+                Your name{' '}
+                <span className="v14-cart-required-mark" aria-hidden="true">
+                  *
+                </span>
               </label>
               <input
                 id="checkout-customer-name"
+                aria-label="Your name"
                 type="text"
                 autoComplete="name"
                 maxLength={100}
@@ -2000,10 +2004,14 @@ export function CartDrawer() {
                 aria-required="true"
               />
               <label className="v14-cart-field" htmlFor="checkout-customer-phone">
-                Contact number
+                Contact number{' '}
+                <span className="v14-cart-required-mark" aria-hidden="true">
+                  *
+                </span>
               </label>
               <input
                 id="checkout-customer-phone"
+                aria-label="Contact number"
                 type="tel"
                 inputMode="tel"
                 autoComplete="tel"
