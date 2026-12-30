@@ -693,7 +693,7 @@ async function expectOrderPlaced(
 
 async function addClassicWithModifier(page: Page): Promise<void> {
   const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' }).first();
-  await card.getByRole('button', { name: 'Extra', exact: true }).click();
+  await card.getByRole('button', { name: 'Customize', exact: true }).click();
   await page.getByRole('button', { name: 'Add one Extra Cheese' }).click();
   await page.getByRole('button', { name: 'Add to order' }).click();
 }
@@ -1277,7 +1277,9 @@ test('unified menu edit exposes no isolated product-order editor', async ({ page
   await expect(page.getByLabel('Menu edit actions')).toBeVisible();
 });
 
-test('Extra shortcuts preserve customized pricing and fresh adds', async ({ page }, testInfo) => {
+test('Customize shortcuts preserve customized pricing and fresh adds', async ({
+  page,
+}, testInfo) => {
   await enterActiveOrdersForCategoryTests(page);
 
   const classicCard = page
@@ -1288,13 +1290,12 @@ test('Extra shortcuts preserve customized pricing and fresh adds', async ({ page
     .locator('.product-card')
     .filter({ hasText: 'Double Smashed Patty' })
     .first();
-  await expect(classicCard.getByRole('button', { name: 'Extra', exact: true })).toBeVisible();
-  await expect(doubleCard.getByRole('button', { name: 'Extra', exact: true })).toBeVisible();
+  await expect(classicCard.getByRole('button', { name: 'Customize', exact: true })).toBeVisible();
+  await expect(doubleCard.getByRole('button', { name: 'Customize', exact: true })).toBeVisible();
 
-  await classicCard.getByRole('button', { name: 'Extra', exact: true }).click();
+  await classicCard.getByRole('button', { name: 'Customize', exact: true }).click();
   const addDialog = page.getByRole('dialog', { name: 'Single Smashed Patty' });
-  const addExtrasSection = addDialog.locator('[aria-labelledby="extras-title"]');
-  await expect(addExtrasSection).toBeFocused();
+  await expect(addDialog.locator('h2')).toBeFocused();
   await addDialog.getByRole('button', { name: 'Add one Extra Cheese' }).click();
   await addDialog.getByRole('button', { name: 'Add one Extra Cheese' }).click();
   await addDialog.getByRole('button', { name: 'Add one Extra Patty' }).click();
@@ -1318,9 +1319,9 @@ test('Extra shortcuts preserve customized pricing and fresh adds', async ({ page
   await expect(classicLines.nth(1)).not.toContainText('Extra Patty');
   await expect(classicLines.nth(1)).toContainText(/120\.00/);
 
-  await classicLines.nth(0).getByRole('button', { name: 'Extra', exact: true }).click();
+  await classicLines.nth(0).getByRole('button', { name: 'Customize', exact: true }).click();
   const editDialog = page.getByRole('dialog', { name: 'Single Smashed Patty' });
-  await expect(editDialog.locator('[aria-labelledby="extras-title"]')).toBeFocused();
+  await expect(editDialog.locator('h2')).toBeFocused();
   await editDialog.getByRole('button', { name: 'Add one Extra Patty' }).click();
   await editDialog.getByRole('button', { name: 'Save item' }).click();
 
@@ -1368,8 +1369,9 @@ test('Current Order keeps cashier controls attached to each line', async ({ page
   await expect(line).toContainText('1× Extra Cheese');
   await expect(line.getByRole('button', { name: /Decrease .* quantity/ })).toBeVisible();
   await expect(line.getByRole('button', { name: /Increase .* quantity/ })).toBeVisible();
-  await expect(line.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
-  await expect(line.getByRole('button', { name: 'Extra', exact: true })).toBeVisible();
+  await expect(line.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  await expect(line.getByRole('button', { name: 'Customize', exact: true })).toHaveCount(1);
+  await expect(line.getByRole('button', { name: 'Extra', exact: true })).toHaveCount(0);
 
   await line.getByRole('button', { name: /Increase .* quantity/ }).click();
   await expect(lines).toHaveCount(1);
@@ -1383,7 +1385,7 @@ test('Current Order keeps cashier controls attached to each line', async ({ page
   await expect(lines.first()).toContainText('× 1');
   await expect(page.locator('.undo-toast')).toContainText('Removed one Single Smashed Patty');
 
-  await lines.first().getByRole('button', { name: 'Edit', exact: true }).click();
+  await lines.first().getByRole('button', { name: 'Customize', exact: true }).click();
   const editDialog = page.getByRole('dialog', { name: 'Single Smashed Patty' });
   await expect(editDialog).toBeVisible();
   await expect(editDialog.getByText('Extra Cheese')).toBeVisible();
@@ -1765,7 +1767,7 @@ test('visual approval evidence covers approved POS states', async ({ page }, tes
       .locator('.product-card')
       .filter({ hasText: 'Single Smashed Patty' })
       .first();
-    await classicCard.getByRole('button', { name: 'Extra', exact: true }).click();
+    await classicCard.getByRole('button', { name: 'Customize', exact: true }).click();
     const extrasDialog = page.getByRole('dialog', { name: 'Single Smashed Patty' });
     await extrasDialog.getByRole('button', { name: 'Add one Extra Cheese' }).click();
     await extrasDialog.getByRole('button', { name: 'Add one Extra Patty' }).click();
@@ -1857,7 +1859,7 @@ test('final correction keeps product controls cashier-sized', async ({ page }, t
   expect(price.fontSize).toBe('14px');
   expect(price.lineHeight).toBe('18px');
   expect(Number(price.fontWeight)).toBe(500);
-  const extra = card.getByRole('button', { name: 'Extra', exact: true });
+  const extra = card.getByRole('button', { name: 'Customize', exact: true });
   expect(Math.round((await extra.boundingBox())!.height)).toBe(44);
   expect(Math.round((await extra.locator('svg').boundingBox())!.width)).toBe(20);
   const stepper = card.getByLabel('Single Smashed Patty quantity');
@@ -1888,7 +1890,7 @@ test('final correction keeps cart and payment controls at visible target sizes',
   test.skip(testInfo.project.name !== 'desktop-browser-fallback');
   await enterActiveOrdersForCategoryTests(page);
   const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' }).first();
-  await card.getByRole('button', { name: 'Extra', exact: true }).click();
+  await card.getByRole('button', { name: 'Customize', exact: true }).click();
   const customizer = page.getByRole('dialog', { name: 'Single Smashed Patty' });
   await customizer.getByRole('button', { name: 'Add one Extra Cheese' }).click();
   await customizer.getByRole('button', { name: /Add to order/i }).click();
@@ -1907,7 +1909,7 @@ test('final correction keeps cart and payment controls at visible target sizes',
     expect(Math.round(box!.width)).toBe(44);
     expect(Math.round(box!.height)).toBe(44);
   }
-  for (const name of ['Edit', 'Extra']) {
+  for (const name of ['Customize']) {
     const button = line.getByRole('button', { name, exact: true });
     expect(Math.round((await button.boundingBox())!.height)).toBe(44);
     const style = await button.evaluate((node) => getComputedStyle(node));
@@ -2015,7 +2017,7 @@ test('unified menu edit keeps primary categories and Product Cards in place', as
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
 });
 
-test('final correction keeps Extra and product controls fully contained', async ({
+test('final correction keeps Customize and product controls fully contained', async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name === 'mobile-browser-fallback');
@@ -2033,7 +2035,7 @@ test('final correction keeps Extra and product controls fully contained', async 
   const cardBox = await card.boundingBox();
   expect(cardBox).not.toBeNull();
 
-  const extra = card.getByRole('button', { name: 'Extra', exact: true });
+  const extra = card.getByRole('button', { name: 'Customize', exact: true });
   const minus = card.getByRole('button', { name: 'Remove one Single Smashed Patty' });
   const plus = card.getByRole('button', { name: 'Add one Single Smashed Patty' });
   const quantity = card.locator('.product-quantity output');
@@ -2260,7 +2262,7 @@ test('requested compact product card controls do not overlap on 375px mobile', a
   const nextCard = cards.filter({ hasText: 'Double Smashed Patty' }).first();
   await expect(card.locator('.product-copy p')).toHaveCount(0);
   const price = card.locator('.product-price');
-  const extra = card.getByRole('button', { name: 'Extra', exact: true });
+  const extra = card.getByRole('button', { name: 'Customize', exact: true });
   const quantity = card.locator('.product-quantity');
   const [cardBox, nextCardBox, priceBox, extraBox, quantityBox] = await Promise.all([
     card.boundingBox(),
@@ -2282,7 +2284,7 @@ test('requested compact product card controls do not overlap on 375px mobile', a
   await expect(page.locator('.product-customizer')).toBeVisible();
 });
 
-test('Extra drawer keeps Add to order visible when its content is taller than the viewport', async ({
+test('Customize drawer keeps Add to order visible when its content is taller than the viewport', async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-browser-fallback');
@@ -2290,7 +2292,7 @@ test('Extra drawer keeps Add to order visible when its content is taller than th
   await enterActiveOrdersForCategoryTests(page);
 
   const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' }).first();
-  await card.getByRole('button', { name: 'Extra', exact: true }).click();
+  await card.getByRole('button', { name: 'Customize', exact: true }).click();
 
   const customizer = page.getByRole('dialog', { name: 'Single Smashed Patty' });
   const footer = customizer.locator('.drawer-footer');
@@ -2307,7 +2309,7 @@ test('Extra drawer keeps Add to order visible when its content is taller than th
   expect(footerBox!.y + footerBox!.height).toBeLessThanOrEqual(480);
 });
 
-test('approved cards put 14px price top right and Extra bottom left on every product', async ({
+test('approved cards put 14px price top right and Customize bottom left on every product', async ({
   page,
 }) => {
   await enterActiveOrdersForCategoryTests(page);
@@ -2319,7 +2321,7 @@ test('approved cards put 14px price top right and Extra bottom left on every pro
     expect(count).toBeGreaterThan(0);
     for (let index = 0; index < count; index += 1) {
       await expect(
-        cards.nth(index).getByRole('button', { name: 'Extra', exact: true }),
+        cards.nth(index).getByRole('button', { name: 'Customize', exact: true }),
       ).toHaveCount(1);
     }
   }
@@ -2327,7 +2329,7 @@ test('approved cards put 14px price top right and Extra bottom left on every pro
   await page.getByRole('button', { name: 'Burgers', exact: true }).click();
   const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' }).first();
   const price = card.locator('.product-price');
-  const extra = card.getByRole('button', { name: 'Extra', exact: true });
+  const extra = card.getByRole('button', { name: 'Customize', exact: true });
   const quantity = card.locator('.product-quantity');
   const [cardBox, priceBox, extraBox, quantityBox] = await Promise.all([
     card.boundingBox(),
@@ -2630,11 +2632,11 @@ test('follow-up desktop approval evidence is captured from the committed tree', 
   await page.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
   let cart = currentOrderCart(page, testInfo);
   let line = cart.locator('.cart-line').filter({ hasText: 'Single Smashed Patty' }).first();
-  await expect(line.getByRole('button', { name: 'Extra', exact: true })).toBeVisible();
-  await expect(line.locator('[data-icon="plus-circle"]')).toHaveCount(1);
+  await expect(line.getByRole('button', { name: 'Customize', exact: true })).toBeVisible();
+  await expect(line.locator('[data-icon="edit-pencil"]')).toHaveCount(1);
   await shot('followup-04-current-order-plain-extra-1440.png');
 
-  await line.getByRole('button', { name: 'Extra', exact: true }).click();
+  await line.getByRole('button', { name: 'Customize', exact: true }).click();
   const extras = page.getByRole('dialog', { name: 'Single Smashed Patty' });
   await extras.getByRole('button', { name: 'Add one Extra Cheese' }).click();
   await extras.getByRole('button', { name: 'Save item' }).click();
@@ -2803,7 +2805,7 @@ test('cashier-critical controls use the approved operational emphasis', async ({
     .locator('.product-card')
     .filter({ hasText: 'Single Smashed Patty' })
     .first();
-  const productExtra = productCard.getByRole('button', { name: 'Extra', exact: true });
+  const productExtra = productCard.getByRole('button', { name: 'Customize', exact: true });
   expect(await productExtra.evaluate((node) => getComputedStyle(node).fontWeight)).toBe('600');
 
   await productCard.getByRole('button', { name: 'Add one Single Smashed Patty' }).click();
@@ -2823,7 +2825,7 @@ test('cashier-critical controls use the approved operational emphasis', async ({
   }
 
   const line = cart.locator('.cart-line').filter({ hasText: 'Single Smashed Patty' }).first();
-  for (const name of ['Edit', 'Extra']) {
+  for (const name of ['Customize']) {
     const control = line.getByRole('button', { name, exact: true });
     await expect(control).toBeVisible();
     expect(await control.evaluate((node) => getComputedStyle(node).fontWeight)).toBe('600');
@@ -3530,7 +3532,7 @@ test('confirmed catalog direct extra appears only on linked POS product and reta
     { databaseName: DATABASE, shopId: SHOP },
   );
   const double = page.locator('.product-card').filter({ hasText: 'Double Smashed Patty' }).first();
-  await double.getByRole('button', { name: 'Extra', exact: true }).click();
+  await double.getByRole('button', { name: 'Customize', exact: true }).click();
   const unrelated = page.getByRole('dialog', { name: 'Double Smashed Patty' });
   await expect(unrelated.getByRole('button', { name: 'Add one Fresh direct extra' })).toHaveCount(
     0,
@@ -3538,7 +3540,7 @@ test('confirmed catalog direct extra appears only on linked POS product and reta
   await unrelated.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(unrelated).toBeHidden();
   const single = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' }).first();
-  await single.getByRole('button', { name: 'Extra', exact: true }).click();
+  await single.getByRole('button', { name: 'Customize', exact: true }).click();
   const linked = page.getByRole('dialog', { name: 'Single Smashed Patty' });
   await linked.getByRole('button', { name: 'Add one Fresh direct extra' }).click();
   await linked.getByRole('button', { name: 'Add to order' }).click();

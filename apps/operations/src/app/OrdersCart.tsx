@@ -24,7 +24,7 @@ import {
   type PaymentMethodId,
 } from '@tux/domain';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { EditPencilIcon, MessageIcon, PlusCircleIcon, TagIcon } from './icons';
+import { EditPencilIcon, MessageIcon, TagIcon } from './icons';
 import { PosDeliveryMap } from './PosDeliveryMap';
 import {
   confirmPosLocation,
@@ -205,8 +205,7 @@ export function OrdersCart({
   placing,
   checkoutNotice,
   onMutate,
-  onEditLine,
-  onEditLineExtras,
+  onCustomizeLine,
   onDecrementLine,
   onIncrementLine,
   onClear,
@@ -223,8 +222,7 @@ export function OrdersCart({
   readonly placing: boolean;
   readonly checkoutNotice?: string | null;
   readonly onMutate: (mutation: DraftMutation) => void;
-  readonly onEditLine: (lineId: DraftLineId) => void;
-  readonly onEditLineExtras: (lineId: DraftLineId) => void;
+  readonly onCustomizeLine: (lineId: DraftLineId) => void;
   readonly onDecrementLine: (lineId: DraftLineId) => void;
   readonly onIncrementLine: (lineId: DraftLineId) => void;
   readonly onClear: () => void;
@@ -761,21 +759,14 @@ export function OrdersCart({
                           +
                         </button>
                       </div>
-                      <button type="button" disabled={busy} onClick={() => onEditLine(line.id)}>
-                        Edit
-                      </button>
                       <button
                         type="button"
                         className="line-extra-action"
                         disabled={busy}
-                        onClick={() => onEditLineExtras(line.id)}
+                        onClick={() => onCustomizeLine(line.id)}
                       >
-                        {line.modifiers.length > 0 ? (
-                          <EditPencilIcon data-icon="edit-pencil" />
-                        ) : (
-                          <PlusCircleIcon data-icon="plus-circle" />
-                        )}
-                        <span>Extra</span>
+                        <EditPencilIcon data-icon="edit-pencil" />
+                        <span>Customize</span>
                       </button>
                     </div>
                   </article>

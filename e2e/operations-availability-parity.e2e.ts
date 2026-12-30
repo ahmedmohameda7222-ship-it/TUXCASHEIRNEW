@@ -135,7 +135,7 @@ test('disabled categories cannot reappear in POS search and sold-out linked extr
   ).toHaveCount(0);
   await search.fill('');
   const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' });
-  await card.getByRole('button', { name: 'Extra', exact: true }).click();
+  await card.getByRole('button', { name: 'Customize', exact: true }).click();
   const customizer = page.getByRole('dialog', { name: 'Single Smashed Patty' });
   await customizer.getByRole('button', { name: 'Add one Cheese addon' }).click();
   await customizer.getByRole('button', { name: 'Add to order' }).click();
@@ -149,7 +149,7 @@ test('disabled categories cannot reappear in POS search and sold-out linked extr
   await cart.getByRole('button', { name: 'Place Order' }).click();
   await expect(cart.getByText(/edit the item to review its extras/i)).toBeVisible();
   expect(await orderCount(page)).toBe(0);
-  await cart.getByRole('button', { name: 'Edit', exact: true }).click();
+  await cart.getByRole('button', { name: 'Customize', exact: true }).click();
   await expect(customizer.getByRole('button', { name: 'Add one Cheese addon' })).toHaveCount(0);
   await customizer.getByRole('button', { name: 'Remove unavailable Cheese addon' }).click();
   await customizer.getByRole('button', { name: 'Save item' }).click();
@@ -179,7 +179,7 @@ test('stale combo drink must be visibly replaced before saving', async ({
     await page.locator('.welcome-action').click();
   await waitForActiveShell(page);
   const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' });
-  await card.getByRole('button', { name: 'Extra', exact: true }).click();
+  await card.getByRole('button', { name: 'Customize', exact: true }).click();
   const customizer = page.locator('.product-customizer');
   await customizer.getByRole('combobox', { name: 'Drink', exact: true }).selectOption(extraProduct);
   await customizer.getByRole('button', { name: 'Add to order' }).click();
@@ -193,7 +193,7 @@ test('stale combo drink must be visibly replaced before saving', async ({
   await cart.getByRole('button', { name: 'Place Order' }).click();
   await expect(cart.getByText(/unavailable included beverage/i)).toBeVisible();
   expect(await orderCount(page)).toBe(0);
-  await cart.getByRole('button', { name: 'Edit', exact: true }).click();
+  await cart.getByRole('button', { name: 'Customize', exact: true }).click();
   await expect(customizer.getByRole('combobox', { name: 'Drink', exact: true })).toHaveValue('');
   await expect(customizer.getByRole('button', { name: 'Save item' })).toBeDisabled();
   await expect(customizer.getByText(/included drink is no longer available/i)).toBeVisible();

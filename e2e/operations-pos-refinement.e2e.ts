@@ -82,7 +82,7 @@ test('POS gives bilingual titles width without breaking price or controls', asyn
           animations: 'disabled',
         });
       }
-      await card.getByRole('button', { name: 'Extra', exact: true }).click();
+      await card.getByRole('button', { name: 'Customize', exact: true }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
     } finally {
       await context.close();

@@ -21,11 +21,11 @@ const modifier = {
 };
 const link = { shopId: SHOP, productId: PRODUCT, modifierId, maxQuantity: 4, sortOrder: 0 };
 
-async function putConfig(page: Page, change: 'BASE' | 'UNLINK' | 'LIMIT') {
+async function putConfig(page: Page, change: 'BASE' | 'UNLINK' | 'LIMIT' | 'PRICE') {
   const snapshot = {
     ...minimalConfiguration().snapshot,
     version: change === 'BASE' ? 1 : 2,
-    modifiers: [modifier],
+    modifiers: [{ ...modifier, priceMinor: change === 'PRICE' ? 2000 : modifier.priceMinor }],
     productModifierLinks:
       change === 'UNLINK' ? [] : [{ ...link, maxQuantity: change === 'LIMIT' ? 1 : 4 }],
   };
@@ -89,7 +89,7 @@ for (const change of ['UNLINK', 'LIMIT'] as const) {
         await page.locator('.welcome-action').click();
       await waitForActiveShell(page);
       const card = page.locator('.product-card').filter({ hasText: 'Single Smashed Patty' });
-      await card.getByRole('button', { name: 'Extra', exact: true }).click();
+      await card.getByRole('button', { name: 'Customize', exact: true }).click();
       const customizer = page.getByRole('dialog', { name: 'Single Smashed Patty' });
       for (let i = 0; i < 4; i++)
         await customizer.getByRole('button', { name: 'Add one ' + modifierName }).click();
@@ -114,7 +114,7 @@ for (const change of ['UNLINK', 'LIMIT'] as const) {
       await cart.getByRole('button', { name: 'Place Order' }).click();
       await expect(cart.getByText(/edit the item to review its extras/i)).toBeVisible();
       expect((await persisted(page)).orders).toHaveLength(0);
-      await cart.getByRole('button', { name: 'Edit', exact: true }).click();
+      await cart.getByRole('button', { name: 'Customize', exact: true }).click();
       await expect(customizer.getByText(/available extras changed/i)).toBeVisible();
       await expect(customizer.getByRole('button', { name: 'Save item' })).toBeDisabled();
       await page.screenshot({ path: info.outputPath('stale-' + change + '.png') });
@@ -141,3 +141,70 @@ for (const change of ['UNLINK', 'LIMIT'] as const) {
     },
   );
 }
+
+test('changed extra price is disclosed and only accepted by saving a reviewed line', async ({
+  page,
+  context,
+  baseURL,
+}, info) => {
+  test.skip(info.project.name === 'touch-mobile-browser-fallback');
+  await blockExternal(context);
+  await seedBrowserFallback(page, baseURL!);
+  await putConfig(page, 'BASE');
+  await page.goto(baseURL!);
+  await page.getByLabel('Enter PIN to Start Day').fill('1234');
+  await page.getByRole('button', { name: 'Start Day' }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.welcome-action') !== null ||
+      document.querySelector('[aria-label="Operations"]') !== null,
+  );
+  if (await page.locator('.welcome-action').isVisible())
+    await page.locator('.welcome-action').click();
+  await waitForActiveShell(page);
+  await page
+    .locator('.product-card')
+    .filter({ hasText: 'Single Smashed Patty' })
+    .getByRole('button', { name: 'Customize', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Single Smashed Patty' });
+  for (let i = 0; i < 4; i++)
+    await dialog.getByRole('button', { name: 'Add one ' + modifierName }).click();
+  await dialog.getByRole('button', { name: 'Add to order' }).click();
+  await expect(dialog).toBeHidden();
+  if (info.project.name !== 'desktop-browser-fallback')
+    await page.getByRole('button', { name: /Review & pay/ }).click();
+  const cart = page.getByRole('complementary', { name: 'Current order' }).filter({ visible: true });
+  const line = cart.locator('.cart-line');
+  await expect(line).toContainText('180.00');
+  await cart.getByRole('button', { name: 'Cash', exact: true }).click();
+  await cart.getByLabel('Cash received').fill('200');
+  await cart.getByLabel('Cash received').blur();
+  await putConfig(page, 'PRICE');
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect(cart.getByText(/menu or checkout settings changed/i)).toBeVisible();
+  expect((await persisted(page)).orders).toHaveLength(0);
+  await expect(line).toContainText('180.00');
+  const customize = line.getByRole('button', { name: 'Customize', exact: true });
+  await customize.click();
+  await expect(
+    dialog.getByRole('status').filter({ hasText: 'Extra prices changed.' }),
+  ).toBeVisible();
+  await expect(dialog.locator('.customizer-price-preview')).toContainText('200.00');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(line).toContainText('180.00');
+  await customize.click();
+  await expect(
+    dialog.getByRole('status').filter({ hasText: 'Extra prices changed.' }),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save item' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(line).toContainText('200.00');
+  await cart.getByRole('button', { name: 'Place Order' }).click();
+  await expect.poll(async () => (await persisted(page)).orders.length).toBe(1);
+  expect((await persisted(page)).orders[0]).toMatchObject({
+    totalMinor: 20000,
+    items: [{ modifiers: [{ modifierId, unitPriceMinor: 2000, quantity: 4 }] }],
+  });
+});

@@ -80,7 +80,7 @@ describe('unified menu edit entry point', () => {
     expect(ordersWorkspaceSource).toContain('menu-edit-product-card');
     expect(menuEditProductCardSource).toContain('useSortable');
     expect(menuEditProductCardSource).not.toContain('Quick Info');
-    expect(menuEditProductCardSource).not.toContain('onExtras');
+    expect(menuEditProductCardSource).not.toContain('onCustomize');
     expect(menuEditProductCardSource).not.toContain('onAdd');
     expect(menuEditProductCardSource).not.toContain('onDecrement');
   });

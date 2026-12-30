@@ -1,6 +1,6 @@
 import type { Product } from '@tux/domain';
 import type { MouseEvent } from 'react';
-import { PlusCircleIcon } from './icons';
+import { EditPencilIcon } from './icons';
 import { ProductCardPresentation } from './ProductCardPresentation';
 
 export function MenuProductCard({
@@ -10,7 +10,7 @@ export function MenuProductCard({
   onQuickInfo,
   onDecrement,
   onAdd,
-  onExtras,
+  onCustomize,
 }: {
   readonly product: Product;
   readonly quantity: number;
@@ -18,7 +18,7 @@ export function MenuProductCard({
   readonly onQuickInfo: () => void;
   readonly onDecrement: () => void;
   readonly onAdd: () => void;
-  readonly onExtras: () => void;
+  readonly onCustomize: () => void;
 }) {
   const className = [
     'product-card',
@@ -49,10 +49,10 @@ export function MenuProductCard({
           type="button"
           className="product-extra-action"
           disabled={busy || product.soldOut}
-          onClick={(event) => runIndependentAction(event, onExtras)}
+          onClick={(event) => runIndependentAction(event, onCustomize)}
         >
-          <PlusCircleIcon />
-          <span>Extra</span>
+          <EditPencilIcon />
+          <span>Customize</span>
         </button>
         <div className="product-card-controls">
           <div className="product-quantity" aria-label={`${product.name} quantity`}>
