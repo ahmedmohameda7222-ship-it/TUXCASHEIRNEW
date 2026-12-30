@@ -61,4 +61,33 @@ class OnlineAccountsParityTest {
         assertTrue(runCatching{repo.saveZone(zone,"Invalid",2500,true,deliveryPolygonJson(points.take(2)))}.isFailure)
         assertEquals(count,calls.size)
     }
+
+    @Test fun customDeliveryIsExplicitBoundedAndVersionFenced()=runTest{
+        val calls=mutableListOf<JsonObject>()
+        val client=client("OWNER",NativeTransport{_,method,_,body->
+            assertEquals("POST",method);calls+=Json.parseToJsonElement(body!!.decodeToString()).jsonObject;response("""{"ok":true}""")
+        });client.login("1234")
+        val repo=AdminRepository(client)
+        val zone=Json.parseToJsonElement("""{"id":"zone","version":4,"name":"Outside coverage","boundary":null,"customFeeAllowed":true}""").jsonObject
+        repo.saveZone(null,"Outside coverage",7500,true,JsonNull,true)
+        assertEquals(true,calls.last().bool("customFeeAllowed"));assertEquals(JsonNull,calls.last()["boundary"]);assertEquals(7500L,calls.last().long("feeMinor"))
+        repo.saveZone(zone,"Outside coverage",8000,false,JsonNull,true)
+        assertEquals(4L,calls.last().long("expectedVersion"));assertEquals("zone",calls.last().string("zoneId"));assertEquals(false,calls.last().bool("active"))
+        repo.saveZone(zone,"Fixed fee",2500,true,JsonNull,false)
+        assertEquals(false,calls.last().bool("customFeeAllowed"));assertEquals(JsonNull,calls.last()["boundary"])
+        val count=calls.size
+        assertTrue(runCatching{repo.saveZone(zone,"Invalid",0,true,JsonNull,true)}.isFailure)
+        assertTrue(runCatching{repo.saveZone(zone,"Invalid",2500,true,null,true)}.isFailure)
+        val points=listOf(requireNotNull(DeliveryZonePoint.parse("29.9","31.2")),requireNotNull(DeliveryZonePoint.parse("29.91","31.2")),requireNotNull(DeliveryZonePoint.parse("29.9","31.22")))
+        assertTrue(runCatching{repo.saveZone(zone,"Invalid",2500,true,deliveryPolygonJson(points),true)}.isFailure)
+        assertEquals(count,calls.size)
+        repo.saveZone(zone,"Mapped instead",2500,true,deliveryPolygonJson(points),false)
+        assertEquals(false,calls.last().bool("customFeeAllowed"));assertEquals(deliveryPolygonJson(points),calls.last()["boundary"])
+    }
+    @Test fun unpermittedStaffCannotWriteCustomDelivery()=runTest{
+        var calls=0
+        val client=client("STAFF",NativeTransport{_,_,_,_->calls++;error("Should not call API")});client.login("1234")
+        assertTrue(runCatching{AdminRepository(client).saveZone(null,"Custom",5000,true,JsonNull,true)}.isFailure)
+        assertEquals(0,calls)
+    }
 }

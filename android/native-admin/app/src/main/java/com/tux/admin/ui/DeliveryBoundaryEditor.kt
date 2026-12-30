@@ -20,29 +20,46 @@ import kotlin.math.*
 
 /** No tile provider or GPS tracking: geometry only, using explicit coordinates. */
 @Composable
-fun DeliveryBoundaryEditor(geographic:Boolean,points:List<DeliveryZonePoint>,enabled:Boolean,onMode:(Boolean)->Unit,onPoints:(List<DeliveryZonePoint>)->Unit){
+fun DeliveryBoundaryEditor(geographic:Boolean,points:List<DeliveryZonePoint>,enabled:Boolean,editing:Boolean,onMode:(Boolean)->Unit,onPoints:(List<DeliveryZonePoint>)->Unit,onEditingChange:(Boolean)->Unit){
     var lat by remember{mutableStateOf("")};var lng by remember{mutableStateOf("")}
+    var replacement by remember{mutableStateOf<Int?>(null)}
+    var history by remember{mutableStateOf<List<List<DeliveryZonePoint>>>(emptyList())}
     val candidate=DeliveryZonePoint.parse(lat,lng)
+    val duplicate=candidate!=null&&points.withIndex().any{it.index!=replacement&&it.value==candidate}
+    fun change(next:List<DeliveryZonePoint>){history=history.takeLast(99)+listOf(points);onPoints(next)}
+    fun clearInput(){lat="";lng="";replacement=null}
+    fun switchMode(next:Boolean){history=emptyList();clearInput();onMode(next)}
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Zone coverage",style=MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("zone-mode-manual").selectable(!geographic,enabled=enabled,role=Role.RadioButton,onClick={onMode(false)}),verticalAlignment=Alignment.CenterVertically){RadioButton(selected=!geographic,onClick=null,enabled=enabled);Spacer(Modifier.width(8.dp));Text("Manual fee (POS only)")}
-        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("zone-mode-geographic").selectable(geographic,enabled=enabled,role=Role.RadioButton,onClick={onMode(true)}),verticalAlignment=Alignment.CenterVertically){RadioButton(selected=geographic,onClick=null,enabled=enabled);Spacer(Modifier.width(8.dp));Text("Geographic area")}
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("zone-mode-manual").selectable(!geographic,enabled=enabled,role=Role.RadioButton,onClick={if(geographic)switchMode(false)}),verticalAlignment=Alignment.CenterVertically){RadioButton(selected=!geographic,onClick=null,enabled=enabled);Spacer(Modifier.width(8.dp));Text("Manual fee (POS only)")}
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("zone-mode-geographic").selectable(geographic,enabled=enabled,role=Role.RadioButton,onClick={if(!geographic)switchMode(true)}),verticalAlignment=Alignment.CenterVertically){RadioButton(selected=geographic,onClick=null,enabled=enabled);Spacer(Modifier.width(8.dp));Text("Geographic area")}
         if(geographic){
-            Text("Enter verified coordinates. The preview shows the boundary, not a street map.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("3 minimum, up to 100 points. Enter verified coordinates; use web Admin for the street map.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(points.isNotEmpty()) BoundaryGeometryPreview(points)
-            OutlinedTextField(lat,{lat=it.take(40)},label={Text("Latitude")},modifier=Modifier.fillMaxWidth().testTag("zone-latitude"),singleLine=true,enabled=enabled,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Text),placeholder={Text("29.90")})
-            OutlinedTextField(lng,{lng=it.take(40)},label={Text("Longitude")},modifier=Modifier.fillMaxWidth().testTag("zone-longitude"),singleLine=true,enabled=enabled,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Text),placeholder={Text("31.25")})
-            OutlinedButton(onClick={candidate?.let{onPoints(points+it);lat="";lng=""}},enabled=enabled&&candidate!=null&&candidate !in points&&points.size<100,modifier=Modifier.fillMaxWidth().testTag("zone-add-point")){Text("Add point")}
-            if(lat.isNotBlank()&&lng.isNotBlank()&&candidate==null)Text("Enter latitude −85 to 85 and longitude −180 to 180",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-            if(candidate!=null&&candidate in points)Text("Point already exists",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            val valid=validDeliveryPolygon(points)
+            if(editing){
+                OutlinedTextField(lat,{lat=it.take(40)},label={Text("Latitude")},modifier=Modifier.fillMaxWidth().testTag("zone-latitude"),singleLine=true,enabled=enabled,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Text),placeholder={Text("29.90")})
+                OutlinedTextField(lng,{lng=it.take(40)},label={Text("Longitude")},modifier=Modifier.fillMaxWidth().testTag("zone-longitude"),singleLine=true,enabled=enabled,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Text),placeholder={Text("31.25")})
+                OutlinedButton(onClick={candidate?.let{point->change(if(replacement!=null)points.mapIndexed{i,p->if(i==replacement)point else p} else points+point);clearInput()}},enabled=enabled&&candidate!=null&&!duplicate&&(replacement!=null||points.size<100),modifier=Modifier.fillMaxWidth().testTag("zone-add-point")){Text(if(replacement==null)"Add point" else "Replace point")}
+                if(replacement!=null||lat.isNotBlank()||lng.isNotBlank())TextButton(onClick={clearInput()},enabled=enabled){Text("Clear point entry")}
+                if(lat.isNotBlank()&&lng.isNotBlank()&&candidate==null)Text("Enter latitude −85 to 85 and longitude −180 to 180",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                if(duplicate)Text("Point already exists",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            }
             points.forEachIndexed{index,p->
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text("${index+1}. ${p.latitude.toPlainString()}, ${p.longitude.toPlainString()}",modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                    TextButton(onClick={onPoints(points.filterIndexed{i,_->i!=index})},enabled=enabled,modifier=Modifier.testTag("zone-remove-point-$index")){Text("Remove")}
+                Column(Modifier.fillMaxWidth()){
+                    Text("${index+1}. ${p.latitude.toPlainString()}, ${p.longitude.toPlainString()}",style=MaterialTheme.typography.bodySmall)
+                    if(editing)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                        TextButton(onClick={replacement=index;lat=p.latitude.toPlainString();lng=p.longitude.toPlainString()},enabled=enabled,modifier=Modifier.testTag("zone-edit-point-$index")){Text("Edit")}
+                        TextButton(onClick={insertDeliveryPointAfter(points,index)?.let{change(it);clearInput()}},enabled=enabled&&insertDeliveryPointAfter(points,index)!=null,modifier=Modifier.testTag("zone-insert-point-$index")){Text("Insert")}
+                        TextButton(onClick={change(points.filterIndexed{i,_->i!=index});clearInput()},enabled=enabled,modifier=Modifier.testTag("zone-remove-point-$index")){Text("Remove")}
+                    }
                 }
             }
-            val valid=validDeliveryPolygon(points)
-            Text(if(valid)"Valid boundary" else "${points.size} points · add 3–100 non-crossing points",style=MaterialTheme.typography.bodySmall,color=if(valid)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(when{!valid&&points.size<3->"${points.size} of 3 points needed";!valid->"Invalid boundary: remove duplicate or crossing edges";editing&&points.size==100->"100 points · Maximum reached";editing->"${points.size} points · Keep editing or finish";else->"Boundary ready · ${points.size} points"},style=MaterialTheme.typography.bodySmall,color=if(valid)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            if(editing)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedButton(onClick={history.lastOrNull()?.let{onPoints(it);history=history.dropLast(1);clearInput()}},enabled=enabled&&history.isNotEmpty(),modifier=Modifier.weight(1f).testTag("zone-undo")){Text("Undo")}
+                Button(onClick={clearInput();history=emptyList();onEditingChange(false)},enabled=enabled&&valid&&replacement==null&&lat.isBlank()&&lng.isBlank(),modifier=Modifier.weight(1f).testTag("zone-finish")){Text("Finish")}
+            } else OutlinedButton(onClick={history=emptyList();onEditingChange(true)},enabled=enabled,modifier=Modifier.fillMaxWidth().testTag("zone-edit-boundary")){Text("Edit boundary")}
         }
     }
 }

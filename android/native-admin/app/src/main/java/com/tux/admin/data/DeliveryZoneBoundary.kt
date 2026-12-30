@@ -57,3 +57,13 @@ fun deliveryPolygonPoints(value:JsonElement?):List<DeliveryZonePoint>? {
     val points=raw.map{DeliveryZonePoint.fromJson(it)?:return null}
     return points.takeIf(::validDeliveryPolygon)
 }
+
+/** Insert an exact midpoint on the selected edge, including the closing edge. */
+fun insertDeliveryPointAfter(points:List<DeliveryZonePoint>,index:Int):List<DeliveryZonePoint>? {
+    if(points.size !in 2..99||index !in points.indices)return null
+    val a=points[index];val b=points[(index+1)%points.size]
+    val two=BigDecimal(2)
+    val midpoint=DeliveryZonePoint.parse((a.latitude+b.latitude).divide(two).toPlainString(),(a.longitude+b.longitude).divide(two).toPlainString())?:return null
+    if(midpoint in points)return null
+    return points.take(index+1)+midpoint+points.drop(index+1)
+}

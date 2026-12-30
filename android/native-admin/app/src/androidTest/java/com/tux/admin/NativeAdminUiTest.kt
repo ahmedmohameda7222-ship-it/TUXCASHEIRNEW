@@ -54,7 +54,7 @@ class NativeAdminUiTest {
                 "/api/admin/delivery"->if(method=="POST"){
                     onZoneSave?.invoke(Json.parseToJsonElement(requireNotNull(body).decodeToString()).jsonObject)
                     """{"ok":true,"zoneId":"zone","version":5,"configurationVersion":10}"""
-                }else """{"zones":[{"id":"zone","name":"QA Zone","feeMinor":2500,"active":true,"version":4,"boundary":{"kind":"POLYGON","points":[{"latitude":29.9,"longitude":31.2},{"latitude":29.91,"longitude":31.2},{"latitude":29.9,"longitude":31.21}]}}]}"""
+                }else """{"zones":[{"id":"zone","name":"QA Zone","feeMinor":2500,"active":true,"version":4,"boundary":{"kind":"POLYGON","points":[{"latitude":29.9,"longitude":31.2},{"latitude":29.91,"longitude":31.2},{"latitude":29.9,"longitude":31.21}]}},{"id":"outside","name":"QA Outside","feeMinor":7500,"active":true,"version":6,"boundary":null,"customFeeAllowed":true}]}"""
                 "/api/admin/whatsapp"->"""{"view":"overview","shopId":"qa-shop","configured":false,"health":"UNKNOWN","rows":[]}"""
                 else->"""{"ok":true}"""
             }
@@ -347,12 +347,20 @@ class NativeAdminUiTest {
         compose.onNodeWithTag("zone-mode-geographic").performScrollTo().assertIsSelected()
         compose.onNodeWithText("Boundary preview").performScrollTo().assertIsDisplayed()
         capture("18-geographic-preview")
+        compose.onNodeWithTag("zone-edit-boundary").performScrollTo().performClick()
         compose.onNodeWithTag("zone-remove-point-2").performScrollTo().performClick()
         compose.onNodeWithText("Save").assertIsNotEnabled()
         compose.onNodeWithTag("zone-latitude").performScrollTo().performTextReplacement("29.9")
         compose.onNodeWithTag("zone-longitude").performScrollTo().performTextReplacement("31.22")
         compose.onNodeWithTag("zone-add-point").performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithText("Valid boundary").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("3 points · Keep editing or finish").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("zone-insert-point-0").performScrollTo().performClick()
+        compose.onNodeWithText("4 points · Keep editing or finish").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithTag("zone-undo").performScrollTo().performClick()
+        compose.onNodeWithText("3 points · Keep editing or finish").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("zone-finish").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Boundary ready · 3 points").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsEnabled()
         capture("19-geographic-valid")
         compose.onNodeWithText("Save").performClick()
@@ -370,6 +378,42 @@ class NativeAdminUiTest {
         compose.onNodeWithText("Save").assertIsEnabled().performClick()
         compose.waitUntil(10000){saved.get()!=null}
         check(saved.get()?.get("boundary")==JsonNull)
+    }
+    @Test fun ownerCanConfigureBoundedCustomDeliveryAndConvertMappedZone()=withDiagnostics("custom-delivery"){
+        val saved=java.util.concurrent.atomic.AtomicReference<JsonObject?>(null)
+        val client=api(onZoneSave={saved.set(it)})
+        compose.setContent{TuxTheme(false){NativeAdminRoot(client,false){}}}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Enter your Admin PIN").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNode(hasSetTextAction()).performTextInput("1234")
+        compose.onNode(hasText("Sign in") and hasClickAction()).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Sales today").fetchSemanticsNodes().isNotEmpty()}
+        openMoreWorkspace(Destination.DELIVERY)
+        scrollToLoadedWorkspace(Destination.DELIVERY,"QA Zone")
+        compose.onNodeWithText("QA Zone").performClick()
+        compose.onNodeWithTag("zone-custom-fee").assertDoesNotExist()
+        compose.onNodeWithTag("zone-mode-manual").performScrollTo().performClick()
+        compose.onNodeWithTag("zone-custom-fee").performScrollTo().performClick()
+        compose.onNodeWithText("Maximum custom fee (EGP)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("zone-fee").performScrollTo().performTextReplacement("0")
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithTag("zone-fee").performTextReplacement("75")
+        compose.onNodeWithText("Save").assertIsEnabled()
+        capture("21-custom-delivery")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitUntil(10000){saved.get()!=null}
+        check(saved.get()?.bool("customFeeAllowed")==true&&saved.get()?.long("feeMinor")==7500L&&saved.get()?.get("boundary")==JsonNull)
+        check(saved.get()?.long("expectedVersion")==4L)
+        compose.waitUntil(10000){compose.onAllNodesWithText("Edit delivery zone").fetchSemanticsNodes().isEmpty()}
+        saved.set(null)
+        scrollToLoadedWorkspace(Destination.DELIVERY,"QA Outside")
+        compose.onNodeWithText("QA Outside").performClick()
+        compose.onNodeWithTag("zone-custom-fee").performScrollTo().assertIsOn()
+        compose.onNodeWithTag("zone-custom-fee").performClick()
+        compose.onNodeWithText("Delivery fee").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        compose.waitUntil(10000){saved.get()!=null}
+        check(saved.get()?.bool("customFeeAllowed")==false&&saved.get()?.get("boundary")==JsonNull)
+        check(saved.get()?.string("zoneId")=="outside"&&saved.get()?.long("expectedVersion")==6L)
     }
     @Test fun remainingNativeWorkspaces()=withDiagnostics("extended"){
         val client=api()
