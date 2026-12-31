@@ -41,6 +41,25 @@
   width: 100%;
   min-height: 44px;
 }
+.pos-map-nearby {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid #87938c;
+  border-radius: 9px;
+}
+.pos-map-nearby p {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+.pos-map-nearby > div {
+  min-width: 0;
+  flex: 1 1 240px;
+}
 .pos-map-frame {
   position: relative;
   overflow: hidden;
