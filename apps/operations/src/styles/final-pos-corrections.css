@@ -1452,6 +1452,12 @@
 .product-grid {
   align-items: start;
 }
+/* A scrollable cashier grid must not compress its implicit rows to the
+   viewport height. Reserve the full intrinsic card, including its action
+   footer, even when an Extras category contains many compact products. */
+.product-grid:has(> .product-card:not(.menu-edit-product-card)) {
+  grid-auto-rows: max-content;
+}
 .product-card:not(.menu-edit-product-card) {
   display: flex;
   flex-direction: column;
