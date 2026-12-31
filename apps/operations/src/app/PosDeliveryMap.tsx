@@ -70,6 +70,90 @@ function moved(view: View, dx: number, dy: number): View {
 }
 const origin = import.meta.env.VITE_GEOAPIFY_API_KEY as string | undefined;
 export type PosAddressResult = { label: string; point: DeliveryLocation };
+type ReverseAddress = { label: string; distance: number | null };
+type ReverseLookup = {
+  key: string;
+  status: 'loading' | 'ready' | 'unavailable';
+  address?: ReverseAddress;
+};
+
+function normalizeEgyptAddress(text: string): string {
+  return text
+    .normalize('NFKC')
+    .replace(/[٠-٩۰-۹]/g, (digit) =>
+      String(digit.charCodeAt(0) >= 1776 ? digit.charCodeAt(0) - 1776 : digit.charCodeAt(0) - 1632),
+    )
+    .replace(/\p{Mark}|\u0640/gu, '')
+    .replace(/(^|\s)ش\.?(?=\s)/g, '$1شارع')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function comparisonWords(value: string): string[] {
+  return normalizeEgyptAddress(value)
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length > 1 || /^\d+$/.test(word));
+}
+export function likelyPosAddressMatch(query: string, label: string): boolean {
+  const tokens = comparisonWords(query);
+  const labelTokens = new Set(comparisonWords(label));
+  return tokens.length > 0 && tokens.every((token) => labelTokens.has(token));
+}
+export function egyptAddressQueries(text: string): string[] {
+  const exact = text.trim();
+  const normalized = normalizeEgyptAddress(exact);
+  const words = normalized
+    .replace(/[،,;؛]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const clauses = normalized
+    .split(/[،,;؛]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  // Search a named road separately from a compound, building number or district.
+  // Never assume a broad match is the actual customer building.
+  const roadStart = words.findIndex((word) => /^(شارع|طريق|محور|ميدان|كورنيش)$/.test(word));
+  let road = '';
+  if (roadStart >= 0) {
+    const rest = words.slice(roadStart + 1);
+    const locality = rest.findIndex((word) =>
+      /^(زهراء|مدينة|مدينه|حي|حى|منطقة|منطقه|القاهرة|القاهره|الإسكندرية|الاسكندرية|اسكندرية|مصر)$/.test(
+        word,
+      ),
+    );
+    const roadWords = locality > 0 ? rest.slice(0, locality) : rest.slice(0, 3);
+    if (roadWords.length > 0) road = [words[roadStart], ...roadWords].join(' ');
+  }
+  const broader =
+    clauses.length > 1
+      ? clauses.at(-1)!
+      : words.length >= 4
+        ? words.slice(-3).join(' ')
+        : words.length >= 3 && /^\d+$/.test(words[0]!)
+          ? words.slice(1).join(' ')
+          : '';
+  return [
+    ...new Set([exact, normalized, road, broader].filter((value) => value.length >= 3)),
+  ].slice(0, 4);
+}
+export function parsePosReverseAddress(raw: unknown): ReverseAddress | null {
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { features?: unknown }).features))
+    return null;
+  const feature = (raw as { features: unknown[] }).features[0];
+  if (!feature || typeof feature !== 'object') return null;
+  const p = (feature as { properties?: Record<string, unknown> }).properties;
+  if (!p || p.country_code !== 'eg' || typeof p.formatted !== 'string' || !p.formatted.trim())
+    return null;
+  const distance =
+    typeof p.distance === 'number' && Number.isFinite(p.distance) && p.distance >= 0
+      ? Math.round(p.distance)
+      : null;
+  return { label: p.formatted.trim(), distance };
+}
+
 export function parsePosSearchResults(raw: unknown): PosAddressResult[] {
   if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { features?: unknown }).features))
     return [];
@@ -116,6 +200,11 @@ export function PosDeliveryMap({
     setSelected(true);
     setAddressNeedsReview(true);
     setAddressAcknowledged(false);
+    abort.current?.abort();
+    abort.current = null;
+    setResults([]);
+    setLoading(false);
+    setNotice('');
   }
   const [tileStates, setTileStates] = useState<Record<string, boolean>>({});
   function recordTile(id: string, ready: boolean) {
@@ -133,6 +222,14 @@ export function PosDeliveryMap({
     [results, setResults] = useState<PosAddressResult[]>([]),
     [loading, setLoading] = useState(false),
     [notice, setNotice] = useState('');
+  const [broaderSearch, setBroaderSearch] = useState(false);
+  const [reverseLookup, setReverseLookup] = useState<ReverseLookup | null>(null);
+  const [reverseRetry, setReverseRetry] = useState(0);
+  const manualAddress = useRef(Boolean(address.trim()));
+  const searchOwnsAddress = useRef(!address.trim());
+  const reverseCache = useRef(new Map<string, ReverseAddress>());
+  const pinKey = `${view.center.latitude},${view.center.longitude}`;
+  const currentReverse = reverseLookup?.key === pinKey ? reverseLookup : null;
   const dialog = useRef<HTMLDialogElement>(null),
     viewport = useRef<HTMLDivElement>(null),
     abort = useRef<AbortController | null>(null);
@@ -146,8 +243,69 @@ export function PosDeliveryMap({
   } | null>(null);
   useEffect(() => {
     dialog.current?.showModal();
-    return () => abort.current?.abort();
+    return () => {
+      abort.current?.abort();
+      abort.current = null;
+    };
   }, []);
+  useEffect(() => {
+    if (!selected || !origin) return;
+    const controller = new AbortController();
+    let active = true;
+    const cached = reverseCache.current.get(pinKey);
+    function apply(result: ReverseAddress) {
+      if (!active) return;
+      setReverseLookup({ key: pinKey, status: 'ready', address: result });
+      setConfirmedAddress((previous) => (manualAddress.current ? previous : result.label));
+    }
+    if (cached) {
+      apply(cached);
+      return;
+    }
+    setReverseLookup({ key: pinKey, status: 'loading' });
+    setConfirmedAddress((previous) => (manualAddress.current ? previous : ''));
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const debounce = setTimeout(async () => {
+      timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const url = new URL('https://api.geoapify.com/v1/geocode/reverse');
+        url.searchParams.set('lat', String(view.center.latitude));
+        url.searchParams.set('lon', String(view.center.longitude));
+        url.searchParams.set('filter', 'countrycode:eg');
+        url.searchParams.set('lang', 'ar');
+        url.searchParams.set('limit', '1');
+        url.searchParams.set('apiKey', origin);
+        const response = await fetch(url, {
+          signal: controller.signal,
+          credentials: 'omit',
+          referrerPolicy: 'origin',
+        });
+        if (!response.ok) throw Error('reverse lookup');
+        const result = parsePosReverseAddress(await response.json());
+        if (!active) return;
+        if (controller.signal.aborted || !result) {
+          setReverseLookup({ key: pinKey, status: 'unavailable' });
+          return;
+        }
+        reverseCache.current.set(pinKey, result);
+        if (reverseCache.current.size > 24) {
+          const oldest = reverseCache.current.keys().next().value;
+          if (oldest !== undefined) reverseCache.current.delete(oldest);
+        }
+        apply(result);
+      } catch {
+        if (active) setReverseLookup({ key: pinKey, status: 'unavailable' });
+      } finally {
+        if (timeout !== null) clearTimeout(timeout);
+      }
+    }, 450);
+    return () => {
+      active = false;
+      clearTimeout(debounce);
+      if (timeout !== null) clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [selected, pinKey, view.center.latitude, view.center.longitude, reverseRetry]);
   useEffect(() => {
     const el = viewport.current;
     if (!el) return;
@@ -232,33 +390,75 @@ export function PosDeliveryMap({
     setResults([]);
     setNotice('');
     try {
-      const url = new URL('https://api.geoapify.com/v1/geocode/search');
-      url.searchParams.set('text', text);
-      url.searchParams.set('filter', 'countrycode:eg');
-      url.searchParams.set('limit', '5');
-      url.searchParams.set('apiKey', origin);
-      const response = await fetch(url, {
-        signal: controller.signal,
-        credentials: 'omit',
-        referrerPolicy: 'origin',
-      });
-      if (!response.ok) throw new Error('lookup');
-      const next = parsePosSearchResults(await response.json());
+      let next: PosAddressResult[] = [];
+      let broader = false;
+      const candidates = egyptAddressQueries(text);
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      try {
+        for (const [index, candidate] of candidates.entries()) {
+          const url = new URL('https://api.geoapify.com/v1/geocode/search');
+          url.searchParams.set('text', candidate);
+          url.searchParams.set('filter', 'countrycode:eg');
+          url.searchParams.set('limit', '5');
+          url.searchParams.set('lang', /\p{Script=Arabic}/u.test(candidate) ? 'ar' : 'en');
+          if (restaurant)
+            url.searchParams.set(
+              'bias',
+              `proximity:${restaurant.longitude},${restaurant.latitude}`,
+            );
+          url.searchParams.set('apiKey', origin);
+          const response = await fetch(url, {
+            signal: controller.signal,
+            credentials: 'omit',
+            referrerPolicy: 'origin',
+          });
+          if (!response.ok) throw new Error('lookup');
+          const found = parsePosSearchResults(await response.json());
+          if (controller.signal.aborted) return;
+          const preferred = found.filter((item) => likelyPosAddressMatch(candidate, item.label));
+          const combined = [...preferred, ...next, ...found];
+          next = combined
+            .filter(
+              (item, i) =>
+                combined.findIndex(
+                  (other) =>
+                    other.label === item.label &&
+                    other.point.latitude === item.point.latitude &&
+                    other.point.longitude === item.point.longitude,
+                ) === i,
+            )
+            .slice(0, 5);
+          if (preferred.length) {
+            broader =
+              index > 0 || !preferred.some((item) => likelyPosAddressMatch(text, item.label));
+            break;
+          }
+          broader = true;
+        }
+      } catch (error) {
+        if (!next.length || controller.signal.aborted) throw error;
+        broader = true;
+      } finally {
+        clearTimeout(timeout);
+      }
       if (!controller.signal.aborted) {
         setResults(next);
+        setBroaderSearch(broader);
         setNotice(
           next.length
-            ? ''
+            ? broader
+              ? 'Nearby matches found. Check the exact location with the customer.'
+              : ''
             : 'No matching address. Move the pin manually or choose a zone without a map.',
         );
       }
     } catch {
-      if (!controller.signal.aborted)
+      if (abort.current === controller)
         setNotice(
           'Address search unavailable. Move the pin manually or choose a zone without a map.',
         );
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (abort.current === controller) setLoading(false);
     }
   }
   const center = project(view.center, view.zoom);
@@ -310,13 +510,19 @@ export function PosDeliveryMap({
           Search address
           <input
             value={query}
+            dir="auto"
             onChange={(e) => {
               setQuery(e.target.value);
-              setConfirmedAddress(e.target.value);
+              if (searchOwnsAddress.current) {
+                manualAddress.current = Boolean(e.target.value.trim());
+                setConfirmedAddress(e.target.value);
+              }
               setSelected(false);
               abort.current?.abort();
+              abort.current = null;
               setResults([]);
               setLoading(false);
+              setNotice('');
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -347,17 +553,72 @@ export function PosDeliveryMap({
                 onClick={() => {
                   setView({ center: r.point, zoom: 16 });
                   setSelected(true);
-                  setAddressNeedsReview(false);
+                  const original = confirmedAddress.trim() || query.trim();
+                  const needsReview = broaderSearch || (original !== '' && original !== r.label);
+                  manualAddress.current = Boolean(original);
+                  searchOwnsAddress.current = false;
+                  setAddressNeedsReview(needsReview);
                   setAddressAcknowledged(false);
-                  setConfirmedAddress(r.label);
+                  setConfirmedAddress(original || r.label);
                   setResults([]);
+                  setNotice('');
                 }}
               >
                 {r.label}
               </button>
+              <small>
+                {selectPosDeliveryZone(zones, r.point)?.name ?? 'Outside mapped delivery zones'}
+              </small>
             </li>
           ))}
         </ul>
+      )}
+      {selected && (
+        <div className="pos-map-nearby" aria-live="polite">
+          {currentReverse?.status === 'ready' && currentReverse.address ? (
+            <>
+              <div>
+                <strong>Nearest mapped address (approximate)</strong>
+                <p dir="auto">{currentReverse.address.label}</p>
+                {currentReverse.address.distance !== null && (
+                  <small>About {currentReverse.address.distance} m from the pin.</small>
+                )}
+              </div>
+              <button
+                type="button"
+                className="secondary-action"
+                onClick={() => {
+                  if (!currentReverse.address) return;
+                  manualAddress.current = false;
+                  searchOwnsAddress.current = false;
+                  setConfirmedAddress(currentReverse.address.label);
+                  setAddressNeedsReview(true);
+                  setAddressAcknowledged(false);
+                }}
+              >
+                Use this address
+              </button>
+            </>
+          ) : !origin || currentReverse?.status === 'unavailable' ? (
+            <>
+              <p>
+                Could not find a nearby address. Keep the pin and enter the customer's exact address
+                manually.
+              </p>
+              {origin && (
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={() => setReverseRetry((n) => n + 1)}
+                >
+                  Retry address lookup
+                </button>
+              )}
+            </>
+          ) : (
+            <p>Finding the nearest address…</p>
+          )}
+        </div>
       )}
       <div className="pos-map-frame">
         <div
@@ -538,9 +799,13 @@ export function PosDeliveryMap({
         Full delivery address (confirm with customer)
         <textarea
           value={confirmedAddress}
+          dir="auto"
           onChange={(event) => {
+            manualAddress.current = true;
+            searchOwnsAddress.current = false;
             setConfirmedAddress(event.target.value);
-            if (addressNeedsReview) setAddressAcknowledged(false);
+            setAddressNeedsReview(true);
+            setAddressAcknowledged(false);
           }}
         />
       </label>

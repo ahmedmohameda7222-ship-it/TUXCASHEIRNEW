@@ -22,25 +22,61 @@ test('phone delivery map resolves the published zone, outside exception, manual 
   await page.route(/https:\/\/maps\.geoapify\.com\//, (route) =>
     route.fulfill({ status: 200, contentType: 'image/png', body: tile }),
   );
+  let failReverseOnce = true;
   await page.route(/https:\/\/api\.geoapify\.com\//, (route) => {
-    const query = new URL(route.request().url()).searchParams.get('text') ?? '';
-    const inside = query.includes('Inside');
+    const url = new URL(route.request().url());
+    const query = url.searchParams.get('text') ?? '';
+    expect(url.searchParams.get('filter')).toBe('countrycode:eg');
+    if (url.pathname.endsWith('/reverse') && failReverseOnce) {
+      failReverseOnce = false;
+      return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } });
+    }
+    if (url.pathname.endsWith('/reverse'))
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        json: {
+          features: [
+            {
+              properties: {
+                formatted: 'شارع كورنيش النيل، القاهرة، مصر',
+                country_code: 'eg',
+                distance: 83.4,
+              },
+            },
+          ],
+        },
+      });
+    const broad = query === 'كورنيش النيل المعادي';
+    const weakStreet = query === 'شارع السعادة زهراء المعادي';
+    const exactStreet = query === 'شارع السعادة';
+    const inside = query.includes('Inside') || broad || exactStreet;
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
       headers: { 'access-control-allow-origin': '*' },
       json: {
-        features: query.includes('Missing')
-          ? []
-          : [
-              {
-                properties: {
-                  formatted: inside ? 'Inside street' : 'Outside street',
-                  lat: inside ? 29.98 : 30.02,
-                  lon: 31.33,
+        features:
+          query.includes('Missing') || (query.includes('كورنيش') && !broad)
+            ? []
+            : [
+                {
+                  properties: {
+                    formatted: broad
+                      ? 'Corniche nearby candidate'
+                      : weakStreet
+                        ? 'شارع زهراء المعادي, مصر'
+                        : exactStreet
+                          ? 'شارع السعادة, حلوان, مصر'
+                          : inside
+                            ? 'Inside street'
+                            : 'Outside street',
+                    lat: inside ? 29.98 : 30.02,
+                    lon: 31.33,
+                  },
                 },
-              },
-            ],
+              ],
       },
     });
   });
@@ -126,14 +162,55 @@ test('phone delivery map resolves the published zone, outside exception, manual 
   await cart.getByLabel('Contact number').blur();
   await cart.getByLabel('Customer name').fill('QA Telephone');
   await cart.getByLabel('Customer name').blur();
+  await cart.getByRole('button', { name: 'Find address on map' }).click();
+  const map = page.getByRole('dialog', { name: 'Delivery location' });
+  await expect(map).toBeVisible();
+  await map.getByRole('region', { name: 'Interactive delivery zone map' }).click();
+  await expect(map.getByText(/Could not find a nearby address/)).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Confirm location' })).toBeDisabled();
+  await map.getByRole('button', { name: 'Retry address lookup' }).click();
+  await expect(
+    map.getByText('Nearest mapped address (approximate)', { exact: true }),
+  ).toBeVisible();
+  await expect(map.getByText('About 83 m from the pin.', { exact: true })).toBeVisible();
+  await expect(map.getByLabel('Full delivery address (confirm with customer)')).toHaveValue(
+    'شارع كورنيش النيل، القاهرة، مصر',
+  );
+  await expect(map.getByRole('button', { name: 'Confirm location' })).toBeDisabled();
+  await map.getByLabel('Search address').fill('شارع السعادة زهراء المعادي');
+  await map.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(
+    map.getByRole('button', { name: 'شارع السعادة, حلوان, مصر', exact: true }),
+  ).toBeVisible();
+  await map.getByRole('region', { name: 'Interactive delivery zone map' }).press('ArrowRight');
+  await expect(
+    map.getByText('Nearest mapped address (approximate)', { exact: true }),
+  ).toBeVisible();
+  await expect(map.getByLabel('Full delivery address (confirm with customer)')).toHaveValue(
+    'شارع السعادة زهراء المعادي',
+  );
+  await expect(map.getByRole('button', { name: 'Confirm location' })).toBeDisabled();
+  await map.getByRole('button', { name: 'Close', exact: true }).click();
   await cart.getByLabel('Full address').fill('Inside street');
   await cart.getByLabel('Full address').blur();
   await cart.getByRole('button', { name: 'Find address on map' }).click();
-  const map = page.getByRole('dialog', { name: 'Delivery location' });
   await expect(map).toBeVisible();
   await map.getByLabel('Search address').fill('Missing street');
   await map.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(map.getByRole('status').filter({ hasText: 'No matching address' })).toBeVisible();
+  await map.getByLabel('Search address').fill('٢٧ عمرات النور كورنيش النيل المعادي');
+  await map.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(
+    map.getByText('Nearby matches found. Check the exact location with the customer.'),
+  ).toBeVisible();
+  await map.getByRole('button', { name: 'Corniche nearby candidate', exact: true }).click();
+  await expect(
+    map.getByText('Nearest mapped address (approximate)', { exact: true }),
+  ).toBeVisible();
+  await expect(map.getByLabel('Full delivery address (confirm with customer)')).toHaveValue(
+    'Inside street',
+  );
+  await expect(map.getByRole('button', { name: 'Confirm location' })).toBeDisabled();
   await map.getByRole('button', { name: 'Choose zone manually' }).click();
   await cart.getByRole('combobox', { name: 'Zone', exact: true }).selectOption(zone);
   await cart.getByRole('button', { name: 'Find address on map' }).click();
