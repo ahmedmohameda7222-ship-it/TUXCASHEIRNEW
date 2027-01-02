@@ -131,9 +131,14 @@ internal fun purchaseReturnPreview(purchase:JsonObject,quantities:Map<String,Lon
         val cost=requireNotNull(l.long("unitCostMinor"));val conversion=requireNotNull(l.long("baseMicrosPerPurchaseUnit"))
         require(q>0&&q<=requireNotNull(l.long("quantityMicros"))-prev)
         require((BigInteger.valueOf(q)*BigInteger.valueOf(conversion)).mod(million)==BigInteger.ZERO)
-        val originalQty=requireNotNull(l.long("quantityMicros"));val originalTotal=requireNotNull(l.long("totalMinor"))
-        val historical=roundPurchase(BigInteger.valueOf(originalQty)*BigInteger.valueOf(cost),million)==BigInteger.valueOf(originalTotal)
-        fun rounded(qty:Long)=if(historical)roundPurchase(BigInteger.valueOf(qty)*BigInteger.valueOf(cost),million)else roundPurchase(BigInteger.valueOf(qty)*BigInteger.valueOf(originalTotal),BigInteger.valueOf(originalQty))
+        val originalQty=requireNotNull(l.long("quantityMicros"))
+        val legacyTotal=roundPurchase(BigInteger.valueOf(originalQty)*BigInteger.valueOf(cost),million)
+        // Older cached purchase lines did not always expose their total. Only an absent
+        // key is legacy; malformed or null authoritative totals must not enable an estimate.
+        val originalTotal=if(l.containsKey("totalMinor"))BigInteger.valueOf(requireNotNull(l.long("totalMinor")))else legacyTotal
+        checkedPurchase(originalTotal)
+        val historical=legacyTotal==originalTotal
+        fun rounded(qty:Long)=if(historical)roundPurchase(BigInteger.valueOf(qty)*BigInteger.valueOf(cost),million)else roundPurchase(BigInteger.valueOf(qty)*originalTotal,BigInteger.valueOf(originalQty))
         returned+=rounded(prev+q)-rounded(prev)
     }
     val total=returned.longValueExact();require(total in 0..9007199254740991L)

@@ -191,5 +191,11 @@ class NativeTransportContractTest {
             requireNotNull(purchaseReturnPreview(p,mapOf("l" to 1000000L))).first
         }
         assertEquals(listOf(3333L,3334L,3333L),residuals)
+        val legacy= """{"status":"RECORDED","paidMinor":100,"outstandingMinor":50,"lines":[{"id":"l","quantityMicros":3000000,"returnedQuantityMicros":1000000,"unitCostMinor":67,"baseMicrosPerPurchaseUnit":1000000}]}"""
+        assertEquals(67L to 17L,purchaseReturnPreview(Json.parseToJsonElement(legacy).jsonObject,mapOf("l" to 1000000L)))
+        for(invalid in listOf("null","-1","\"bad\"")){
+            val malformed=legacy.replace("\"unitCostMinor\":67,","\"unitCostMinor\":67,\"totalMinor\":$invalid,")
+            assertNull(purchaseReturnPreview(Json.parseToJsonElement(malformed).jsonObject,mapOf("l" to 1000000L)))
+        }
     }
 }
