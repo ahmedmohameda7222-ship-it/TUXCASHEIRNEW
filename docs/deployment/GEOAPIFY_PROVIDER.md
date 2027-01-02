@@ -46,7 +46,7 @@ Use a synthetic public location only, for example Tahrir Square
 (30.0444, 31.2357). After a controlled build, in the actual permitted Menu origin
 open an authenticated saved-address editor. Confirm no request until explicit
 Detect my location or Choose location on map. Reverse Geocoding sends only
-latitude, longitude, limit and the restricted public key; no entered address,
+latitude, longitude, street result type, language, candidate limit and the restricted public key; no entered address,
 name, phone, apartment, auth token or cookies. The map only requests visible area
 tiles; it does not send address fields or the selected pin as a marker. The
 customer sees linked provider/OSM attribution and privacy text before making the
@@ -60,7 +60,7 @@ dimensions and visible credits. Do not print URLs that contain keys. A 429
 returns a manual-entry notice, preserves coordinates and typed text and enforces
 a cooldown (30 seconds minimum, up to 5 minutes for numeric Retry-After); no
 background retries. Other failures/timeouts preserve coordinates and allow
-manual street/building details; if GPS unavailable, use the map to place the
+manual street/building details. Both Operations and Menu request street-level candidates (type=street, limit=5) for Egyptian delivery pins. They accept only actual nearby Egyptian street features: maximum 60m with street/general confidence at least 0.65, at most 25m if the provider omits confidence. These are conservative application suggestion limits, not guaranteed provider accuracy. Structured street and locality are shown as approximate, not a building, POI, postcode or fabricated house number. A missing, distant or low-confidence result never replaces typed address data or changes the pin/zone. A nearby suburb/district response within 25m may provide a non-selectable area hint only, with manual street entry required. A legacy custom reverse endpoint must supply the same street result metadata; otherwise manual entry is used. If GPS is unavailable, use the map to place the
 pin. If both GPS and map fail, a delivery location cannot be invented; pickup
 remains available. No GPS result changes existing saved coordinates without an
 explicit customer action. Admin can always enter verified coordinates manually

@@ -7,6 +7,9 @@ import org.junit.Test
 import java.net.URI
 import java.io.IOException
 import com.tux.admin.ui.purchaseTotal
+import com.tux.admin.ui.purchasePrice
+import com.tux.admin.ui.purchaseUnitQuote
+import com.tux.admin.ui.purchaseReturnPreview
 
 class NativeTransportContractTest {
     private val sessionJson="""{"principal":{"employeeId":"owner","businessId":"business","displayName":"Owner","role":"OWNER","permissions":["inventory.view","purchasing.view","purchasing.manage","catalog.view","catalog.edit","catalog.publish","staff.manage","reports.view","finance.view","whatsapp.view"],"shopIds":["shop"]},"csrfToken":"csrf"}"""
@@ -179,5 +182,14 @@ class NativeTransportContractTest {
         assertEquals(0L,purchaseTotal(listOf(1000000L to 0L)))
         assertNull(purchaseTotal(listOf(Long.MAX_VALUE to Long.MAX_VALUE)))
         assertNull(purchaseTotal(listOf(0L to 100L)))
+        assertEquals(3333L,purchaseUnitQuote(3000000L,10000L))
+        assertEquals(10000L,purchasePrice(3000000L,3333L,10000L))
+        assertEquals(9999L,purchasePrice(3000000L,3333L))
+        assertNull(purchasePrice(3000000L,3334L,10000L))
+        val residuals=(0..2).map{previous->
+            val p=Json.parseToJsonElement("""{"status":"RECORDED","paidMinor":10000,"outstandingMinor":0,"lines":[{"id":"l","quantityMicros":3000000,"unitCostMinor":3333,"totalMinor":10000,"baseMicrosPerPurchaseUnit":1000000,"returnedQuantityMicros":${previous*1000000}}]}""").jsonObject
+            requireNotNull(purchaseReturnPreview(p,mapOf("l" to 1000000L))).first
+        }
+        assertEquals(listOf(3333L,3334L,3333L),residuals)
     }
 }

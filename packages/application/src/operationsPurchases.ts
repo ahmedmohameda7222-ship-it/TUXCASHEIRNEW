@@ -3,7 +3,7 @@ import type {
   DirectPurchaseLineInput,
   DirectPurchaseCommandResult,
 } from '@tux/admin-contracts';
-import { moneyMinor } from '@tux/domain';
+import { moneyMinor, purchaseExactLineTotalMinor } from '@tux/domain';
 export type {
   DirectPurchaseWorkspace,
   DirectPurchaseLineInput,
@@ -56,10 +56,12 @@ function integer(value: unknown, min: number): number {
     throw new Error('Invalid purchase quantity or price.');
   return value;
 }
-export function purchaseLineTotalMinor(quantityMicros: number, unitCostMinor: number): number {
-  const total =
-    (BigInt(integer(quantityMicros, 1)) * BigInt(integer(unitCostMinor, 0)) + 500000n) / 1000000n;
-  return integer(Number(total), 0);
+export function purchaseLineTotalMinor(
+  quantityMicros: number,
+  unitCostMinor: number,
+  totalCostMinor?: number,
+): number {
+  return purchaseExactLineTotalMinor(quantityMicros, unitCostMinor, totalCostMinor);
 }
 export function parseOperationsPurchaseInput(value: unknown): OperationsPurchaseInput {
   const v = object(value);
@@ -72,7 +74,13 @@ export function parseOperationsPurchaseInput(value: unknown): OperationsPurchase
     throw new Error('Add between 1 and 50 purchase items.');
   const lines = v.lines.map((raw) => {
     const line = object(raw);
-    exactKeys(line, ['inventoryItemId', 'purchaseUnitLabel', 'quantityMicros', 'unitCostMinor']);
+    exactKeys(line, [
+      'inventoryItemId',
+      'purchaseUnitLabel',
+      'quantityMicros',
+      'unitCostMinor',
+      ...('totalCostMinor' in line ? ['totalCostMinor'] : []),
+    ]);
     if (
       typeof line.purchaseUnitLabel !== 'string' ||
       !line.purchaseUnitLabel.trim() ||
@@ -84,11 +92,15 @@ export function parseOperationsPurchaseInput(value: unknown): OperationsPurchase
       purchaseUnitLabel: line.purchaseUnitLabel,
       quantityMicros: integer(line.quantityMicros, 1),
       unitCostMinor: integer(line.unitCostMinor, 0),
+      ...('totalCostMinor' in line ? { totalCostMinor: integer(line.totalCostMinor, 0) } : {}),
     };
   });
   const total = lines.reduce(
     (sum, line) =>
-      integer(sum + purchaseLineTotalMinor(line.quantityMicros, line.unitCostMinor), 0),
+      integer(
+        sum + purchaseLineTotalMinor(line.quantityMicros, line.unitCostMinor, line.totalCostMinor),
+        0,
+      ),
     0,
   );
   if (total <= 0) throw new Error('Purchase total must be positive.');

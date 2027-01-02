@@ -68,6 +68,19 @@ describe('Operations purchases', () => {
     expect(identity).not.toHaveBeenCalled();
   });
   it('uses exact minor arithmetic', () => expect(purchaseLineTotalMinor(1500000, 2000)).toBe(3000));
+  it('retains the exact total and rejects contradictory display quote', () => {
+    const line = {
+      ...draft.lines[0]!,
+      quantityMicros: 3000000,
+      unitCostMinor: 3333,
+      totalCostMinor: 10000,
+    };
+    expect(parseOperationsPurchaseInput({ ...draft, lines: [line] }).lines[0]).toEqual(line);
+    expect(purchaseLineTotalMinor(3000000, 3333, 10000)).toBe(10000);
+    expect(() =>
+      parseOperationsPurchaseInput({ ...draft, lines: [{ ...line, unitCostMinor: 3334 }] }),
+    ).toThrow();
+  });
   it('binds trusted worker and preserves command id on uncertain retry', async () => {
     const transport = vi
       .fn()

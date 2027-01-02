@@ -208,3 +208,23 @@ it('allocates cumulative return cents exactly and reduces debt before requiring 
     calculateDirectReturn(record, [{ lineId: line.id, quantityMicros: 500001 }]),
   ).toThrow();
 });
+
+it('returns exact-total cents cumulatively without changing historic unit-price allocation', () => {
+  const p = purchase('exact', '2026-12-26T10:00:00Z', 10000);
+  const l = { ...p.lines[0]!, quantityMicros: 3000000, unitCostMinor: 3333, totalMinor: 10000 };
+  const returns = [0, 1000000, 2000000].map(
+    (previous) =>
+      calculateDirectReturn(
+        {
+          ...p,
+          lines: [{ ...l, returnedQuantityMicros: previous }],
+          totalMinor: 10000,
+          paidMinor: 10000,
+          outstandingMinor: 0,
+        },
+        [{ lineId: l.id, quantityMicros: 1000000 }],
+      ).returnMinor,
+  );
+  expect(returns).toEqual([3333, 3334, 3333]);
+  expect(returns.reduce((a, b) => a + b, 0)).toBe(10000);
+});

@@ -265,6 +265,7 @@ async function mockDirect(
           purchaseUnitLabel: string;
           quantityMicros: number;
           unitCostMinor: number;
+          totalCostMinor?: number;
         }>
       ).map((l, i) => {
         const item = inventoryEntries.find((x) => x.id === l.inventoryItemId)!;
@@ -281,8 +282,12 @@ async function mockDirect(
           quantityMicros: l.quantityMicros,
           baseQuantityMicros: (l.quantityMicros * factor) / 1000000,
           unitCostMinor: l.unitCostMinor,
-          baseUnitCostMinor: (l.unitCostMinor * 1000000) / factor,
-          totalMinor: Math.round((l.quantityMicros * l.unitCostMinor) / 1000000),
+          baseUnitCostMinor:
+            l.totalCostMinor === undefined
+              ? (l.unitCostMinor * 1000000) / factor
+              : (l.totalCostMinor * 1000000 * 1000000) / (l.quantityMicros * factor),
+          totalMinor:
+            l.totalCostMinor ?? Math.round((l.quantityMicros * l.unitCostMinor) / 1000000),
         };
       });
       const total = lines.reduce((v, l) => v + l.totalMinor, 0),
@@ -540,6 +545,41 @@ test('direct purchase posts multi-line exact units once, no PO steps', async ({ 
         unitCostMinor: 8000,
       },
     ],
+  });
+});
+
+test('editable price and total preserve the last edited basis and exact purchase cost', async ({
+  page,
+}) => {
+  const fixture = await mockDirect(page);
+  await page.goto('/purchasing');
+  await page.getByRole('button', { name: 'Record purchase', exact: true }).click();
+  const form = page.getByRole('region', { name: 'Record purchase' });
+  await choosePurchaseField(page, form, 'Inventory item 1', 'Beef');
+  const quantity = form.getByLabel('Quantity 1');
+  const unit = form.getByLabel('Unit price 1');
+  const total = form.getByLabel('Total cost 1 (EGP)');
+  await quantity.fill('3');
+  await total.fill('100');
+  await expect(unit).toHaveValue('33.33');
+  await quantity.fill('4');
+  await expect(unit).toHaveValue('25.00');
+  await expect(total).toHaveValue('100');
+  await unit.fill('26.25');
+  await expect(total).toHaveValue('105.00');
+  await quantity.fill('3');
+  await expect(total).toHaveValue('78.75');
+  await total.fill('100');
+  await expect(unit).toHaveValue('33.33');
+  await form.getByRole('button', { name: 'Cash from till' }).click();
+  await form.getByRole('button', { name: 'Save purchase' }).click();
+  await expect(
+    page.getByRole('region', { name: 'Purchase detail' }).getByText('PUR-101', { exact: true }),
+  ).toBeVisible();
+  expect(fixture.commands[0]).toMatchObject({
+    type: 'purchase.create',
+    lines: [{ quantityMicros: 3000000, unitCostMinor: 3333, totalCostMinor: 10000 }],
+    paidAmountMinor: 10000,
   });
 });
 

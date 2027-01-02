@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
   parseDeliveryLocation,
+  EGYPT_REVERSE_STREET_LIMIT,
+  selectEgyptReverseStreet,
+  selectEgyptReverseArea,
+  type EgyptReverseArea,
+  type EgyptReverseStreet,
   selectPosDeliveryZone,
   type DeliveryLocation,
   type DeliveryZone,
@@ -70,10 +75,11 @@ function moved(view: View, dx: number, dy: number): View {
 }
 const origin = import.meta.env.VITE_GEOAPIFY_API_KEY as string | undefined;
 export type PosAddressResult = { label: string; point: DeliveryLocation };
-type ReverseAddress = { label: string; distance: number | null };
+type ReverseAddress = EgyptReverseStreet;
 type ReverseLookup = {
   key: string;
-  status: 'loading' | 'ready' | 'unavailable';
+  status: 'loading' | 'ready' | 'area' | 'unavailable';
+  area?: EgyptReverseArea;
   address?: ReverseAddress;
 };
 
@@ -139,20 +145,7 @@ export function egyptAddressQueries(text: string): string[] {
     ...new Set([exact, normalized, road, broader].filter((value) => value.length >= 3)),
   ].slice(0, 4);
 }
-export function parsePosReverseAddress(raw: unknown): ReverseAddress | null {
-  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { features?: unknown }).features))
-    return null;
-  const feature = (raw as { features: unknown[] }).features[0];
-  if (!feature || typeof feature !== 'object') return null;
-  const p = (feature as { properties?: Record<string, unknown> }).properties;
-  if (!p || p.country_code !== 'eg' || typeof p.formatted !== 'string' || !p.formatted.trim())
-    return null;
-  const distance =
-    typeof p.distance === 'number' && Number.isFinite(p.distance) && p.distance >= 0
-      ? Math.round(p.distance)
-      : null;
-  return { label: p.formatted.trim(), distance };
-}
+export const parsePosReverseAddress = selectEgyptReverseStreet;
 
 export function parsePosSearchResults(raw: unknown): PosAddressResult[] {
   if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { features?: unknown }).features))
@@ -256,7 +249,11 @@ export function PosDeliveryMap({
     function apply(result: ReverseAddress) {
       if (!active) return;
       setReverseLookup({ key: pinKey, status: 'ready', address: result });
-      setConfirmedAddress((previous) => (manualAddress.current ? previous : result.label));
+      if (!manualAddress.current) {
+        setConfirmedAddress(result.label);
+        setAddressNeedsReview(true);
+        setAddressAcknowledged(false);
+      }
     }
     if (cached) {
       apply(cached);
@@ -271,20 +268,26 @@ export function PosDeliveryMap({
         const url = new URL('https://api.geoapify.com/v1/geocode/reverse');
         url.searchParams.set('lat', String(view.center.latitude));
         url.searchParams.set('lon', String(view.center.longitude));
-        url.searchParams.set('filter', 'countrycode:eg');
+        url.searchParams.set('type', 'street');
         url.searchParams.set('lang', 'ar');
-        url.searchParams.set('limit', '1');
+        url.searchParams.set('limit', EGYPT_REVERSE_STREET_LIMIT);
         url.searchParams.set('apiKey', origin);
         const response = await fetch(url, {
           signal: controller.signal,
           credentials: 'omit',
+          cache: 'no-store',
+          redirect: 'error',
           referrerPolicy: 'origin',
         });
         if (!response.ok) throw Error('reverse lookup');
-        const result = parsePosReverseAddress(await response.json());
+        const payload: unknown = await response.json();
         if (!active) return;
+        const result = parsePosReverseAddress(payload);
         if (controller.signal.aborted || !result) {
-          setReverseLookup({ key: pinKey, status: 'unavailable' });
+          const area = controller.signal.aborted ? null : selectEgyptReverseArea(payload);
+          setReverseLookup(
+            area ? { key: pinKey, status: 'area', area } : { key: pinKey, status: 'unavailable' },
+          );
           return;
         }
         reverseCache.current.set(pinKey, result);
@@ -578,11 +581,9 @@ export function PosDeliveryMap({
           {currentReverse?.status === 'ready' && currentReverse.address ? (
             <>
               <div>
-                <strong>Nearest mapped address (approximate)</strong>
+                <strong>Nearest mapped street (approximate)</strong>
                 <p dir="auto">{currentReverse.address.label}</p>
-                {currentReverse.address.distance !== null && (
-                  <small>About {currentReverse.address.distance} m from the pin.</small>
-                )}
+                <small>About {currentReverse.address.distance} m from the pin.</small>
               </div>
               <button
                 type="button"
@@ -596,14 +597,22 @@ export function PosDeliveryMap({
                   setAddressAcknowledged(false);
                 }}
               >
-                Use this address
+                Use street suggestion
               </button>
             </>
+          ) : currentReverse?.status === 'area' && currentReverse.area ? (
+            <div>
+              <strong>Nearby mapped area only (approximate)</strong>
+              <p dir="auto">{currentReverse.area.label}</p>
+              <small>
+                No reliable street was found. Keep the pin and enter the exact address manually.
+              </small>
+            </div>
           ) : !origin || currentReverse?.status === 'unavailable' ? (
             <>
               <p>
-                Could not find a nearby address. Keep the pin and enter the customer's exact address
-                manually.
+                No reliable nearby street was found. Keep the pin and enter the customer's exact
+                address manually.
               </p>
               {origin && (
                 <button
@@ -616,7 +625,7 @@ export function PosDeliveryMap({
               )}
             </>
           ) : (
-            <p>Finding the nearest address…</p>
+            <p>Looking for a nearby mapped street…</p>
           )}
         </div>
       )}

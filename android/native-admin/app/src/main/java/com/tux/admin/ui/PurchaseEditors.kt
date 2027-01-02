@@ -13,14 +13,31 @@ import kotlinx.serialization.json.*
 import java.math.BigInteger
 import java.util.UUID
 
-private data class PurchaseDraftLine(val key:String=UUID.randomUUID().toString(),val itemId:String="",val unit:String="",val qty:String="",val price:String="")
-internal fun purchaseTotal(lines:List<Pair<Long,Long>>): Long?=runCatching {
-    val total=lines.fold(BigInteger.ZERO){a,p->
-        require(p.first>0&&p.second>=0)
-        a+(BigInteger.valueOf(p.first)*BigInteger.valueOf(p.second)+BigInteger.valueOf(500000))/BigInteger.valueOf(1000000)
-    }.longValueExact()
-    require(total in 0..9007199254740991L);total
+private data class PurchaseDraftLine(val key:String=UUID.randomUUID().toString(),val itemId:String="",val unit:String="",val qty:String="",val price:String="",val totalPrice:String="",val totalBasis:Boolean=false)
+private val purchaseScale=BigInteger.valueOf(1000000)
+private fun roundPurchase(n:BigInteger,d:BigInteger)=(n+d/BigInteger.valueOf(2))/d
+private fun checkedPurchase(n:BigInteger):Long=n.longValueExact().also{require(it in 0..9007199254740991L)}
+internal fun purchasePrice(q:Long,unit:Long,exactTotal:Long?=null):Long?=runCatching {
+    require(q in 1..9007199254740991L&&unit in 0..9007199254740991L)
+    if(exactTotal!=null){require(exactTotal in 0..9007199254740991L);require(purchaseUnitQuote(q,exactTotal)==unit);exactTotal}
+    else checkedPurchase(roundPurchase(BigInteger.valueOf(q)*BigInteger.valueOf(unit),purchaseScale))
 }.getOrNull()
+internal fun purchaseUnitQuote(q:Long,total:Long):Long?=runCatching{
+    require(q in 1..9007199254740991L&&total in 0..9007199254740991L)
+    checkedPurchase(roundPurchase(BigInteger.valueOf(total)*purchaseScale,BigInteger.valueOf(q)))
+}.getOrNull()
+internal fun purchaseTotal(lines:List<Pair<Long,Long>>): Long?=runCatching {
+    checkedPurchase(lines.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(requireNotNull(purchasePrice(p.first,p.second)))})
+}.getOrNull()
+private data class PurchasePrice(val quantity:Long,val unitPrice:Long,val total:Long,val exactTotal:Long?)
+private fun resolvePurchasePrice(line:PurchaseDraftLine):PurchasePrice? {
+    val q=microsFromText(line.qty)?.takeIf{it>0}?:return null
+    val entered=minorFromText(if(line.totalBasis)line.totalPrice else line.price)?:return null
+    val unit=if(line.totalBasis)purchaseUnitQuote(q,entered)?:return null else entered
+    val total=purchasePrice(q,unit,if(line.totalBasis)entered else null)?:return null
+    return PurchasePrice(q,unit,total,if(line.totalBasis)entered else null)
+}
+private fun moneyInput(minor:Long)=java.math.BigDecimal.valueOf(minor,2).toPlainString()
 
 @Composable internal fun SelectChoice(label:String,values:List<Pair<String,String>>,selected:String,onSelect:(String)->Unit,enabled:Boolean=true){
     var open by remember{mutableStateOf(false)}
@@ -41,11 +58,8 @@ internal fun purchaseTotal(lines:List<Pair<Long,Long>>): Long?=runCatching {
     var mode by remember{mutableStateOf("full")};var amount by remember{mutableStateOf("")};var source by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)}
     val scope=rememberCoroutineScope()
-    val values=lines.mapNotNull{l->
-        val p=minorFromText(l.price);val q=microsFromText(l.qty)
-        if(p!=null&&q!=null&&q>0)q to p else null
-    }
-    val total=if(values.size==lines.size)purchaseTotal(values)else null
+    val values=lines.map{resolvePurchasePrice(it)}
+    val total=runCatching{checkedPurchase(values.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(requireNotNull(p).total)})}.getOrNull()
     val paid=when(mode){"full"->total;"unpaid"->0;else->minorFromText(amount)}
     val valid=total!=null&&paid!=null&&paid in 0..total&&
         (paid==total||(owner&&supplier.isNotEmpty()))&&(paid==0L||source.isNotEmpty())&&
@@ -65,7 +79,8 @@ internal fun purchaseTotal(lines:List<Pair<Long,Long>>): Long?=runCatching {
             },!busy)
             SelectChoice("Select unit",items.find{it.string("id")==line.itemId}?.rows("purchaseUnits").orEmpty().mapNotNull{it.string("label")?.let{u->u to u}},line.unit,{set(line.copy(unit=it))},!busy)
             Input(line.qty,"Quantity",{set(line.copy(qty=it))},!busy,true)
-            Input(line.price,"Unit price (EGP)",{set(line.copy(price=it))},!busy,true)
+            Input(if(line.totalBasis)values[index]?.let{moneyInput(it.unitPrice)}.orEmpty() else line.price,"Unit price (EGP)",{set(line.copy(price=it,totalPrice="",totalBasis=false))},!busy,true)
+            Input(if(line.totalBasis)line.totalPrice else values[index]?.let{moneyInput(it.total)}.orEmpty(),"Total cost (EGP)",{set(line.copy(price="",totalPrice=it,totalBasis=true))},!busy,true)
             if(lines.size>1)TextButton(onClick={lines=lines.filter{it.key!=line.key}},enabled=!busy){Text("Remove item")}
         }}
         OutlinedButton(onClick={lines=lines+PurchaseDraftLine()},enabled=!busy&&lines.size<100){Text("Add another item")}
@@ -81,7 +96,7 @@ internal fun purchaseTotal(lines:List<Pair<Long,Long>>): Long?=runCatching {
                 put("supplierId",supplier.takeIf{it.isNotBlank()}?.let(::JsonPrimitive)?:JsonNull)
                 put("note",note.trim().takeIf{it.isNotBlank()}?.let(::JsonPrimitive)?:JsonNull)
                 put("lines",buildJsonArray{lines.forEach{l->add(buildJsonObject{
-                    put("inventoryItemId",l.itemId);put("purchaseUnitLabel",l.unit);put("quantityMicros",requireNotNull(microsFromText(l.qty)));put("unitCostMinor",requireNotNull(minorFromText(l.price)))
+                    val price=requireNotNull(resolvePurchasePrice(l));put("inventoryItemId",l.itemId);put("purchaseUnitLabel",l.unit);put("quantityMicros",price.quantity);put("unitCostMinor",price.unitPrice);price.exactTotal?.let{put("totalCostMinor",it)}
                 })}})
                 put("paidAmountMinor",requireNotNull(paid));put("paidFrom",if(paid>0)JsonPrimitive(source)else JsonNull)
             });onSaved()}catch(e:Exception){error=readableError(e)}finally{busy=false}
@@ -108,7 +123,7 @@ internal fun purchaseReturnPreview(purchase:JsonObject,quantities:Map<String,Lon
     require(purchase.string("status")=="RECORDED"&&purchase.bool("legacy")!=true&&purchase.long("paidMinor")!=null&&quantities.isNotEmpty())
     val owed=requireNotNull(purchase.long("outstandingMinor"))
     val million=BigInteger.valueOf(1000000)
-    fun rounded(q:Long,p:Long)=(BigInteger.valueOf(q)*BigInteger.valueOf(p)+BigInteger.valueOf(500000))/million
+
     var returned=BigInteger.ZERO
     quantities.forEach{(id,q)->
         val l=purchase.rows("lines").single{it.string("id")==id}
@@ -116,7 +131,10 @@ internal fun purchaseReturnPreview(purchase:JsonObject,quantities:Map<String,Lon
         val cost=requireNotNull(l.long("unitCostMinor"));val conversion=requireNotNull(l.long("baseMicrosPerPurchaseUnit"))
         require(q>0&&q<=requireNotNull(l.long("quantityMicros"))-prev)
         require((BigInteger.valueOf(q)*BigInteger.valueOf(conversion)).mod(million)==BigInteger.ZERO)
-        returned+=rounded(prev+q,cost)-rounded(prev,cost)
+        val originalQty=requireNotNull(l.long("quantityMicros"));val originalTotal=requireNotNull(l.long("totalMinor"))
+        val historical=roundPurchase(BigInteger.valueOf(originalQty)*BigInteger.valueOf(cost),million)==BigInteger.valueOf(originalTotal)
+        fun rounded(qty:Long)=if(historical)roundPurchase(BigInteger.valueOf(qty)*BigInteger.valueOf(cost),million)else roundPurchase(BigInteger.valueOf(qty)*BigInteger.valueOf(originalTotal),BigInteger.valueOf(originalQty))
+        returned+=rounded(prev+q)-rounded(prev)
     }
     val total=returned.longValueExact();require(total in 0..9007199254740991L)
     total to (total-owed).coerceAtLeast(0)

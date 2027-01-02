@@ -7,6 +7,11 @@ import {
 } from './savedAddressContract';
 import './account.css';
 import { CheckCircle2 } from 'lucide-react';
+import {
+  EGYPT_REVERSE_STREET_LIMIT,
+  selectEgyptReverseArea,
+  selectEgyptReverseStreet,
+} from '@tux/domain';
 import { readAddressDraft, writeAddressDraft, clearAddressDraft } from './addressDraft';
 import { SavedAddressMap } from './SavedAddressMap';
 type EditableDraft = SavedAddressDraft & {
@@ -118,7 +123,9 @@ export function SavedAddressForm({
         url.searchParams.set('lat', String(latitude));
         url.searchParams.set('lon', String(longitude));
         if (geoapifyKey) {
-          url.searchParams.set('limit', '1');
+          url.searchParams.set('type', 'street');
+          url.searchParams.set('lang', 'en');
+          url.searchParams.set('limit', EGYPT_REVERSE_STREET_LIMIT);
           url.searchParams.set('apiKey', geoapifyKey);
         }
         const response = await fetch(url, {
@@ -143,14 +150,24 @@ export function SavedAddressForm({
         }
         const data = await response.json();
         if (!current()) return;
-        const address = data?.features?.[0]?.properties?.formatted;
-        if (typeof address === 'string' && address.trim()) {
-          if (!manual.current || !draftRef.current.address.trim())
-            update({ address: address.trim().slice(0, 300) });
-        } else throw Error('Address lookup unavailable.');
+        const street = selectEgyptReverseStreet(data);
+        if (!street) {
+          const area = selectEgyptReverseArea(data);
+          if (!area) throw Error('Address lookup unavailable.');
+          setNotice(
+            'Nearby mapped area only (approximate): ' +
+              area.label +
+              '. Enter or check your exact street manually.',
+          );
+          return;
+        }
+        if (!manual.current && !draftRef.current.address.trim()) {
+          update({ address: street.label.slice(0, 300), manualStreet: false });
+          setNotice('Nearby mapped street (approximate). Check your street and building details.');
+        }
       } catch {
         if (current())
-          setNotice('Address lookup unavailable. Enter or check your address manually.');
+          setNotice('No reliable nearby street was found. Enter or check your address manually.');
       } finally {
         window.clearTimeout(timeout);
       }
@@ -332,11 +349,23 @@ export function SavedAddressForm({
             }}
             onSelect={(latitude, longitude) => {
               scrollToSelection.current = true;
-              update({ latitude, longitude, confirmed: true, mapOpen: false });
+              const moved =
+                latitude !== draftRef.current.latitude || longitude !== draftRef.current.longitude;
+              update({
+                latitude,
+                longitude,
+                confirmed: true,
+                mapOpen: false,
+                ...(!manual.current && moved ? { address: '' } : {}),
+              });
               setError('');
-              setNotice('');
-              // The selected coordinates are authoritative for this draft. Abort any
-              // earlier lookup; only a fresh lookup for this exact position may fill a blank street.
+              setNotice(
+                !manual.current && draftRef.current.address.trim()
+                  ? 'Nearby mapped street (approximate). Check your street and building details.'
+                  : '',
+              );
+              // The confirmed coordinates are authoritative. Abort any older
+              // lookup; only a current lookup may populate an empty street.
               cancelLookup();
               if (!manual.current && !draftRef.current.address.trim()) reverse(latitude, longitude);
             }}

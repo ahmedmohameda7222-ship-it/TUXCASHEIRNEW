@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
+import { resolvePurchasePrice, type PurchasePriceDraft } from '@tux/domain';
 import type {
   AdminPurchasingInventoryItem,
   AdminSupplier,
@@ -19,15 +20,15 @@ type Row = {
   key: number;
   inventoryItemId: string;
   purchaseUnitLabel: string;
-  quantity: string;
-  price: string;
-};
+} & PurchasePriceDraft;
 const emptyLine = (key: number): Row => ({
   key,
   inventoryItemId: '',
   purchaseUnitLabel: '',
   quantity: '',
   price: '',
+  totalPrice: '',
+  priceBasis: 'unit',
 });
 
 export function DirectPurchaseForm({
@@ -66,7 +67,7 @@ export function DirectPurchaseForm({
   const [submitted, setSubmitted] = useState(false);
   const [addingFor, setAddingFor] = useState<number | null>(null);
   const dirty =
-    lines.some((row) => row.inventoryItemId || row.quantity || row.price) ||
+    lines.some((row) => row.inventoryItemId || row.quantity || row.price || row.totalPrice) ||
     lines.length > 1 ||
     !!supplierId ||
     !!note ||
@@ -75,11 +76,17 @@ export function DirectPurchaseForm({
     !!paid ||
     addingFor !== null;
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
-  const inputLines: DirectPurchaseLineInput[] = lines.map((row) => ({
+  const prices = lines.map((row) =>
+    resolvePurchasePrice(row, parsePurchaseDecimalMicros, parsePurchaseMoneyMinor),
+  );
+  const inputLines: DirectPurchaseLineInput[] = lines.map((row, index) => ({
     inventoryItemId: row.inventoryItemId,
     purchaseUnitLabel: row.purchaseUnitLabel,
     quantityMicros: parsePurchaseDecimalMicros(row.quantity) ?? 0,
-    unitCostMinor: parsePurchaseMoneyMinor(row.price) ?? -1,
+    unitCostMinor: prices[index]?.unitCostMinor ?? -1,
+    ...(prices[index]?.totalCostMinor !== undefined
+      ? { totalCostMinor: prices[index]!.totalCostMinor }
+      : {}),
   }));
   let total: number | null = null;
   try {
@@ -121,6 +128,8 @@ export function DirectPurchaseForm({
             purchaseUnitLabel: base,
             quantity: '',
             price: '',
+            totalPrice: '',
+            priceBasis: 'unit',
           });
           setAddingFor(null);
         }}
@@ -158,13 +167,7 @@ export function DirectPurchaseForm({
           <h3>Items purchased</h3>
           {lines.map((row, index) => {
             const item = items.find((i) => i.id === row.inventoryItemId);
-            const line = inputLines[index]!;
-            let lineTotal: number | null = null;
-            try {
-              lineTotal = calculateDirectPurchaseTotal([line]);
-            } catch {
-              /* incomplete */
-            }
+            const finance = prices[index];
             return (
               <div key={row.key} className="direct-line-card">
                 <div className="direct-line-heading">
@@ -197,6 +200,8 @@ export function DirectPurchaseForm({
                       inventoryItemId: selected?.id ?? '',
                       purchaseUnitLabel: selected?.purchaseUnits[0]?.label ?? '',
                       price: '',
+                      totalPrice: '',
+                      priceBasis: 'unit',
                     });
                   }}
                 />
@@ -229,7 +234,12 @@ export function DirectPurchaseForm({
                       value={row.purchaseUnitLabel}
                       disabled={pending || !item}
                       onChange={(e) =>
-                        update(row.key, { purchaseUnitLabel: e.currentTarget.value, price: '' })
+                        update(row.key, {
+                          purchaseUnitLabel: e.currentTarget.value,
+                          price: '',
+                          totalPrice: '',
+                          priceBasis: 'unit',
+                        })
                       }
                     >
                       {(item?.purchaseUnits ?? []).map((u) => (
@@ -245,16 +255,35 @@ export function DirectPurchaseForm({
                   <input
                     aria-label={`Unit price ${index + 1}`}
                     inputMode="decimal"
-                    value={row.price}
+                    value={row.priceBasis === 'unit' ? row.price : (finance?.unitText ?? '')}
                     placeholder="0.00"
                     disabled={pending}
-                    onChange={(e) => update(row.key, { price: e.currentTarget.value })}
+                    onChange={(e) =>
+                      update(row.key, {
+                        price: e.currentTarget.value,
+                        priceBasis: 'unit',
+                        totalPrice: '',
+                      })
+                    }
                   />
                 </label>
-                <div className="direct-line-total">
-                  <span>Subtotal</span>
-                  <strong>{purchaseMoney(lineTotal)}</strong>
-                </div>
+                <label className="admin-field">
+                  Total cost (EGP)
+                  <input
+                    aria-label={`Total cost ${index + 1} (EGP)`}
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    disabled={pending}
+                    value={row.priceBasis === 'total' ? row.totalPrice : (finance?.totalText ?? '')}
+                    onChange={(e) =>
+                      update(row.key, {
+                        totalPrice: e.currentTarget.value,
+                        priceBasis: 'total',
+                        price: '',
+                      })
+                    }
+                  />
+                </label>
               </div>
             );
           })}

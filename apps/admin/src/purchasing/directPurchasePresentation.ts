@@ -5,7 +5,11 @@ import type {
   DirectPurchaseLine,
   DirectPurchaseLineInput,
 } from '@tux/admin-contracts';
-import { convertInventoryMicros } from '@tux/domain';
+import {
+  convertInventoryMicros,
+  purchaseExactLineTotalMinor,
+  purchaseCumulativeReturnMinor,
+} from '@tux/domain';
 import { formatEgp } from '../finance/money';
 
 /** Search is always visible; count only the disclosed filter categories. */
@@ -26,16 +30,8 @@ export function appliedPurchaseFilterCount(filters: {
 
 export function calculateDirectPurchaseTotal(lines: readonly DirectPurchaseLineInput[]): number {
   let total = 0n;
-  for (const { quantityMicros, unitCostMinor } of lines) {
-    if (
-      !Number.isSafeInteger(quantityMicros) ||
-      quantityMicros <= 0 ||
-      !Number.isSafeInteger(unitCostMinor) ||
-      unitCostMinor < 0
-    ) {
-      throw new Error('invalid_purchase_line');
-    }
-    total += (BigInt(quantityMicros) * BigInt(unitCostMinor) + 500000n) / 1000000n;
+  for (const { quantityMicros, unitCostMinor, totalCostMinor } of lines) {
+    total += BigInt(purchaseExactLineTotalMinor(quantityMicros, unitCostMinor, totalCostMinor));
   }
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('purchase_total_overflow');
   return Number(total);
@@ -192,8 +188,7 @@ export function calculateDirectReturn(
     throw Error('return_not_available');
   let returned = 0n;
   const seen = new Set<string>();
-  const round = (quantity: number, cost: number) =>
-    (BigInt(quantity) * BigInt(cost) + 500000n) / 1000000n;
+
   for (const entry of lines) {
     const line = purchase.lines.find((l) => l.id === entry.lineId);
     if (
@@ -211,8 +206,22 @@ export function calculateDirectReturn(
     )
       throw Error('return_quantity_invalid');
     returned +=
-      round(previous + entry.quantityMicros, line.unitCostMinor) -
-      round(previous, line.unitCostMinor);
+      BigInt(
+        purchaseCumulativeReturnMinor(
+          line.quantityMicros,
+          line.unitCostMinor,
+          line.totalMinor,
+          previous + entry.quantityMicros,
+        ),
+      ) -
+      BigInt(
+        purchaseCumulativeReturnMinor(
+          line.quantityMicros,
+          line.unitCostMinor,
+          line.totalMinor,
+          previous,
+        ),
+      );
   }
   if (returned < 0n || returned > BigInt(Number.MAX_SAFE_INTEGER))
     throw Error('return_total_invalid');

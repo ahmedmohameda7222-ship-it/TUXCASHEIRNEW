@@ -56,11 +56,22 @@ Deno.serve(async (request) => {
       !input.lines.every(
         (line) =>
           object(line) &&
-          only(line, ['inventoryItemId', 'purchaseUnitLabel', 'quantityMicros', 'unitCostMinor']) &&
+          only(line, [
+            'inventoryItemId',
+            'purchaseUnitLabel',
+            'quantityMicros',
+            'unitCostMinor',
+            'totalCostMinor',
+          ]) &&
           isUuid(line.inventoryItemId) &&
           text(line.purchaseUnitLabel, 1, 120) &&
           integer(line.quantityMicros, 1) &&
-          integer(line.unitCostMinor, 0),
+          integer(line.unitCostMinor, 0) &&
+          (!('totalCostMinor' in line) ||
+            (integer(line.totalCostMinor, 0) &&
+              BigInt(line.unitCostMinor) ===
+                (BigInt(line.totalCostMinor) * 1000000n + BigInt(line.quantityMicros) / 2n) /
+                  BigInt(line.quantityMicros))),
       )
     ) {
       return response(400, { error: 'invalid_purchase_request' });

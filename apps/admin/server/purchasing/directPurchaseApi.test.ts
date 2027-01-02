@@ -131,6 +131,32 @@ describe('authenticated direct purchasing BFF', () => {
       p_payload: cmd,
     });
     rpc.mockClear();
+    const exact = {
+      ...cmd,
+      lines: [
+        { ...cmd.lines[0]!, quantityMicros: 3_000_000, unitCostMinor: 3333, totalCostMinor: 10000 },
+      ],
+      paidAmountMinor: 10000,
+    };
+    const exactOutput = capture();
+    await handler(request('POST', '/api/admin/purchasing', exact), exactOutput.response);
+    expect(exactOutput.status()).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('admin_direct_purchase_command_v1', {
+      p_employee_id: employee,
+      p_shop_id: shopId,
+      p_payload: exact,
+    });
+    rpc.mockClear();
+    const mismatch = capture();
+    await handler(
+      request('POST', '/api/admin/purchasing', {
+        ...exact,
+        lines: [{ ...exact.lines[0]!, unitCostMinor: 3334 }],
+      }),
+      mismatch.response,
+    );
+    expect(mismatch.status()).toBe(400);
+    expect(rpc).not.toHaveBeenCalled();
     const invalid = capture();
     await handler(
       request('POST', '/api/admin/purchasing', { ...cmd, actorId: 'forged' }),

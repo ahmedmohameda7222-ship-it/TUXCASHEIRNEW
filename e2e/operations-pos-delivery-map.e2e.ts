@@ -26,7 +26,12 @@ test('phone delivery map resolves the published zone, outside exception, manual 
   await page.route(/https:\/\/api\.geoapify\.com\//, (route) => {
     const url = new URL(route.request().url());
     const query = url.searchParams.get('text') ?? '';
-    expect(url.searchParams.get('filter')).toBe('countrycode:eg');
+    if (url.pathname.endsWith('/reverse')) {
+      expect(url.searchParams.get('type')).toBe('street');
+      expect(url.searchParams.get('limit')).toBe('5');
+      expect(url.searchParams.get('lang')).toBe('ar');
+      expect(url.searchParams.has('text')).toBe(false);
+    } else expect(url.searchParams.get('filter')).toBe('countrycode:eg');
     if (url.pathname.endsWith('/reverse') && failReverseOnce) {
       failReverseOnce = false;
       return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } });
@@ -40,9 +45,22 @@ test('phone delivery map resolves the published zone, outside exception, manual 
           features: [
             {
               properties: {
-                formatted: 'شارع كورنيش النيل، القاهرة، مصر',
+                formatted: '0 بيتشو سيتي، حلوان، 4236044، مصر',
                 country_code: 'eg',
-                distance: 83.4,
+                result_type: 'building',
+                distance: 285,
+              },
+            },
+            {
+              properties: {
+                formatted: 'شارع كورنيش النيل، القاهرة، مصر',
+                street: 'شارع كورنيش النيل',
+                state: 'القاهرة',
+                country: 'مصر',
+                country_code: 'eg',
+                result_type: 'street',
+                distance: 14.4,
+                rank: { confidence_street_level: 0.9 },
               },
             },
           ],
@@ -166,15 +184,13 @@ test('phone delivery map resolves the published zone, outside exception, manual 
   const map = page.getByRole('dialog', { name: 'Delivery location' });
   await expect(map).toBeVisible();
   await map.getByRole('region', { name: 'Interactive delivery zone map' }).click();
-  await expect(map.getByText(/Could not find a nearby address/)).toBeVisible();
+  await expect(map.getByText(/No reliable nearby street was found/)).toBeVisible();
   await expect(map.getByRole('button', { name: 'Confirm location' })).toBeDisabled();
   await map.getByRole('button', { name: 'Retry address lookup' }).click();
-  await expect(
-    map.getByText('Nearest mapped address (approximate)', { exact: true }),
-  ).toBeVisible();
-  await expect(map.getByText('About 83 m from the pin.', { exact: true })).toBeVisible();
+  await expect(map.getByText('Nearest mapped street (approximate)', { exact: true })).toBeVisible();
+  await expect(map.getByText('About 14 m from the pin.', { exact: true })).toBeVisible();
   await expect(map.getByLabel('Full delivery address (confirm with customer)')).toHaveValue(
-    'شارع كورنيش النيل، القاهرة، مصر',
+    'شارع كورنيش النيل, القاهرة, مصر',
   );
   await expect(map.getByRole('button', { name: 'Confirm location' })).toBeDisabled();
   await map.getByLabel('Search address').fill('شارع السعادة زهراء المعادي');
@@ -183,9 +199,7 @@ test('phone delivery map resolves the published zone, outside exception, manual 
     map.getByRole('button', { name: 'شارع السعادة, حلوان, مصر', exact: true }),
   ).toBeVisible();
   await map.getByRole('region', { name: 'Interactive delivery zone map' }).press('ArrowRight');
-  await expect(
-    map.getByText('Nearest mapped address (approximate)', { exact: true }),
-  ).toBeVisible();
+  await expect(map.getByText('Nearest mapped street (approximate)', { exact: true })).toBeVisible();
   await expect(map.getByLabel('Full delivery address (confirm with customer)')).toHaveValue(
     'شارع السعادة زهراء المعادي',
   );
@@ -204,9 +218,7 @@ test('phone delivery map resolves the published zone, outside exception, manual 
     map.getByText('Nearby matches found. Check the exact location with the customer.'),
   ).toBeVisible();
   await map.getByRole('button', { name: 'Corniche nearby candidate', exact: true }).click();
-  await expect(
-    map.getByText('Nearest mapped address (approximate)', { exact: true }),
-  ).toBeVisible();
+  await expect(map.getByText('Nearest mapped street (approximate)', { exact: true })).toBeVisible();
   await expect(map.getByLabel('Full delivery address (confirm with customer)')).toHaveValue(
     'Inside street',
   );
