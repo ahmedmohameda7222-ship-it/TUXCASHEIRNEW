@@ -450,6 +450,9 @@ test('editing a new delivery address invalidates an existing and in-flight quote
   await expect(bag.getByRole('button', { name: /^Place order/ })).toBeDisabled();
   await bag.getByRole('button', { name: 'Detect my location' }).click();
   await expect(bag.getByLabel('Address', { exact: true })).toHaveValue('Detected street');
+  await expect(
+    bag.getByText('Nearby mapped address (approximate). Check your street and building details.'),
+  ).toBeVisible();
   await bag.getByLabel('Address', { exact: true }).fill('Edited detected street');
   await bag.getByLabel('Building number').fill('22');
   await bag.getByLabel(/Apartment number/).fill('5');

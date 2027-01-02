@@ -122,17 +122,18 @@ export function SavedAddressForm({
         if (url.protocol !== 'https:' && url.origin !== window.location.origin) return;
         url.searchParams.set('lat', String(latitude));
         url.searchParams.set('lon', String(longitude));
-        if (geoapifyKey) {
+        const directGeoapify = Boolean(geoapifyKey) || url.hostname === 'api.geoapify.com';
+        if (directGeoapify) {
           url.searchParams.set('type', 'street');
           url.searchParams.set('lang', 'en');
           url.searchParams.set('limit', EGYPT_REVERSE_STREET_LIMIT);
-          url.searchParams.set('apiKey', geoapifyKey);
+          if (geoapifyKey) url.searchParams.set('apiKey', geoapifyKey);
         }
         const response = await fetch(url, {
           credentials: 'omit',
           cache: 'no-store',
           redirect: 'error',
-          referrerPolicy: geoapifyKey ? 'origin' : 'no-referrer',
+          referrerPolicy: directGeoapify ? 'origin' : 'no-referrer',
           signal: controller.signal,
         });
         if (!current()) return;
@@ -153,17 +154,36 @@ export function SavedAddressForm({
         const street = selectEgyptReverseStreet(data);
         if (!street) {
           const area = selectEgyptReverseArea(data);
-          if (!area) throw Error('Address lookup unavailable.');
-          setNotice(
-            'Nearby mapped area only (approximate): ' +
-              area.label +
-              '. Enter or check your exact street manually.',
-          );
-          return;
+          if (area) {
+            setNotice(
+              'Nearby mapped area only (approximate): ' +
+                area.label +
+                '. Enter or check your exact street manually.',
+            );
+            return;
+          }
         }
+        // The separately configured legacy reverse provider returns a formatted-only
+        // feature, not the Geoapify confidence contract. Keep that existing approximate
+        // suggestion without ever falling back to an unqualified Geoapify feature.
+        const properties = data?.features?.[0]?.properties;
+        const legacyLabel =
+          !directGeoapify &&
+          typeof properties?.formatted === 'string' &&
+          !['result_type', 'distance', 'rank', 'country_code', 'street'].some((key) =>
+            Object.prototype.hasOwnProperty.call(properties, key),
+          )
+            ? properties.formatted.trim()
+            : '';
+        const label = street?.label ?? legacyLabel;
+        if (!label) throw Error('Address lookup unavailable.');
         if (!manual.current && !draftRef.current.address.trim()) {
-          update({ address: street.label.slice(0, 300), manualStreet: false });
-          setNotice('Nearby mapped street (approximate). Check your street and building details.');
+          update({ address: label.slice(0, 300), manualStreet: false });
+          setNotice(
+            'Nearby mapped ' +
+              (street ? 'street' : 'address') +
+              ' (approximate). Check your street and building details.',
+          );
         }
       } catch {
         if (current())
@@ -361,7 +381,7 @@ export function SavedAddressForm({
               setError('');
               setNotice(
                 !manual.current && draftRef.current.address.trim()
-                  ? 'Nearby mapped street (approximate). Check your street and building details.'
+                  ? `Nearby mapped ${geoapifyKey ? 'street' : 'address'} (approximate). Check your street and building details.`
                   : '',
               );
               // The confirmed coordinates are authoritative. Abort any older
