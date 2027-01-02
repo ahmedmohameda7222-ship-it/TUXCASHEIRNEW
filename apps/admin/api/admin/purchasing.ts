@@ -8,7 +8,7 @@ import type {
   DirectPurchaseCommandResult,
 } from '@tux/admin-contracts';
 import { z } from 'zod';
-import { inventoryUnitOptions } from '@tux/domain';
+import { inventoryUnitOptions, purchaseUnitCostFromTotalMinor } from '@tux/domain';
 
 import {
   AdminAuthError,
@@ -55,8 +55,23 @@ const directCommandSchema = z.discriminatedUnion('type', [
               purchaseUnitLabel: z.string().trim().min(1).max(120),
               quantityMicros: microsSchema,
               unitCostMinor: moneySchema,
+              totalCostMinor: moneySchema.optional(),
             })
-            .strict(),
+            .strict()
+            .refine(
+              (line) => {
+                try {
+                  return (
+                    line.totalCostMinor === undefined ||
+                    purchaseUnitCostFromTotalMinor(line.quantityMicros, line.totalCostMinor) ===
+                      line.unitCostMinor
+                  );
+                } catch {
+                  return false;
+                }
+              },
+              { message: 'Purchase total and rounded unit price disagree.' },
+            ),
         )
         .min(1)
         .max(100),

@@ -287,6 +287,8 @@ export type DirectPurchaseLineInput = {
   readonly purchaseUnitLabel: string;
   readonly quantityMicros: number;
   readonly unitCostMinor: number;
+  /** Present only when the operator entered the line total; unitCostMinor is its rounded display quote. */
+  readonly totalCostMinor?: number;
 };
 
 export type CreateDirectPurchaseInput = {

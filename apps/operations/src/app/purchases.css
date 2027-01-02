@@ -101,13 +101,6 @@
   padding-block: 12px;
   border-block-end: 1px solid var(--tux-border-subtle);
 }
-.purchase-line-total {
-  padding-block: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
 .purchase-total strong {
   display: block;
   font-size: clamp(1.15rem, 3vw, 1.6rem);
@@ -160,13 +153,8 @@
   .purchase-line {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .purchase-line label:first-child,
-  .purchase-line label:nth-child(4) {
+  .purchase-line label:first-child {
     grid-column: 1/-1;
-  }
-  .purchase-line-total {
-    text-align: start;
-    font-size: 0.875rem;
   }
   .purchase-fields input,
   .purchase-fields select,

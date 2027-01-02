@@ -118,7 +118,9 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     expect(Object.fromEntries(url.searchParams)).toEqual({
       lat: '29.95',
       lon: '31.25',
-      limit: '1',
+      type: 'street',
+      lang: 'en',
+      limit: '5',
       apiKey: 'fixture-geoapify',
     });
     const headers = await route.request().allHeaders();
@@ -127,7 +129,27 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     expect(headers.cookie).toBeUndefined();
     return respond(
       route,
-      { features: [{ properties: { formatted: 'Fixture Cairo Street' } }] },
+      {
+        features: [
+          {
+            properties: {
+              country_code: 'eg',
+              result_type: 'building',
+              formatted: '0 Wrong Compound',
+              distance: 285,
+            },
+          },
+          {
+            properties: {
+              country_code: 'eg',
+              result_type: 'street',
+              street: 'Fixture Cairo Street',
+              distance: 14,
+              rank: { confidence_street_level: 0.91 },
+            },
+          },
+        ],
+      },
       providerUnavailable ? 429 : 200,
     );
   });
@@ -539,7 +561,9 @@ test('actual Menu customer flow: registration, confirmed login, profile and isol
     expect(reverseRequests).toBe(1);
     providerUnavailable = true;
     await account.getByRole('button', { name: 'Detect my location' }).click();
-    await expect(account.getByText('Address lookup unavailable.', { exact: false })).toBeVisible();
+    await expect(
+      account.getByText('No reliable nearby street was found.', { exact: false }),
+    ).toBeVisible();
     await expect(account.getByLabel('Address', { exact: true })).toHaveValue('Test Street');
     expect(reverseRequests).toBe(2);
     await expect(

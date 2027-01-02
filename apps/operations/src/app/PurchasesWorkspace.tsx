@@ -1,11 +1,15 @@
 import { subscribeCanonicalRefresh, createCanonicalRefreshGate } from './canonicalRefresh';
 import {
   parseOperationsPurchaseInput,
-  purchaseLineTotalMinor,
   type OperationsPurchaseInput,
   type DirectPurchaseWorkspace,
 } from '@tux/application';
-import { moneyMinor } from '@tux/domain';
+import {
+  moneyMinor,
+  resolvePurchasePrice,
+  formatPurchasePriceMinor,
+  type PurchasePriceDraft,
+} from '@tux/domain';
 import {
   useEffect,
   useLayoutEffect,
@@ -19,13 +23,15 @@ import type { OperationsPurchasesClient } from './sessionClient';
 import type { MenuLayoutExitController } from './unsavedChangesGuard';
 import './purchases.css';
 
-type DraftLine = { id: string; itemId: string; unit: string; quantity: string; price: string };
+type DraftLine = { id: string; itemId: string; unit: string } & PurchasePriceDraft;
 const emptyLine = (): DraftLine => ({
   id: crypto.randomUUID(),
   itemId: '',
   unit: '',
   quantity: '',
   price: '',
+  totalPrice: '',
+  priceBasis: 'unit',
 });
 function parseFixed(input: string, places: number) {
   const match = input.trim().match(/^(\d+)(?:\.(\d+))?$/);
@@ -36,7 +42,28 @@ function parseFixed(input: string, places: number) {
   if (result > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Amount is too large.');
   return Number(result);
 }
-const valueText = (n: number, places: number) => String(n / 10 ** places);
+const valueText = (n: number, places: number) => {
+  const scale = 10n ** BigInt(places),
+    value = BigInt(n);
+  const fraction = String(value % scale)
+    .padStart(places, '0')
+    .replace(/0+$/, '');
+  return fraction ? `${value / scale}.${fraction}` : String(value / scale);
+};
+const parseQuantity = (value: string) => {
+  try {
+    return parseFixed(value, 6);
+  } catch {
+    return null;
+  }
+};
+const parseMoney = (value: string) => {
+  try {
+    return parseFixed(value, 2);
+  } catch {
+    return null;
+  }
+};
 const purchaseDateFormat = new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium',
   timeStyle: 'short',
@@ -140,7 +167,11 @@ export function PurchasesWorkspace({
           itemId: line.inventoryItemId,
           unit: line.purchaseUnitLabel,
           quantity: valueText(line.quantityMicros, 6),
-          price: valueText(line.unitCostMinor, 2),
+          price:
+            line.totalCostMinor === undefined ? formatPurchasePriceMinor(line.unitCostMinor) : '',
+          totalPrice:
+            line.totalCostMinor === undefined ? '' : formatPurchasePriceMinor(line.totalCostMinor),
+          priceBasis: line.totalCostMinor === undefined ? 'unit' : 'total',
         }))
       : [emptyLine()],
   );
@@ -158,7 +189,7 @@ export function PurchasesWorkspace({
     note.trim() !== '' ||
     paidFrom !== 'CASH' ||
     lines.length !== 1 ||
-    lines.some((line) => line.itemId || line.quantity || line.price);
+    lines.some((line) => line.itemId || line.quantity || line.price || line.totalPrice);
   useLayoutEffect(() => {
     if (!onExitControllerChange) return;
     onExitControllerChange({
@@ -223,14 +254,8 @@ export function PurchasesWorkspace({
     setLines((current) => current.map((line) => (line.id === id ? { ...line, ...fields } : line)));
     setSuccess(null);
   };
-  const lineTotal = (line: DraftLine) => {
-    try {
-      return purchaseLineTotalMinor(parseFixed(line.quantity, 6), parseFixed(line.price, 2));
-    } catch {
-      return 0;
-    }
-  };
-  const total = lines.reduce((sum, line) => sum + lineTotal(line), 0);
+  const prices = lines.map((line) => resolvePurchasePrice(line, parseQuantity, parseMoney));
+  const total = prices.reduce((sum, line) => sum + (line?.totalMinor ?? 0), 0);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (lock.current) return;
@@ -245,12 +270,19 @@ export function PurchasesWorkspace({
           supplierId: supplier || null,
           note: note.trim() || null,
           paidFrom,
-          lines: lines.map((line) => ({
-            inventoryItemId: line.itemId,
-            purchaseUnitLabel: line.unit,
-            quantityMicros: parseFixed(line.quantity, 6),
-            unitCostMinor: parseFixed(line.price, 2),
-          })),
+          lines: lines.map((line, index) => {
+            const price = prices[index];
+            if (!price) throw new Error('Enter a valid quantity and price.');
+            return {
+              inventoryItemId: line.itemId,
+              purchaseUnitLabel: line.unit,
+              quantityMicros: price.quantityMicros,
+              unitCostMinor: price.unitCostMinor,
+              ...(price.totalCostMinor !== undefined
+                ? { totalCostMinor: price.totalCostMinor }
+                : {}),
+            };
+          }),
         });
       // Persist before the request. If storage is unavailable, do not send a mutation we cannot safely retry.
       localStorage.setItem(storageKey, JSON.stringify(input));
@@ -431,12 +463,32 @@ export function PurchasesWorkspace({
                     aria-label={`Price per unit ${index + 1} (EGP)`}
                     required
                     inputMode="decimal"
-                    value={line.price}
+                    value={
+                      line.priceBasis === 'unit' ? line.price : (prices[index]?.unitText ?? '')
+                    }
                     placeholder="0.00"
-                    onChange={(e) => edit(line.id, { price: e.target.value })}
+                    onChange={(e) =>
+                      edit(line.id, { price: e.target.value, priceBasis: 'unit', totalPrice: '' })
+                    }
                   />
                 </label>
-                <span className="purchase-line-total">{purchaseMoney(lineTotal(line))}</span>
+                <label>
+                  Total cost {index + 1} (EGP)
+                  <input
+                    aria-label={`Total cost ${index + 1} (EGP)`}
+                    required
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={
+                      line.priceBasis === 'total'
+                        ? line.totalPrice
+                        : (prices[index]?.totalText ?? '')
+                    }
+                    onChange={(e) =>
+                      edit(line.id, { totalPrice: e.target.value, priceBasis: 'total', price: '' })
+                    }
+                  />
+                </label>
                 <button
                   type="button"
                   className="secondary-action"
